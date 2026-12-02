@@ -1,5 +1,12 @@
 # Releases
 
+## 0.6.1 — smaller plugin package
+
+- The manifest-driven coding-trial suite (`--suite` in `coding_trials.py` and `trial_matrix.py`) is removed. It could not run: its native recipe required Codex CLI 0.154.0 while CI pins 0.172.0, and no qualified study existed. The case registry, controlled comparisons, session-break and native workflow trials are unchanged.
+- Plugin installs no longer carry the evaluation harness. The package keeps the two tools `release-check` runs (`tools/sync_release.py`, `tools/update_runtime_manifest.py`) and the `eval-suite` inputs, and drops the rest of `tools/`, `examples/evals/coding/` and the session-break protocol. `tests/` still ships because detached implementation verifies its bytes. The package shrinks from 506 files (4.6 MB) to 351 (3.3 MB).
+
+Runtime code is unchanged apart from regenerated manifests. No model trials were run for this release.
+
 ## 0.6.0 — PR handoffs and delivery evidence
 
 - [Section groups](section-groups.md) let a team reserve multiple sections of one plan, run a check in a clean checkout of a specific commit, and give another worktree the selection, Git identities and prior results.
