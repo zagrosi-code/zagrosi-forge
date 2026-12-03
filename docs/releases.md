@@ -7,6 +7,14 @@
 
 No model trials were run for this release.
 
+## 0.7.13 — skill trigger evals
+
+- Every skill description now says when to use the skill and what it is not for, so a host picks Forge for features, fixes and plans and leaves typo fixes, one-line edits and questions alone. Implement shortens three sentences, keeping their rules, to stay under its 1,000-word budget.
+- [`evals/`](../evals) holds trigger cases for `claude plugin eval`, one `case.yaml` each: a new multi-file service should start the router, a pasted stack trace should start Debug, and a one-line typo fix in code should start no Forge skill. Run them with `--tag triggers`, as [the eval guide](../examples/evals/README.md#trigger-evals) shows.
+- A test checks each description's clauses, 1,024-character limit and plain YAML form, and that each case's Skill grader names one real skill or forbids them all. Run results stay out of Git.
+- Routing still rests on descriptions alone: no SessionStart hook routes requests.
+
+No model trials were run for this release: eval runs could not authenticate from the release session.
 ## 0.7.12 — bounded elicitation and decision logs
 
 - Project and Plan settle open choices in one short round, following a shared [elicitation guide](../skills/zagrosi-forge/references/elicitation.md) that replaces Project's six-line interview note:

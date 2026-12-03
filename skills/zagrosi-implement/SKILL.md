@@ -1,6 +1,6 @@
 ---
 name: zagrosi-implement
-description: Build admitted Forge sections with minimal code, targeted TDD/review, resumable records, and final verification.
+description: Build admitted Forge plans with minimal code, targeted TDD/review, resumable records, final verification. Use when building or resuming one. Not for unplanned work.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
