@@ -430,3 +430,27 @@ def test_a_subdirectory_target_with_planning_outside_it(run, workspace, tmp_path
     assert step(run, planning, "integration", *check)[0] == 0
     diff = (planning / "implementation/code_review/whole-change.diff").read_text()
     assert "a/labels.py" in diff and "README" not in diff
+
+
+def test_hidden_index_tests_are_refused_and_hidden_code_edits_count(run, workspace):
+    (workspace / "tests").mkdir()
+    (workspace / "tests/test_labels.py").write_text("def test_trim():\n    assert True\n")
+    git(workspace, "add", "-A")
+    git(workspace, "commit", "-qm", "Tests")
+    clear = "git update-index --no-assume-unchanged -- tests/test_labels.py"
+    git(workspace, "update-index", "--assume-unchanged", "tests/test_labels.py")
+    planning, code, payload = start(run, workspace)
+    assert code == 1 and payload["error_code"] == "direct-start" and clear in payload["error"], payload
+    assert not (planning / "status.json").exists()
+
+    git(workspace, "update-index", "--no-assume-unchanged", "tests/test_labels.py")
+    planning = started(run, workspace)
+    git(workspace, "update-index", "--assume-unchanged", "src/labels.py")
+    (workspace / "src/labels.py").write_text("def trim(value):\n    return value  # hidden\n")
+    assert git(workspace, "diff", "--name-only") == ""  # Git alone misses the edit
+    code, payload = step(run, planning, "red", *CHECK)
+    assert code == 0 and payload["scope"]["files"] == ["src/labels.py"] and payload["scope"]["lines"] == 2, payload
+
+    git(workspace, "update-index", "--assume-unchanged", "tests/test_labels.py")
+    code, payload = step(run, planning, "red", *CHECK)
+    assert code == 1 and payload["error_code"] == "direct-record" and clear in payload["error"], payload

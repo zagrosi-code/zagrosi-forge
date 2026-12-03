@@ -17,7 +17,7 @@ reviewed change.
 - **Plans first:** requirements, owned files and proving tests; [examples](skills/zagrosi-forge/references/examples.md) settle ambiguity.
 - **Builds test-first** with sealed tests, a mutation gate and [attestations](docs/attestations.md); any session or host resumes it from disk.
 - **Behavior-preserving cleanup:** passing checks run before the edit and replay unchanged after.
-- **Optional second opinions:** Codex, Claude or Gemini review one packet; one agent writes.
+- **Optional second opinions:** Codex or Claude review one packet; one agent writes.
 
 [Evaluations](examples/evals/README.md#session-break-protocol) include
 runs where Forge lost. Skip Forge for one-line fixes.
@@ -103,7 +103,7 @@ planning-only requests stop at the plan. Optional
 
 ## Multiple models
 
-Ask for independent Codex, Claude or Gemini reviews:
+Ask for independent Codex or Claude reviews:
 
 ```text
 Implement this feature with independent Codex and Claude reviews. Keep one writer.
