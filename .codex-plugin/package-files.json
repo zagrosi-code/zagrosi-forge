@@ -325,6 +325,7 @@
   "tests/test_invoice_contract.py",
   "tests/test_mutable_state.py",
   "tests/test_mutable_state_safety.py",
+  "tests/test_name_migration.py",
   "tests/test_native_host_selection.py",
   "tests/test_native_package_identity.py",
   "tests/test_native_process.py",
