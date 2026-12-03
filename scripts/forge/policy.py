@@ -82,8 +82,8 @@ REQUIREMENT_MARKERS = ("nicodeen-req:", "forge-req:")
 CANARY_PREFIXES = ("nicodeen-canary-", "forge-canary-")
 
 
-# Mutation tools receive the changed files and ranges under each prefix.
-CHANGED_ENV_PREFIXES = ("NICODEEN", "FORGE")
+# Mutation and coverage commands receive each variable under every prefix.
+ENV_PREFIXES = ("NICODEEN", "FORGE")
 
 
 # Product identity: plugin, marketplace, repository and skill names live only here.

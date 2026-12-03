@@ -150,11 +150,11 @@ Start at the phase you need:
 
 - `project`: brief → specs (`project-manifest.md`, one `spec.md` each)
 - `plan`: spec → contract (`sections/index.md`, ordered tested sections)
-- `implement`: contract → code, tests and section records
+- `implement`: contract → code, tests, section records, [review map](skills/implement/references/review-map.md)
 - `usertest` (standard and deep): task outcomes and findings
 - `cleanup`: code → less code, behavior preserved
 
-`debug` stands apart: root cause and a tested fix.
+`debug` stands apart: root cause, tested fix.
 
 Same flow, any depth: `lean` (default) keeps checks focused, `standard` widens research
 and coordination, `deep` suits high-risk work; acceptance and verification never change. See

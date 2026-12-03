@@ -21,11 +21,27 @@
   From a checkout, Codex `install` and `self-update` disable the old `zagrosi-forge@zagrosi` entry and never delete it.
 - Commands: `/zagrosi-forge:zagrosi-forge` is now `/nicodeen:nicodeen`, and `/zagrosi-forge:zagrosi-<skill>` is `/nicodeen:<skill>` for `project`, `plan`, `implement`, `cleanup`, `usertest` and `debug`. In Codex, `$zagrosi-forge:zagrosi-forge` is `$nicodeen:nicodeen` and `$zagrosi-forge:zagrosi-<skill>` is `$nicodeen:<skill>`. The agents `zagrosi-forge:forge-reviewer` and `zagrosi-forge:forge-user-tester` are `nicodeen:reviewer` and `nicodeen:user-tester`. The helper's `forge-score` is now `score`; the old name still works.
 - New plans and runs write `.nicodeen/`, `NICODEEN_META`, `NICODEEN_SCAFFOLD`, `nicodeen-progress.json`, `refs/heads/nicodeen/team` and `refs/nicodeen/*`. Forge-era `.forge/`, `FORGE_META`, `FORGE_SCAFFOLD`, `forge-progress.json`, `refs/heads/forge/team` and `refs/forge/*` still load, and existing state keeps its names; a run with both progress files fails closed.
-- Sealed tests: the `zagrosi-forge:forge-test-author` agent is `nicodeen:test-author`. New seals write `refs/nicodeen/sealed/`, `nicodeen-req:` comments and `nicodeen-canary-` canaries; Forge-era seals keep `refs/forge/sealed/`, `forge-req:` and `forge-canary-` and still verify. Mutation tools get `NICODEEN_CHANGED_FILES` and `NICODEEN_CHANGED_RANGES`, and still `FORGE_CHANGED_FILES` and `FORGE_CHANGED_RANGES`.
+- Sealed tests: the `zagrosi-forge:forge-test-author` agent is `nicodeen:test-author`. New seals write `refs/nicodeen/sealed/`, `nicodeen-req:` comments and `nicodeen-canary-` canaries; Forge-era seals keep `refs/forge/sealed/`, `forge-req:` and `forge-canary-` and still verify. Mutation tools get `NICODEEN_CHANGED_FILES` and `NICODEEN_CHANGED_RANGES`, and `review-map` coverage commands `NICODEEN_COVERAGE_DIR`; each `FORGE_` name is still set.
 - [`team migrate --expect`](collaboration.md#move-a-forge-era-board) moves a Forge-era team board to `refs/heads/nicodeen/team` in one atomic push, one way. Upgrade every clone first: Forge clients halt on a moved board.
 - SARIF exports name their tool `nicodeen` instead of `Zagrosi Forge`; update code-scanning filters that match the tool name.
 - New ember graphics, brand colour `#E8551E` and a parody notice in the README and Codex listing.
 - Unchanged: the `scripts/zagrosi_skills.py` helper and its other commands, the `lean` depth, evaluation and gate names such as `forge_score`, and earlier tags.
+
+No model trials were run for this release.
+
+## 0.7.20 — proof-weighted review map
+
+- New `review-map` helper command. For each changed code line it reports one status:
+  - **proven:** a green test runs the line and every mutant there is detected, by the normal suite or by sealed acceptance tests.
+  - **weak:** tests run the line, but a mutant there survives, errored, was skipped or is stale, or no current mutation results cover it.
+  - **unproven:** no green test runs the line.
+
+  The [review map](../skills/implement/references/review-map.md) lists line ranges per file with the tests that prove them, shows each surviving mutant once as a diff that passes every test, and ranks "look here first" hotspots, unproven before weak, by gap, decision points and sensitive code (auth, money, migrations, concurrency). A Python line takes the status of the statement coverage.py reports it on; in other languages, a line no report measures takes the status of the nearest measured line. It saves Markdown, compact JSON and a PR-body snippet under `implementation/code_review/`, which receipts ignore.
+- The map binds to the current passing integration receipt by digest and run. Coverage comes from coverage.py JSON, Istanbul JSON or lcov, detected by content. A report that the integration capture wrote, into a file or folder its command names, is labelled `integration`, so the suite runs once when `test_command` carries the coverage options; any other report is `supplied` and earns no whole-file mutation credit. Otherwise `review-map` can run the argv given after `--`, and nothing else, with `{coverage_dir}` and `COVERAGE_FILE` pointing into the records folder, and charges the verification allowance. That run must exit 0 and leave sources unchanged.
+- PROJECT_CONFIG may declare `coverage_command` as a JSON array. Plan text never runs: `review-map` builds the map without coverage and returns the command as an explicit `next_command` to check and run.
+- Mutation results use a versioned `forge-mutation-results` file. A mutant whose original text no longer matches is stale, and results bound to other sources are stale as a whole. A covered line with no mutant counts as proven only when results bound to the receipt's sources mutated its whole file.
+- `review_map.attestation_summary()` returns a digest-bound summary for evidence attestations, or nothing once the integration receipt, its sources or the mutation results read change. A map whose sources change while it is built, or whose save fails, is not kept.
+- Finish builds the map once after the whole-change rulings and Learn, in a new [review map step](../skills/implement/references/finish-review.md#review-map), and a resumed session rebuilds it before postflight. It reports proof and never gates completion.
 
 No model trials were run for this release.
 

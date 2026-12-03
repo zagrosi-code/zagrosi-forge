@@ -23,7 +23,7 @@ from xml.etree import ElementTree
 from . import gates, markdown, mutable_inputs, sealed, storage, verification
 from .child_process import execute
 from .mutants import build, mutants, split_lines
-from .policy import CHANGED_ENV_PREFIXES, PRODUCT
+from .policy import ENV_PREFIXES, PRODUCT
 from .sealed import Archive, SealError
 
 KIND = "forge-mutation-results"
@@ -494,7 +494,7 @@ def _external(copy: Path, env: dict[str, str], argv: list[str], report_name: str
         report.unlink()
     marked = _mark(copy, files)
     exported = {"FILES": "\n".join(files), "RANGES": "\n".join(ranges)}
-    result = _run(command, copy, {**env, **{f"{prefix}_CHANGED_{kind}": value for prefix in CHANGED_ENV_PREFIXES
+    result = _run(command, copy, {**env, **{f"{prefix}_CHANGED_{kind}": value for prefix in ENV_PREFIXES
                                             for kind, value in exported.items()}}, timeout)
     if result["timed_out"]:
         raise SealError("mutation-tool-timeout", f"The mutation command was stopped at the {timeout:g}-second timeout, so "

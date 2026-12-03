@@ -184,6 +184,9 @@ def test_strong_tests_pass_and_the_record_follows_review_map_v1(forge, capsys, p
     first = saved["mutants"][0]
     assert set(first) == {"id", "path", "line", "end_line", "operator", "description", "original", "mutated",
                           "status", "suite", "killed_by"} and first["id"] == "M001" and first["suite"] is None
+    loaded = forge.proof_inputs.load_mutations(project.planning / RECEIPT)  # the review map reads this record
+    assert [item["id"] for item in loaded["mutants"]] == [item["id"] for item in saved["mutants"]]
+    assert loaded["paths"] == {"src/pricing.py"} and loaded["snapshot_digest"] == saved["snapshot"]["source_digest"]
     assert (project.target / "src/pricing.py").read_text() == PRICING
     assert final_gates(forge, capsys, project)["mutation-score"]["success"]
 
@@ -256,6 +259,7 @@ def test_tool_reports_score_only_changed_lines(forge, capsys, project, tmp_path,
     killed = next(item for item in saved["mutants"] if item["status"] == "killed")
     assert killed["original"] and killed["suite"] is None
     assert killed["killed_by"] == ([] if kind == "cosmic-ray" else ["t1"])
+    assert len(forge.proof_inputs.load_mutations(project.planning / RECEIPT)["mutants"]) == len(saved["mutants"])
     assert mutation_gate_error(forge, capsys, project, saved) is None
     moved = {**saved["mutants"][0], "path": "src/labels.py", "line": 1, "end_line": 1}
     assert mutation_gate_error(forge, capsys, project, {**saved, "mutants": [moved, *saved["mutants"][1:]]}) == (
