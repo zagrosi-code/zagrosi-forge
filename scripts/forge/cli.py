@@ -16,6 +16,9 @@ from . import models as _models
 from . import policy as _policy
 from . import session as _session
 
+ALLOWANCE_HELP = "Optional total seconds for this plan's checks; persists across calls. Raise the total to continue."
+
+
 def invoke_command(args: argparse.Namespace) -> int:
     from . import team_state, team_workflow
 
@@ -298,7 +301,9 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--file", action="append", dest="files_changed", default=[])
     p.add_argument("--test-file", action="append", dest="test_files", default=[])
     p.add_argument("--review-artifact", action="append", dest="review_artifacts", default=[])
-    p.add_argument("--review-status", choices=["pass", "fixed", "blocked"])
+    p.add_argument("--review-status", choices=["pass", "fixed", _policy.DEFERRED_REVIEW, "blocked"],
+                   help=f"{_policy.DEFERRED_REVIEW}: a lean plan with several sections leaves this section's fresh "
+                        "review to the whole-change review.")
     p.add_argument("--model", action="append", help="The model that wrote the section: the ID the host reports, else the model passed, else host default; repeat for each.")
     p.add_argument("--review-model", action="append", help="The section reviewer's model: the ID the host reports, else the model passed, else host default; repeat for each.")
     p.add_argument("--evidence-row", action="append", dest="evidence_rows", default=[], help="Detached canonical evidence binding as lower_snake_name=path.")
@@ -323,7 +328,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--stage", choices=["baseline", "candidate"], help="Capture the declared caller checks before or after source changes.")
     p.add_argument("--integration", action="store_true", help="With --section, also record final integration from this same full-suite run.")
     p.add_argument("--timeout", type=float, default=540, help="Seconds before the check stops; the default stays under 10-minute host command limits.")
-    p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this plan's checks; persists across calls. Raise the total to continue.")
+    p.add_argument("--allowance-seconds", type=float, help=ALLOWANCE_HELP)
     p.add_argument("--source", choices=["attestation", "inspection"])
     p.add_argument("--outcome", choices=["passed", "failed", "timed_out", "skipped", "pending"])
     p.add_argument("--evidence", action="append", default=[])
@@ -429,8 +434,9 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
 def add_debug_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("debug-record", help=command_help("debug-record"))
     p.add_argument("--planning-dir", required=True)
-    p.add_argument("--target-dir", help="Where captured commands run; defaults to the saved target or the working directory.")
+    p.add_argument("--target-dir", help="Where captured commands run; defaults to the implement-setup target, else the working directory.")
     p.add_argument("--timeout", type=float, default=540, help="Seconds before a captured command stops.")
+    p.add_argument("--allowance-seconds", type=float, help=ALLOWANCE_HELP)
     entry = p.add_mutually_exclusive_group(required=True)
     for kind, text in (("symptom", "Expected against observed behavior; its failing command follows --."),
                        ("hypothesis", "A possible cause; needs --falsifier."),
@@ -446,6 +452,8 @@ def add_debug_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--verdict", choices=["supports", "refutes"], help="Evidence: what it shows about --about.")
     p.add_argument("--cites", action="append", default=[], help="Cause: evidence that shows it, such as E2; repeatable.")
     p.add_argument("--failed", action="store_true", help="Fix: a failure seen without a capture, such as a broken check.")
+    p.add_argument("--req", help="Fix: the requirement it restores, such as REQ-003; required with a check when the plan lists requirements.")
+    p.add_argument("--spec-delta", action="store_true", help="Fix: the requirement itself changed under ## Spec deltas in the spec.")
     p.add_argument("--route", choices=["design", "model", "user"], help="Escalation: what happens next.")
     p.add_argument("--applies-when", help="Lesson: the code or situation it applies to.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="The command Forge runs for --symptom, --evidence or --fix.")
@@ -730,10 +738,12 @@ def build_parser() -> argparse.ArgumentParser:
     add_sealed_commands(sub)
     add_debug_commands(sub)
     add_utility_commands(sub)
+    from .hooks import add_commands as add_hook_commands
     from .section_groups import add_commands as add_section_groups
     add_delivery_commands(sub, invoke_command)
     add_team_commands(sub, invoke_command)
     add_section_groups(sub, invoke_command)
+    add_hook_commands(sub, invoke_command)
     return parser
 
 

@@ -97,6 +97,11 @@ DEFAULT_DEPTH = "lean"
 DEPTH_MODES = {"lean", "fast", "standard", "deep"}
 
 
+# The section review status of a lean plan with several sections: Finish's whole-change review replaces each
+# fresh section review, and the final postflight needs rulings from a review that ran declaring every such section.
+DEFERRED_REVIEW = "deferred"
+
+
 PROJECT_CONTRACT_VERSION = "compact-v1"
 
 
@@ -375,12 +380,12 @@ EVIDENCE_IGNORE_PARTS = {
 COMMAND_CATALOG = [
     {
         "name": "section-group", "phase": "implement",
-        "summary": "Verify and hand off PR sections.",
+        "summary": "Hand off PR sections.",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py section-group create --help"],
     },
     {
         "name": "delivery", "phase": "implement",
-        "summary": "Track stacked PRs and delivery.",
+        "summary": "Track stacked PRs.",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py delivery status --pr 2"],
     },
     {
@@ -390,7 +395,7 @@ COMMAND_CATALOG = [
     },
     {
         "name": "build-report", "phase": "utility",
-        "summary": "Measure section and PR work.",
+        "summary": "Measure build effort.",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py build-report --help"],
     },
     {
@@ -421,7 +426,7 @@ COMMAND_CATALOG = [
     {
         "name": "project-create-dirs",
         "phase": "project",
-        "summary": "Create manifest directories.",
+        "summary": "Create spec folders.",
         "aliases": ["zagrosi-project-create-dirs", "deep-project-create-dirs"],
         "examples": ["python3 scripts/zagrosi_skills.py project-create-dirs --planning-dir planning/app"],
     },
@@ -476,7 +481,7 @@ COMMAND_CATALOG = [
     },
     {
         "name": "context-brief", "phase": "all",
-        "summary": "Read bounded plan context.",
+        "summary": "Read plan context.",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py context-brief --planning-dir planning/01-auth --section section-01-auth"],
     },
     {
@@ -492,7 +497,7 @@ COMMAND_CATALOG = [
     {
         "name": "implement-evidence-handoff",
         "phase": "implement",
-        "summary": "Verify and save S26/S28 evidence.",
+        "summary": "Save handoff evidence.",
         "aliases": [],
         "examples": [
             "python3 scripts/zagrosi_skills.py implement-evidence-handoff --implementation-root /external/implementation --section S26"
@@ -522,7 +527,7 @@ COMMAND_CATALOG = [
     {
         "name": "implement-verify",
         "phase": "implement",
-        "summary": "Capture checks on current inputs.",
+        "summary": "Capture checks.",
         "aliases": [],
         "examples": [
             "python3 scripts/zagrosi_skills.py implement-verify --planning-dir planning/01-auth --target-dir . --section section-01-auth -- python3 -m pytest tests/test_auth.py",
@@ -558,14 +563,14 @@ COMMAND_CATALOG = [
     {
         "name": "capability-inventory",
         "phase": "utility",
-        "summary": "List tools and redacted host settings.",
+        "summary": "List tools and host settings.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py capability-inventory --plugin-root ."],
     },
     {
         "name": "review-capabilities",
         "phase": "utility",
-        "summary": "List available reviewers.",
+        "summary": "List reviewers.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py review-capabilities --planning-dir planning/01-auth"],
     },
@@ -579,7 +584,7 @@ COMMAND_CATALOG = [
     {
         "name": "doctor",
         "phase": "release",
-        "summary": "Check package, skills and hosts.",
+        "summary": "Check install health.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py doctor --plugin-root ."],
     },
@@ -593,7 +598,7 @@ COMMAND_CATALOG = [
     {
         "name": "update-check",
         "phase": "utility",
-        "summary": "Compare installed plugins.",
+        "summary": "Check for updates.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py update-check --plugin-root ."],
     },
@@ -607,49 +612,49 @@ COMMAND_CATALOG = [
     {
         "name": "codebase-evidence",
         "phase": "plan",
-        "summary": "Capture files, tests and checks.",
+        "summary": "Capture repo evidence.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py codebase-evidence --target-dir . --planning-dir planning/01-auth --write"],
     },
     {
         "name": "lint-plan",
         "phase": "quality",
-        "summary": "Validate plan depth and review.",
+        "summary": "Check depth and review.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py lint-plan --planning-dir planning/01-auth --depth standard --strict"],
     },
     {
         "name": "lint-sections",
         "phase": "quality",
-        "summary": "Check sections and index.",
+        "summary": "Check sections.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py lint-sections --planning-dir planning/01-auth --depth standard --strict"],
     },
     {
         "name": "lint-evidence",
         "phase": "quality",
-        "summary": "Check evidence and assumptions.",
+        "summary": "Check evidence.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py lint-evidence --planning-dir planning/01-auth --strict"],
     },
     {
         "name": "lint-implementation-readiness",
         "phase": "quality",
-        "summary": "Check ownership, tests and contracts.",
+        "summary": "Check build readiness.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py lint-implementation-readiness --planning-dir planning/01-auth --strict"],
     },
     {
         "name": "lint-plan-artifacts",
         "phase": "quality",
-        "summary": "Check required plan files.",
+        "summary": "Check plan files.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py lint-plan-artifacts --planning-dir planning/01-auth --strict"],
     },
     {
         "name": "traceability",
         "phase": "quality",
-        "summary": "Trace requirements to tests.",
+        "summary": "Trace REQs to tests.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py traceability --planning-dir planning/01-auth --strict"],
     },
@@ -670,7 +675,7 @@ COMMAND_CATALOG = [
     {
         "name": "release-check",
         "phase": "release",
-        "summary": "Check the release package.",
+        "summary": "Check the release.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py release-check --plugin-root ."],
     },

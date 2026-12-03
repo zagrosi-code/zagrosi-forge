@@ -14,7 +14,7 @@ def modules():
     from runtime_support import load_entrypoint
     entrypoint = load_entrypoint(root / "scripts/zagrosi_skills.py")
     package = entrypoint.load_runtime()
-    return SimpleNamespace(entrypoint=entrypoint, **{name: importlib.import_module(f"{package.__name__}.{name}") for name in ("markdown", "artifacts", "scoring", "validation", "quality", "traceability")})
+    return SimpleNamespace(entrypoint=entrypoint, **{name: importlib.import_module(f"{package.__name__}.{name}") for name in ("markdown", "artifacts", "scoring", "validation", "quality", "traceability", "context_links")})
 
 
 INSPECTION = (
@@ -230,6 +230,39 @@ def test_opening_backtick_respects_prose_escape_parity(modules, slashes):
     source = "\\" * slashes + "`<!-- literal -->`"
     visible = modules.markdown.visible_markdown(source)
     assert ("<!-- literal -->" in visible) is (slashes % 2 == 0)
+
+
+@pytest.mark.parametrize("span", [
+    "```x```", "```make check``` runs the suite.", "   ``` `x` ``` and more", "```js `x`", "```` a```b",
+])
+def test_one_line_code_span_is_not_a_fence(modules, span):
+    markdown = modules.markdown
+    text = f"## Checks\n{span}\n<!-- hidden -->\n## Regression\n{REGRESSION}"
+    assert markdown.markdown_fence_opening(span) is None
+    assert "hidden" not in markdown.visible_markdown(text)
+    assert [title for title, _ in markdown.markdown_h2_sections(text)] == ["Checks", "Regression"]
+    assert markdown.split_markdown_fences(text) == ([], text.splitlines())
+    assert markdown.has_verification(text)
+    assert markdown.passing_review(f"{span}\nVerdict: pass\nReviewed: the diff and its callers.\n")
+
+
+def test_code_span_closing_where_a_line_starts_keeps_later_comments_hidden(modules):
+    markdown = modules.markdown
+    text = "Ran ```check\n```ok <!-- hidden ```\nVerdict: pass\nReviewed: the diff.\n" + REGRESSION + "-->\n"
+    assert "Verdict: pass" not in markdown.visible_markdown(text)
+    assert not markdown.passing_review(markdown.visible_markdown(text))
+    assert not markdown.has_verification(text)
+    assert modules.context_links.local_links("Ran ```check\n```ok``` [x](x.md) ```\n") == []
+
+
+@pytest.mark.parametrize("line,opening", [
+    ("```Python title", ("`", 3, "python")),
+    ("  ````", ("`", 4, "")),
+    ("```x~~~", ("`", 3, "x~~~")),
+    ("~~~ `x` ~~~", ("~", 3, "`x`")),
+])
+def test_fence_openings_keep_valid_info_strings(modules, line, opening):
+    assert modules.markdown.markdown_fence_opening(line) == opening
 
 
 @pytest.mark.parametrize("depth", ["lean", "standard", "deep"])
