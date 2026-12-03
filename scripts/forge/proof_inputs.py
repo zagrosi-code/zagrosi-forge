@@ -19,6 +19,7 @@ GIT_TIMEOUT_SECONDS = 120
 HUNK_RE = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 KINDS = {"A": "added", "C": "copied", "D": "deleted", "R": "renamed", "T": "typechange"}
 MAX_TEXT_BYTES = 8 * 1024 * 1024
+MAX_REPORT_BYTES = 256 * 1024 * 1024  # parsing JSON this size already takes gigabytes of memory
 
 DETECTED = {"killed", "timeout"}
 UNDETECTED = {"survived", "no_coverage"}
@@ -255,6 +256,9 @@ def load_coverage(paths, target: Path, *, strict: bool = True) -> tuple[dict[str
     merged, used = {}, []
     for path in map(Path, paths):
         try:
+            if (size := path.stat().st_size) > MAX_REPORT_BYTES:
+                raise ValueError(f"Coverage report {path} has {size} bytes, over the {MAX_REPORT_BYTES} the map reads; "
+                                 "leave out test contexts or measure fewer files.")
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             raise ValueError(f"Cannot read coverage report {path}: {exc.strerror or exc}") from None

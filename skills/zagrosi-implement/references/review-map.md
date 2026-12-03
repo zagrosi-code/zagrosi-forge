@@ -55,7 +55,9 @@ source:
    current passing capture, otherwise `supplied`. To list proving tests per
    line, add `--cov-context=test` and set coverage.py's `[json]`
    `show_contexts = true` before the capture: a later config edit stales the
-   receipt.
+   receipt. Contexts grow the report with every test that runs a line, and the
+   map reads reports up to 256 MiB, so on a large suite measure only the
+   changed packages or leave contexts out.
 2. **Captured**: `review-map` runs the argv after `--`, a second suite run.
    Pass `{coverage_dir}` literally: it becomes the coverage folder, which is
    emptied first and is the only folder read. `COVERAGE_FILE` and

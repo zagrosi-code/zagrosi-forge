@@ -102,6 +102,14 @@ def test_malformed_coverage_names_the_report(inputs, tmp_path, name, text, messa
         inputs.load_coverage([report], tmp_path)
 
 
+def test_oversized_coverage_reports_are_refused_unread(inputs, tmp_path, monkeypatch):
+    report = tmp_path / "lcov.info"
+    report.write_text("SF:src/app.py\nDA:1,1\nend_of_record\n")
+    monkeypatch.setattr(inputs, "MAX_REPORT_BYTES", 10)
+    with pytest.raises(ValueError, match=r"lcov\.info has \d+ bytes, over the 10 the map reads; leave out test contexts"):
+        inputs.load_coverage([report], tmp_path, strict=False)
+
+
 def test_missing_inputs_name_their_path(inputs, tmp_path):
     with pytest.raises(ValueError, match=r"Cannot read coverage report .*absent\.info"):
         inputs.load_coverage([tmp_path / "absent.info"], tmp_path)

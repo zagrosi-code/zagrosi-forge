@@ -102,7 +102,7 @@ TEST_MANIFEST = {
     "test_project_commands.py": "b65902d31a3e3a0ead83dbe54e54f95e1e22c78135c0b2ee4b015c04b287aae9",
     "test_project_contracts.py": "c7d695bb85222caa6c68a555f34a2de30e378f8ff04f43f23a58b905095d5af3",
     "test_project_session_validation.py": "4b0df28adbb0817d732f2b5e250c26727a15785fd9f31c2a5a2498e9de8cf3ca",
-    "test_proof_inputs.py": "614dcf1de3aeecfe1f55501a7aaa7d41fe0412ef4b862c70f279b67831f27a8b",
+    "test_proof_inputs.py": "7da1f0195312a0f6067be45e94c857b5eedacfe5f34c5f0a7528604b5873e021",
     "test_provider_diagnostics.py": "949e80f3c3877f0110873a88bd43211bd37fd65b11eacd3c3fefab9346c5a3b8",
     "test_provider_output.py": "b710ffe317500cc46974c7ac6155cbe8f56c9425bbdcee4d8189c292eb9ef083",
     "test_provider_preflight.py": "a3fa436618ef71de5f5afbec5abff4831af0e0b3e4c4bb2456e5e1540fab872e",
