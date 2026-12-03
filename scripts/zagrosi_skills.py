@@ -158,7 +158,7 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 # BEGIN RUNTIME MANIFEST
 RUNTIME_MANIFEST = {
     "forge/__init__.py": "f6b2a10e6ee7118cac49c823f53216f5952058d206db18bf681db53864afa73f",
-    "forge/actions.py": "5a13907b67f4cceadaa0f0380b29e384681084c74a6fc655dec8206a29cff0c4",
+    "forge/actions.py": "1432a89f0301f6a656337122a045bb9bf0aaccef122b43b8354ef206da5f5be4",
     "forge/artifacts.py": "513c1faf1f331b920de647769c7af0e56e4d7819918fe7e20f27235a54bf51bd",
     "forge/authority.py": "dc3b592eeb2deba8e5778887f68c1435c4b04a7b215bc6b7f028c8a995563b41",
     "forge/build_measurements.py": "175ec1c8426e2c3ae5edc49d0e77eacbc348ff835e75322105a388ef6aeb1020",
@@ -189,9 +189,9 @@ RUNTIME_MANIFEST = {
     "forge/direct.py": "b01307115c0fd6339f30aaf1627b5ba610358ce2910ea7b78f225c25172b3803",
     "forge/doctor.py": "dd969b8faa320b1725fa8f0b325d322141c93882cd42326611d4ff9bd3922cfe",
     "forge/evaluations.py": "fc77f143e244a90f355b8a4490e3bd4b43aa217cdd1f38149a1b14e5e83b0f71",
-    "forge/evidence.py": "b162cdd6f77960163dd7b2fc43fa572ccbd723f9777097c60cfdcd7d689c13ae",
+    "forge/evidence.py": "34772c78fda9f3749f944202604a2df4f914523cbc1c5336a6b11e3edd5aec86",
     "forge/example_rounds.py": "6f936c4dab1fdf501caaed7fcf339000cd6ec961b5ce2905abf5e01476dee10c",
-    "forge/flights.py": "91062c5c9a4eddbcdb91f4405e606fb2b565792c34b25830de9bced57a3e46e4",
+    "forge/flights.py": "62de2028d63f04b155c7e5763b084422f21f32880aef2968c2eaaba9b3ff98b6",
     "forge/gates.py": "5fbd9a87344e780bde5b8c990038c0ccec3e8dbb39286e94525878a9b294f3aa",
     "forge/group_evidence.py": "f633b27d85f0c322af1bd3d9d3bad8c51213266b1e0a6738754bc9a5890e4113",
     "forge/handoff.py": "24161c84f4c9c3df75201ea50958198ab65ec63b4ff567992571b3f6fef241da",
@@ -203,7 +203,7 @@ RUNTIME_MANIFEST = {
     "forge/journeys.py": "62672e06793efae842f4ef3aa91998097f21125f232ade1bf7a6ee179b3f6d26",
     "forge/lessons.py": "659e10c16ea2d4578443fd5788ba807e98bdcf0d0c61fd8d53f74c75ec6db6f8",
     "forge/locks.py": "6e397a9f89373971dcac166c0fb71b14f8e736acac26d49ad99903fbcc9c7ff1",
-    "forge/markdown.py": "4a084c449938c551cd42dc9c2d2a3b5cca2e99dfc8cd5cdc03dd13a9cb1ff200",
+    "forge/markdown.py": "80aa2251ebaf4a4f5a4c1732e7baf41a38248827620153cdf35282a1f8f0d82b",
     "forge/models.py": "ab08563e2b24bdad65341be3922c34cb9365741146bd3798efddf8209ce2fa56",
     "forge/mutable_inputs.py": "5fad4618a37aae077e6b5c01fa328760608b8f905e3c5c1c34fdc6bc13f2639d",
     "forge/mutants.py": "c3caa0961c033743f942207fee3e65b93f9fe990483c58013411d42bfdca402f",
@@ -232,7 +232,7 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "f236e0929ae1da8ebbca485e4298dc25595b51d97ebdf261ca69611fa6d72959",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "3fdf2e0687de9be60663e7c3aa013525009ec5798cccd46a99893f22e1a03056",
+    "forge/sources.py": "84f4c8dc5017d8e9134eda70fe794544a2e7d3bc52a6c8ab6e6884a54150fbf8",
     "forge/state.py": "6d3b10ff62fa25957e13dbfa8c577601f1b3c8b205a96cafb20960a9cec600b2",
     "forge/state_first.py": "d7e85856ae4c7b3fd0bd3c0b763ad5781931df3414e9338175a9990542cea61f",
     "forge/status.py": "5004a8f6e743ed4bad109a6ef18969c3af191604c10f5191009de05f12d8492f",
@@ -250,7 +250,7 @@ RUNTIME_MANIFEST = {
     "forge/transaction_state.py": "1ee1194d0816d63b3c4afae1ffd21408ed6251a013a50eea934f894a87fc3c8b",
     "forge/unit12_adapter.py": "e46f06441ddce35225be69ea559ce910b9b71c5fa5d0c5f0e98677fd8298ba36",
     "forge/validation.py": "45b6a17f9a300c03c1459c57f1212dcd8ef4f3802c751e184d986da6b84508c5",
-    "forge/verification.py": "59be31fb63a3813b02a8e57c2415a1aa231827a6ce531e4d2762e28f29d3250e",
+    "forge/verification.py": "43b3e21e7d1119cdb76223d80ff2ca4fb42b533c19749dc68d5b1740e512cbdc",
     "forge/verification_allowance.py": "a380e9271095e919b98ecd24d77e68e01e252897e613190810db6e09ef050c28",
     "forge/workflows.py": "51ce46c87dec27778d3565c096de19c0bdf244a4db10f4200fc001e6e9be9233"
 }

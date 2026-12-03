@@ -356,8 +356,7 @@ def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
                  "every sealed test ran and none skipped", "`sealed_tests.commitment`",
                  "`REQ-002 ex-03: given …, when …, expect …`"):
         assert rule in guide, rule
-    text, link = delegation_text("implement/references/sealed-tests.md")
-    assert f"In Claude Code, run {link} in the foreground when offered." in text
+    # test_delegated_work_returns_before_use checks the author step's wait for delegated agents.
     finish = guide.split("## Finish order", 1)[1]
     steps = ("Record every section", "sealed-tests reveal", "sealed-tests run", "Capture integration verification",
              "mutation-gate", "tests-only round", "[Learn](finish-review.md#learn)", "final postflight", "stop and report")
@@ -525,25 +524,44 @@ def test_finish_scans_for_weakened_tests() -> None:
     assert "For each integrity-scan flag" in reviewer
 
 
-def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
-    # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
+def test_delegated_work_returns_before_use() -> None:
+    # A review recorded before it returns, or an edit under a running check, voids that check on any host.
     _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
     assert heading
     rule = " ".join(rest.split("\n## ", 1)[0].split())
-    for phrase in ("In Claude Code", "in the foreground when `Agent` offers `run_in_background`",
+    for phrase in ("Wait for every delegated agent (same-host review, check derivation, research, user tests or debug "
+                   "escalation) and every background check or capture before editing what it inspects, recording its "
+                   "result or finishing.",
+                   "Never record review `pass` while that review is pending; its findings decide `pass` or `fixed`.",
+                   ("An agent that fails, times out or is stopped returned no result: run it again, or note the missing "
+                    "review where its result would go. Silence is never a pass."),
+                   # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
+                   "In Claude Code, run delegated agents in the foreground when `Agent` offers `run_in_background`",
                    "pass `run_in_background: false`", "use the agent's result in the same turn",
                    "Headless `claude -p` offers it", "10 minutes after the last turn"):
         assert phrase in rule, phrase
-    for path in ("implement/SKILL.md", "cleanup/SKILL.md", "plan/references/research.md",
-                 "implement/references/state-first.md", "implement/references/finish-review.md",
-                 "implement/references/direct.md", "usertest/SKILL.md", "debug/SKILL.md"):
+    for path in ("implement/SKILL.md", "implement/references/state-first.md",
+                 "implement/references/finish-review.md", "implement/references/direct.md",
+                 "implement/references/sealed-tests.md", "cleanup/SKILL.md",
+                 "plan/references/research.md", "usertest/SKILL.md", "debug/SKILL.md"):
         text, link = delegation_text(path)
-        assert f"In Claude Code, run {link} in the foreground when offered." in text, path
+        assert f"Wait for {link} before recording or editing what they inspect." in text, path
+        assert "in the foreground when offered" not in text, path
+    # A failed capture can come back while the re-review still reads the fix it would revert.
+    assert ("wait for any running capture to end and the re-review to return, then revert"
+            in delegation_text("implement/references/finish-review.md")[0])
     text, link = delegation_text("implement/references/compatibility.md")
-    assert (f"in Claude Code, pass `run_in_background: false` when `Agent` offers it ({link}) "
-            "and use its result in the same turn.") in text
+    # The baseline already runs the derived checks.
+    assert f"wait for its checks ({link}) before capturing the baseline or editing the source they protect." in text
+    assert "run_in_background" not in text
     # Codex trials never delegated; the writer-derived path stays as it was.
     assert "If delegation is unavailable, derive the checks yourself and say `writer`." in text
+
+
+def test_detached_plans_complete_by_their_own_protocol() -> None:
+    # Standalone postflight reads only planning-local state, which detached execution never writes.
+    text = " ".join((ROOT / "skills/implement/SKILL.md").read_text(encoding="utf-8").split())
+    assert "Detached runs follow it through completion; receipt commands and postflight below serve only ordinary runs." in text
 
 
 def test_forge_routes_user_tests_before_implement_postflight() -> None:

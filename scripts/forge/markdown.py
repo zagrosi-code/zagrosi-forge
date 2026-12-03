@@ -373,6 +373,15 @@ def visible_markdown(text: str) -> str:
     return "".join(parts) + text[previous:]
 
 
+ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=.*")
+
+
+def program_name(word: str) -> str:
+    """A command word's program without directory or Windows suffix; every Python version reads as python."""
+    name = re.sub(r"\.(?:exe|cmd|bat)$", "", word.replace("\\", "/").rsplit("/", 1)[-1], flags=re.I)
+    return "python" if re.fullmatch(r"python(?:\d+(?:\.\d+)*t?)?", name) else name
+
+
 def is_test_command(command: str) -> bool:
     """Recognize runner invocations without executing shell input."""
     try:
@@ -381,10 +390,9 @@ def is_test_command(command: str) -> bool:
         return False
     while words:
         executable, *words = words
-        if re.fullmatch(r"[A-Za-z_]\w*=.*", executable):
+        if ENV_ASSIGNMENT.fullmatch(executable):
             continue
-        name = executable.replace("\\", "/").rsplit("/", 1)[-1]
-        name = re.sub(r"\.(?:exe|cmd|bat)$", "", name)
+        name = program_name(executable)
         if name in {"env", "npx"}:
             continue
         if name in {"uv", "poetry", "pipenv", "hatch"} and words[:1] == ["run"]:
@@ -398,7 +406,7 @@ def is_test_command(command: str) -> bool:
                 elif not option.removeprefix("--with="):
                     return False
             continue
-        if re.fullmatch(r"python[\d.]*", name):
+        if name == "python":
             while words and words[0] != "-m":
                 option, *words = words
                 if option in {"-W", "-X"} and words:

@@ -73,7 +73,7 @@ Run targeted regression checks before and after each meaningful change. Review
 the actual structural gain and regressions. Where the host supports fresh-context
 subagents, have one independently check the diff and affected callers for preserved
 behavior ([same-host review](../nicodeen/references/providers.md#same-host-review)).
-In Claude Code, run [delegated agents](../nicodeen/references/providers.md#delegated-agents) in the foreground when offered.
+Wait for [delegated agents](../nicodeen/references/providers.md#delegated-agents) before recording or editing what they inspect.
 Use [another provider](../nicodeen/references/providers.md) when requested or
 useful for a concrete risk. Resolve findings rather than counting approvals.
 Run the integration suite once after the final changes and capture its receipt.

@@ -24,9 +24,9 @@ After the contract review and before plan postflight:
    context, allowing 10 minutes (a 600-second shell timeout):
    `codex exec --sandbox workspace-write --cd "{staging}" --skip-git-repo-check --ephemeral -o "{author_dir}/report.md" - < "{author_dir}/brief.md" > /dev/null 2>&1`.
    Otherwise give the brief to the `nicodeen:test-author` agent, or a
-   fresh subagent following `{plugin_root}/agents/test-author.md`. In Claude
-   Code, run [delegated agents](../../nicodeen/references/providers.md#delegated-agents)
-   in the foreground when offered. Read only its counts, never the tests.
+   fresh subagent following `{plugin_root}/agents/test-author.md`. Wait for
+   [delegated agents](../../nicodeen/references/providers.md#delegated-agents)
+   before recording or editing what they inspect. Read only its counts, never the tests.
 3. The author writes every file under a new folder whose name contains `sealed`,
    at its target path (`{staging}/tests/sealed_orders/test_orders_sealed.py`),
    and marks each test with a `nicodeen-req: REQ-001` comment. Seal refuses files

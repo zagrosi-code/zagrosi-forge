@@ -76,8 +76,8 @@ test; report any difference.
 Give each persona a fresh `nicodeen:user-tester` subagent where the
 host lists that agent; otherwise give a fresh subagent
 `{plugin_root}/agents/user-tester.md` as its instructions, without edit
-tools where the host allows. In Claude Code, run
-[delegated agents](../nicodeen/references/providers.md#delegated-agents) in the foreground when offered.
+tools where the host allows. Wait for
+[delegated agents](../nicodeen/references/providers.md#delegated-agents) before recording or editing what they inspect.
 Run testers concurrently only with separate accounts, data, ports and browser
 profiles, never on one shared screen or simulator.
 

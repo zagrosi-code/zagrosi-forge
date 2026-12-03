@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from forge_test_helpers import declare_test_command
 from test_compact_plan import SECTION
 from test_compatibility_workflows import setup, verify, workspace, write_checks
 from test_pretty_workflows import forge, invoke
@@ -23,6 +24,9 @@ def assert_history_count(pretty, count):
 def completed(forge, tmp_path, capsys, monkeypatch):
     """One real retry/record flow; fixture review status is supplied, not independently judged."""
     planning, target = workspace(tmp_path / "workspace with spaces")
+    feature = ("import sys; sys.path.insert(0, 'src'); from labels import normalize; "
+               "assert normalize(' Ada  Lovelace ') == 'Ada  Lovelace'; assert normalize('  ') == ''")
+    declare_test_command(planning, sys.executable, "-B", "-c", feature)
     assert setup(forge, capsys, planning, target)[0] == 0
     write_checks(target)
     assert verify(forge, capsys, planning, target, "baseline")[0] == 0
@@ -32,8 +36,6 @@ def completed(forge, tmp_path, capsys, monkeypatch):
     assert failed_code == 1 and failed["outcome"] == "failed"
     source.write_text("def normalize(value):\n    return value.strip()\n")
     assert verify(forge, capsys, planning, target, "candidate")[0] == 0
-    feature = ("import sys; sys.path.insert(0, 'src'); from labels import normalize; "
-               "assert normalize(' Ada  Lovelace ') == 'Ada  Lovelace'; assert normalize('  ') == ''")
     code, raw = invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning),
                        "--target-dir", str(target), "--section", SECTION, "--integration",
                        "--", sys.executable, "-B", "-c", feature)

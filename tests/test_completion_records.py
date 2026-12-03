@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from detached_test_support import (
     file_sha256,
     implementation_source_args,
@@ -357,32 +359,47 @@ def test_implement_progress_preserves_overlapping_writes(tmp_path: Path, monkeyp
     assert sorted(event["stage"] for event in state["events"]) == ["green", "red"]
 
 
-def test_implement_postflight_defers_state_lint_until_sections_recorded(tmp_path: Path) -> None:
+@pytest.mark.parametrize("renamed", [False, True])
+def test_final_implement_postflight_requires_every_section_recorded(tmp_path: Path, renamed: bool) -> None:
     planning = write_quality_plan_fixture(tmp_path / "planning")
     write_required_plan_artifacts(planning)
+    if renamed:
+        # A record left by a renamed section routes postflight through state lint, whose
+        # unrecorded-section findings block only under --flight strict.
+        state = planning / "implementation" / "zagrosi_implement_state.json"
+        state.parent.mkdir(exist_ok=True)
+        state.write_text(json.dumps({"completed_sections": {"section-09-removed": {}}}), encoding="utf-8")
+    # The default flight, as Implement's Finish runs it.
+    postflight = ("postflight", "--phase", "implement", "--planning-dir", str(planning), "--sections-dir",
+                  str(planning / "sections"), "--target-dir", str(tmp_path), "--depth", "fast")
+    result = run_raw(*postflight)
+    payload = json.loads(result.stdout)
 
-    postflight = run_cmd(
-        "postflight",
-        "--phase",
-        "implement",
-        "--planning-dir",
-        str(planning),
-        "--sections-dir",
-        str(planning / "sections"),
-        "--target-dir",
-        str(tmp_path),
-        "--depth",
-        "fast",
-        "--flight",
-        "strict",
-    )
+    assert result.returncode == 1 and payload["success"] is False
+    assert payload["sections_recorded_complete"] is False
+    assert payload["remaining_sections"] == ["section-01-auth"]
+    assert payload["blocking_gates"] == ["implementation-progress"]
+    progress_gate = next(gate for gate in payload["gates"] if gate["name"] == "implementation-progress")
+    assert progress_gate["success"] is False and progress_gate["required"] is True
+    # Only invalid records are linted before every section is recorded.
+    assert ("lint-implementation-state" in [gate["name"] for gate in payload["gates"]]) == renamed
+    # The reason, with what remains, reaches the pretty report too.
+    assert "remaining: section-01-auth" in progress_gate["payload"]["error"]
+    assert "remaining: section-01-auth" in run_raw(*postflight, "--pretty").stdout
 
-    assert postflight["success"] is True
-    assert postflight["sections_recorded_complete"] is False
-    assert postflight["remaining_sections"] == ["section-01-auth"]
-    assert "lint-implementation-state" not in postflight["blocking_gates"]
-    progress_gate = next(gate for gate in postflight["gates"] if gate["name"] == "implementation-progress")
-    assert progress_gate["success"] is True
+
+def test_section_record_flight_defers_state_lint_while_sections_remain(tmp_path: Path) -> None:
+    from test_compact_plan import SECTION
+    from test_workflow_admission import two_sections
+
+    planning = two_sections(tmp_path / "plan")
+    record = run_cmd("implement-record-section", "--sections-dir", str(planning / "sections"), "--section", SECTION,
+                     "--review-status", "pass", "--verification-outcome", "passed", "--verification-source",
+                     "attestation", "--verification", "pytest -q", "--flight", "strict")
+
+    assert record["recorded"] is True and record["postflight"]["success"] is True
+    progress_gate = next(gate for gate in record["postflight"]["gates"] if gate["name"] == "implementation-progress")
+    assert progress_gate["success"] is True and progress_gate["required"] is False
     assert progress_gate["payload"]["deferred_gate"] == "lint-implementation-state"
 
 
