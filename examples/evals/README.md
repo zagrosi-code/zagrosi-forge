@@ -73,12 +73,13 @@ typo fix should start no Forge skill. Run them from the repository root:
 claude plugin eval . --tag triggers --ablation none --runs 5 --threshold 0.8 --no-publish
 ```
 
-The runner reads `case.yaml` files in any folder named `evals`; `--tag triggers`
-skips the coding trials' own `case.yaml` files. `--ablation none` skips the
+The runner takes every `prompt.md` or `case.yaml` under a folder named `evals` as
+a case. The coding trial prompts in `examples/evals/` have no graders and fail to
+load, so `--tag triggers` skips them. `--ablation none` skips the
 baseline arm without the plugin, which cannot start a Forge skill and would only
 double the cost. Each run is a Claude Code session billed to your account. Results go to `evals/results/`, which Git ignores. When a
-description changes, add a pair: one request the skill should take and one it
-should leave alone.
+description changes, add a pair: one request the skill should take and one that
+should start no Forge skill.
 
 ## Comparison Protocol
 

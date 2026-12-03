@@ -40,11 +40,11 @@ Run every helper command, including returned argv arrays, with the exact prefix
 ## Mode
 
 Only with `--implementation-root`, read [detached-frozen.md](references/detached-frozen.md)
-fully and obey it. Before reading, require a regular single-link file with
+fully and obey it; never load it otherwise. Before reading, require a regular single-link file with
 complete-file SHA-256 `6d748a53abd0b8c5a18c4fc253c37437412478fdec63ba2c3f3cb47c40bcd95f`;
-stop on mismatch. Setup rechecks it. Otherwise never load that reference.
-Detached runs use that pinned protocol's evidence format; the receipt commands
-below are for ordinary runs.
+stop on mismatch. Setup rechecks it.
+Detached runs use its pinned evidence format; receipt commands below serve
+only ordinary runs.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-setup --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth "{depth}"
@@ -90,7 +90,7 @@ authorization. Keep fresh evidence reusable and unfinished checks visible.
    variables in the host shell before invoking Forge, not after `--`.
    Give each capture a host command timeout above its `--timeout` (default 540 s;
    Claude Code's shell defaults to 120 s and allows 600 s in the foreground), or run
-   long captures, like the full suite, in the background with a larger `--timeout`.
+   long captures in the background with a larger `--timeout`.
 5. Review correctness, security and cleanup against the original request and section.
    Challenge changed contracts with a concrete input, call sequence or failure
    path and a distinguishing check. Where the host supports fresh-context subagents,
@@ -107,7 +107,7 @@ authorization. Keep fresh evidence reusable and unfinished checks visible.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-record-section --sections-dir "{sections_dir}" --section "{section}" --review-status pass --verification-receipt "{receipt}" --depth "{depth}" --flight off
 ```
 
-Add applicable `--file`, `--test-file`, and `--commit`; use review status `fixed`
+Add applicable `--file`, `--test-file`, `--commit` and `--notes` with all deferrals; use review status `fixed`
 after fixes. Document material deviations. Follow user/repo commits; never bypass
 hooks. Do not push, open PRs, deploy, or watch without existing authorization.
 
@@ -125,8 +125,8 @@ completion; superseded ones stay in [receipt history](references/verification.md
 
 For externally run checks or inspection-only changes, label the source
 and outcome (`attestation` or `inspection`, `passed`) with actual evidence;
-never present these as captured execution. Legacy free text cannot prove new
-completion. Manual evidence cannot replace a required compatibility
+never present these as captured execution. Legacy free text is readable but
+proves no new completion. Manual evidence cannot replace a required compatibility
 pair. Failed, skipped, or unknown checks block completion.
 
 ```bash

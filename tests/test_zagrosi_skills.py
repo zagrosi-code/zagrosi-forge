@@ -113,7 +113,7 @@ def test_trigger_evals_fire_and_stay_quiet() -> None:
     for prompt in sorted((ROOT / "evals").rglob("prompt.md")):
         frontmatter, body = skill_parts(prompt)
         tools, tags = (re.search(rf"^{key}: \[(.+)\]$", frontmatter, re.MULTILINE) for key in ("allowed_tools", "tags"))
-        # The documented run filters on this tag, which keeps the runner off the coding trials' case.yaml files.
+        # The documented run filters on this tag, so the runner skips the coding trial prompts, which have no graders.
         assert body.strip() and tools and tags and "Skill" in tools[1].split(", ") and "triggers" in tags[1].split(", "), prompt
         graders = [dict(re.findall(r"^(\w+): (.+)$", skill_parts(path)[0], re.MULTILINE))
                    for path in sorted((prompt.parent / "graders").glob("*.md"))]
@@ -121,6 +121,8 @@ def test_trigger_evals_fire_and_stay_quiet() -> None:
         # Single quotes keep the regex's backslashes literal in YAML; the runner matches it against the
         # JSON-encoded Skill input, where the name may carry the plugin prefix.
         assert trigger["input_match"][0] == trigger["input_match"][-1] == "'", prompt
+        # The runner compiles a JavaScript regex, which has no inline flags such as `(?i)`.
+        assert "(?" not in trigger["input_match"].replace("(?:", ""), prompt
         pattern = re.compile(trigger["input_match"][1:-1])
         hits = {name: [bool(pattern.search(json.dumps({"skill": call}))) for call in (name, f"zagrosi-forge:{name}")]
                 for name in skills}
@@ -136,7 +138,11 @@ def test_trigger_evals_fire_and_stay_quiet() -> None:
     assert {"zagrosi-forge", "zagrosi-debug"} <= set(fired) and quiet, (fired, quiet)
     assert "evals/results/" in (ROOT / ".gitignore").read_text().splitlines()
     # Descriptions alone route requests: a SessionStart router would be a second router on both hosts.
-    assert not any("SessionStart" in path.read_text() for path in (ROOT / ".claude-plugin/plugin.json", *ROOT.glob("hooks/*.json")))
+    hooks = [ROOT / ".claude-plugin/plugin.json", ROOT / ".codex-plugin/plugin.json", *ROOT.glob("hooks/*.json")]
+    for manifest in hooks[:2]:
+        listed = json.loads(manifest.read_text()).get("hooks", [])
+        hooks.extend(ROOT / path for path in ([listed] if isinstance(listed, str) else listed if isinstance(listed, list) else []))
+    assert not any("SessionStart" in path.read_text() for path in hooks if path.is_file())
 
 
 def test_skills_describe_state_first() -> None:
@@ -292,6 +298,9 @@ def test_finish_reviews_whole_change_once() -> None:
                  "never fixed"):
         assert rule in fix, rule
     assert "one ruling: fixed, disputed with evidence, or deferred with a reason" in review
+    # Section records keep their deferrals, so the rulings can include them.
+    implement = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text().split())
+    assert "`--notes` with all deferrals" in implement
     for record in ("deferrals that section records' notes keep", "host default",
                    "--stage review --notes 'Whole-change rulings: {model}: {rulings}'", "`No findings.`",
                    "`Not reviewed: {reason}`"):

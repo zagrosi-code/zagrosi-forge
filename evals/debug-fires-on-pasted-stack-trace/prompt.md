@@ -16,4 +16,4 @@ Traceback (most recent call last):
 TypeError: unsupported operand type(s) for +: 'int' and 'NoneType'
 ```
 
-Why is it failing, and how do we fix it?
+Find out why it fails and fix it.

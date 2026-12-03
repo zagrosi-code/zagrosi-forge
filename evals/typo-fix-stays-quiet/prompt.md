@@ -1,8 +1,15 @@
 ---
-description: A one-word typo fix needs no Forge workflow.
+description: A one-line typo fix in code needs no Forge workflow.
 tags: [triggers]
 max_turns: 4
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-Our README says "Run the installer to recieve updates." Fix the spelling and send me the corrected sentence.
+Fix the typo in this function name in `notify.py`: `recieve_updates` should be `receive_updates`. Nothing calls it yet.
+
+```python
+def recieve_updates(user):
+    return [item for item in user.feed if item.unread]
+```
+
+Reply with the corrected line.
