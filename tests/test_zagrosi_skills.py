@@ -293,25 +293,43 @@ def test_finish_reviews_whole_change_once() -> None:
     assert "the section or plan contract, or cleanup scope" in providers
 
 
-def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
-    # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
+def test_delegated_work_returns_before_use() -> None:
+    # A review recorded before it returns, or an edit under a running check, voids that check on any host.
     _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
     assert heading
     rule = " ".join(rest.split("\n## ", 1)[0].split())
-    for phrase in ("In Claude Code", "in the foreground when `Agent` offers `run_in_background`",
+    for phrase in ("Wait for every delegated agent (same-host review, check derivation, research, user tests or debug "
+                   "escalation) and every background check or capture before editing what it inspects, recording its "
+                   "result or finishing.",
+                   "Never record review `pass` while that review is pending; its findings decide `pass` or `fixed`.",
+                   ("An agent that fails, times out or is stopped returned no result: run it again, or note the missing "
+                    "review where its result would go. Silence is never a pass."),
+                   # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
+                   "In Claude Code, run delegated agents in the foreground when `Agent` offers `run_in_background`",
                    "pass `run_in_background: false`", "use the agent's result in the same turn",
                    "Headless `claude -p` offers it", "10 minutes after the last turn"):
         assert phrase in rule, phrase
-    for path in ("zagrosi-implement/SKILL.md", "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md",
-                 "zagrosi-implement/references/state-first.md", "zagrosi-implement/references/finish-review.md",
-                 "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
+    for path in ("zagrosi-implement/SKILL.md", "zagrosi-implement/references/state-first.md",
+                 "zagrosi-implement/references/finish-review.md"):
         text, link = delegation_text(path)
-        assert f"In Claude Code, run {link} in the foreground when offered." in text, path
+        assert f"Wait for {link} before recording or editing what they inspect." in text, path
+        assert "in the foreground when offered" not in text, path
+    # A failed capture can come back while the re-review still reads the fix it would revert.
+    assert ("wait for any running capture to end and the re-review to return, then revert"
+            in delegation_text("zagrosi-implement/references/finish-review.md")[0])
     text, link = delegation_text("zagrosi-implement/references/compatibility.md")
-    assert (f"in Claude Code, pass `run_in_background: false` when `Agent` offers it ({link}) "
-            "and use its result in the same turn.") in text
+    # The baseline already runs the derived checks.
+    assert f"wait for its checks ({link}) before capturing the baseline or editing the source they protect." in text
+    assert "run_in_background" not in text
     # Codex trials never delegated; the writer-derived path stays as it was.
     assert "If delegation is unavailable, derive the checks yourself and say `writer`." in text
+
+
+def test_detached_plans_complete_by_their_own_protocol() -> None:
+    # Standalone postflight reads only planning-local state, which detached execution never writes.
+    text = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text().split())
+    assert ("Detached execution follows that pinned protocol through completion; the mutable receipt commands "
+            "and postflight below apply only to ordinary implementation.") in text
 
 
 def test_forge_routes_user_tests_before_implement_postflight() -> None:

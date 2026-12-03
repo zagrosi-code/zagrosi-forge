@@ -18,8 +18,8 @@ A current receipt already covers the fixes made before it.
 Where the host supports fresh-context subagents, use
 [same-host review](../../zagrosi-forge/references/providers.md#same-host-review);
 otherwise use its fallback. If the host lets you choose the subagent's model,
-choose its most capable one. In Claude Code, run
-[delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
+choose its most capable one. Wait for
+[delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 A packet-only review inlines the diff and new files; above the 256 KiB packet
 cap, split it by responsibility, and all parts together are the one review. If
 the user asked for two providers, run
@@ -97,9 +97,9 @@ marks, apostrophes, `$` and backticks.
    - the diff of the fixes, naming fixed files no section owns
    - the rerun results
 4. If the re-review or the capture shows that a fix broke something, wait for
-   any running capture to end, then revert that fix and its check, rule its
-   finding deferred, and capture integration again. If a verification allowance
-   cannot cover that capture, ask the user to extend it.
+   any running capture to end and the re-review to return, then revert that fix
+   and its check, rule its finding deferred, and capture integration again. If a
+   verification allowance cannot cover that capture, ask the user to extend it.
 
 Start no further round. Other re-review findings are disputed or deferred,
 never fixed.
