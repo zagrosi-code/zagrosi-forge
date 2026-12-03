@@ -9,7 +9,7 @@
   - `codebase-evidence` suggests a subdirectory's test command as `sh -c 'cd <dir> && <command>'`, which binds, instead of `cd <dir> && <command>`.
   - The binding covers argv, not environment variables or which executable a name resolves to.
 - [Delegated agents](../skills/zagrosi-forge/references/providers.md#delegated-agents) is host-neutral: wait for every delegated agent and every background check or capture before editing what it inspects, recording its result or finishing. Never record review `pass` while that review is pending; an agent that fails, times out or is stopped returned no result. Claude Code's foreground option stays as advice where `Agent` offers it.
-  - Implement, Finish, state-first, Direct, Cleanup, research, user tests and Debug escalation link to it. Compatibility waits for derived checks before the baseline, and Finish's fix wave waits for its re-review before reverting a fix.
+  - Implement, Finish, state-first, Direct, sealed-test authoring, Cleanup, research, user tests and Debug escalation link to it. Compatibility waits for derived checks before the baseline, and Finish's fix wave waits for its re-review before reverting a fix.
 
 No model trials were run for this release.
 

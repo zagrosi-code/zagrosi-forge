@@ -321,8 +321,7 @@ def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
                  "every sealed test ran and none skipped", "`sealed_tests.commitment`",
                  "`REQ-002 ex-03: given …, when …, expect …`"):
         assert rule in guide, rule
-    text, link = delegation_text("zagrosi-implement/references/sealed-tests.md")
-    assert f"In Claude Code, run {link} in the foreground when offered." in text
+    # test_delegated_work_returns_before_use checks the author step's wait for delegated agents.
     finish = guide.split("## Finish order", 1)[1]
     steps = ("Record every section", "sealed-tests reveal", "sealed-tests run", "Capture integration verification",
              "mutation-gate", "tests-only round", "[Learn](finish-review.md#learn)", "final postflight", "stop and report")
@@ -508,8 +507,8 @@ def test_delegated_work_returns_before_use() -> None:
         assert phrase in rule, phrase
     for path in ("zagrosi-implement/SKILL.md", "zagrosi-implement/references/state-first.md",
                  "zagrosi-implement/references/finish-review.md", "zagrosi-implement/references/direct.md",
-                 "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md", "zagrosi-usertest/SKILL.md",
-                 "zagrosi-debug/SKILL.md"):
+                 "zagrosi-implement/references/sealed-tests.md", "zagrosi-cleanup/SKILL.md",
+                 "zagrosi-plan/references/research.md", "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
         text, link = delegation_text(path)
         assert f"Wait for {link} before recording or editing what they inspect." in text, path
         assert "in the foreground when offered" not in text, path
