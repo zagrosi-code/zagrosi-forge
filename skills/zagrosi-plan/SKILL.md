@@ -15,10 +15,9 @@ allowed-tools:
 
 # Zagrosi Plan
 
-For a Git target, check `team status --target-dir "{target_dir}"` with Forge’s
-helper before work or resume.
-Follow [team coordination](../zagrosi-forge/references/collaboration.md) when configured or unavailable;
-reuse the same task across phases and delegated agents.
+For a Git target, run Forge’s `team status --target-dir "{target_dir}"` before
+work or resume and, unless it reports `unconfigured`, follow [team coordination](../zagrosi-forge/references/collaboration.md),
+reusing one task across phases and delegated agents.
 
 Produce the smallest implementation-ready plan: evidence, ownership, acceptance,
 and tests before implementation. Apply the all-depth
@@ -68,8 +67,10 @@ ones, ask at most five costly ones per round, and log each under `## Decisions`.
    For dependencies the change uses, establish the latest stable release and
    record the constraint if the plan selects an older version.
 2. Write [the canonical plan](references/plan-format.md) and
-   [sections/index](references/section-format.md). Embed evidence, tests, decisions,
-   risks, and review; create separate artifacts only for independent ownership.
+   [sections/index](references/section-format.md); for one `lean` section, the
+   [lean route](../zagrosi-forge/references/lean-route.md) skeleton replaces both.
+   Embed evidence, tests, decisions, risks, and review; create separate artifacts
+   only for independent ownership.
    Every new mutable section declares [compatibility checks](../zagrosi-implement/references/compatibility.md)
    or a concrete reason they are not needed. Derive preservation checks from
    original source/callers; keep intended behavior changes in separate red/green tests.
