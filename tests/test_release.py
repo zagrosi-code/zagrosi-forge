@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -53,6 +54,41 @@ def test_release_check_success_is_byte_bounded_and_verbose_is_explicit(tmp_path:
     assert "validate-marketplace" in payload["checks"]
     assert "install-dry-run" in payload["checks"]
     assert "doctor" not in payload["checks"]
+
+
+@pytest.mark.parametrize("keeps_git", [False, True], ids=["package", "package-with-git"])
+def test_packaged_release_check_refuses_run_tests_before_running_any_check(tmp_path: Path, keeps_git: bool) -> None:
+    package = package_without_examples(tmp_path / "bundle")
+    if keeps_git:
+        (package / ".git").mkdir()  # A copy that kept .git still lacks the files the suite reads.
+
+    result = run_raw("release-check", "--plugin-root", str(package), "--run-tests")
+
+    assert result.returncode == 1, result.stdout
+    payload = json.loads(result.stdout)
+    assert payload["success"] is False and payload["error_code"] == "run-tests-needs-source-checkout"
+    # It names the way out: the suite from a source checkout, and the package check that still works here.
+    assert "uv run --with pytest python -m pytest" in payload["error"] and "source checkout" in payload["error"]
+    assert "without --run-tests" in payload["error"]
+    assert not {"checks", "results"} & set(payload), "nothing ran"
+
+
+def test_source_tree_release_check_still_runs_the_suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    package = package_without_examples(tmp_path / "bundle")
+    workflow = package / ".github/workflows/validate.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: Validate\n")  # An exported tree has no .git, only the files the suite reads.
+    module = load_zagrosi_module()
+    ran: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        ran.append(command)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(module.installation, "subprocess", SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired))
+
+    assert module.entrypoint.main(["release-check", "--plugin-root", str(package), "--run-tests"]) == 0
+    assert ["uv", "run", "--with", "pytest", "python", "-m", "pytest"] in ran
 
 
 def test_release_check_failure_always_includes_command_diagnostics(tmp_path: Path) -> None:
