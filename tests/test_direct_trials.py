@@ -57,7 +57,8 @@ def test_direct_prompt_opts_in_and_records_the_arm(tmp_path):
     trial = tmp_path / "trial"
     trials.prepare(trial, "summary", "lean", direct=True)
     prompt = (trial / "prompt.md").read_text()
-    assert "Direct route" in prompt and "references/direct.md" in prompt and "task below as --request" in prompt
+    direct = ROOT.resolve() / "skills/zagrosi-implement/references/direct.md"  # Native, like the prompt's other paths
+    assert "Direct route" in prompt and str(direct) in prompt and "task below as --request" in prompt
     assert json.loads((trial / "trial.json").read_text())["direct"] is True
     for name, depth, options in (("standard", "standard", {}), ("plain", "lean", {"plain_agent": True}),
                                  ("resume", "lean", {})):
