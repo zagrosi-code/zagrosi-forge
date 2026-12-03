@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 import argparse
+import os
 import re
+import shutil
 import subprocess
+import tempfile
 
 from . import markdown as _markdown
 from . import models as _models
@@ -95,6 +100,55 @@ def changed_files_from_diff(text: str) -> list[str]:
     return sorted(file for file in files if file != "/dev/null")
 
 
+def _git(repo: Path, *args: str, env: dict[str, str] | None = None, stdin: bytes | None = None) -> bytes:
+    """Git's output; a failure or a two-minute timeout raises ValueError with Git's own message."""
+    try:
+        result = subprocess.run(["git", *args], cwd=repo, env=env, input=stdin, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"git {args[0]} did not finish within 120 seconds in {repo}") from exc
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", "replace").strip() or result.stdout.decode("utf-8", "replace").strip()
+        raise ValueError(detail or f"git {args[0]} failed in {repo}")
+    return result.stdout
+
+
+def _hidden(repo: Path) -> list[tuple[bytes, str]]:
+    """Index entries Git trusts without reading their files: assume-unchanged ones, and skip-worktree ones except
+    the files a sparse checkout leaves out, which are absent by design."""
+    entries = [(entry[:1], entry[2:]) for entry in _git(repo, "ls-files", "-v", "-z").split(b"\0") if entry]
+    skipped = [name for tag, name in entries if tag in (b"S", b"s")]
+    if skipped and _git(repo, "config", "--type=bool", "--default=false", "--get",
+                        "core.sparseCheckout").strip() == b"true":
+        skipped = [name for name in skipped if os.path.lexists(repo / os.fsdecode(name))]
+    # `ls-files -v` writes an assume-unchanged entry's tag in lowercase.
+    return sorted([(name, "assume-unchanged") for tag, name in entries if tag.islower()]
+                  + [(name, "skip-worktree") for name in skipped])
+
+
+def hidden_paths(repo: Path) -> list[tuple[str, str]]:
+    """`(path, flag)` for each path Git skips reading; flag is `assume-unchanged` or `skip-worktree`."""
+    return [(_decoded(name), flag) for name, flag in _hidden(repo)]
+
+
+@contextmanager
+def revealed_index(repo: Path) -> Iterator[dict[str, str]]:
+    """Git's environment over a scratch copy of the index whose hidden entries are cleared, so Git reads those files
+    again; the real index keeps its flags."""
+    hidden = _hidden(repo)
+    index = Path(repo, os.fsdecode(_git(repo, "rev-parse", "--git-path", "index").strip()))
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch) / "index"
+        if index.is_file():
+            shutil.copy2(index, copy)  # Its timestamp keeps Git's recheck of same-second edits.
+        env = {**os.environ, "GIT_INDEX_FILE": str(copy)}
+        for flag in ("assume-unchanged", "skip-worktree"):
+            # One `update-index` call applies only its first flag option.
+            if names := [name for name, kind in hidden if kind == flag]:
+                _git(repo, "-c", "core.splitIndex=false", "update-index", f"--no-{flag}", "-z", "--stdin",
+                     env=env, stdin=b"".join(name + b"\0" for name in names))
+        yield env
+
+
 def git_changed_files(repo: Path, staged: bool) -> tuple[list[str], str | None]:
     commands = [["diff", "--name-only", "--cached"]]
     if not staged:
@@ -104,13 +158,15 @@ def git_changed_files(repo: Path, staged: bool) -> tuple[list[str], str | None]:
             ["ls-files", "--others", "--exclude-standard"],
         ]
     changed: set[str] = set()
-    for command in commands:
-        # -z prints names unquoted and NUL-terminated; it follows the subcommand, ahead of any pathspec.
-        result = subprocess.run(["git", command[0], "-z", *command[1:]], cwd=repo, capture_output=True)
-        if result.returncode != 0:
-            return [], (result.stderr.decode("utf-8", "replace").strip()
-                        or result.stdout.decode("utf-8", "replace").strip())
-        changed.update(_decoded(name) for name in result.stdout.split(b"\0") if name)
+    try:
+        # Assume-unchanged and skip-worktree entries hide edits from `git diff` until the scratch index clears them.
+        with revealed_index(repo) as env:
+            for command in commands:
+                # -z prints names unquoted and NUL-terminated; it follows the subcommand, ahead of any pathspec.
+                output = _git(repo, command[0], "-z", *command[1:], env=env)
+                changed.update(_decoded(name) for name in output.split(b"\0") if name)
+    except (OSError, ValueError) as exc:
+        return [], str(exc)
     return sorted(changed), None
 
 

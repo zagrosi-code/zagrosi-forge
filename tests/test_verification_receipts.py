@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -433,3 +434,222 @@ def test_serialization_covers_both_final_receipt_writes(workspace, capsys, monke
         workspace, "--section", SECTION, "--integration", "--", sys.executable, "-c", "pass"))
     assert code == 0 and result["outcome"] == "passed"
     assert published == [f"{SECTION}.json", "integration.json"]
+
+
+def fake(*parts):
+    """Fake credentials are joined at run time, so no whole token sits in the repository."""
+    return "".join(parts)
+
+
+SECRETS = {
+    "github": fake("gh", "p_", "a1B2c3D4e5" * 4),
+    "anthropic": fake("sk-", "ant-", "api03-", "Xy9" * 10),
+    "aws_id": fake("AK", "IA", "ABCDEFGHIJKLMNOP"),
+    "aws_secret": fake("wJalrXUtnF", "EMI/K7MDEN", "G/bPxRfiCY", "zzzzzzzzzz"),
+    "google": fake("AI", "za", "Sy" * 17, "Q"),
+    "slack": fake("xo", "xb-", "1234567890-", "abcdefghij"),
+    "jwt": fake("ey", "JhbGciOiJIUzI1NiJ9.", "ey", "JzdWIiOiIxMjM0NTY3ODkwIn0.", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV"),
+    "bearer": fake("tok", "EnV4lue", "1234567890"),
+    "password": fake("hunter2", "-correct-horse"),
+    "url_password": fake("s3cr3t", "PassWord"),
+    "api_key": fake("live", "-key-", "0123456789"),
+    "key_body": fake("MIIEow", "IBAAKCAQEA", "q" * 48),
+}
+SECRET_OUTPUT = "\n".join([
+    "tests/test_api.py::test_token_refresh FAILED",
+    "E       assert {'token': None} == {'token': 'abc'}",
+    f"GITHUB_TOKEN={SECRETS['github']}",
+    f"export AWS_SECRET_ACCESS_KEY={SECRETS['aws_secret']}",
+    f'{{"api_key": "{SECRETS["api_key"]}", "user": "ada"}}',
+    f'{{"private_key": "-----BEGIN PRIVATE KEY-----\\n{SECRETS["key_body"]}\\n-----END PRIVATE KEY-----\\n"}}',
+    f"> Authorization: Bearer {SECRETS['bearer']}",
+    f"remote: https://ada:{SECRETS['url_password']}@git.example.com/repo.git",
+    f"retry --password={SECRETS['password']} apiKey={SECRETS['api_key']}",
+    f"DB_PASSWORD={SECRETS['password']} PATH=/usr/bin:/bin PWD=/work max_tokens=4096 TOKEN_FILE=/run/secrets/token",
+    "-----BEGIN RSA PRIVATE KEY-----", SECRETS["key_body"], SECRETS["key_body"], "-----END RSA PRIVATE KEY-----",
+    f"seen: {SECRETS['anthropic']} {SECRETS['aws_id']} {SECRETS['google']} {SECRETS['slack']} {SECRETS['jwt']}",
+    "1 failed, 3 passed in 0.12s",
+]) + "\n"
+PRINT_FILES = ("import sys; sys.stdout.write(open('out.txt').read()); sys.stderr.write(open('err.txt').read()); "
+               "raise SystemExit(1)")
+
+
+def capture_files(workspace, capsys, stdout, stderr):
+    _, _, target = workspace
+    (target / "out.txt").write_text(stdout)
+    (target / "err.txt").write_text(stderr)
+    command = [sys.executable, "-c", PRINT_FILES]
+    code, result = invoke(workspace, capsys, *verify_args(workspace, "--section", SECTION, "--", *command))
+    receipt = json.loads(Path(result["receipt_path"]).read_text())
+    assert code == 1 and receipt["outcome"] == "failed" and receipt["command"] == command
+    return result, receipt
+
+
+def test_receipts_redact_secrets_and_keep_failure_evidence(workspace, capsys):
+    stderr = f"Traceback (most recent call last):\nValueError: rejected credentials for ada with password: {SECRETS['password']}\n"
+    result, receipt = capture_files(workspace, capsys, SECRET_OUTPUT, stderr)
+    for stored in (json.dumps(receipt), json.dumps(result)):
+        assert [name for name, secret in SECRETS.items() if secret in stored] == []
+    for evidence in ("tests/test_api.py::test_token_refresh FAILED", "assert {'token': None} == {'token': 'abc'}",
+                     "GITHUB_TOKEN=[REDACTED]", "AWS_SECRET_ACCESS_KEY=[REDACTED]",
+                     '{"api_key": "[REDACTED]", "user": "ada"}', '{"private_key": "[REDACTED]\\n"}',
+                     "> Authorization: Bearer [REDACTED]", "https://ada:[REDACTED]@git.example.com/repo.git",
+                     "retry --password=[REDACTED] apiKey=[REDACTED]",
+                     "DB_PASSWORD=[REDACTED] PATH=/usr/bin:/bin PWD=/work max_tokens=4096 TOKEN_FILE=/run/secrets/token",
+                     "\n[REDACTED]\nseen: " + " ".join(["[REDACTED]"] * 5) + "\n1 failed, 3 passed in 0.12s\n"):
+        assert evidence in receipt["stdout_tail"] and evidence in result["stdout_tail"]
+    assert receipt["stderr_tail"].endswith("ValueError: rejected credentials for ada with password: [REDACTED]\n")
+
+
+def test_redaction_catches_keys_cut_by_the_tail_limit(workspace, capsys):
+    body = "\n".join(fake("MIIEvQ", "IBADAN", "B" * 52) for _ in range(60))
+    stdout = f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\nFAILED tests/test_keys.py::test_load\n"
+    stderr = ("FAILED tests/test_keys.py::test_dump\n-----BEGIN OPENSSH PRIVATE KEY-----\n"
+              + fake("b3BlbnNz", "aC1rZXktdjEAAAAA") + "\nAAAABG5vbmUAAAAEbm9uZQ\n")
+    _, receipt = capture_files(workspace, capsys, stdout, stderr)
+    assert receipt["stdout_truncated"] is True
+    assert receipt["stdout_tail"] == "[REDACTED]\nFAILED tests/test_keys.py::test_load\n"
+    assert receipt["stderr_tail"] == "FAILED tests/test_keys.py::test_dump\n[REDACTED]\n"
+
+
+def test_redaction_leaves_ordinary_output_alone_and_is_idempotent(workspace):
+    redact = workspace[0].verification.redact
+    ordinary = "\n".join([
+        "FAILED tests/test_auth.py::test_password_reset - AssertionError: assert token == expected",
+        "E   AssertionError: Bearer tokens expire after 3600 seconds",
+        "author=ada-lovelace sort_key=created_at_desc PATH=/usr/local/bin:/usr/bin",
+        "TOKEN_FILE=/run/secrets/api-token max_tokens=4096 password=short",
+        "commit 3f6b188da6c472a71c122bfe60048d59fc698b98 sha256:c1c3a0dc660492f8d98614e71173b3c56d0ea705",
+        "postgres://ada@localhost:5432/app https://example.com:8443/path?page=2",
+        "task-sk-assignments-for-the-next-sprint-ready",
+        "FAILED t.py::test_header - AssertionError: missing -----BEGIN EC PRIVATE KEY-----",
+        "FAILED t.py::test_roundtrip - ValueError: bad padding",
+        "FAILED t.py::test_footer - AssertionError: missing -----END EC PRIVATE KEY-----",
+        "E   assert pem.startswith('-----BEGIN PRIVATE KEY-----')",
+        "GOOGLE_APPLICATION_CREDENTIALS=/home/runner/work/_temp/creds.json",
+        'docker run -e "GOOGLE_APPLICATION_CREDENTIALS=/run/creds/app.json" app',
+        ">       token = get_token(client)",
+        '    PASSWORD = os.environ["PASSWORD"]',
+        "src/auth/token.py:1024:13: E501 Line too long",
+        "E   AssertionError: token: expected a JWT, got None",
+        "E   KeyError: password=${DB_PASSWORD} in User(name='ada', password=None); authorization: required",
+        '    print("token=" + token)',
+        "token      = None",
+        "> Authorization: Bearer undefined",
+        "> Authorization: Bearer ${API_TOKEN}",
+        "DEBUG token=undefined {'eos_token': '<|endoftext|>'}",
+        "E   -  'token_expires_at': '2026-12-03T09:00:00Z',",
+        "keyring.errors.PasswordDeleteError: Password not found",
+        "BYPASS=enabled-for-ci pass=3",
+        "    key_test.go:15: want -----BEGIN RSA PRIVATE KEY-----",
+        "FAIL",
+        "FAIL\texample.com/keys\t0.002s",
+    ])
+    assert redact(ordinary) == ordinary
+    once = redact(SECRET_OUTPUT)
+    assert once != SECRET_OUTPUT and redact(once) == once
+
+
+KEY_LINE = fake("MIIEvQ", "IBADANBgkqhkiG9w0BAQEFAASC")
+REDACTIONS = {
+    "escaped key cut at its start": (f'{KEY_LINE}==\\n{KEY_LINE}+/\\n-----END PRIVATE KEY-----\\n", "client_email": "ci"}}\n',
+                                     '[REDACTED]\\n", "client_email": "ci"}\n'),
+    "escaped key cut at its end": (f'{{"private_key": "-----BEGIN PRIVATE KEY-----\\n{KEY_LINE}\\n{KEY_LINE}',
+                                   '{"private_key": "[REDACTED]'),
+    "pytest diff prefix": (f"E         + -----BEGIN PRIVATE KEY-----\nE         + {KEY_LINE}\n"
+                           "E         ...Full output truncated (28 lines hidden), use '-vv' to show\n",
+                           "E         + [REDACTED]\nE         ...Full output truncated (28 lines hidden), use '-vv' to show\n"),
+    "container prefix": (f"app-1  | {KEY_LINE}\napp-1  | -----END PRIVATE KEY-----\napp-1 exited with code 1\n",
+                         "app-1  | [REDACTED]\napp-1 exited with code 1\n"),
+    "encrypted key headers": ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,"
+                              f"3F17F5316E2BAC89\n\n{KEY_LINE}\n-----END RSA PRIVATE KEY-----\ndone\n", "[REDACTED]\ndone\n"),
+    "base64 key in kubeconfig": ("    client-key-data: " + fake("LS0tLS1CRUdJTi", "BSU0EgUFJJVkFURSBLRVktLS0tLQ=="),
+                                 "    client-key-data: [REDACTED]"),
+    "set -x trace": (f"+ PGPASSWORD={SECRETS['password']} psql -h db", "+ PGPASSWORD=[REDACTED] psql -h db"),
+    "joined name": (f"dbpassword: {SECRETS['password']}", "dbpassword: [REDACTED]"),
+    "connection string": ("AccountName=ci;AccountKey=" + fake("Zm9v" * 22, "==") + ";EndpointSuffix=core.windows.net",
+                          "AccountName=ci;AccountKey=[REDACTED];EndpointSuffix=core.windows.net"),
+    "short name": (f"MYSQL_PWD={SECRETS['password']}", "MYSQL_PWD=[REDACTED]"),
+    "auth and pat names": (f"NPM_AUTH={SECRETS['api_key']} GITHUB_PAT={SECRETS['api_key']}",
+                           "NPM_AUTH=[REDACTED] GITHUB_PAT=[REDACTED]"),
+    "comma in value": ("DB_PASSWORD=" + fake("Xy7,9kLm", "2pQ8rT"), "DB_PASSWORD=[REDACTED]"),
+    "semicolon in value": ("password=" + fake("correct", "horse;battery"), "password=[REDACTED]"),
+    "escaped quote in value": ('{"password": "' + fake('ab\\"cd', "efghijkl") + '"}', '{"password": "[REDACTED]"}'),
+    "spaces on an env line": ("PASSPHRASE=correct horse battery staple", "PASSPHRASE=[REDACTED]"),
+    "spaces in a quoted pair": ('docker run -e "PASSPHRASE=correct horse battery staple" app',
+                                'docker run -e "PASSPHRASE=[REDACTED]" app'),
+    "fat arrow": (f"{{:api_key => '{SECRETS['api_key']}'}}", "{:api_key => '[REDACTED]'}"),
+    "at sign in URL password": ("https://ci:" + fake("p@ss", "w0rd") + "@db.example.com/app",
+                                "https://ci:[REDACTED]@db.example.com/app"),
+    "username token in URL": ("https://" + fake("a1" * 26) + "@dev.azure.com/org/_git/repo",
+                              "https://[REDACTED]@dev.azure.com/org/_git/repo"),
+    "authorization without scheme": ("> Authorization: " + fake("lin_api_", "0123456789abcdef"), "> Authorization: [REDACTED]"),
+    "authorization custom scheme": ("Authorization: Api-Key " + fake("0123456789", "abcdef0123"),
+                                    "Authorization: Api-Key [REDACTED]"),
+    "basic auth": ("authorization: Basic " + fake("Y2k6", "aHVudGVyMg=="), "authorization: Basic [REDACTED]"),
+    "bearer outside authorization": (f'curl -H "X-Api: Bearer {SECRETS["bearer"]}"', 'curl -H "X-Api: Bearer [REDACTED]"'),
+    "brackets in a password": ("DB_PASSWORD=" + fake("k3(Zq]9{", "xPw8LmN2"), "DB_PASSWORD=[REDACTED]"),
+    "flag in a quoted argv list": ("Command '['mysql', '--password=" + fake("Xy7(9kLm", "2pQ8rT")
+                                   + "']' returned non-zero exit status 1.",
+                                   "Command '['mysql', '--password=[REDACTED]']' returned non-zero exit status 1."),
+    "spaces in a quoted flag": ("Command '['mysql', '--password=correct horse battery staple']' returned 1.",
+                                "Command '['mysql', '--password=[REDACTED]']' returned 1."),
+    "note after a yaml value": ("  token: " + fake("ya29.a0Af", "H6SMBxQ") + " (expires in 3599s)",
+                                "  token: [REDACTED] (expires in 3599s)"),
+    "authorization in a wsgi environ": ("{'HTTP_AUTHORIZATION': 'Token " + fake("9944b09199c6", "2bcf9418ad84") + "'}",
+                                        "{'HTTP_AUTHORIZATION': 'Token [REDACTED]'}"),
+    "authorization in escaped headers": ("send: b'GET / HTTP/1.1\\r\\nHost: api\\r\\nAuthorization: Basic "
+                                         + fake("Y2k6aHVu", "dGVyMg==") + "\\r\\n\\r\\n'",
+                                         "send: b'GET / HTTP/1.1\\r\\nHost: api\\r\\nAuthorization: Basic [REDACTED]"
+                                         "\\r\\n\\r\\n'"),
+    "pass, secret id and fernet names": ("RABBITMQ_DEFAULT_PASS=" + fake("guest", "Pa55word9") + " secret_id="
+                                         + fake("5b3e7f2a-", "9c1d-4e8b") + " FERNET_KEY=" + fake("ZmDfcTF7", "_60GrrY167"),
+                                         "RABBITMQ_DEFAULT_PASS=[REDACTED] secret_id=[REDACTED] FERNET_KEY=[REDACTED]"),
+    "key on one line": (f"-----BEGIN PRIVATE KEY----- {KEY_LINE} {KEY_LINE} -----END PRIVATE KEY-----", "[REDACTED]"),
+    "key escaped twice": ('{"body": "{\\"key\\": \\"-----BEGIN PRIVATE KEY-----\\\\n' + KEY_LINE
+                          + '\\\\n-----END PRIVATE KEY-----\\\\n\\"}"}',
+                          '{"body": "{\\"key\\": \\"[REDACTED]\\\\n\\"}"}'),
+    "fixpoint": ("https://u:'password':'" + fake("ab/cd", "efgh") + "'@host", "https://u:'password':'[REDACTED]'@host"),
+}
+
+
+@pytest.mark.parametrize("output,expected", REDACTIONS.values(), ids=REDACTIONS)
+def test_redaction_covers_printed_secret_forms(workspace, output, expected):
+    redact = workspace[0].verification.redact
+    assert redact(output) == expected and redact(expected) == expected
+
+
+def test_redaction_of_a_cut_tail_takes_its_partial_first_word(workspace):
+    redact = workspace[0].verification.redact
+    token = fake("a1B2c3D4e5", "f6G7h8I9j0")
+    assert redact(f"ORD={SECRETS['password']} ok", cut=True) == "ORD=[REDACTED] ok"
+    assert redact(f"{token}\nFAILED x", cut=True) == "[REDACTED]\nFAILED x"
+    assert redact(f'assword": "{SECRETS["password"]}"}}', cut=True) == 'assword": "[REDACTED]"}'
+    jwt_payload = fake("J9.eyJzdWIiOiIx", "MjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")
+    assert redact(f"{jwt_payload} rest", cut=True) == "[REDACTED] rest"
+    for kept in ("retained tail", "é" * 20, "_" * 40 + " test_x " + "_" * 40, f"ORD={SECRETS['password']} ok"):
+        assert redact(kept, cut=not kept.startswith("ORD")) == kept
+
+
+def test_redaction_catches_json_keys_and_pair_names_cut_by_the_tail_limit(workspace, capsys):
+    body = "\\n".join(fake("MIIEvQ", "IBADAN", "B" * 52) for _ in range(40))
+    stdout = ('{"type": "service_account", "private_key": "-----BEGIN PRIVATE KEY-----\\n' + body
+              + '\\n-----END PRIVATE KEY-----\\n", "client_email": "ci"}\n')
+    kept = f"ORD={SECRETS['password']}\n"
+    filler = "." * (2000 - len(kept) - len("FAILED tests/test_db.py::test_connect\n") - 1) + "\n"
+    _, receipt = capture_files(workspace, capsys, stdout, f"DB_PASSW{kept}{filler}FAILED tests/test_db.py::test_connect\n")
+    assert receipt["stdout_truncated"] is True and receipt["stderr_truncated"] is True
+    assert receipt["stdout_tail"] == '[REDACTED]\\n", "client_email": "ci"}\n'
+    assert receipt["stderr_tail"] == f"ORD=[REDACTED]\n{filler}FAILED tests/test_db.py::test_connect\n"
+
+
+def test_redaction_stays_fast_on_adversarial_output(workspace):
+    redact = workspace[0].verification.redact
+    blobs = ["A\n" * 1000, "-a" * 1000, "a=" * 1000, "a:" * 1000, "x" * 2000, "\\n" * 1000, " " * 2000, "=" * 2000,
+             "-----BEGIN PRIVATE KEY-----" * 74, "-----BEGIN PRIVATE KEY-----\n" + "A\n" * 985,
+             "Authorization: " * 130, "app-1  | A\n" * 180, "password=" * 220, "\n" * 1999 + "-----END PRIVATE KEY-----",
+             "-----BEGIN PRIVATE KEY-----\n" + " " * 1970 + "!", "PASSWORD=x" + " " * 1990 + "y"]
+    started = time.perf_counter()
+    for blob in blobs:
+        redact(blob, cut=True)
+    assert time.perf_counter() - started < 2
