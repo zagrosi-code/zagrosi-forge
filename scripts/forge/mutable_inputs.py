@@ -14,6 +14,15 @@ from . import artifacts, context, ownership, sections, session, storage
 _IGNORED_SOURCE_DIRECTORIES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
 
+# Statements written by attest-build attest receipts, so they are never receipt inputs.
+EVIDENCE_DIR = ".forge/evidence"
+
+
+def is_statement(path: str) -> bool:
+    """Whether a target-relative POSIX path names an attestation statement."""
+    return path.startswith(f"{EVIDENCE_DIR}/") and path.endswith(".intoto.json")
+
+
 def digest(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -352,6 +361,7 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     observed = [path.relative_to(target_dir).as_posix() for path in paths
                 if path not in containers and not any(
                     path == excluded_path or path.is_relative_to(excluded_path) for excluded_path in excluded)]
+    observed = [name for name in observed if not is_statement(name)]
     identities = source_identities(target_dir, paths, observed)
     return {"version": 1, "planning_dir": str(planning_dir), "target_dir": str(target_dir),
             "section": section, "contract_digest": digest(contracts), "source_digest": digest(identities),
