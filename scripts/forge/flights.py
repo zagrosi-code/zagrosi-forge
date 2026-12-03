@@ -369,14 +369,16 @@ def _implement_postflight_report(
 
         review = actions.whole_change_review(planning_dir)
         if review.get("deferred_sections"):
-            # No section review saw these sections, so only rulings from the whole-change review that name each close them.
+            # No section review saw these sections, so only whole-change rulings that declare each close them.
             uncovered = actions.uncovered_deferrals(review)
             gates.append(_gates.direct_gate("whole-change-review", not uncovered, {
                 **{key: review[key] for key in ("state", "deferred_sections", "error") if key in review},
                 "uncovered_sections": uncovered,
                 "message": ("Sections recorded with review status deferred need rulings from a whole-change review that "
-                            "ran, naming each uncovered section: implement-progress --stage review --notes "
-                            "'Whole-change rulings: <model>: <rulings>'. Not reviewed covers none."),
+                            "ran, declaring each uncovered section right after the model: implement-progress --stage "
+                            "review --notes 'Whole-change rulings: <model>: Reviewed: <section>, <section>. <rulings>'. "
+                            "The declaration holds section IDs only; a section named elsewhere, or under Not reviewed, "
+                            "stays uncovered."),
             }))
 
         gates.extend(gate for gate in (sealed.gate(planning_dir, target_dir, final=True),

@@ -12,8 +12,12 @@ from .command_args import command
 # review progress events with these note prefixes; whether they exist, not when, decides what is left.
 WHOLE_CHANGE_FINDINGS = "Whole-change findings:"
 WHOLE_CHANGE_RULINGS = "Whole-change rulings:"
+# Rulings from a review that ran declare what it covered right after the reviewer's model, which may hold a colon
+# but no colon and space: "{model}: Reviewed: section-01-api, section-02-ui. {rulings}". Only that declaration covers
+# a deferred section, so no other wording, such as "was not reviewed", needs parsing.
+COVERAGE = re.compile(r"(?P<model>(?:(?!:\s).)+):\s+Reviewed:\s*(?P<sections>[^.;]*)")
 # Rulings for a review that never ran start with this in place of the model, so they cover no deferred section.
-NOT_REVIEWED = "Not reviewed:"
+NOT_REVIEWED = "Not reviewed"
 CAPTURE_INTEGRATION = "capture the authorized full test command once with implement-verify"
 # A fix stales any receipt, so a current one already covers the fixes made before it.
 # Learn follows the rulings on every path, including a skipped review; its target edits stale the receipt.
@@ -61,7 +65,7 @@ def _valid_start(start: object) -> bool:
 
 def whole_change_review(planning_dir: Path) -> dict:
     """Finish's review state and marked notes from saved progress, the commit implement setup started from, and the
-    sections recorded with a deferred review, which its rulings must name."""
+    sections recorded with a deferred review, which its rulings must declare."""
     saved = state.load_implementation_state(planning_dir)
     review: dict = {"start": saved.get("start")}
     if deferred := state.deferred_sections(saved):
@@ -82,13 +86,21 @@ def whole_change_review(planning_dir: Path) -> dict:
     return {**review, "state": "done" if done else "fixing" if notes else "due", "notes": notes}
 
 
+def _declared_sections(note: str) -> set[str]:
+    """Sections a saved ruling's coverage declaration lists; one holding anything but section IDs declares none."""
+    if not note.startswith(WHOLE_CHANGE_RULINGS):
+        return set()
+    match = COVERAGE.match(note.removeprefix(WHOLE_CHANGE_RULINGS).lstrip())
+    if match is None or match["model"].startswith(NOT_REVIEWED):
+        return set()
+    sections = {section.strip() for section in match["sections"].split(",")}
+    return sections if all(policy.SECTION_RE.fullmatch(section) for section in sections) else set()
+
+
 def uncovered_deferrals(review: dict) -> list[str]:
-    """Deferred sections that no saved ruling from a review that ran names."""
-    named = {section for note in review.get("notes", [])
-             if note.startswith(WHOLE_CHANGE_RULINGS)
-             and not note.removeprefix(WHOLE_CHANGE_RULINGS).lstrip().startswith(NOT_REVIEWED)
-             for section in policy.SECTION_TOKEN_RE.findall(note)}
-    return [section for section in review.get("deferred_sections", []) if section not in named]
+    """Deferred sections that no saved ruling from a review that ran declares."""
+    declared = set().union(*map(_declared_sections, review.get("notes", [])))
+    return [section for section in review.get("deferred_sections", []) if section not in declared]
 
 
 def plan_commands(planning_dir: Path, depth: str, target_dir: Path, *, detached: bool = False) -> dict:
@@ -180,5 +192,6 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
             if review["state"] == "unreadable" else FINISH_ACTIONS[review["state"], integration["success"]]
         )
         if review["state"] != "unreadable" and (uncovered := uncovered_deferrals(review)):
-            payload["next_action"] += f"; whole-change rulings from a review that ran must name {', '.join(uncovered)}"
+            payload["next_action"] += (f"; whole-change rulings from a review that ran must declare Reviewed: "
+                                       f"{', '.join(uncovered)} right after the reviewer's model")
     return payload

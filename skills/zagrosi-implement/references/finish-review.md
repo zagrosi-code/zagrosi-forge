@@ -147,10 +147,12 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-
 - With no findings, the rulings are `No findings.`
 - If the review did not run, write `Not reviewed: {reason}` in place of the model and rulings.
 - Either way, add the deferrals that section records' notes keep.
-- Name every section `whole_change_review.deferred_sections` lists, such as
-  `Reviewed section-01-api and section-02-ui.`: the final postflight's
-  `whole-change-review` gate fails until rulings from a review that ran name
-  each; `Not reviewed` covers none.
+- When `whole_change_review.deferred_sections` lists sections, start the
+  rulings with `Reviewed: ` and each of them, comma-separated, such as
+  `{model}: Reviewed: section-01-api, section-02-ui. No findings.` The final
+  postflight's `whole-change-review` gate counts only that declaration, holding
+  nothing but section IDs, and fails until one from a review that ran lists
+  each; a section named elsewhere, or under `Not reviewed`, stays uncovered.
 
 Give each blocking flag you keep a reason before the final postflight:
 

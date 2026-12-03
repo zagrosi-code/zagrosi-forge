@@ -41,7 +41,7 @@ TEST_MANIFEST = {
     "test_complete_plan_admission.py": "c1970619eba0c37ac2140de95ed48ab4fb3d0968177e0ee49ccc07b814638197",
     "test_completion_contracts.py": "00bc8b153463486b062ceae517d7e8499a510643dcf9120296e48631c87fed24",
     "test_completion_output.py": "c31f32e58b94f2847024184aea585ed42d7ec2a5e8d69ede0f8f86b748ea8ff2",
-    "test_completion_records.py": "065d583c52a0e66e9c444f735f4ba66fe7f2ac6b38efa688d4ecd05c4586ca15",
+    "test_completion_records.py": "dee4e8c016f2bcb43a18f4ecc107d3bbd8696d78152019a8cf162dc0e938e3ac",
     "test_context_packets.py": "2cb431f1607d3f4f1acd0d8fc5aeb20cbecbab313c20ad7590c94b1f9db689e2",
     "test_context_usability.py": "9c58ff5e03b58c7a305060e2db00289755208bbe3e117c2d227c575bc791f1e0",
     "test_controlled_trials.py": "36ce0c3fa1ff57e6d119c6309e58be9ae475d019588fcc0155999595e50ed9eb",
@@ -175,7 +175,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "85f3b219d49920cfae97aad9fada20d9804787ace0e7db55dde2d7561e8e2b80",
     "test_workflow_sequences.py": "b1f18dff1358350530bbb3dcaabb8910c7d12fca9c8934278719c00be43e67f0",
-    "test_zagrosi_skills.py": "204b3dde2d638b19639c2c97e274b6df09f0e81246ee5cc911147ddb6f1334c2"
+    "test_zagrosi_skills.py": "134e1b9a61052352ebf6a435a4517e9be3fa93acbd84197ae9473cb10d5a6589"
 }
 # END TEST MANIFEST
 

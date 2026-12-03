@@ -691,7 +691,8 @@ def test_lean_record_rejects_incomplete_review_or_verification(tmp_path: Path) -
 
 
 SECOND = "section-02-consumer"
-RULED = f"Whole-change rulings: claude-opus-5-5: Reviewed {SECTION} and {SECOND}. No findings."
+RULINGS = "Whole-change rulings: claude-opus-5-5: "
+RULED = f"{RULINGS}Reviewed: {SECTION}, {SECOND}. No findings."
 
 
 def invoke(forge, capsys, *args: str) -> tuple[int, dict]:
@@ -721,9 +722,9 @@ def test_lean_sections_defer_their_fresh_review_to_finish(tmp_path: Path, capsys
     assert command[command.index("--review-status") + 1] == "deferred" and "--review-model" not in command
     code, last = record_attested(forge, capsys, planning, SECOND, "deferred")
     assert code == 0, last
-    # Finish names the sections its rulings must cover.
+    # Finish names the sections its rulings must declare.
     assert last["whole_change_review"]["deferred_sections"] == [SECTION, SECOND]
-    assert f"must name {SECTION}, {SECOND}" in last["next_action"]
+    assert f"must declare Reviewed: {SECTION}, {SECOND}" in last["next_action"]
 
 
 @pytest.mark.parametrize("depth,sections", [("standard", 2), ("deep", 2), ("lean", 1)])
@@ -747,15 +748,29 @@ def test_only_lean_plans_with_several_sections_defer_reviews(tmp_path: Path, cap
     (("deferred", "deferred"), (f"Whole-change findings: claude-opus-5-5: {SECTION} drops case.",), [SECTION, SECOND]),
     (("deferred", "deferred"), (f"Whole-change rulings: Not reviewed: no subagent for {SECTION} or {SECOND}.",),
      [SECTION, SECOND]),
-    # Rulings must name each deferred section exactly; a longer section ID names another one.
-    (("deferred", "deferred"), (f"Whole-change rulings: claude-opus-5-5: Reviewed {SECOND}. No findings.",), [SECTION]),
+    (("deferred", "deferred"), (f"Whole-change rulings: Not reviewed: Reviewed: {SECTION}, {SECOND}.",),
+     [SECTION, SECOND]),
+    # Only a declaration right after the model covers a section: naming one elsewhere, even to say it was
+    # skipped or not reviewed, covers nothing.
+    (("deferred", "deferred"), (f"{RULINGS}{SECTION} was not reviewed.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"{RULINGS}Fixed one. {SECTION} and {SECOND} were skipped.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"{RULINGS}No findings. Reviewed: {SECTION}, {SECOND}.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"{RULINGS}Not Reviewed: {SECTION}, {SECOND}.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"Whole-change rulings: Reviewed: {SECTION}, {SECOND}.",), [SECTION, SECOND]),
+    # The declaration holds exact section IDs and nothing else; a longer ID declares another section.
+    (("deferred", "deferred"), (f"{RULINGS}Reviewed: {SECTION}, {SECOND} was not reviewed.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"{RULINGS}Reviewed: {SECTION} skipped, {SECOND}.",), [SECTION, SECOND]),
     (("deferred", "deferred"), (RULED.replace(SECTION, SECTION + "s"),), [SECTION]),
+    (("deferred", "deferred"), (f"{RULINGS}Reviewed: {SECOND}. Not reviewed: {SECTION}.",), [SECTION]),
     (("deferred", "deferred"), (f"Whole-change findings: claude-opus-5-5: {SECTION} drops case.", RULED), []),
-    # Only deferred sections need naming, and a run without them keeps its gates.
-    (("pass", "deferred"), (f"Whole-change rulings: claude-opus-5-5: Reviewed {SECOND}. No findings.",), []),
+    # A model ID may hold a colon, and two reviewers' models share the declaration.
+    (("deferred", "deferred"),
+     (f"Whole-change rulings: us.anthropic.claude-opus-5-5-v1:0 and gpt-6.2-astra: Reviewed: {SECTION}, {SECOND}.",), []),
+    # Only deferred sections need declaring, and a run without them keeps its gates.
+    (("pass", "deferred"), (f"{RULINGS}Reviewed: {SECOND}. No findings.",), []),
     (("pass", "fixed"), (), None),
 ])
-def test_final_postflight_needs_rulings_naming_each_deferred_section(
+def test_final_postflight_needs_rulings_declaring_each_deferred_section(
         tmp_path: Path, capsys, statuses: tuple[str, str], notes: tuple[str, ...], uncovered: list[str] | None) -> None:
     forge = load_zagrosi_module()
     planning = two_sections(tmp_path / "plan")
@@ -781,8 +796,9 @@ def test_final_postflight_needs_rulings_naming_each_deferred_section(
         assert code == 0 and gate is None, result
         return
     assert gate is not None and gate["success"] is (not uncovered) and (code == 0) is (not uncovered), result
-    # The Finish action names what the rulings still miss, and the failing gate says how to save them.
-    assert ("must name " + ", ".join(uncovered) in status["next_action"]) is bool(uncovered), status["next_action"]
+    # The Finish action names what the rulings still miss, and the failing gate says how to declare it.
+    assert ("must declare Reviewed: " + ", ".join(uncovered) in status["next_action"]) is bool(uncovered), status["next_action"]
     if uncovered:
         assert gate["payload"]["uncovered_sections"] == uncovered
-        assert "--stage review --notes 'Whole-change rulings: <model>: <rulings>'" in gate["payload"]["message"]
+        assert ("--stage review --notes 'Whole-change rulings: <model>: Reviewed: <section>, <section>. <rulings>'"
+                in gate["payload"]["message"]), gate["payload"]["message"]

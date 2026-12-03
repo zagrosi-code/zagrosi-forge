@@ -507,13 +507,20 @@ def test_lean_sections_defer_to_the_whole_change_review() -> None:
     assert (f"except at `lean` with several sections: record review status `{status}`; the whole-change review "
             "covers them.") in review_step
     review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text(encoding="utf-8").split())
-    # This review replaces the deferred ones, so it never skips, sees their contracts and names each section.
+    # This review replaces the deferred ones, so it never skips, sees their contracts and declares each section.
+    example = "{model}: Reviewed: section-01-api, section-02-ui. No findings."
     for rule in (f"Never skip it when a section's review status is `{status}`",
                  f"the contracts of `{status}` sections, which no section review saw",
-                 "Name every section `whole_change_review.deferred_sections` lists",
-                 "the final postflight's `whole-change-review` gate fails until rulings from a review that ran name "
-                 "each; `Not reviewed` covers none."):
+                 "When `whole_change_review.deferred_sections` lists sections, start the rulings with `Reviewed: ` "
+                 f"and each of them, comma-separated, such as `{example}`",
+                 "The final postflight's `whole-change-review` gate counts only that declaration, holding nothing but "
+                 "section IDs, and fails until one from a review that ran lists each; a section named elsewhere, or "
+                 "under `Not reviewed`, stays uncovered."):
         assert rule in review, rule
+    # The documented declaration is the one the gate counts.
+    ruling = f"{forge.actions.WHOLE_CHANGE_RULINGS} {example.format(model='claude-opus-5-5')}"
+    deferred = {"deferred_sections": ["section-01-api", "section-02-ui"], "notes": [ruling]}
+    assert forge.actions.uncovered_deferrals(deferred) == []
 
 
 def test_finish_learns_from_the_run() -> None:
