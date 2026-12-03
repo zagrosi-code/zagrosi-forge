@@ -79,7 +79,7 @@ def planning(tmp_path):
 def test_search_separates_every_interpretation_pair(forge, capsys, planning):
     code, payload = start(forge, capsys, planning, pool())
     assert code == 0, payload
-    examples = json.loads((planning / "examples.json").read_text())["round"]["examples"]
+    examples = json.loads((planning / "examples-round.json").read_text())["round"]["examples"]
     assert 5 <= len(examples) <= 12 and [item["id"] for item in examples] == [f"EX-0{n}" for n in range(1, 6)]
     for pair in combinations("ABC", 2):
         assert any(fold(item["outcomes"][pair[0]]) != fold(item["outcomes"][pair[1]]) for item in examples), pair
@@ -100,8 +100,8 @@ def test_indistinguishable_interpretations_are_refused(forge, capsys, planning):
         item["outcomes"]["B"] = item["outcomes"]["A"]
     code, payload = start(forge, capsys, planning, data)
     assert code == 1 and payload["error_code"] == "indistinguishable-interpretations", payload
-    assert "A and B" in payload["error"]
-    assert not (planning / "examples.json").exists()
+    assert "A and B" in payload["error"] and "case, spacing or a final period" in payload["error"]
+    assert not (planning / "examples-round.json").exists()
 
 
 def ambiguity(number):
@@ -132,16 +132,16 @@ def test_round_is_capped_and_single(forge, capsys, planning):
 
     code, payload = start(forge, capsys, planning, pool(waive={}))
     assert code == 1 and payload["error_code"] == "missing-edge-case" and "concurrency" in payload["error"]
-    assert not (planning / "examples.json").exists()
+    assert not (planning / "examples-round.json").exists()
 
     code, payload = start(forge, capsys, planning, crowded(9))
     assert code == 0 and payload["examples"] == 12 and len(payload["pages"]) == 3, payload
-    examples = json.loads((planning / "examples.json").read_text())["round"]["examples"]
+    examples = json.loads((planning / "examples-round.json").read_text())["round"]["examples"]
     assert [item["ambiguity"] for item in examples] == ["AMB-1"] * 4 + [f"AMB-{number}" for number in range(2, 10)]
-    saved = (planning / "examples.json").read_bytes()
+    saved = (planning / "examples-round.json").read_bytes()
     code, payload = start(forge, capsys, planning, pool())
     assert code == 1 and payload["error_code"] == "examples-round-exists" and "--show" in payload["error"], payload
-    assert (planning / "examples.json").read_bytes() == saved
+    assert (planning / "examples-round.json").read_bytes() == saved
 
 
 def only_one(data):
@@ -172,6 +172,7 @@ def four(data):
     lambda data: data["ambiguities"][0]["candidates"][1]["outcomes"].update(C="None of these."),
     lambda data: data["ambiguities"][0]["candidates"][1]["outcomes"].update(C="two contacts (Recommended)"),
     lambda data: data["ambiguities"][0]["candidates"][6]["outcomes"].update(C="TBD"),
+    lambda data: data["ambiguities"][0]["candidates"][1]["outcomes"].update(C="two contacts " + "x" * 70),
     lambda data: data["ambiguities"][0]["candidates"][1].update(kind="weird"),
     lambda data: data["ambiguities"][0]["candidates"][1]["outcomes"].pop("C"),
     lambda data: data["test"].update(check="tests/test_contacts.py::test_examples"),
@@ -184,7 +185,7 @@ def test_invalid_candidates_are_refused(forge, capsys, planning, change):
     change(data)
     code, payload = start(forge, capsys, planning, data)
     assert code == 1 and payload["error_code"] == "invalid-candidates", payload
-    assert not (planning / "examples.json").exists()
+    assert not (planning / "examples-round.json").exists()
 
 
 def test_round_renders_for_both_hosts(forge, capsys, planning):
@@ -193,7 +194,7 @@ def test_round_renders_for_both_hosts(forge, capsys, planning):
     questions = [question for page in payload["pages"] for question in page["questions"]]
     assert all(len(page["questions"]) <= 4 for page in payload["pages"]) and len(payload["pages"]) == 2
     assert [question["header"] for question in questions] == [f"EX-0{n}" for n in range(1, 6)]
-    examples = {item["id"]: item for item in json.loads((planning / "examples.json").read_text())["round"]["examples"]}
+    examples = {item["id"]: item for item in json.loads((planning / "examples-round.json").read_text())["round"]["examples"]}
     for question in questions:
         assert set(question) == {"question", "header", "options", "multiSelect"} and not question["multiSelect"]
         assert question["question"].endswith("?") and len(question["header"]) <= 12
@@ -223,17 +224,17 @@ def test_show_repeats_the_saved_round(forge, capsys, planning):
     assert code == 1 and payload["error_code"] == "no-examples-round", payload
     code, first = start(forge, capsys, planning, pool())
     assert code == 0, first
-    saved = (planning / "examples.json").read_bytes()
+    saved = (planning / "examples-round.json").read_bytes()
     code, again = show(forge, capsys, planning)
     assert code == 0 and again == first, again
-    assert (planning / "examples.json").read_bytes() == saved
+    assert (planning / "examples-round.json").read_bytes() == saved
 
 
 ANSWERS = {
     "EX-01": {"verdict": "approve", "quote": "Case never matters for email."},
     "EX-02": {"verdict": "edit", "expected": "one contact, unchanged", "choice": "A"},
     "EX-03": {"verdict": "approve"},
-    "EX-04": {"verdict": "reject"},
+    "EX-04": {"verdict": "edit", "expected": "an empty contact list"},
 }
 FULL = {**ANSWERS, "EX-05": {"verdict": "approve"}}
 
@@ -263,7 +264,7 @@ def test_record_turns_rulings_into_journeys(forge, capsys, planning):
     code, payload = answered(forge, capsys, planning)
     assert code == 0, payload
     rows = {row["id"]: row for row in payload["journeys"]}
-    assert sorted(rows) == ["ex-01", "ex-02", "ex-03", "ex-05"]
+    assert sorted(rows) == ["ex-01", "ex-02", "ex-03", "ex-04", "ex-05"]
     assert rows["ex-02"] == {
         "id": "ex-02", "requirement": "REQ-001", "actor": "contact importer",
         "starting_state": "254-character emails differing in case", "action": "dedupe runs",
@@ -271,12 +272,14 @@ def test_record_turns_rulings_into_journeys(forge, capsys, planning):
         "argv": ["python", "-m", "pytest", "tests/test_contacts.py::test_ex_02"],
     }
     assert rows["ex-01"]["expected"] == "two contacts" and rows["ex-05"]["expected"] == "error: missing email"
+    assert rows["ex-04"]["expected"] == "an empty contact list"
     clarification = payload["clarifications"]["REQ-001"]
-    assert all(name in clarification for name in ("EX-01", "EX-02", "EX-03", "EX-05", "AMB-1", "interpretation A"))
-    assert "EX-04" not in clarification
+    assert clarification == ("REQ-001 clarified by examples: AMB-1 means interpretation A: Emails match ignoring case "
+                             "(EX-01, EX-02, EX-03, EX-04, EX-05).")
+    assert payload["unruled"] == {} and clarification in payload["content"] and '"id": "ex-04"' in payload["content"]
     assert payload["rulings"]["AMB-1"] == {"requirement": "REQ-001", "ruled": True, "survivors": ["A"],
                                            "rejected": {"B": "EX-01", "C": "EX-01"}}
-    saved = json.loads((planning / "examples.json").read_text())
+    saved = json.loads((planning / "examples-round.json").read_text())
     assert saved["answers"]["EX-05"] == {"verdict": "approve"}
 
 
@@ -292,7 +295,7 @@ def test_rejected_interpretations_become_decision_rows(forge, capsys, planning):
         ("| DEC-003 | REQ-001 | Reject AMB-1 interpretation C: Emails match byte for byte "
          "| costly | user | EX-01 answer: \"Case never matters for email.\" |"),
         ("| DEC-004 | REQ-001 | Reject EX-04 result: no contacts (given no contacts, when dedupe runs) "
-         "| costly | user | EX-04 answer: ✗ not this result |"),
+         "| costly | user | EX-04 answer: edited to \"an empty contact list\" |"),
     ]
     section = planning / "sections" / "section-01-normalize.md"
     section.write_text(section.read_text() + "\n" + DECISION_HEADER + payload["decisions"][1] + "\n")
@@ -311,17 +314,31 @@ def test_rejected_interpretations_become_decision_rows(forge, capsys, planning):
     ({**FULL, "EX-05": {"verdict": "maybe"}}, "EX-05"),
     ({**FULL, "EX-05": "one contact (Recommended)"}, "EX-05"),
     ({**FULL, "EX-02": {"verdict": "edit", "expected": "two contacts", "choice": "A"}}, "EX-02"),
+    ({**FULL, "EX-05": {"verdict": "edit", "expected": "None of these"}}, "EX-05"),
 ])
 def test_record_requires_every_answer(forge, capsys, planning, answers, message):
     assert start(forge, capsys, planning, pool())[0] == 0
     code, payload = record(forge, capsys, planning, answers)
     assert code == 1 and payload["error_code"] == "invalid-answers" and message in payload["error"], payload
-    assert json.loads((planning / "examples.json").read_text())["answers"] is None
+    assert json.loads((planning / "examples-round.json").read_text())["answers"] is None
 
 
-def test_record_needs_a_round(forge, capsys, planning):
+@pytest.mark.parametrize("example", ["EX-01", "EX-04"])
+def test_rejected_results_leave_the_ambiguity_open(forge, capsys, planning, example):
+    """✗ never binds: the user still owes the right result, whether interpretations disagree (EX-01) or not."""
+    assert start(forge, capsys, planning, pool())[0] == 0
+    code, payload = record(forge, capsys, planning, {**FULL, example: {"verdict": "reject"}})
+    assert code == 0 and payload["unruled"] == {"AMB-1": [example]}, payload
+    assert payload["journeys"] == payload["decisions"] == [] and payload["clarifications"] == {}
+    assert payload["next"] == [(f"AMB-1 is unruled: ask again for the right result of {example}, record it as an "
+                                "edit, then add its bindings.")]
+
+
+def test_commands_need_a_plan_and_a_round(forge, capsys, planning):
     code, payload = record(forge, capsys, planning, FULL)
     assert code == 1 and payload["error_code"] == "no-examples-round", payload
+    code, payload = start(forge, capsys, planning.parent / "missing", pool())
+    assert code == 1 and payload["error_code"] == "no-planning-dir", payload
 
 
 @pytest.fixture

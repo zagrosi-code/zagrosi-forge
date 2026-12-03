@@ -13,7 +13,12 @@ Name each ambiguity `AMB-1`, `AMB-2`… against an existing requirement ID. Give
 Then write candidate inputs, each with the outcome every interpretation predicts.
 Search for inputs where the interpretations disagree, and cover each edge kind:
 `empty`, `boundary`, `error` and `concurrency`. Waive a kind only with a reason.
-Write enough candidates for five examples; keep text on one line without `|`.
+
+Outcomes that differ only in case, spacing or a final period count as one result,
+so spell such differences out ("keeps the leading tab", not " Ada"). Keep every
+text on one line without `|` or HTML comments, outcomes within 80 characters, and
+never phrase an outcome like an answer label (`None of these`, `Not this`, `Other`,
+`(Recommended)`).
 
 ```json
 {
@@ -34,8 +39,10 @@ Write enough candidates for five examples; keep text on one line without `|`.
 }
 ```
 
-`test` turns each example into an acceptance journey check: `{slug}` becomes
-`ex_01`, and `{check}` must be one whole `argv` element.
+The sample is abridged: a round needs at least five candidates. `actor` is who acts
+in every example. `test` (required) names the check that will prove each example:
+`{slug}` becomes `ex_01`, and `{check}` must be one whole `argv` element. `waive`
+is optional.
 
 ## Run one round
 
@@ -44,16 +51,18 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" examples-round --planning-dir 
 ```
 
 The helper picks examples whose results separate every pair of interpretations,
-adds one per unwaived edge kind, and fills to five. Outcomes differing only in case,
-spacing or a final period agree. It refuses interpretations no candidate separates,
-missing edge kinds, more than 12 examples and a second round, and saves the round in
-`examples.json`. Do not edit that file.
+adds one per unwaived edge kind, and fills to five. It refuses interpretations no
+candidate separates, missing edge kinds, more than 12 examples and a second round,
+and saves the round in `examples-round.json`. Do not edit that file. To show the
+round again, run the same command with `--show` instead of `--candidates`. To start
+over, delete it and every binding it produced.
 
-Show the result in one batch:
+Show the examples to the user:
 
-- **Claude Code:** ask each returned page with the structured question tool, as given:
-  the recommended result comes first; alternatives name their interpretation.
-- **Codex:** show the returned checklist; every box starts checked.
+- **Claude Code:** ask the returned pages in order, one structured question call per
+  page, as given: the recommended result comes first; alternatives name their
+  interpretation.
+- **Codex:** show the returned `content` checklist; every box starts checked.
 
 ## Record the answers
 
@@ -64,7 +73,7 @@ Save one answer per example ID: a page's option label, or a verdict object.
 | ✓ recommended | `{"verdict": "approve"}` |
 | Another listed result | `{"verdict": "choose", "choice": "B"}` |
 | ✗ none of the shown results | `{"verdict": "reject"}` |
-| Their own result (Other) | `{"verdict": "edit", "expected": "…"}`, plus `"choice"` when it refines one interpretation |
+| Their own result (Other) | `{"verdict": "edit", "expected": "…"}`, plus `"choice"` when it refines one listed result |
 
 Add `"quote"` with the user's words when they explain. Then run:
 
@@ -73,26 +82,33 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" examples-record --planning-dir
 ```
 
 On an example where interpretations disagree, ✓, a choice or an edit rejects every
-interpretation it contradicts; ✗ rejects all of them. Examples where every
-interpretation agrees check shared behavior and rule nothing out. Rerecord to fix a
-transcription; the round itself stays fixed.
+interpretation it contradicts. Examples where every interpretation agrees check
+shared behavior and rule nothing out; an edit there records the corrected result.
+✗ on any example leaves its ambiguity unruled: it binds nothing and is listed under
+`unruled` until you ask for the right result and record it as an edit. Rerecord to
+fix a transcription; the round itself stays fixed.
 
 ## Bind the rulings
 
-Add what `examples-record` returns, unchanged:
+Add what `examples-record` returns, unchanged, to the plan's own records: the spec,
+the plan or its sections. Notes and generated reports do not count.
 
-- `journeys`: rows for the owning section's [acceptance journeys](../../zagrosi-plan/references/section-format.md#acceptance-journeys);
+- `journeys`: JSON objects for the owning section's fenced `json` array under
+  `## Acceptance journeys` ([format](../../zagrosi-plan/references/section-format.md#acceptance-journeys));
   Implement captures each one before recording the section. When a sealed acceptance
   test mechanism is available, hand it these rows; otherwise they are the plan's
   acceptance tests.
-- `clarifications`: one `REQ-… clarified by examples` line under each requirement.
-- `decisions`: rows for the decision log table
-  (`| ID | REQ | Decision | Reversibility | Decided by | Rationale |`). IDs continue
-  after the highest `DEC-<n>` in the planning records and reuse rows already added.
+- `clarifications`: one `REQ-… clarified by examples:` line, on its own line under
+  each requirement.
+- `decisions`: rows for a decision log table with the header
+  `| ID | REQ | Decision | Reversibility | Decided by | Rationale |` and its
+  `|---|` separator. IDs continue after the highest `DEC-<n>` in the planning
+  records; replace a row that has the same ID.
 
 Plan postflight then requires answers (`examples-unanswered`), an unedited round
-(`invalid-examples-round`) and every binding (`example-test-gap`,
-`example-clarification-gap`, `example-decision-gap`). It reports
-`ambiguity-unruled` when the user rejected every result of a distinguishing example:
-ask for the right result and record it as an edit. Plans without `examples.json`
-are unaffected.
+(`invalid-examples-round`), a ruling for each ambiguity (`ambiguity-unruled`) and
+every binding (`example-test-gap`, `example-clarification-gap`,
+`example-decision-gap`). After a rerecord it names each binding the answers no
+longer support (`example-test-stale`, `example-clarification-stale`,
+`example-decision-stale`): remove it. Plans without `examples-round.json` are
+unaffected.
