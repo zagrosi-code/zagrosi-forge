@@ -636,7 +636,8 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
     for rule in ("not for state-first, Direct, detached or sealed runs", "change to existing behavior declares `required`",
                  "For `required`, capture the baseline now", "rerun its checks with `--stage candidate`",
                  "With no flag and a review that saw the final diff", "Deferred: {deferrals}",
-                 "otherwise follow the [whole-change review]", "from any confirmed finding, debug lesson or surprise"):
+                 "otherwise follow the [whole-change review]", "from any confirmed finding, debug lesson or surprise",
+                 "(../../zagrosi-implement/references/review-map.md): proof for a PR body"):
         assert rule in rules, rule
 
     # Run the card's commands in order on a fresh Git target, doing each step's work before its command:
