@@ -19,9 +19,17 @@ from . import session as _session
 def invoke_command(args: argparse.Namespace) -> int:
     from . import team_state, team_workflow
 
+    module, handler = args.handler
+    # Handoff answers in its closed canonical envelope, so its handler applies this rule itself.
+    if getattr(args, "implementation_root", None) and module != "handoff":
+        from . import detached_contract
+
+        try:
+            detached_contract.require_detached_host()
+        except _models.DetachedImplementationError as exc:
+            return _output.print_json(_models.detached_error_payload(exc, mode="detached-frozen"), 1)
     try:
         team_workflow.command_guard(args)
-        module, handler = args.handler
         return getattr(import_module(f".{module}", __package__), handler)(args)
     except team_state.TeamError as exc:
         return _output.print_json({"success": False, "error_code": exc.code,

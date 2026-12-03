@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 import os
 
+from . import models as _models
+
 DETACHED_CONFIG_SCHEMA = "zagrosi-detached-implementation-config-v2"
 
 
@@ -46,6 +48,17 @@ DETACHED_GLOBAL_LOCK_PATH = Path(os.sep)
 
 # Test-only: suites name a private directory here so concurrent runs never contend on the machine-wide lock.
 DETACHED_GLOBAL_LOCK_ANCHOR_ENV = "ZAGROSI_TEST_DETACHED_LOCK_ANCHOR"
+
+
+def require_detached_host() -> None:
+    """Refuse detached execution before it loads fcntl or opens state on a host without POSIX semantics."""
+    if os.name != "posix":
+        raise _models.DetachedImplementationError(
+            "unsupported-detached-platform",
+            "Detached implementation needs a POSIX host (macOS or Linux) for fcntl locks, descriptor-relative I/O "
+            "and file ownership; run without --implementation-root on this host.",
+            platform=os.name,
+        )
 
 
 DETACHED_LOCK_TIMEOUT_SECONDS = 5.0

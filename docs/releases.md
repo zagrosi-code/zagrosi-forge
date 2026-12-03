@@ -1,5 +1,13 @@
 # Releases
 
+## 0.7.4 — clean detached refusal on Windows
+
+- Detached implementation (`--implementation-root`) and `implement-evidence-handoff` refuse on hosts without POSIX semantics, such as Windows, instead of crashing with `ModuleNotFoundError: No module named 'fcntl'`. Detached commands exit 1 with `unsupported-detached-platform`. The handoff answers in its closed envelope with `HANDOFF_PLATFORM_UNAVAILABLE` and exit 3. Both refuse before opening the implementation root or loading lock code.
+- `status` on a detached implementation root reports `unsupported-detached-platform` on those hosts instead of an I/O failure.
+- Tests simulate a non-POSIX host for every detached command and detached `status` on every OS, and a Windows-only test runs the real entrypoint. The lazy-handler test now runs on Windows too.
+
+No model trials were run for this release.
+
 ## 0.7.1 — renamed privileged handoff paths
 
 - The detached privileged APFS evidence handoff now uses `/var/db/unit12/dec075` as its evidence root, `/usr/local/share/unit12-prereqs/` for its receipts, `/usr/local/libexec/unit12-prereqs/` for the pinned Python and Git, and `/usr/local/libexec/unit12-gates/` for the S26 and S28 gate runners. The frozen root and verifier command digests, the [detached protocol](../skills/zagrosi-implement/references/detached-protocol.md) and the contract that pins it change with these paths.

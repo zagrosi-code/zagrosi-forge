@@ -160,7 +160,7 @@ TEST_MANIFEST = {
     "test_verification_repositories.py": "f3b16d6c3a8a41eb4876dafe542e8d6a0e56c8e8cf33f6b93929765bfd3cd603",
     "test_verification_symlinks.py": "c722812b7b97b365765a0e33789d3c0c767ae6d2faf9785741fce66dbbb0a3a2",
     "test_workflow_admission.py": "a02a13a709a13c8553891a8431a0b7c11063cf72d9bb321f397d5e121b111cba",
-    "test_workflow_efficiency.py": "62667731a222795652e27f2e2daa08fbb611c0d7f00e80988d27039a3981a374",
+    "test_workflow_efficiency.py": "6343d43ba0ad6490200ed3e08cf1c704cfc5dd21cf51a401786f591a468a3c39",
     "test_workflow_handoff.py": "df05ed94edf06bdd4b36c9bde177461d6da73ae23d6c92127c5d13b30ba5c3a2",
     "test_workflow_sequences.py": "7a9fd3be2278fc3f3f97739aa438cf73380fc92261ca42fa59a4d8dd72353672",
     "test_zagrosi_skills.py": "89f0b1d22fcbb9c8cd3091faf2eac6b0cab80ab66d183d9a2f1a43623d1fc7a9"
