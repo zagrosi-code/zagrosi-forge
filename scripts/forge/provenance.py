@@ -50,6 +50,9 @@ UNKNOWN = ""
 BLAME = ("blame", "--porcelain", "--ignore-revs-file=")
 BLAME_HEADER_RE = re.compile(r"^([0-9a-f]{40,64}) \d+ (\d+)(?: \d+)?$")
 COMMIT_RE = re.compile(r"[0-9a-fA-F]{7,64}")
+# How a hunk's sections were found, weakest first.
+ATTRIBUTIONS = ("shared-ownership", "ownership", "shared-commit", "commit")
+SHARED_OWNERSHIP, OWNERSHIP, SHARED_COMMIT, COMMIT = ATTRIBUTIONS
 DECISION_ID = r"DEC-[A-Z0-9]+(?:-[A-Z0-9]+)*"
 DECISION_RE = re.compile(DECISION_ID)
 DECISION_LINE_RE = re.compile(rf"^\s*(?:[-*]\s+)?[*_]*({DECISION_ID})[*_]*\s*[:—–-]\s*(\S.*)$")
@@ -184,9 +187,11 @@ def _valid_map(document: dict[str, Any]) -> bool:
 
 
 def _valid_hunk(hunk: Any) -> bool:
+    commit = hunk.get("commit") if isinstance(hunk, dict) else None
     return (isinstance(hunk, dict) and all(isinstance(hunk.get(key), str) for key in ("file", "before", "after"))
             and _strings(hunk.get("line_digests")) and isinstance(hunk.get("lines"), list) and len(hunk["lines"]) == 2
-            and all(type(item) is int for item in hunk["lines"]))
+            and all(type(item) is int for item in hunk["lines"]) and hunk.get("attribution") in ATTRIBUTIONS
+            and (commit is None or isinstance(commit, str) and COMMIT_RE.fullmatch(commit) is not None))
 
 
 def relative(value: Any, target_dir: Path, root: Path) -> str | None:
@@ -367,9 +372,9 @@ def _attribution(sha: str | None, owners: list[str], by_commit: dict[str, list[s
     if sha and sha in by_commit and sha in since_base:
         holders = [name for name in by_commit[sha] if name in owners] if owners else by_commit[sha]
         if holders:
-            return tuple(holders), "commit" if len(holders) == 1 else "shared-commit", sha
+            return tuple(holders), COMMIT if len(holders) == 1 else SHARED_COMMIT, sha
     if owners and (sha is None or sha in ownable):
-        return tuple(owners), "ownership" if len(owners) == 1 else "shared-ownership", sha
+        return tuple(owners), OWNERSHIP if len(owners) == 1 else SHARED_OWNERSHIP, sha
     return None
 
 
@@ -540,11 +545,22 @@ def finish(planning_dir: Path, target_dir: Path) -> dict[str, Any]:
         return {"success": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _record_text(payload: dict[str, Any]) -> list[str]:
+    if not payload.get("success"):
+        return [f"Provenance map not recorded: {payload.get('error')}"]
+    lines = [f"Provenance map: {payload['path']}", f"Digest: {payload['digest']}",
+             f"Base: {payload['base'] or ROOT_BASE}   Head: {payload['head'] or 'none'}",
+             *(f"  {name}: {count} hunk(s)" for name, count in payload["hunks"].items()),
+             *(f"Skipped: {path}" for path in payload["skipped"])]
+    return lines + ([f"Warning: {payload['warning']}"] if payload.get("warning") else [])
+
+
 def record_command(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
     try:
         target_dir = _mutable_inputs.target_directory(planning_dir, args.target_dir)
         payload = record_map(planning_dir, target_dir, base=args.base)
     except (OSError, RuntimeError, ValueError) as exc:
-        return _output.print_json({"success": False, "planning_dir": str(planning_dir), "error": str(exc)}, 1)
-    return _output.print_json(payload)
+        payload = {"success": False, "planning_dir": str(planning_dir), "error": str(exc)}
+        return _output.print_json(payload, 1, text=_record_text)
+    return _output.print_json(payload, text=_record_text)

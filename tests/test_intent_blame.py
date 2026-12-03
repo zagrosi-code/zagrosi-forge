@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -150,6 +151,11 @@ def spy_git(forge, monkeypatch, calls: list) -> None:
     monkeypatch.setattr(forge.provenance, "git", spy)
 
 
+def own(planning: Path, path: str) -> None:
+    """Give section-02-render one more owned file."""
+    write(planning / "sections/section-02-render.md", f"- {path}\n", append=True)
+
+
 def owned_sections(planning: Path, owned: dict[str, str]) -> None:
     """Give each section one owned file instead of the shared fixture files."""
     for name, file in owned.items():
@@ -161,7 +167,7 @@ def owned_sections(planning: Path, owned: dict[str, str]) -> None:
 def test_record_map_attributes_hunks_by_commit_and_ownership(forge, history):
     repo, planning, base = history
     write(repo / "src/app.py", "\n\ndef extra():\n    return 'uncommitted shared work'\n", append=True)
-    write(planning / "sections/section-02-render.md", "- src/notes.py\n", append=True)
+    own(planning, "src/notes.py")
     write(repo / "src/notes.py", "NOTE = 'owned only by render'\n")
 
     summary = forge.provenance.record_map(planning, repo, base=base)
@@ -344,7 +350,7 @@ def test_record_map_ignores_symbolic_commits_and_stale_records(forge, history):
 
 def test_record_map_splits_a_commit_two_sections_share(forge, history):
     repo, planning, base = history
-    write(planning / "sections/section-02-render.md", "- src/render_only.py\n", append=True)
+    own(planning, "src/render_only.py")
     write(repo / "src/render_only.py", "WIDTH = 80\nPADDING = ' '\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--amend", "--no-edit")
@@ -449,7 +455,7 @@ def test_record_map_blames_only_files_sections_own_or_commit(forge, history, mon
     repo, planning, base = history
     for index in range(20):
         write(repo / f"vendor/module_{index}.py", f"VALUE = {index}\n")
-    write(planning / "sections/section-02-render.md", "- src/notes.py\n", append=True)
+    own(planning, "src/notes.py")
     write(repo / "src/notes.py", "NOTE = 'owned and new'\n")
     calls: list = []
     spy_git(forge, monkeypatch, calls)
@@ -654,3 +660,553 @@ def test_record_map_maps_an_unborn_repository(forge, tmp_path):
     assert document["base"] is None and document["head"] is None
     [hunk] = hunks(document, "section-01-parse", "src/app.py")
     assert (hunk["lines"], hunk["attribution"]) == ([1, (BASE + PARSE).count("\n")], "ownership")
+
+
+def why(forge, capsys, repo, target, *planning):
+    arguments = ["why", target, "--target-dir", str(repo)]
+    for directory in planning:
+        arguments += ["--planning-dir", str(directory)]
+    code, payload = run(forge, capsys, *arguments)
+    assert code == 0, payload
+    return payload
+
+
+def at(repo, path, text):
+    return f"{path}:{line_of(repo / path, text)}"
+
+
+def labels(payload):
+    return [(answer["section"], answer["match"], answer["confidence"]) for answer in payload["answers"]]
+
+
+def test_why_resolves_through_squash_merge(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--squash", "feature")
+    squash = commit(repo, "Squash feature")
+
+    payload = why(forge, capsys, repo, at(repo, "src/app.py", "    fields = text.split(',')"), planning)
+
+    assert payload["provenance"] == "forge" and payload["blame"]["commit"] == squash
+    assert labels(payload) == [("section-01-parse", "exact", "high")]
+    [answer] = payload["answers"]
+    assert answer["recorded"]["commit_status"] == "not-in-history"
+    assert answer["requirements"] == [{"id": "REQ-001", "status": "current", "summary": "Parse comma-separated fields."}]
+    assert [(item["id"], item["decision"], item["decided_by"]) for item in answer["decisions"]] == [
+        ("DEC-001", "Drop empty fields", "default")]
+    evidence = answer["evidence"]
+    assert evidence["red"] == [{"timestamp": "2026-12-01T09:00:00+00:00", "command": "python -m pytest tests/test_app.py",
+                                "result": "section-01-parse failed before the change"}]
+    assert evidence["receipt"]["outcome"] == "passed" and evidence["receipt_matches_map"] is True
+    assert evidence["review_status"] == "pass"
+    assert evidence["rulings"] == ["Whole-change rulings: test-model: No findings."]
+    assert [(test["file"], test["status"]) for test in answer["tests"]] == [("tests/test_app.py", "present")]
+
+
+def test_why_resolves_through_rebase(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    git(repo, "checkout", "-q", "main")
+    write(repo / "src/app.py", '"""Application entry points."""\n' + BASE)
+    commit(repo, "Human docstring")
+    git(repo, "checkout", "-q", "feature")
+    git(repo, "rebase", "-q", "main")
+
+    payload = why(forge, capsys, repo, at(repo, "src/app.py", "    joined = ', '.join(values)"), planning)
+
+    assert labels(payload) == [("section-02-render", "exact", "high")]
+    [answer] = payload["answers"]
+    assert payload["blame"]["commit"] == git(repo, "rev-parse", "HEAD")
+    assert answer["recorded"]["commit_status"] == "not-in-history"
+    assert answer["current"] == {"file": "src/app.py", "lines": [line_of(repo / "src/app.py", "def render(values):"),
+                                                                 line_of(repo / "src/app.py", "    return joined[:limit]")]}
+
+
+def test_why_reports_moved_block(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    write(repo / "src/app.py", BASE + FORMAT)
+    write(repo / "src/parsing.py", PARSE.lstrip("\n"))
+    commit(repo, "Move parsing")
+
+    payload = why(forge, capsys, repo, at(repo, "src/parsing.py", "    cleaned = [field.strip() for field in fields]"),
+                  planning)
+    requirement = why(forge, capsys, repo, "REQ-001", planning)
+
+    assert labels(payload) == [("section-01-parse", "moved", "medium")]
+    assert payload["answers"][0]["recorded"]["file"] == "src/app.py"
+    assert payload["answers"][0]["current"] == {"file": "src/parsing.py", "lines": [1, 4]}
+    [section] = requirement["sections"]
+    assert [(item["status"], [span["file"] for span in item["current"]]) for item in section["lines"]] == [
+        ("moved", ["src/parsing.py"])]
+
+
+def test_why_reports_edited_line(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    path = repo / "src/app.py"
+    write(path, path.read_text().replace("limit = 80", "limit = 100")
+          .replace("def parse(text):", "def parse(text, separator=','):"))
+    commit(repo, "Widen the limit")
+
+    edited = why(forge, capsys, repo, at(repo, "src/app.py", "    limit = 100"), planning)
+    signature = why(forge, capsys, repo, at(repo, "src/app.py", "def parse(text, separator=','):"), planning)
+    kept = why(forge, capsys, repo, at(repo, "src/app.py", "    return joined[:limit]"), planning)
+    requirement = why(forge, capsys, repo, "REQ-002", planning)
+
+    assert labels(edited) == [("section-02-render", "edited", "medium")]
+    assert labels(signature) == [("section-01-parse", "edited", "medium")]
+    assert labels(kept) == [("section-02-render", "exact", "high")]
+    assert requirement["sections"][0]["lines"][0]["status"] == "edited"
+
+
+def test_why_requirement_reports_deleted_requirement_lines(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    current = why(forge, capsys, repo, "REQ-002", planning)
+    write(planning / "spec.md", "# Spec\n\nREQ-001: Parse comma-separated fields.\n")
+
+    deleted = why(forge, capsys, repo, "REQ-002", planning)
+    line = why(forge, capsys, repo, at(repo, "src/app.py", "    limit = 80"), planning)
+    unknown = why(forge, capsys, repo, "REQ-404", planning)
+
+    assert current["requirement"] == {"id": "REQ-002", "status": "current", "summary": "Render fields within 80 characters."}
+    assert deleted["requirement"]["status"] == "deleted"
+    [section] = deleted["sections"]
+    assert section["section"] == "section-02-render"
+    assert [(item["file"], item["status"]) for item in section["lines"]] == [("src/app.py", "present")]
+    assert [(item["file"], item["status"]) for item in section["tests"]] == [("tests/test_app.py", "present")]
+    assert [item["id"] for item in section["decisions"]] == ["DEC-002"]
+    assert line["answers"][0]["requirements"][0]["status"] == "deleted"
+    assert unknown["provenance"] == "none" and unknown["message"] == "no Forge provenance; no provenance map cites REQ-404."
+
+
+def test_why_answers_non_forge_lines_with_plain_blame(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    shutil.copytree(planning, repo / "plans/blame")
+    write(repo / "src/extra.py", "VALUE = 'written by hand'\n")
+
+    human = why(forge, capsys, repo, at(repo, "src/app.py", "def main():"))
+    untracked = why(forge, capsys, repo, "src/extra.py:1")
+    found = why(forge, capsys, repo, at(repo, "src/app.py", "def parse(text):"))
+    code, beyond = run(forge, capsys, "why", "src/app.py:99", "--target-dir", str(repo))
+
+    assert human["provenance"] == "none" and human["answers"] == []
+    assert human["message"].startswith(f"no Forge provenance; plain git blame: {base[:12]} Human ")
+    assert human["message"].endswith('"Human base"')
+    assert untracked["message"] == "no Forge provenance; plain git blame: untracked file"
+    assert labels(found) == [("section-01-parse", "exact", "high")]
+    assert found["answers"][0]["planning_dir"] == str((repo / "plans/blame").resolve())
+    assert code == 1 and beyond["error"] == "src/app.py has 17 lines; line 99 is outside it."
+
+
+def test_pretty_why_prints_the_chain(forge, history, capsys):
+    repo, planning, base = history
+    code, recorded = run(forge, capsys, "provenance-record", "--planning-dir", str(planning),
+                         "--target-dir", str(repo), "--base", base)
+    assert code == 0 and recorded["hunks"] == {"section-01-parse": 2, "section-02-render": 2}
+    target = at(repo, "src/app.py", "def parse(text):")
+
+    arguments = ["--planning-dir", str(planning), "--target-dir", str(repo)]
+    assert forge.entrypoint.main(["--pretty", "why", target, *arguments]) == 0
+    text = capsys.readouterr().out
+    assert forge.entrypoint.main(["--pretty", "why", "REQ-002", *arguments]) == 0
+    requirement = capsys.readouterr().out
+
+    for expected in (f"{target}: Forge provenance; plain git blame: ", "section-01-parse: exact, high confidence",
+                     "REQ-001 (current): Parse comma-separated fields.",
+                     "DEC-001: Drop empty fields [reversible; default]",
+                     "red: 2026-12-01T09:00:00+00:00 python -m pytest tests/test_app.py",
+                     "receipt: passed `python -m pytest tests/test_app.py`", "test: tests/test_app.py:",
+                     "review: pass", "ruling: Whole-change rulings: test-model: No findings."):
+        assert expected in text, text
+    assert requirement.startswith("REQ-002 (current): Render fields within 80 characters.\n  section-02-render\n")
+    assert "    line: src/app.py:" in requirement and " present -> " in requirement
+    assert forge.entrypoint.main(["--pretty", "provenance-record", *arguments, "--base", base]) == 0
+    recorded_text = capsys.readouterr().out
+    assert forge.entrypoint.main(["--pretty", "provenance-record", *arguments, "--base", "nosuch"]) == 1
+    assert recorded_text.startswith(f"Provenance map: {(planning / 'implementation/provenance.json').resolve()}\nDigest: ")
+    assert "  section-01-parse: 2 hunk(s)\n" in recorded_text
+    assert capsys.readouterr().out == "Provenance map not recorded: Unknown base revision: nosuch\n"
+
+
+def test_why_never_reads_files_a_map_places_outside_the_repository(forge, history, capsys, tmp_path):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    write(repo / "src/parsing.py", PARSE.lstrip("\n"))
+    write(tmp_path / "outside.py", (repo / "src/app.py").read_text())
+    path = planning / "implementation/provenance.json"
+    document = json.loads(path.read_text())
+    for entry in document["sections"].values():
+        for hunk in entry["hunks"]:
+            hunk["file"] = "../outside.py"
+    path.write_text(json.dumps(document))
+
+    payload = why(forge, capsys, repo, "REQ-001", planning)
+
+    [section] = payload["sections"]
+    assert {span["file"] for item in section["lines"] for span in item["current"]} == {"src/parsing.py"}
+    assert any("changed after it was recorded" in warning for warning in payload["warnings"])
+
+
+def last_line_of(path: Path, text: str) -> int:
+    lines = path.read_text().split("\n")
+    return len(lines) - lines[::-1].index(text)
+
+
+def test_why_leaves_copies_of_surviving_lines_to_their_authors(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    app = repo / "src/app.py"
+    write(app, FORMAT.lstrip("\n") + app.read_text())
+    write(repo / "src/tidy.py", "def tidy(text):\n    fields = text.split(',')\n"
+                                "    cleaned = [field.strip() for field in fields]\n    return cleaned\n")
+    commit(repo, "Human copies")
+
+    copy = why(forge, capsys, repo, at(repo, "src/app.py", "    limit = 80"), planning)
+    original = why(forge, capsys, repo, f"src/app.py:{last_line_of(app, '    limit = 80')}", planning)
+    tidy = why(forge, capsys, repo, at(repo, "src/tidy.py", "    fields = text.split(',')"), planning)
+    requirement = why(forge, capsys, repo, "REQ-002", planning)
+
+    assert copy["provenance"] == tidy["provenance"] == "none"
+    assert labels(original) == [("section-02-render", "exact", "high")]
+    [section] = requirement["sections"]
+    assert [(item["status"], [span["lines"] for span in item["current"]]) for item in section["lines"]] == [
+        ("present", [[last_line_of(app, "def render(values):"), last_line_of(app, "    return joined[:limit]")]])]
+
+
+def test_why_needs_two_strong_lines_to_follow_a_deleted_file(forge, history, capsys):
+    repo, planning, base = history
+    own(planning, "src/cli.py")
+    footer = '\n\nif __name__ == "__main__":\n    main()\n'
+    write(repo / "src/cli.py", "import sys\n\n\ndef main():\n    print(render(sys.argv[1:]))\n" + footer)
+    forge.provenance.record_map(planning, repo, base=base)
+    (repo / "src/cli.py").unlink()
+    write(repo / "src/tool.py", "import sys\n\n\ndef main():\n    sys.exit(0)\n" + footer)
+
+    answers = [why(forge, capsys, repo, f"src/tool.py:{line}", planning) for line in (1, 4, 5, 8, 9)]
+
+    assert [answer["provenance"] for answer in answers] == ["none"] * 5
+
+
+def test_why_finds_an_edit_after_a_common_first_line(forge, history, capsys):
+    repo, planning, base = history
+    own(planning, "src/view.js")
+    write(repo / "src/view.js", "}\nfunction render(values) {\n  return values.join(', ');\n}\n")
+    forge.provenance.record_map(planning, repo, base=base)
+    helpers = "".join(f"function helper{index}() {{\n  return {index};\n}}\n" for index in range(6))
+    write(repo / "src/view.js", helpers + "}\nfunction render(values, separator) {\n  return values.join(', ');\n}\n")
+
+    payload = why(forge, capsys, repo, at(repo, "src/view.js", "function render(values, separator) {"), planning)
+    brace = why(forge, capsys, repo, "src/view.js:18", planning)
+
+    assert labels(payload) == [("section-02-render", "edited", "medium")]
+    assert brace["provenance"] == "none"
+
+
+def test_why_requirement_flags_an_id_several_plans_use(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    for name in ("a", "b"):
+        shutil.copytree(planning, repo / "plans" / name)
+    write(repo / "plans/b/spec.md", "# Spec\n\nREQ-001: Export reports.\n")
+
+    shared = why(forge, capsys, repo, "REQ-001")
+    single = why(forge, capsys, repo, "REQ-001", repo / "plans/a")
+    assert forge.entrypoint.main(["--pretty", "why", "REQ-001", "--target-dir", str(repo)]) == 0
+    pretty = capsys.readouterr().out
+
+    assert shared["requirement"] == {"id": "REQ-001", "status": "ambiguous", "summary": ""}
+    assert {item["planning_dir"] for item in shared["sections"]} == {str((repo / "plans" / name).resolve())
+                                                                    for name in ("a", "b")}
+    assert any(warning.startswith("2 plans cite REQ-001") for warning in shared["warnings"])
+    assert single["requirement"]["status"] == "current"
+    assert not any("plans cite" in warning for warning in single.get("warnings", []))
+    assert pretty.startswith("REQ-001 (ambiguous)\n  section-01-parse in ")
+    assert f"  section-01-parse in {(repo / 'plans/b').resolve()}\n" in pretty
+    assert "Warning: 2 plans cite REQ-001; " in pretty
+
+
+def test_why_answers_files_forge_never_maps_with_plain_blame(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    (repo / "data.bin").write_bytes(b"\0binary\n")
+    commit(repo, "Human data")
+    write(repo / "src/app.py", "VALUE = 1\n", append=True)
+
+    binary = why(forge, capsys, repo, "data.bin:1", planning)
+    pending = why(forge, capsys, repo, at(repo, "src/app.py", "VALUE = 1"), planning)
+    code, missing = run(forge, capsys, "why", "src/missing.py:1", "--target-dir", str(repo))
+
+    assert binary["provenance"] == "none"
+    assert binary["message"].startswith("no Forge provenance (not a text file Forge maps); plain git blame: ")
+    assert pending["message"] == "no Forge provenance; plain git blame: not committed yet"
+    assert code == 1 and missing["error"] == "src/missing.py does not exist."
+
+
+def test_why_reads_paths_from_the_target_directory(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+
+    nested = why(forge, capsys, repo / "src", f"app.py:{line_of(repo / 'src/app.py', 'def parse(text):')}", planning)
+    code, outside = run(forge, capsys, "why", "../outside.py:1", "--target-dir", str(repo))
+
+    assert nested["query"]["path"] == "src/app.py"
+    assert labels(nested) == [("section-01-parse", "exact", "high")]
+    assert code == 1 and outside["error"].startswith("../outside.py is outside the repository ")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold colons.")
+def test_why_reads_paths_holding_colons(forge, history, capsys):
+    repo, planning, _ = history
+    write(repo / "notes/a:b.txt", "first\nsecond\n")
+    commit(repo, "Human notes")
+
+    payload = why(forge, capsys, repo, "notes/a:b.txt:2", planning)
+
+    assert payload["query"] == {"kind": "line", "path": "notes/a:b.txt", "line": 2}
+    assert payload["message"].endswith('"Human notes"')
+
+
+def test_why_skips_maps_with_malformed_hunks(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    path = planning / "implementation/provenance.json"
+    document = json.loads(path.read_text())
+    document["sections"]["section-01-parse"]["hunks"][0]["commit"] = "--output=x"
+    path.write_text(json.dumps(document))
+
+    payload = why(forge, capsys, repo, "REQ-001", planning)
+
+    assert payload["provenance"] == "none"
+    assert any(warning.startswith(f"Cannot read {path.resolve()}: Not a version 1 provenance map")
+               for warning in payload["warnings"])
+
+
+def test_pretty_postflight_names_the_map_only_when_finish_reports_one(forge):
+    flight = {"stage": "postflight", "phase": "implement", "success": True, "gates": []}
+    path, digest = "/plan/implementation/provenance.json", "ab" * 32
+
+    plain = forge.output.format_flight(flight)
+    recorded = forge.output.format_flight({**flight, "provenance": {"success": True, "path": path, "digest": digest}})
+    kept = forge.output.format_flight({**flight, "provenance": {"success": True, "path": path, "digest": digest,
+                                                                "warning": "History changed."}})
+    failed = forge.output.format_flight({**flight, "provenance": {"success": False, "error": "Git is unavailable"}})
+
+    assert not any(line.startswith("Provenance:") for line in plain)
+    assert recorded == [*plain, f"Provenance: {path} ({digest[:12]})"]
+    assert kept[-1] == f"Provenance: {path} ({digest[:12]}); History changed."
+    assert failed[-1] == "Provenance: not recorded (Git is unavailable)"
+
+
+RENDER_ROWS = (
+    "def render_rows(rows):\n"
+    "    header = ' | '.join(rows[0])\n"
+    "    body = [' | '.join(row) for row in rows[1:]]\n"
+    "    return '\\n'.join([header, *body])\n"
+)
+LOAD = (
+    "def load(path):\n"
+    "    with open(path) as handle:\n"
+    "        rows = handle.read().splitlines()\n"
+    "    return [row.strip() for row in rows if row.strip()]\n"
+)
+SAVE = (
+    "def save(path, rows):\n"
+    "    text = '\\n'.join(rows)\n"
+    "    with open(path, 'w') as handle:\n"
+    "        handle.write(text + '\\n')\n"
+    "    return len(rows)\n"
+)
+
+
+def statuses(payload):
+    return [(item["status"], [span["file"] for span in item["current"]]) for item in payload["sections"][0]["lines"]]
+
+
+def test_why_follows_a_renamed_file_past_the_shim_left_behind(forge, history, capsys):
+    repo, planning, base = history
+    own(planning, "src/view.py")
+    write(repo / "src/view.py", RENDER_ROWS)
+    forge.provenance.record_map(planning, repo, base=base)
+    (repo / "src/view.py").rename(repo / "src/render_view.py")
+    write(repo / "src/view.py", "from src.render_view import *\n")
+
+    moved = why(forge, capsys, repo, at(repo, "src/render_view.py", "    header = ' | '.join(rows[0])"), planning)
+    shim = why(forge, capsys, repo, "src/view.py:1", planning)
+
+    assert labels(moved) == [("section-02-render", "moved", "medium")]
+    assert shim["provenance"] == "none"
+
+
+def test_why_leaves_lines_a_file_held_before_the_map_to_their_authors(forge, history, capsys):
+    repo, planning, base = history
+    imports = "from pathlib import Path\nfrom typing import Any\n"
+    write(repo / "src/other.py", imports + "\n\ndef home() -> Path:\n    return Path.home()\n")
+    commit(repo, "Human other")
+    own(planning, "src/pkg.py")
+    write(repo / "src/pkg.py", imports + "VALUES: dict[str, Any] = {}\n")
+    forge.provenance.record_map(planning, repo, base=base)
+    (repo / "src/pkg.py").unlink()
+
+    untouched = why(forge, capsys, repo, "src/other.py:1", planning)
+    write(repo / "src/other.py", "\n\ndef cwd() -> Path:\n    return Path.cwd()\n", append=True)
+    edited = why(forge, capsys, repo, "src/other.py:1", planning)
+
+    assert untouched["provenance"] == edited["provenance"] == "none"
+
+
+def test_why_follows_the_part_of_a_module_moved_out(forge, history, capsys):
+    repo, planning, base = history
+    own(planning, "src/store.py")
+    write(repo / "src/store.py", LOAD + "\n\n" + SAVE)
+    forge.provenance.record_map(planning, repo, base=base)
+    write(repo / "src/store.py", LOAD)
+    write(repo / "src/save.py", "from src.store import load\n\n\n" + SAVE)
+
+    moved = why(forge, capsys, repo, at(repo, "src/save.py", "    return len(rows)"), planning)
+    kept = why(forge, capsys, repo, at(repo, "src/store.py", "def load(path):"), planning)
+    requirement = why(forge, capsys, repo, "REQ-002", planning)
+
+    assert labels(moved) == [("section-02-render", "moved", "medium")]
+    assert labels(kept) == [("section-02-render", "exact", "high")]
+    [store] = [item for item in requirement["sections"][0]["lines"] if item["file"] == "src/store.py"]
+    assert store["status"] == "moved"
+    assert [(span["file"], span["match"]) for span in store["current"]] == [("src/store.py", "exact"),
+                                                                            ("src/save.py", "moved")]
+
+
+def test_why_needs_half_the_lost_lines_to_follow_them_elsewhere(forge, history, capsys):
+    repo, planning, base = history
+    own(planning, "src/report.py")
+    body = [f"    total_{index} = sum(values[{index}::7])\n" for index in range(8)]
+    write(repo / "src/report.py", "def report(values):\n" + "".join(body) + "    return locals()\n")
+    forge.provenance.record_map(planning, repo, base=base)
+    (repo / "src/report.py").unlink()
+
+    write(repo / "src/summary.py", "def summary(values):\n" + "".join(body[:4]) + "    return total_0\n")
+    four = why(forge, capsys, repo, "src/summary.py:2", planning)
+    write(repo / "src/summary.py", "def summary(values):\n" + "".join(body[:5]) + "    return total_0\n")
+    five = why(forge, capsys, repo, "src/summary.py:2", planning)
+
+    assert four["provenance"] == "none"
+    assert labels(five) == [("section-02-render", "moved", "medium")]
+
+
+@pytest.mark.parametrize("progress", [{"created_at": "x"}, {"events": ["x"]}])
+def test_why_reads_progress_files_without_usable_events(forge, history, capsys, progress):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    write(planning / "implementation/forge-progress.json", json.dumps(progress))
+
+    payload = why(forge, capsys, repo, "REQ-001", planning)
+
+    [section] = payload["sections"]
+    assert section["evidence"]["red"] == section["evidence"]["rulings"] == []
+
+
+def test_why_searches_files_changed_since_the_map_and_all_files_once_its_head_is_gone(forge, history, capsys):
+    repo, planning, base = history
+    write(repo / "src/legacy.py", PARSE.lstrip("\n"))
+    commit(repo, "Human copy")
+    forge.provenance.record_map(planning, repo, base=base)
+    write(repo / "src/app.py", BASE + FORMAT)
+    copy = repo / "plans/blame"
+    shutil.copytree(planning, copy)
+    write(copy / "notes.py", PARSE.lstrip("\n"))
+
+    since = why(forge, capsys, repo, "REQ-001", copy)
+    path = copy / "implementation/provenance.json"
+    document = json.loads(path.read_text())
+    document["head"] = "f" * 40
+    path.write_text(json.dumps(document))
+    gone = why(forge, capsys, repo, "REQ-001", copy)
+
+    assert statuses(since) == [("missing", [])]
+    assert statuses(gone) == [("moved", ["src/legacy.py"])]
+
+
+def test_why_counts_every_file_it_reads_against_the_scan_limits(forge, history, capsys, monkeypatch):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    write(repo / "src/app.py", BASE + FORMAT)
+    (repo / "a.bin").write_bytes(b"\0" * 64)
+    write(repo / "src/parsing.py", PARSE.lstrip("\n"))
+
+    limit = forge.why.MAX_SCAN_BYTES
+    monkeypatch.setattr(forge.why, "MAX_SCAN_BYTES", 1)
+    by_bytes = why(forge, capsys, repo, "REQ-001", planning)
+    monkeypatch.setattr(forge.why, "MAX_SCAN_BYTES", limit)
+    monkeypatch.setattr(forge.why, "MAX_SCAN_FILES", 1)
+    by_files = why(forge, capsys, repo, "REQ-001", planning)
+
+    for payload in (by_bytes, by_files):
+        assert "Searched 1 of 3 files for moved lines." in payload["warnings"]
+        assert statuses(payload) == [("missing", [])]
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="Needs POSIX permissions that bind the user.")
+def test_why_warns_about_files_it_cannot_read(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    write(repo / "src/app.py", BASE + FORMAT)
+    locked = repo / "src/locked.py"
+    write(locked, "SECRET = 1\n")
+    locked.chmod(0)
+    try:
+        payload = why(forge, capsys, repo, "REQ-001", planning)
+    finally:
+        locked.chmod(0o644)
+
+    assert any(warning.startswith("Cannot read src/locked.py: ") for warning in payload["warnings"])
+
+
+def test_why_blames_untracked_paths_holding_glob_characters(forge, history, capsys):
+    repo, planning, _ = history
+    write(repo / "src/a.py", "A = 1\n")
+    commit(repo, "Human a")
+    write(repo / "src/[ab].py", "VALUE = 1\n")
+
+    payload = why(forge, capsys, repo, "src/[ab].py:1", planning)
+
+    assert payload["message"] == "no Forge provenance; plain git blame: untracked file"
+
+
+def test_why_dates_blame_in_the_author_time_zone(forge):
+    assert forge.why._date("1700000000", "+0200") == "2023-11-15"
+    assert forge.why._date("1700000000", "-0500") == "2023-11-14"
+    assert forge.why._date("1700000000", "+2500") == "2023-11-14"
+    assert forge.why._date("x", "+0000") is None
+
+
+def test_why_keeps_an_intact_hunk_of_weak_lines(forge, history, capsys):
+    repo, planning, base = history
+    own(planning, "src/settings.cfg")
+    write(repo / "src/settings.cfg", "debug = true\nport = 8080\n")
+    forge.provenance.record_map(planning, repo, base=base)
+
+    payload = why(forge, capsys, repo, "src/settings.cfg:1", planning)
+
+    assert labels(payload) == [("section-02-render", "exact", "high")]
+
+
+def test_why_leaves_a_neighbour_tail_to_its_author_when_a_function_moves_out(forge, history, capsys):
+    repo, planning, _ = history
+    own(planning, "src/math.js")
+    add = "function add(a, b) {\n  const total = a + b;\n  return total;\n}\n"
+    mul = "function mul(a, b) {\n  const total = a * b;\n  return total;\n}\n"
+    sub = "function sub(a, b) {\n  const delta = a - b;\n  return delta;\n}\n"
+    write(repo / "src/math.js", add + sub)
+    human = commit(repo, "Human math")
+    write(repo / "src/math.js", add + mul + sub)
+    forge.provenance.record_map(planning, repo, base=human)
+    write(repo / "src/math.js", add + sub)
+    write(repo / "src/mul.js", mul)
+
+    tail = why(forge, capsys, repo, "src/math.js:4", planning)
+    moved = why(forge, capsys, repo, "src/mul.js:2", planning)
+
+    assert tail["provenance"] == "none"
+    assert labels(moved) == [("section-02-render", "moved", "medium")]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 import json
@@ -321,7 +322,17 @@ def format_flight(payload: dict[str, Any], indent: str = "") -> list[str]:
     blocking = payload.get("blocking_gates") or []
     if blocking:
         lines.append(f"{indent}Blocking: {', '.join(blocking)}")
+    provenance = payload.get("provenance")
+    if isinstance(provenance, dict):
+        lines.append(f"{indent}Provenance: {_provenance_line(provenance)}")
     return lines
+
+
+def _provenance_line(result: dict[str, Any]) -> str:
+    if not result.get("success"):
+        return f"not recorded ({result.get('error')})"
+    line = f"{result.get('path')} ({str(result.get('digest', ''))[:12]})"
+    return f"{line}; {result['warning']}" if result.get("warning") else line
 
 
 def _next_step_lines(payload: dict[str, Any]) -> list[str]:
@@ -624,7 +635,9 @@ def failure_summary(payload: dict[str, Any], *, pretty: bool = False) -> dict[st
             "output_schema": "forge-flight-summary-v1"}
 
 
-def print_json(payload: dict[str, Any], exit_code: int = 0) -> int:
+def print_json(payload: dict[str, Any], exit_code: int = 0,
+               text: Callable[[dict[str, Any]], list[str]] | None = None) -> int:
+    """Print JSON, or text with --pretty: `text` renders a payload `format_pretty` does not know."""
     streams = _session._GATE_STREAMS.get()
     context = _session._CLI_CONTEXT.get()
     pretty = context["pretty"] if context is not None else _session.PRETTY_OUTPUT
@@ -635,7 +648,7 @@ def print_json(payload: dict[str, Any], exit_code: int = 0) -> int:
             and any(isinstance(item, dict) and item.get("success") is False and "gates" in item for item in flights)):
         payload = failure_summary(payload, pretty=pretty)
     if streams is None and pretty:
-        print(format_pretty(payload))
+        print("\n".join(text(payload)) if text else format_pretty(payload))
     else:
         print(json.dumps(payload, sort_keys=True, separators=(",", ":")), file=streams[0] if streams else None)
     return exit_code
