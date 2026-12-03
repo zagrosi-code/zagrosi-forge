@@ -1,5 +1,13 @@
 # Releases
 
+## 0.7.3 — clean detached refusal on Windows
+
+- Detached implementation (`--implementation-root`) and `implement-evidence-handoff` refuse on hosts without POSIX semantics, such as Windows, instead of crashing with `ModuleNotFoundError: No module named 'fcntl'`. Detached commands exit 1 with `unsupported-detached-platform`. The handoff answers in its closed envelope with `HANDOFF_PLATFORM_UNAVAILABLE` and exit 3. Both refuse before opening the implementation root or loading lock code.
+- `status` on a detached implementation root reports `unsupported-detached-platform` on those hosts instead of an I/O failure.
+- Tests simulate a non-POSIX host for every detached command and detached `status` on every OS, and a Windows-only test runs the real entrypoint. The lazy-handler test now runs on Windows too.
+
+No model trials were run for this release.
+
 ## 0.7.2 — directory listings and skill-only installs
 
 - Skill-only installs, such as `npx skills add`, copy each skill without `scripts/zagrosi_skills.py`. Every skill now stops when the helper is missing and points to the [plugin install steps](../README.md#install).

@@ -5,14 +5,16 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import subprocess
 import sys
 import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
-from forge_test_helpers import DETACHED_POSIX_ONLY, SCRIPT, load_zagrosi_module, write_lean_plan_fixture
+from forge_test_helpers import SCRIPT, load_zagrosi_module, run_script_raw, simulate_detached_host, write_lean_plan_fixture
 from runtime_support import load_entrypoint
 from test_runtime_performance import requires_interval_timer
 
@@ -30,24 +32,102 @@ def test_normal_workflow_imports_leave_detached_engine_unloaded():
     })
 
 
-@DETACHED_POSIX_ONLY
+def cli_commands(parser: argparse.ArgumentParser) -> dict[tuple[str, ...], argparse.ArgumentParser]:
+    """Leaf commands by argv prefix, each parser once despite aliases; every subcommand level is required."""
+    commands: dict[tuple[str, ...], argparse.ArgumentParser] = {}
+    pending: list[tuple[tuple[str, ...], argparse.ArgumentParser]] = [((), parser)]
+    while pending:
+        path, command = pending.pop()
+        children = [action for action in command._actions if isinstance(action, argparse._SubParsersAction)]
+        if not children:
+            commands[path] = command
+        for action in children:
+            assert action.required, command.prog
+            unique: dict[int, tuple[tuple[str, ...], argparse.ArgumentParser]] = {}
+            for name, child in action.choices.items():
+                unique.setdefault(id(child), ((*path, name), child))
+            pending.extend(unique.values())
+    return commands
+
+
 def test_every_cli_command_resolves_its_lazy_handler():
     forge = load_zagrosi_module()
     cli = forge.cli
-    parser = cli.build_parser()
-    pending = [parser]
-    while pending:
-        command = pending.pop()
-        children = [action for action in command._actions if isinstance(action, argparse._SubParsersAction)]
-        if children:
-            for action in children:
-                assert action.required, command.prog
-                pending.extend(action.choices.values())
-            continue
+    for command in cli_commands(cli.build_parser()).values():
         handler = command.get_default("handler")
         assert isinstance(handler, tuple) and len(handler) == 2, command.prog
         module = importlib.import_module(f".{handler[0]}", cli.__package__)
         assert callable(getattr(module, handler[1])), command.prog
+
+
+def detached_argv(path: tuple[str, ...], command: argparse.ArgumentParser, root: Path) -> list[str]:
+    """The smallest valid argv that selects detached mode for one command."""
+    argv = list(path)
+    for action in command._actions:
+        if action.required and action.option_strings and action.dest != "implementation_root":
+            value = sorted(action.choices)[0] if action.choices else str(root.parent / action.dest)
+            argv += [action.option_strings[0], value]
+    return [*argv, "--implementation-root", str(root)]
+
+
+@pytest.fixture
+def non_posix_forge(monkeypatch):
+    """A fresh runtime on a simulated non-POSIX host where, as on Windows, importing fcntl fails."""
+    forge = load_zagrosi_module()
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    simulate_detached_host(monkeypatch, forge, "nt")
+    return forge
+
+
+def test_detached_commands_refuse_non_posix_hosts_before_loading_fcntl(tmp_path, capsys, non_posix_forge):
+    forge = non_posix_forge
+    detached = {
+        path: command for path, command in cli_commands(forge.cli.build_parser()).items()
+        if any("--implementation-root" in action.option_strings for action in command._actions)
+    }
+    assert {path[0] for path in detached} >= {"implement-setup", "implement-record-section", "implement-evidence-handoff"}
+    contract = forge.detached_contract
+    for path, command in sorted(detached.items()):
+        exit_code = forge.cli.main(detached_argv(path, command, tmp_path / "-".join(path) / "root"))
+        output = capsys.readouterr().out
+        result = json.loads(output)
+        if path == ("implement-evidence-handoff",):
+            assert exit_code == contract.HANDOFF_CLOSED_ERROR_CODES["HANDOFF_PLATFORM_UNAVAILABLE"]
+            assert result == {
+                "schema": contract.HANDOFF_ERROR_SCHEMA, "purpose": contract.HANDOFF_ERROR_PURPOSE, "section": "S26",
+                "status": "failed", "closed_error_code": "HANDOFF_PLATFORM_UNAVAILABLE",
+            }
+            assert output.encode() == forge.handoff_wire.canonical_json_bytes(result)
+        else:
+            assert exit_code == 1, path
+            assert result["error_code"] == "unsupported-detached-platform", path
+            assert result["mode"] == "detached-frozen" and "POSIX" in result["error"], path
+    assert not any(tmp_path.iterdir())
+
+
+def test_detached_status_refuses_non_posix_hosts(tmp_path, capsys, non_posix_forge):
+    config = tmp_path / "zagrosi_implement_config.json"
+    config.write_text("{}")
+    assert non_posix_forge.cli.main(["status", "--path", str(tmp_path)]) == 1
+    assert json.loads(capsys.readouterr().out)["error_code"] == "unsupported-detached-platform"
+    assert list(tmp_path.iterdir()) == [config]
+
+
+@pytest.mark.skipif(os.name == "posix", reason="Runs the real entrypoint where detached execution is unavailable")
+def test_entrypoint_refuses_detached_commands_on_this_host(tmp_path):
+    config = tmp_path / "zagrosi_implement_config.json"
+    config.write_text("{}")
+    setup = run_script_raw(SCRIPT, "implement-setup", "--sections-dir", str(tmp_path / "sections"),
+                           "--implementation-root", str(tmp_path / "root"))
+    status = run_script_raw(SCRIPT, "status", "--path", str(tmp_path))
+    for refused in (setup, status):
+        assert refused.returncode == 1, refused.stderr
+        assert json.loads(refused.stdout)["error_code"] == "unsupported-detached-platform"
+    handoff = run_script_raw(SCRIPT, "implement-evidence-handoff", "--implementation-root", str(tmp_path / "root"),
+                             "--section", "S26")
+    assert json.loads(handoff.stdout)["closed_error_code"] == "HANDOFF_PLATFORM_UNAVAILABLE", handoff.stderr
+    assert handoff.returncode != 0 and "Traceback" not in setup.stderr + status.stderr + handoff.stderr
+    assert list(tmp_path.iterdir()) == [config]
 
 
 @pytest.mark.parametrize("depth", ["lean", "fast", "standard", "deep"])

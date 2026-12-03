@@ -8,7 +8,6 @@ import os
 import subprocess
 
 from . import detached_authority as _detached_authority
-from . import detached_context as _detached_context
 from . import detached_contract as _detached_contract
 from . import handoff_host as _handoff_host
 from . import handoff_wire as _handoff_wire
@@ -30,6 +29,10 @@ def detached_implement_evidence_handoff(args: argparse.Namespace) -> int:
                 section=section_token,
             )
         section = contract["section"]
+        failure_stage = "platform"
+        _detached_contract.require_detached_host()
+        from . import detached_context as _detached_context
+
         failure_stage = "authority"
         with _detached_context.open_detached_context(
             None,
