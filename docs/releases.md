@@ -1,5 +1,15 @@
 # Releases
 
+## 0.7.8 — release gate covers skill-linked docs
+
+- The release check (`tools/sync_release.py --check --base`) now asks for a new version when a change reaches files that agents and skills load through relative Markdown links, not only `agents/`, `skills/` and `scripts/`. Before, a fix to `docs/delivery.md`, which the Forge router links, shipped under the old version, so Claude Code installs kept the stale copy.
+  - Links in `docs/` Markdown are followed further; a linked README, example or other file counts but is not followed.
+  - Links at the base count too, so deleting a linked doc needs a release even while its link dangles.
+  - Links are read with Forge's own link grammar: angle brackets, titles and percent-encoding. URLs and anchors are ignored.
+- On this repository the gate now covers `docs/build-measurements.md`, `docs/collaboration.md`, `docs/delivery.md`, `docs/delivery-artifacts.md`, `docs/required-checks.md`, `docs/section-groups.md` and `examples/release-handoff/README.md`. `docs/releases.md` and `README.md` stay outside it.
+
+No model trials were run for this release.
+
 ## 0.7.7 — sturdier whole-change review
 
 - The helpers read the [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s saved progress. `status` reports `whole_change_review.state`, with the saved findings and rulings as `whole_change_review.notes`:
