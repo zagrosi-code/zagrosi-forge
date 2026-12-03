@@ -9,7 +9,7 @@ from pathlib import Path
 import stat
 import subprocess
 
-from . import artifacts, context, ownership, policy, sections, session, storage
+from . import artifacts, context, lessons, ownership, policy, sections, session, storage
 
 _IGNORED_SOURCE_DIRECTORIES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
@@ -325,6 +325,8 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
         ".mutable-state.lock", "debug.json", "debug.json.lock",
     ))
     excluded.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
+    # Finish's learning step may add lessons after the integration capture.
+    excluded.update(target_dir / name for name in lessons.PATHS)
     excluded.update(planning_dir / name for name in (
         "zagrosi_plan_config.json", "deep_plan_config.json", "traceability.md", "forge-report.md",
     ))

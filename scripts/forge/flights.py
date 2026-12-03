@@ -271,7 +271,7 @@ def implement_postflight_report(
 def _implement_postflight_report(
     planning_dir: Path, args: argparse.Namespace, *, candidate_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    from . import integrity, mutable_inputs, verification
+    from . import integrity, lessons, mutable_inputs, verification
 
     mode = _gates.effective_flight_mode(args)
     if mode == "off":
@@ -336,6 +336,8 @@ def _implement_postflight_report(
         gates.append(_gates.direct_gate("integration-verification", integration["success"], integration))
         if (scan := integrity.postflight_report(planning_dir, target_dir)) is not None:
             gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
+        if (lessons_report := lessons.check(target_dir)) is not None:
+            gates.append(_gates.direct_gate("lessons", lessons_report["success"], lessons_report))
     if candidate_state is None and recording_status["pending_sections"]:
         gates.append(_gates.direct_gate("pending-completion", False, {
             "pending_sections": recording_status["pending_sections"],

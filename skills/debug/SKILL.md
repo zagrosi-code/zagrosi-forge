@@ -130,8 +130,9 @@ until `--escalation` records a route:
 ## Learn
 
 Once fixed, record what would have caught the bug earlier with `--lesson` and
-`--applies-when`. Lessons stay in the record for a future learning loop; apply
-them elsewhere only when the user asks.
+`--applies-when`. A plan's Finish routes them through
+[Learn](../implement/references/finish-review.md#learn); otherwise apply
+them only when the user asks.
 
 ## Report
 

@@ -67,7 +67,7 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
             gaps.insert(0, "Add a `Behavior:` line.")
         if gaps:
             errors.append(f"{req_id} needs Behavior, Expected, and runnable verification: {' '.join(gaps[:2])}")
-        if re.search(r"(?im)^\w[\w ]*:\s*(?:TBD|TODO|pending|<[^>]*>)\s*$", contract):
+        if _policy.UNFINISHED_FIELD_RE.search(contract):
             errors.append(f"{req_id} still has unfinished contract fields.")
     if not ids:
         errors.append("Contract needs visible ### REQ-* mappings.")
@@ -139,7 +139,7 @@ def create_plan_scaffold(spec_file: Path, depth: str, *, detached: bool = False)
             section: (scaffold + "\n# Draft: choose section boundaries before implementation\n\n"
                       "## Contract\n" + "\n".join(bodies) + "\n## Owned files\nTODO\n\n"
                       '## Compatibility\n```json\n{"version": 1, "mode": "TODO"}\n```\n\n'
-                      "## Evidence\nTODO\n\n## Review\nVerdict: blocked\nReviewed: TODO\n"),
+                      "## Evidence\nTODO\nRisk: TODO\nRollback: TODO\n\n## Review\nVerdict: blocked\nReviewed: TODO\n"),
         }
         index.parent.mkdir()
         for path, content in drafts.items():

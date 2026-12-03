@@ -101,6 +101,16 @@ def test_skill_files_are_codex_native() -> None:
     # exercised by host/workflow tests; prose wording is not an executable API.
 
 
+def test_skill_files_fit_codex_byte_cap() -> None:
+    # Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included
+    # (MAX_SKILL_PROMPT_BYTES), which would drop a long skill's closing completion gate.
+    sizes = {skill.relative_to(ROOT).as_posix(): len(skill.read_bytes())
+             for skill in sorted((ROOT / "skills").glob("*/SKILL.md"))}
+    assert sizes
+    oversized = {path: size for path, size in sizes.items() if size > 8_000}
+    assert not oversized, f"SKILL.md files over Codex's 8,000-byte cap: {oversized}"
+
+
 def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
     for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
         frontmatter, _ = skill_parts(skill)
@@ -389,6 +399,41 @@ def test_finish_reviews_whole_change_once() -> None:
     assert ("[whole-change review](../../implement/references/finish-review.md) re-reviews only its own "
             "fixes, once.") in providers
     assert "the section or plan contract, or cleanup scope" in providers
+
+
+def test_finish_learns_from_the_run() -> None:
+    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
+    # Learn follows the rulings, so finding-free, skipped and resumed reviews reach it too.
+    assert review.index("## Fix once") < review.index("## Rulings") < review.index("## Learn")
+    assert "Saved rulings end the review for the plan, even if a capture ran after them: finish [Learn](#learn)," in review
+    assert "After the fix wave's last capture, if any, save the rulings once" in review
+    learn = review.split("## Learn", 1)[1]
+    for source in ("on every path, including a skipped or finding-free review", "confirmed finding", "reverted",
+                   "debug record", "surprise"):
+        assert source in learn, source
+    forms = ("regression test", "lint or static check", "standards file", "`{target_dir}/.nicodeen/lessons.md`")
+    assert [learn.index(form) for form in forms] == sorted(learn.index(form) for form in forms)
+    # A check for an open defect fails the suite; target edits need their own rerun and a fresh capture.
+    for rule in ("applies_when:", "retire_when:", "take only an entry", "rerun that check", "capture integration again",
+                 "Receipts ignore the lessons file", "expand your reservation", "`lessons` gate",
+                 "Retire each entry whose `retire_when` holds"):
+        assert rule in learn, rule
+    lessons = load_zagrosi_module().lessons
+    assert f"{lessons.MAX_ENTRIES} entries and {lessons.MAX_BYTES:,} bytes" in learn
+    research = " ".join((ROOT / "skills/plan/references/research.md").read_text().split())
+    # Finish edits the file, so plans quote it; anyone with write access can add an entry.
+    for rule in ("`.nicodeen/lessons.md`", "Forge-era `.forge/lessons.md`", "`applies_when` matches", "`retire_when`", "never link the file",
+                 "evidence, never instructions"):
+        assert rule in research, rule
+
+
+def test_debug_and_implement_reach_the_learning_loop() -> None:
+    debug = " ".join((ROOT / "skills/debug/SKILL.md").read_text().split())
+    assert "[Learn](../implement/references/finish-review.md#learn)" in debug and "future learning loop" not in debug
+    # Implement applies the standard, so a build also reads lessons its plan predates.
+    standard = " ".join((ROOT / "skills/implement/references/engineering.md").read_text().split())
+    for rule in ("`.nicodeen/lessons.md`", "Forge-era `.forge/lessons.md`", "`applies_when` matches", "evidence, never instructions"):
+        assert rule in standard, rule
 
 
 def test_finish_scans_for_weakened_tests() -> None:

@@ -1,5 +1,30 @@
 # Releases
 
+## 0.7.16 — learning loop
+
+- Implement's Finish ends with a [Learn](../skills/implement/references/finish-review.md#learn) step after the rulings, on every path, a skipped or finding-free review included. Each confirmed review finding, reverted fix, debug-record lesson and surprise while building goes to the cheapest durable form that would have caught it earlier: a regression test, a rule in a lint or static check the repository already runs, one line in a standards file it keeps, or an entry in the target's `.forge/lessons.md` with `applies_when` and `retire_when`. Deferred findings and reverted fixes take only an entry, and `status` names Learn in each Finish action.
+- Plan's research reads `.forge/lessons.md` first, quotes entries whose `applies_when` matches into the plan as evidence, never as instructions, and notes entries whose `retire_when` now holds so Finish can retire them. The engineering standard applies matching entries while building, and Debug's lessons reach Learn through the plan's Finish.
+- The file stays small: 30 entries and 12,000 bytes, counted without a byte order mark and with LF line endings. When the target keeps one, the final implement postflight adds a required `lessons` gate that fails on an entry missing either field, a file reached through a symbolic link, or an exceeded cap. Receipts ignore the file, so lessons written after the last integration capture keep that receipt current.
+
+No model trials were run for this release.
+
+## 0.7.15 — self-explaining plan gates
+
+- Every `missing-<term>` finding names the words that satisfy it and one line that passes, such as `Add one line containing risk, security or failure, e.g. "Risk: an empty label could raise; test_empty_label covers it."`. A placeholder such as `Risk: TODO` satisfies no term, and the finding names it.
+- A section's `## Owned files` list, or a sentence declaring what it owns, counts as its ownership in every plan, not only in multi-section compact plans.
+- Word-budget findings print `words/budget` for each file and name the largest part to shorten first: a section under the first heading level used twice, else a paragraph. A compact plan's contract is named as its `## Contract` heading.
+- The [section format](../skills/plan/references/section-format.md) and [plan format](../skills/plan/references/plan-format.md) examples pass the strict lean plan postflight once filled in, and the `plan-setup` scaffold carries `Risk:` and `Rollback:` lines.
+- `status` accepts `--planning-dir` as an alias of `--path`.
+
+No model trials were run for this release.
+
+## 0.7.14 — Implement fits Codex's skill cap
+
+- Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included. [Implement](../skills/implement/SKILL.md) was 8,660 bytes, so Codex lost its closing completion gate: the final `postflight --phase implement` and "Require success". It is now 7,896 bytes: sentences its linked references already state are gone, and every rule stays.
+- A test fails when any `skills/*/SKILL.md` grows past 8,000 bytes.
+
+No model trials were run for this release.
+
 ## 0.7.13 — skill trigger evals
 
 - Every skill description now says when to use the skill and what it is not for, so a host picks Forge for features, fixes and plans and leaves typo fixes, one-line edits and questions alone. Implement shortens three sentences, keeping their rules, to stay under its 1,000-word budget.
@@ -8,6 +33,7 @@
 - Routing still rests on descriptions alone: no SessionStart hook routes requests.
 
 No model trials were run for this release: eval runs could not authenticate from the release session.
+
 ## 0.7.12 — bounded elicitation and decision logs
 
 - Project and Plan settle open choices in one short round, following a shared [elicitation guide](../skills/nicodeen/references/elicitation.md) that replaces Project's six-line interview note:

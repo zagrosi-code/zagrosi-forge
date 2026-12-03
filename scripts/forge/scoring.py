@@ -189,7 +189,7 @@ def implementation_readiness_analysis(
         section_payloads.append(metrics)
         verified = _markdown.has_verification(text)
         terms = {key: value for key, value in _policy.READINESS_TERMS.items() if not verified or key not in {"tdd", "commands"}}
-        if shared and metrics["file_count"]:
+        if metrics["file_count"] and (shared or _ownership.declares_ownership(text)):
             terms.pop("ownership", None)  # The section's owned file list is its ownership.
         for term_text, groups in _quality.shared_term_texts(terms, text, shared):
             _quality.add_term_findings(findings, term_text, groups, path, "medium")

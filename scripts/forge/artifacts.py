@@ -144,15 +144,20 @@ def implementation_plan_path(planning_dir: Path) -> Path | None:
     return compact["path"] if compact and not compact["errors"] else None
 
 
+def compact_heading(compact: dict[str, Any], name: str) -> str:
+    """The compact plan heading that holds an artifact; tests prefer `## Contract` when the plan has one."""
+    if name == "tdd" and compact["headings"].get("contract"):
+        return "contract"
+    return _policy.COMPACT_PLAN_HEADINGS[name]
+
+
 def planning_artifact_text(planning_dir: Path, name: str, path: Path | None = None) -> str:
     path = path or planning_artifacts(planning_dir).get(name)
     if not path or not path.is_file():
         return ""
     compact = compact_plan_descriptor(planning_dir)
     if compact and path == compact["path"] and name in _policy.COMPACT_PLAN_HEADINGS:
-        if name == "tdd" and compact["headings"].get("contract"):
-            return compact["headings"]["contract"]
-        return compact["headings"].get(_policy.COMPACT_PLAN_HEADINGS[name], "")
+        return compact["headings"].get(compact_heading(compact, name), "")
     return _storage.read_text(path)
 
 

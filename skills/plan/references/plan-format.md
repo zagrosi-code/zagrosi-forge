@@ -9,7 +9,7 @@ Put this metadata in `sections/index.md`, beside its config/manifest blocks:
 
 ```markdown
 <!-- NICODEEN_META
-{"artifact_type":"compact_plan","depth_mode":"deep","source":"spec.md"}
+{"artifact_type":"compact_plan","depth_mode":"lean","source":"spec.md"}
 END_NICODEEN_META -->
 ```
 
