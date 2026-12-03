@@ -41,18 +41,21 @@ When unsure, treat the choice as costly. Never invent answers.
 Log each triaged choice once, under `## Decisions` in the owning record; write
 no separate interview file.
 
-| ID | REQ | Decision | Reversibility | Decided by | Reason |
+| ID | REQ | Decision | Reversibility | Decided by | Rationale |
 |---|---|---|---|---|---|
 | DEC-001 | REQ-002 | Keep sessions in Postgres | costly | user | Q1 answer: "Postgres; no new service." |
 | DEC-002 | REQ-001 | Name the flag `--dry-run` | reversible | default | Matches the existing flags. |
 
-- `ID` is a unique `DEC-*`. Plan cites a split spec's IDs rather than copying
-  its rows, and numbers new decisions after them.
-- `REQ` names at least one requirement the decision serves.
+- `ID` is a `DEC-*` unique across the project or plan. Plan cites a split
+  spec's IDs rather than copying its rows, and numbers new decisions after them.
+- `REQ` names at least one requirement the decision serves. A split spec names
+  only its own; a route without requirement IDs writes `-`.
 - `Reversibility` is `reversible`, `costly` or `irreversible`.
 - `Decided by` is `user` for an answer, including an explicit delegation quoted
-  in `Reason`; otherwise `default`.
+  in `Rationale`; otherwise `default`.
 
-Postflight rejects a `costly` or `irreversible` choice decided by `default`, a
-missing or unknown `REQ-*`, a repeated ID, an empty cell and any other value.
-Free-form `DEC-*` notes in older plans stay valid but unchecked.
+Postflight and plan admission check every table whose header names
+`Reversibility` and `Decided by`. They reject a `costly` or `irreversible`
+choice decided by `default`, a missing or unknown `REQ-*`, an ID reused for
+another decision, an empty cell and any other value. Free-form `DEC-*` notes,
+`decisions.md` ledgers and state-first plans stay unchecked.
