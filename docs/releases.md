@@ -1,5 +1,13 @@
 # Releases
 
+## 0.7.2 — directory listings and skill-only installs
+
+- Skill-only installs, such as `npx skills add`, copy each skill without `scripts/zagrosi_skills.py`. Every skill now stops when the helper is missing and points to the [plugin install steps](../README.md#install).
+- The README opens with what Forge does and adds [Privacy and data](../README.md#privacy-and-data): no telemetry or accounts, opt-in team sync and provider reviews, the helper commands skills pre-approve, and what the Codex installer writes.
+- Listing metadata meets directory limits: a Codex short description within 30 characters, the `Developer Tools` category in both Codex manifests, a logo, privacy and license URLs, a Claude Code `displayName`, one shared description and wider keywords. A test guards these limits.
+
+Runtime code is unchanged apart from regenerated manifests. No model trials were run for this release.
+
 ## 0.7.1 — renamed privileged handoff paths
 
 - The detached privileged APFS evidence handoff now uses `/var/db/unit12/dec075` as its evidence root, `/usr/local/share/unit12-prereqs/` for its receipts, `/usr/local/libexec/unit12-prereqs/` for the pinned Python and Git, and `/usr/local/libexec/unit12-gates/` for the S26 and S28 gate runners. The frozen root and verifier command digests, the [detached protocol](../skills/zagrosi-implement/references/detached-protocol.md) and the contract that pins it change with these paths.

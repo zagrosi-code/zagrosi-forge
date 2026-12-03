@@ -23,8 +23,7 @@ reuse the same task across phases and delegated agents.
 Use the least process that preserves correctness. Apply the all-depth
 [engineering standard](references/engineering.md). Keep control flow readable,
 reuse shared behavior with its caller contracts, and measure performance claims.
-Read the admitted plan's depth;
-use it as `{depth}` throughout. Require `sections/index.md`; its parent is
+Use the admitted plan's depth as `{depth}` throughout. Require `sections/index.md`; its parent is
 `planning_dir`; `target_dir` defaults to the repo. A state-first plan (`status.json`
 beside `plan.md`) follows [state-first](references/state-first.md) instead.
 
@@ -32,6 +31,8 @@ Resolve absolute `plugin_root`: the plugin directory two levels above this skill
 folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code
 substitutes it when loading this skill: `${CLAUDE_PLUGIN_ROOT}`. Literal text there
 means the file was read directly: derive the path; no such shell variable exists.
+Without `scripts/zagrosi_skills.py` there, stop; ask the user to install Forge:
+https://github.com/zagrosi-code/zagrosi-forge#install.
 Run every helper command, including returned argv arrays, with the exact prefix
 `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+; `python` or
 `py -3` on Windows); host pre-approvals match that text.
@@ -75,7 +76,7 @@ authorization. Keep fresh evidence reusable and unfinished checks visible.
    inspect cosmetic changes. If a meaningful test fails in mutable mode, save its
    result before source edits with `implement-progress --planning-dir "{planning_dir}" --section
    "{section}" --stage red --command "{test command}" --result "{observed failure}"`.
-   This structured checkpoint preserves recovery evidence; prose alone does not.
+   Prose alone is not a recovery checkpoint.
 3. Reuse existing code and native facilities. For dependencies, verify the latest
    stable and the resolved version. Prefer direct functions and avoid speculative layers.
    Preserve validation, authorization, integrity, ownership, and rollback.
@@ -122,7 +123,7 @@ receipt must match final code and contracts; later edits require refreshed
 verification. Only current receipts determine completion; superseded ones stay in
 [receipt history](references/verification.md#receipt-history).
 
-For externally run checks or inspection-only changes, explicitly label the source
+For externally run checks or inspection-only changes, label the source
 and outcome (`attestation` or `inspection`, `passed`) with actual evidence;
 never present these as captured execution. Legacy free text remains readable but
 cannot prove new completion. Manual evidence cannot replace a required compatibility
