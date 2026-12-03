@@ -146,11 +146,12 @@ def integration_report(planning_dir: Path, target_dir: Path) -> dict:
                and receipt.get("source") == "captured" and "seconds" in receipt else {})}
 
 
-def _capture(command: list[str], target: Path, timeout: float) -> dict:
+def _capture(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None) -> dict:
+    """Run one explicit argv; env adds variables to the inherited environment."""
     from .child_process import execute
 
     started = datetime.now(timezone.utc)
-    result = execute(command, target, timeout=timeout, output_limit=2000)
+    result = execute(command, target, timeout=timeout, env=env, output_limit=2000)
     return {"source": "captured", "run_id": uuid.uuid4().hex,
             "started_at": started.isoformat(), "finished_at": datetime.now(timezone.utc).isoformat(),
             "command": command, "exit_code": result["returncode"],
