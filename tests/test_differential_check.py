@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import random
@@ -30,6 +31,7 @@ def cleanup(tmp_path):
     target = repository(tmp_path / "repo")
     (target / "src/labels.py").write_text(TYPED, encoding="utf-8")
     git(target, "commit", "-qam", "typed")
+    git(target, "branch", "-M", "main")  # the default base, whatever init.defaultBranch says
     git(target, "branch", "basis")
     (target / "src/labels.py").write_text(SAME, encoding="utf-8")  # an uncommitted, behavior-preserving cleanup
     return SimpleNamespace(target=target, planning=make_plan(tmp_path / "plan", "standard"))
@@ -39,9 +41,9 @@ def declare(p, *probes, **extra):
     (p.planning / PROBES).write_text(json.dumps({"version": 1, **extra, "probes": list(probes)}), encoding="utf-8")
 
 
-def check(forge, capsys, p, *extra):
+def check(forge, capsys, p, *extra, base="basis"):
     """List the probes, then run them approved by the listed digest."""
-    command = ("differential-check", "--planning-dir", p.planning, "--target-dir", p.target, "--base", "basis", *extra)
+    command = ("differential-check", "--planning-dir", p.planning, "--target-dir", p.target, "--base", base, *extra)
     code, listed = invoke(forge, capsys, *command)
     if listed.get("error_code") != "differential-approval-needed":
         return code, listed
@@ -96,11 +98,34 @@ def test_runner_generates_bounded_inputs_from_hints_with_a_fixed_seed(forge):
     with pytest.raises(runner.Opaque):
         runner.canonical([object()])
 
+    def lazy():
+        print("start")
+        yield 1
+        raise ValueError("boom")
+
+    outcome = runner.call(lazy, {"args": [], "kwargs": {}})
+    assert outcome["stdout"] == "start\n" and outcome["returned"]["items"] == [1]
+    assert outcome["returned"]["raised"] == {"type": "builtins.ValueError", "message": "boom"}
+    groups = runner.canonical(itertools.groupby("aab"))["items"]
+    assert [group["tuple"][1]["items"] for group in groups] == [["a", "a"], ["b"]]
+
+    class Node:
+        def __init__(self):
+            self.tag = "r"
+
+        def __repr__(self):
+            return f"<Node at {id(self):#x}>"
+
+    assert runner.canonical(Node())["attrs"] == {"dict": [["tag", "r"]]}
+    with pytest.raises(runner.Opaque):
+        runner.canonical(type("Bare", (), {"__repr__": lambda self: f"<Bare at {id(self):#x}>"})())
+
 
 def test_plan_text_never_runs_unapproved(forge, capsys, cleanup, tmp_path):
     marker = tmp_path / "ran"
     probe = [sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"]
-    declare(cleanup, {"id": "marker", "argv": probe}, {"id": "normalize", "callable": "src.labels:normalize"})
+    declare(cleanup, {"id": "marker", "argv": probe},
+            {"id": "normalize", "callable": "src.labels:normalize", "examples": [[" a "], {"kwargs": {"value": "b"}}]})
     command = ("differential-check", "--planning-dir", cleanup.planning, "--target-dir", cleanup.target, "--keep-env", "HOME")
     for extra in ((), ("--approve", "0" * 64)):
         code, listed = invoke(forge, capsys, *command, *extra)
@@ -108,7 +133,8 @@ def test_plan_text_never_runs_unapproved(forge, capsys, cleanup, tmp_path):
     command_run, callable_run = listed["runs"]
     assert command_run == {"id": "marker", "argv": probe, "stdin": "", "files": {}, "normalize": [], "replace": [],
                            "timeout": None}
-    assert callable_run["python"] == [sys.executable] and callable_run["examples"] == 0 and callable_run["count"] == 20
+    assert callable_run["python"] == [sys.executable] and callable_run["callable"] == "src.labels:normalize"
+    assert callable_run["examples"] == [{"args": [" a "], "kwargs": {}}, {"args": [], "kwargs": {"value": "b"}}]
     assert not marker.exists() and not (cleanup.planning / RECEIPT).exists()
     approved = listed["next_command"]
     assert approved[-2:] == ["--approve", listed["probes_sha256"]] and approved[-4:-2] == ["--keep-env", "HOME"]
@@ -118,8 +144,8 @@ def test_plan_text_never_runs_unapproved(forge, capsys, cleanup, tmp_path):
 
 def test_equivalent_cleanup_claims_only_the_exercised_inputs(forge, capsys, cleanup):
     declare(cleanup, {"id": "normalize", "callable": "src.labels:normalize"},
-            {"id": "cli", "argv": [sys.executable, "-c", "import sys; from src.labels import normalize; "
-                                   "print(repr(normalize(open('in.txt').read() + sys.stdin.read())))"],
+            {"id": "cli", "argv": [sys.executable, "-c", ("import sys; from src.labels import normalize; "
+                                                         "print(repr(normalize(open('in.txt').read() + sys.stdin.read())))")],
              "stdin": " tail \n", "files": {"in.txt": "  head"}})
     (cleanup.target / "src/labels.py").write_text(SAME, encoding="utf-8")
     code, result = check(forge, capsys, cleanup)
@@ -162,19 +188,25 @@ def test_declared_normalizations_and_the_base_rerun(forge, capsys, cleanup):
     assert result["error_code"] == "differential-diverged", result
 
 
-def test_probes_must_run_code_from_the_copies(forge, capsys, cleanup):
-    (cleanup.target / "src/plain.py").write_text("def echo(value):\n    return value\n", encoding="utf-8")
+def test_probes_must_run_code_from_the_copies(forge, capsys, cleanup, tmp_path):
+    (cleanup.target / "src/plain.py").write_text("from os import remove\n\n\ndef echo(value):\n    return value\n",
+                                                 encoding="utf-8")
     git(cleanup.target, "add", "src/plain.py")
     git(cleanup.target, "commit", "-qm", "plain")
     git(cleanup.target, "branch", "-f", "basis")
-    declare(cleanup, {"id": "stdlib", "callable": "json:dumps", "examples": [[1]]},
+    kept = tmp_path / "kept.txt"
+    kept.write_text("host file\n", encoding="utf-8")
+    declare(cleanup, {"id": "stdlib", "callable": "os:remove", "examples": [[str(kept)]]},
+            {"id": "reexport", "callable": "src.plain:remove", "examples": [[str(kept)]]},
             {"id": "missing", "callable": "src.absent:run", "examples": [[]]},
             {"id": "untyped", "callable": "src.plain:echo"},
             {"id": "overwrite", "argv": [sys.executable, "-c", "pass"], "files": {"src/labels.py": "def normalize(v): ...\n"}})
     code, result = check(forge, capsys, cleanup)
     assert code == 1 and result["error_code"] == "differential-probe-error", result
     errors = {item["probe"]: item["error"] for item in result["errors"]}
-    assert "outside the copy" in errors["stdlib"] and errors["missing"].startswith("base: cannot load src.absent:run")
+    assert kept.exists(), "a callable from outside the copy ran"
+    assert "not code from the copy" in errors["stdlib"] and "not code from the copy" in errors["reexport"]
+    assert errors["missing"].startswith("base: cannot load src.absent:run")
     assert "no type hint for value" in errors["untyped"] and "give examples" in errors["untyped"]
     assert "would replace a file of the copy" in errors["overwrite"]
     (cleanup.target / "src/labels.py").write_text(TYPED, encoding="utf-8")
@@ -211,6 +243,40 @@ def test_stale_tampered_and_dropped_records_fail_the_final_gate(forge, capsys, c
     assert "differential-equivalence" not in final_gates(forge, capsys, cleanup)
 
 
+def test_default_base_never_hides_commits_made_since_implement_setup(forge, capsys, cleanup):
+    started = git(cleanup.target, "rev-parse", "HEAD")
+    config = cleanup.planning / "implementation/zagrosi_implement_config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"base_commit": started}), encoding="utf-8")
+    git(cleanup.target, "commit", "-qam", "cleanup committed on main")
+    (cleanup.target / "src/stray.py").write_text("", encoding="utf-8")
+    declare(cleanup, {"id": "normalize", "callable": "src.labels:normalize", "examples": [[" a "]]})
+    command = ("differential-check", "--planning-dir", cleanup.planning, "--target-dir", cleanup.target)
+    code, result = invoke(forge, capsys, *command)
+    assert code == 1 and result["error_code"] == "differential-base-needed" and started in result["error"], result
+    code, listed = invoke(forge, capsys, *command, "--base", started)
+    assert listed["error_code"] == "differential-approval-needed", listed
+
+
+def test_case_only_renames_come_back_as_the_base_spells_them(forge, capsys, tmp_path):
+    target = repository(tmp_path / "repo")
+    (target / "Widgets").mkdir()
+    (target / "Widgets/Button.py").write_text("SIZE = 1\n", encoding="utf-8")
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "widgets")
+    for source, destination in (("Widgets", "moving"), ("moving/Button.py", "moving/b.py"),
+                                ("moving/b.py", "moving/button.py"), ("moving", "widgets")):
+        git(target, "mv", source, destination)  # in steps, so case-insensitive file systems rename too
+    p = SimpleNamespace(target=target, planning=make_plan(tmp_path / "plan", "standard"))
+    listing = ("import pathlib; print(sorted(p.as_posix() for p in pathlib.Path('.').glob('*/*.py') "
+               "if p.parts[0].lower() == 'widgets'))")
+    declare(p, {"id": "tree", "argv": [sys.executable, "-c", listing]})
+    code, result = check(forge, capsys, p, base="HEAD")
+    assert code == 1 and result["error_code"] == "differential-diverged", result
+    base, head = (json.loads(result["divergences"][0][side])["stdout"].strip() for side in ("base", "head"))
+    assert (base, head) == (str(["Widgets/Button.py"]), str(["widgets/button.py"]))
+
+
 def test_base_copy_is_the_base_commit_in_a_subdirectory_target(forge, capsys, tmp_path):
     repo = tmp_path / "repo"
     (repo / "app/src").mkdir(parents=True)
@@ -228,10 +294,8 @@ def test_base_copy_is_the_base_commit_in_a_subdirectory_target(forge, capsys, tm
     p = SimpleNamespace(target=target, planning=make_plan(tmp_path / "plan", "standard"))
     listing = "import pathlib; print(sorted((p.name, p.read_text()) for p in pathlib.Path('src').iterdir()))"
     declare(p, {"id": "tree", "argv": [sys.executable, "-c", listing]})
-    command = ("differential-check", "--planning-dir", p.planning, "--target-dir", target, "--base", "HEAD")
-    listed = invoke(forge, capsys, *command)[1]
-    code, result = invoke(forge, capsys, *command, "--approve", listed["probes_sha256"])
-    assert result["error_code"] == "differential-diverged", result
+    code, result = check(forge, capsys, p, base="HEAD")
+    assert code == 1 and result["error_code"] == "differential-diverged", result
     base, head = (json.loads(result["divergences"][0][side])["stdout"] for side in ("base", "head"))
     assert base.strip() == str([("gone.py", "# gone.py\n"), ("keep.py", "# keep.py\n"), ("old.py", "# old.py\n")])
     assert head.strip() == str([("added.py", ""), ("keep.py", "# kept, edited\n"), ("new.py", "# old.py\n")])
@@ -244,6 +308,7 @@ def test_base_copy_is_the_base_commit_in_a_subdirectory_target(forge, capsys, tm
     [{"id": "x", "callable": "a:b", "examples": []}], [{"id": "x", "callable": "a:b", "count": 1000}],
     [{"id": "x", "argv": ["a"]}, {"id": "x", "argv": ["b"]}], [{"id": "x", "argv": ["a"], "replace": [["(", ""]]}],
     [{"id": "x", "argv": ["a"], "normalize": [["paths"]]}], [{"id": "x", "callable": "a:b", "corpus": "../x.json"}],
+    [{"id": "x", "argv": ["a"], "stdin": "x" * (256 << 10)}],
 ])
 def test_malformed_probes_are_refused(forge, capsys, cleanup, probes):
     declare(cleanup, *probes)

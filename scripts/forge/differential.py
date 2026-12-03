@@ -36,10 +36,10 @@ CALLABLE = re.compile(r"[A-Za-z_][\w.]*:[A-Za-z_][\w.]*")
 PATTERNS = {
     "timestamps": [(re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?(?:Z|[+-]\d\d:?\d\d)?"), "<timestamp>"),
                    (re.compile(r"\b\d{4}-\d\d-\d\d\b"), "<date>"), (re.compile(r"\b\d\d:\d\d:\d\d(?:[.,]\d+)?\b"), "<time>")],
-    "addresses": [(re.compile(r"\b0x[0-9a-fA-F]{6,}\b"), "<address>")],
+    "addresses": [(probe_runner.ADDRESS, "<address>")],
 }
 NORMALIZATIONS = frozenset({"paths", *PATTERNS})
-OUTPUT_LIMIT = 1 << 20
+OUTPUT_LIMIT, MAX_DECLARED = 1 << 20, 256 << 10
 MAX_PROBES, MAX_CASES, DEFAULT_COUNT = 50, 100, 20
 SHOWN, DIVERGENCES = 2000, 20
 
@@ -144,14 +144,29 @@ def load_probes(planning: Path) -> tuple[dict, str]:
         raise _invalid("Probe ids must be unique.")
     python = _texts(data["python"], "python") if "python" in data else None
     declared = {"version": 1, "python": python, "probes": probes}
+    if (size := len(json.dumps(declared))) > MAX_DECLARED:
+        raise _invalid(f"The probes come to {size >> 10} KiB with their inputs, files and corpora; keep them under "
+                       f"{MAX_DECLARED >> 10} KiB so the approval listing shows every one in full.")
     return declared, mutable_inputs.digest(declared)
 
 
-def _base(target: Path, name: str | None) -> tuple[str, str]:
-    """The base ref, the default branch unless named, and its merge base with HEAD."""
-    if name is None and (name := mutation._first_ref(target, DEFAULT_REFS)) is None:
+def _base(planning: Path, target: Path, name: str | None) -> tuple[str, str]:
+    """The base ref, the default branch unless named, and its merge base with HEAD. A default that already holds
+    commits made since implement-setup would hide them, so it is refused."""
+    from .state import load_implementation_config
+
+    if name is not None:
+        return name, proof_inputs.resolve_base(target, name)
+    if (name := mutation._first_ref(target, DEFAULT_REFS)) is None:
         raise ValueError("No default branch found to compare with; name the commit before the cleanup with --base.")
-    return name, proof_inputs.resolve_base(target, name)
+    base = proof_inputs.resolve_base(target, name)
+    started = load_implementation_config(planning).get("base_commit")
+    if (isinstance(started, str) and started and started != base
+            and sealed._git(target, "merge-base", "--is-ancestor", started, base).returncode == 0):
+        raise SealError("differential-base-needed", f"The default branch {name} already holds commits made since "
+                        f"implement-setup started at {started}, so comparing with it would hide them; run again "
+                        f"with --base {started}.")
+    return name, base
 
 
 def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str]) -> list[str]:
@@ -173,7 +188,11 @@ def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str
             path.unlink()
         elif path.is_dir():
             shutil.rmtree(path)
-    for name in reverted:
+        folder = path.parent  # emptied folders go too, so one renamed only in case returns as the base spells it
+        while folder != copy and folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+            folder.rmdir()
+            folder = folder.parent
+    for name in sorted(reverted, key=lambda name: modes.get(name) == "120000"):  # links last, after their targets
         path, mode = copy / name, modes.get(name)
         if mode is None:  # added since the base
             continue
@@ -279,7 +298,8 @@ class Side:
         scratch.mkdir(exist_ok=True)
         request, answer = scratch / f"{probe['id']}.json", scratch / f"{probe['id']}.result.json"
         request.write_text(json.dumps({"callable": probe["callable"], "count": probe["count"], "seed": probe["seed"],
-                                       "inputs": probe["examples"] if inputs is None else inputs}), encoding="utf-8")
+                                       "inputs": probe["examples"] if inputs is None else inputs,
+                                       "root": str(self.copy)}), encoding="utf-8")
         answer.unlink(missing_ok=True)
         result = execute([*self.python, "-c", self.runner, str(request), str(answer)], self.copy, timeout=limit, env=self.env,
                          inherit_env=False, output_limit=OUTPUT_LIMIT)
@@ -295,18 +315,17 @@ class Side:
         if not (isinstance(data.get("inputs"), list) and isinstance(data.get("cases"), list)
                 and len(data["inputs"]) == len(data["cases"]) and (inputs is None or data["inputs"] == inputs)):
             return {"error": "the probe runner's result does not match its request"}
-        origin = data.get("module_file")
-        if not (isinstance(origin, str) and Path(origin).resolve().is_relative_to(self.copy)):
-            return {"error": f"{probe['callable']} loads from {origin}, outside the copy: run it through the copy's "
-                             "source tree, not an installed package, so the change is what runs."}
         return {"inputs": data["inputs"], "texts": [json.dumps(_tree(case, normalized), sort_keys=True)
                                                     for case in data["cases"]]}
 
 
 def _runner() -> str:
-    """The probe runner's source as the runtime verified it at load, never re-read from disk."""
-    package = sys.modules[__package__]
-    return package.verify_sources()[probe_runner.__name__].decode("utf-8")
+    """The probe runner's source, read through the runtime's digest check, so an edited copy never runs."""
+    try:
+        return sys.modules[__package__].verify_sources()[probe_runner.__name__].decode("utf-8")
+    except ImportError as exc:
+        raise SealError("differential-runtime-changed", "Forge's runtime files changed since it started, so the probe "
+                        "runner cannot be trusted; start Forge again.") from exc
 
 
 def _reproducer(probe: dict, item: dict | None) -> dict:
@@ -373,9 +392,8 @@ def _approval(args, planning: Path, target: Path, declared: dict, digest: str, b
     python = declared["python"] or [sys.executable]
     return {"success": False, "error_code": "differential-approval-needed",
             "error": "Plan text never runs unseen: check what these probes run, then run next_command.",
-            "probes_sha256": digest, "runs": [
-                {**probe, **({} if "argv" in probe else {"python": python, "examples": len(probe["examples"] or [])})}
-                for probe in declared["probes"]],
+            "probes_sha256": digest,
+            "runs": [{**probe, **({} if "argv" in probe else {"python": python})} for probe in declared["probes"]],
             "next_command": command_args.command(
                 "differential-check", "--planning-dir", str(planning), "--target-dir", str(target), "--base", base_ref,
                 "--timeout", f"{args.timeout:g}", *(part for name in args.keep_env for part in ("--keep-env", name)),
@@ -390,7 +408,7 @@ def run(args) -> int:
             raise ValueError("Use a timeout from 1 to 86400 seconds.")
         mutation._check_keep(args.keep_env)
         declared, digest = load_probes(planning)
-        base_ref, base = _base(target, args.base)
+        base_ref, base = _base(planning, target, args.base)
         if args.approve != digest:
             return _approval(args, planning, target, declared, digest, base_ref)
         started, started_at = time.monotonic(), storage.now_iso()

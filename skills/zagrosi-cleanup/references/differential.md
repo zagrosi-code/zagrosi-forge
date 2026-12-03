@@ -33,15 +33,19 @@ entrypoints, exported functions. Keep each probe deterministic and fast.
   from the target when the change's copy lacks it, as in the mutation gate.
 - **Python callable probe** (`callable`, `module:function`): called once per
   input in the copy's Python (`python`, default the interpreter running Forge).
-  The return value, or the exception type and message, and anything printed to
-  stdout are compared. Iterators are compared by their first 1,000 items; an
-  object with no state but its identity is an error. Inputs come from `examples` (a list of arguments, or `args` and
-  `kwargs`) and an optional `corpus`, a JSON list beside the probes file. With
-  neither, Forge generates `count` inputs (default 20, at most 100) from the
-  type hints of required parameters: `int`, `float`, `bool`, `str`, `bytes`,
-  `None`, lists, tuples, dicts, sets, `Optional`, unions and `Literal`. Edge
-  samples come first, then values from the fixed `seed`. Defaulted parameters
-  keep their defaults. Inputs are generated on the base and reused on the change.
+  The module and the function's code must come from the copy: the standard
+  library, installed packages and functions a module only imports are refused
+  before anything is imported or called. The return value, or the exception type
+  and message, and anything printed to stdout are compared. Iterators are read
+  item by item, up to 1,000 items, with any exception they raise; an object whose
+  repr shows an address is compared by its attributes, and is an error without
+  any. Inputs come from `examples` (a list of arguments, or `args` and `kwargs`)
+  and an optional `corpus`, a JSON list beside the probes file. With neither,
+  Forge generates `count` inputs (default 20, at most 100) from the type hints of
+  required parameters: `int`, `float`, `bool`, `str`, `bytes`, `None`, lists,
+  tuples, dicts, sets, `Optional`, unions and `Literal`. Edge samples come first,
+  then values from the fixed `seed`. Defaulted parameters keep their defaults.
+  Inputs are generated on the base and reused on the change.
 - `normalize` lists `paths` (copy and temporary folders become `<target>` and
   `<tmp>`), `timestamps` and `addresses` (`0x…`). `replace` adds
   `[regular expression, replacement]` pairs, such as durations. Per-probe
@@ -57,22 +61,24 @@ Inputs, reproducers and generated values use tagged JSON: `{"$tuple": […]}`,
 python3 "{plugin_root}/scripts/zagrosi_skills.py" differential-check --planning-dir "{planning_dir}" --target-dir "{target_dir}"
 ```
 
-Plan text never runs unseen: this call only lists every probe in full (`runs`)
-and returns `next_command`, the same call with `--approve` and the probes'
-digest. Check the list, then run `next_command`; edited probes need a new
-approval.
+Plan text never runs unseen: this call only lists every probe in full (`runs`),
+every example input included, and returns `next_command`, the same call with
+`--approve` and the probes' digest. Check the list, then run `next_command`;
+edited probes need a new approval. Probes over 256 KiB with their inputs, files
+and corpora are refused, so the listing never leaves anything out.
 
 The base is the merge base of HEAD with `--base`, by default the default branch
 (`origin/HEAD`, `origin/main`, `origin/master`, then local `main` or `master`).
-Name the commit before the cleanup when the branch holds earlier work. Forge
-makes two copies the way the mutation gate does: secrets dropped from the environment
-unless kept with `--keep-env NAME`, `.git` and caches left out. In the base copy
-every path the change touched, committed or not, returns to the base commit;
-ignored files such as build outputs stay as they are on both sides, and changed
-submodules are left out of the base. Nothing changed means nothing to prove:
-`differential-no-change`. Each probe runs twice on the base, which must agree
-with itself, then once on the change. A callable loaded from outside the copy,
-such as an installed package, is an error.
+Name the commit before the cleanup when the branch holds earlier work. When
+implement-setup recorded where the work started and the default branch already
+holds commits made since, the default is refused (`differential-base-needed`)
+with the `--base` to use. Forge makes two copies the way the mutation gate does:
+secrets dropped from the environment unless kept with `--keep-env NAME`, `.git`
+and caches left out. In the base copy every path the change touched, committed
+or not, returns to the base commit; ignored files such as build outputs stay as
+they are on both sides, and changed submodules are left out of the base.
+Nothing changed means nothing to prove: `differential-no-change`. Each probe
+runs twice on the base, which must agree with itself, then once on the change.
 
 ## Read the result
 
@@ -87,7 +93,7 @@ The record is `implementation/verification/differential.json`.
 - `differential-probe-error`: a probe proved nothing. Causes: base reruns that
   disagree (declare normalizations, or stop depending on files earlier runs
   leave), timeouts, output over 1 MiB, programs that cannot start, missing type
-  hints (give examples) or code loaded outside the copy.
+  hints (give examples) or callables from outside the copy.
 
 ## Final gate
 

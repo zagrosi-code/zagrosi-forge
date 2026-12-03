@@ -1,7 +1,8 @@
 """Call one Python probe inside a target copy for the differential check.
 
 Forge passes this file's source to the copy's Python with -c, so imports resolve in the copy
-first. It reads a request file and writes a result file named on the command line. Standard
+first. It reads a request file and writes a result file named on the command line. A callable
+whose module or code lies outside the copy is refused before it is imported or called. Standard
 library only, and nothing here imports Forge.
 
 Inputs and the request use tagged JSON: a one-key object $tuple, $set, $frozenset, $bytes (hex),
@@ -15,12 +16,14 @@ import contextlib
 import dataclasses
 import enum
 import importlib
+import importlib.util
 import inspect
 import io
-import itertools
 import json
 import math
+import os
 import random
+import re
 import string
 import sys
 import types
@@ -41,6 +44,7 @@ SETS = {set, frozenset, collections.abc.Set, collections.abc.MutableSet}
 MAPPINGS = {dict, collections.abc.Mapping, collections.abc.MutableMapping}
 MAX_LENGTH, MAX_DEPTH, MAX_NESTING, MAX_TEXT, MAX_ITEMS = 3, 3, 30, 10_000, 1000
 TAGS = ("$tuple", "$set", "$frozenset", "$bytes", "$float", "$dict")
+ADDRESS = re.compile(r"\b0x[0-9a-fA-F]{6,}\b")
 
 
 class Unsupported(TypeError):
@@ -48,7 +52,11 @@ class Unsupported(TypeError):
 
 
 class Opaque(TypeError):
-    """A result whose only state is its identity: a default repr with no attributes or slots to compare."""
+    """A result whose only state is its identity: an address in its repr and no attributes or slots to compare."""
+
+
+class Outside(Exception):
+    """Probe code that does not come from the copy, with the file it comes from."""
 
 
 def _primitive(kind: type, rng: random.Random, index: int | None):
@@ -175,6 +183,25 @@ def _text(value: str) -> str:
     return value if len(value) <= MAX_TEXT else value[:MAX_TEXT] + f"... ({len(value)} characters)"
 
 
+def _raised(exc: BaseException) -> dict:
+    return {"type": f"{type(exc).__module__}.{type(exc).__qualname__}", "message": _text(str(exc))}
+
+
+def _items(iterator, depth: int) -> dict:
+    """An iterator's items, each read in full before the next, up to MAX_ITEMS, and anything it raised."""
+    items = []
+    while True:
+        try:
+            item = next(iterator)
+        except StopIteration:
+            return {"items": items, "truncated": False}
+        except (Exception, SystemExit) as exc:
+            return {"items": items, "truncated": False, "raised": _raised(exc)}
+        if len(items) == MAX_ITEMS:
+            return {"items": items, "truncated": True}
+        items.append(canonical(item, depth + 1))
+
+
 def canonical(value, depth: int = 0):
     """A JSON form of a result that keeps types, dict order and object state, and sorts sets."""
     kind = type(value)
@@ -204,64 +231,97 @@ def canonical(value, depth: int = 0):
         if isinstance(value, builtin):
             return {"type": name, "value": canonical(builtin(value), depth + 1)}
     if isinstance(value, collections.abc.Iterator):  # generators, map and the like: their items, bounded
-        items = list(itertools.islice(value, MAX_ITEMS + 1))
-        return {"type": name, "items": [canonical(item, depth + 1) for item in items[:MAX_ITEMS]],
-                "truncated": len(items) > MAX_ITEMS}
-    if kind.__repr__ is object.__repr__:
+        return {"type": name, **_items(value, depth)}
+    text = repr(value)
+    if ADDRESS.search(text):  # identity is no result: compare the state instead
         slots = [slot for cls in kind.__mro__ for slot in getattr(cls, "__slots__", ())
                  if isinstance(slot, str) and slot not in ("__dict__", "__weakref__") and hasattr(value, slot)]
         state = {**{slot: getattr(value, slot) for slot in slots}, **getattr(value, "__dict__", {})}
         if not state:
             raise Opaque(name)
         return {"type": name, "attrs": canonical(state, depth + 1)}
-    return {"type": name, "repr": _text(repr(value))}
+    return {"type": name, "repr": _text(text)}
 
 
 def call(function, item: dict) -> dict:
-    """The return value or the exception type and message, plus anything printed."""
+    """The return value, read in full, or the exception type and message, plus anything printed meanwhile."""
     args, kwargs = decode(item["args"]), {name: decode(value) for name, value in item["kwargs"].items()}
     printed = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(printed):
-            value = function(*args, **kwargs)
-    except (Exception, SystemExit) as exc:
-        outcome = {"raised": {"type": f"{type(exc).__module__}.{type(exc).__qualname__}", "message": _text(str(exc))}}
-    else:
+    with contextlib.redirect_stdout(printed):  # a lazy result prints as it is read
         try:
-            outcome = {"returned": canonical(value)}
-        except Opaque:
-            raise
-        except Exception as exc:  # a __repr__ or attribute that raises is recorded, the same way on both sides
-            outcome = {"unrepresentable": f"{type(exc).__module__}.{type(exc).__qualname__}: {_text(str(exc))}"}
+            value = function(*args, **kwargs)
+        except (Exception, SystemExit) as exc:
+            outcome = {"raised": _raised(exc)}
+        else:
+            try:
+                outcome = {"returned": canonical(value)}
+            except Opaque:
+                raise
+            except Exception as exc:  # a __repr__ or attribute that raises is recorded, the same way on both sides
+                outcome = {"unrepresentable": _raised(exc)}
     if text := printed.getvalue():
         outcome["stdout"] = _text(text)
     return outcome
 
 
-def run(request: dict) -> dict:
-    module_name, _, attribute = request["callable"].partition(":")
+def _inside(path, root: str) -> bool:
+    """Whether path is absolute and under root once links and case are resolved."""
+    if not (isinstance(path, str) and os.path.isabs(path)):
+        return False
     try:
-        module = importlib.import_module(module_name)
-        function = module
-        for part in attribute.split("."):
-            function = getattr(function, part)
+        return os.path.commonpath([os.path.normcase(os.path.realpath(path)), root]) == root
+    except ValueError:  # another drive
+        return False
+
+
+def _code_file(function):
+    """The file holding a callable's code, through decorators; for compiled callables, their module's file."""
+    try:
+        return inspect.getfile(inspect.unwrap(function))
+    except (TypeError, ValueError):  # built in, compiled or a callable object; ValueError for a __wrapped__ cycle
+        name = getattr(function, "__module__", None)
+        return getattr(sys.modules.get(name) if isinstance(name, str) else None, "__file__", None)
+
+
+def _load(name: str, root: str):
+    """The probe's callable, once its module and its code are found inside the copy."""
+    module_name, _, attribute = name.partition(":")
+    spec = importlib.util.find_spec(module_name)
+    if spec is None:
+        raise ModuleNotFoundError(f"No module named {module_name!r}")
+    if not _inside(spec.origin, root):  # before the import, so nothing from outside the copy runs
+        raise Outside(spec.origin)
+    function = importlib.import_module(module_name)
+    for part in attribute.split("."):
+        function = getattr(function, part)
+    if not _inside(where := _code_file(function), root):  # such as a standard library function the module imports
+        raise Outside(where)
+    return function
+
+
+def run(request: dict) -> dict:
+    name = request["callable"]
+    try:
+        function = _load(name, os.path.normcase(os.path.realpath(request["root"])))
+    except Outside as exc:
+        return {"error": f"{name} is not code from the copy ({exc.args[0] or 'no source file'}); probe the copy's own "
+                         "source, not the standard library or an installed package, so the change is what runs"}
     except (Exception, SystemExit) as exc:
-        return {"error": f"cannot load {request['callable']}: {type(exc).__name__}: {exc}"}
-    origin = getattr(module, "__file__", None)
+        return {"error": f"cannot load {name}: {type(exc).__name__}: {exc}"}
     items = request["inputs"]
     if items is None:
         try:
             items = inputs(function, request["count"], request["seed"])
         except (TypeError, ValueError, NameError) as exc:  # Unsupported is a TypeError
-            return {"error": f"cannot generate inputs for {request['callable']}: {exc}; give examples", "module_file": origin}
+            return {"error": f"cannot generate inputs for {name}: {exc}; give examples"}
     try:
         cases = [call(function, item) for item in items]
     except Opaque as exc:
-        return {"error": f"{request['callable']} returned a {exc} with no state to compare, only an address; probe "
-                         "something that returns data", "module_file": origin}
+        return {"error": f"{name} returned a {exc} with no state to compare, only an address; probe something that "
+                         "returns data"}
     except (TypeError, ValueError, KeyError) as exc:  # a malformed tagged input, before any call
-        return {"error": f"unreadable input for {request['callable']}: {exc}", "module_file": origin}
-    return {"module_file": origin, "inputs": items, "cases": cases}
+        return {"error": f"unreadable input for {name}: {exc}"}
+    return {"inputs": items, "cases": cases}
 
 
 def main(argv: list[str]) -> int:
