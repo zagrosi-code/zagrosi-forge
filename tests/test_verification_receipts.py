@@ -118,6 +118,8 @@ def test_shell_syntax_in_test_command_cannot_bind(workspace, capsys):
     ('sh -c "cd web && npm test"', ([], ["sh", "-c", "cd web && npm test"])),
     (r".\gradlew.bat test", ([], [r".\gradlew.bat", "test"])),
     (r".venv\Scripts\python -m pytest tests\unit", ([], [r".venv\Scripts\python", "-m", "pytest", r"tests\unit"])),
+    (r"python -m pytest tests\unit\test_x.py", ([], ["python", "-m", "pytest", r"tests\unit\test_x.py"])),
+    (r"'C:\Program Files\Python\python.exe' -m pytest", ([], [r"C:\Program Files\Python\python.exe", "-m", "pytest"])),
 ])
 def test_declared_test_command_reads_as_literal_argv(declared, argv):
     # Leading NAME=value words are for the host shell; the rest is the argv a receipt must run.
@@ -131,12 +133,22 @@ def test_declared_test_command_reads_as_literal_argv(declared, argv):
     ("pytest 2>&1", "shell syntax '>&'"), ("(cd web; npm test)", "shell syntax '('"),
     ("npm test &", "shell syntax '&'"), ('pytest "unterminated', "not literal argv"),
     ("PYTHONPATH=src", "names no command"), ("", "names no command"),
-    # Backslashes stay literal for Windows paths, so an escaped quote would split differently than in a shell.
-    (r'sh -c "npm test -- --grep \"login flow\""', "escapes a quote with a backslash"),
 ])
 def test_unbindable_test_command_is_refused(declared, error):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
     with pytest.raises(ValueError, match=error.replace("(", r"\(").replace("|", r"\|")):
+        forge.verification.declared_command(declared)
+
+
+@pytest.mark.parametrize("declared", [
+    r"pytest tests/unit\ tests", "pytest tests/unit\\\ttests", "pytest \\\n  tests/unit", r"pytest -k \$HOME",
+    r"pytest -k \`id\`", r'sh -c "npm test -- --grep \"login flow\""', r"pytest -k it\'s",
+    r"python \\server\share\check.py", "pytest tests\\", r"pytest 'tests/unit\ tests'",
+])
+def test_shell_backslash_escape_is_refused(declared):
+    # Backslashes stay literal for Windows paths, so argv would split or quote these unlike a shell; fail closed.
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    with pytest.raises(ValueError, match="has a backslash escape"):
         forge.verification.declared_command(declared)
 
 

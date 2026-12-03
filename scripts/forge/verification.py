@@ -135,12 +135,15 @@ def section_result(args, planning_dir: Path, target_dir: Path) -> dict:
 def declared_command(declared: str) -> tuple[list[str], list[str]]:
     """A declared test_command as its leading NAME=value words, which belong to the host shell, and one program's argv.
 
-    Backslashes stay literal, as in Windows paths, so one before a quote, which a shell reads as an escape,
-    is refused. Shell syntax is refused: its literal words would run only the first program, which can pass
+    Backslashes stay literal, as in Windows paths. One before whitespace, a quote, $, a backtick or another
+    backslash, or at the end, is refused even inside quotes: a shell may read it as an escape or line
+    continuation. Shell syntax is refused: its literal words would run only the first program, which can pass
     without running the suite."""
-    if re.search(r"\\[\"']", declared):
-        raise ValueError("Declared test_command escapes a quote with a backslash, which a shell reads differently; "
-                         "nest the other kind of quote instead, such as sh -c 'npm test -- --grep \"login flow\"'.")
+    if re.search(r"\\(?:[\s$`\"'\\]|\Z)", declared):
+        raise ValueError("Declared test_command has a backslash escape, which a shell reads differently: backslashes "
+                         "stay literal, as in Windows paths, so none may come before whitespace, a quote, $, a backtick "
+                         "or another backslash, or end the command. Quote instead, such as pytest 'tests/unit tests' "
+                         "or sh -c 'npm test -- --grep \"login flow\"'.")
     lexer = shlex.shlex(declared, posix=True, punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters, lexer.escape = True, "", ""
     try:

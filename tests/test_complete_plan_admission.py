@@ -142,16 +142,21 @@ def test_portable_implementation_flight_uses_one_plan_batch(tmp_path, monkeypatc
     assert len(calls) == 1 and calls[0][2] == "gate-batch"
 
 
-def test_plan_postflight_refuses_unbindable_test_command(tmp_path, capsys):
+@pytest.mark.parametrize(("declared", "error"), [
+    ("cd web && uv run pytest", "shell syntax '&&'"),
+    # A shell reads one directory; literal argv would run tests/unit\ and tests.
+    (r"uv run pytest tests/unit\ tests", "has a backslash escape"),
+])
+def test_plan_postflight_refuses_unbindable_test_command(tmp_path, capsys, declared, error):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
     planning = make_plan(tmp_path / "plan")
-    write_test_command(planning, "cd web && uv run pytest")
+    write_test_command(planning, declared)
     postflight = ["postflight", "--phase", "plan", "--planning-dir", str(planning), "--depth", "lean", "--strict"]
     assert forge.entrypoint.main(postflight) == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload["blocking_gates"] == ["integration-command"]
     gate = next(gate for gate in payload["gates"] if gate["name"] == "integration-command")
-    assert "shell syntax '&&'" in gate["payload"]["error"]
+    assert error in gate["payload"]["error"]
     # Admission, which every implementation step reruns, leaves a started plan going.
     assert forge.flights.plan_admission_report(planning, depth="lean")["success"]
     write_test_command(planning, "uv run pytest")

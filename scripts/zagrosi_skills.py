@@ -228,7 +228,7 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "f236e0929ae1da8ebbca485e4298dc25595b51d97ebdf261ca69611fa6d72959",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "9f3a6127c117d3a0e7166354334c9970700255a4f635fb83581fb287ac4ae1aa",
+    "forge/sources.py": "3b13c598ff35a8532c0e519a024864915fbe104f86d1f1dafdd6d5e0b5e021d8",
     "forge/state.py": "4c47e323d0465be6462d2c7428267cfbdacd07670eed1f4405081ce97db55a2f",
     "forge/state_first.py": "99b0fbaac16c6eaaa66d2dacb3b7dde0b5db945d2f4485ac367edb7d6fd5e77f",
     "forge/status.py": "d7dd3ece4fc46328361e07515276118d03584102187ee40b1d84a9f25296b6aa",
@@ -246,7 +246,7 @@ RUNTIME_MANIFEST = {
     "forge/transaction_state.py": "1ee1194d0816d63b3c4afae1ffd21408ed6251a013a50eea934f894a87fc3c8b",
     "forge/unit12_adapter.py": "e46f06441ddce35225be69ea559ce910b9b71c5fa5d0c5f0e98677fd8298ba36",
     "forge/validation.py": "bd45268612bfd6612c6b87b173849e9b1bc0d3f55f65b420194c64a1a8f6cd00",
-    "forge/verification.py": "4acb3812307a67950fda1c848d05329ae93702b7dcba62896c814063553a38c5",
+    "forge/verification.py": "43b3e21e7d1119cdb76223d80ff2ca4fb42b533c19749dc68d5b1740e512cbdc",
     "forge/verification_allowance.py": "a380e9271095e919b98ecd24d77e68e01e252897e613190810db6e09ef050c28",
     "forge/workflows.py": "2795d682e12e3c85cf9b0f217b243790387b9fc332369674620287512a7ef9f4"
 }
