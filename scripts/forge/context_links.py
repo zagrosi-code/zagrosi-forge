@@ -156,12 +156,8 @@ def local_links(text: str, *, line_spans: list[tuple[int, int]] | None = None) -
             if position < skip:
                 continue
             if token[0].startswith("`"):
-                close = re.compile(rf"(?<!`){token[0]}(?!`)").search(text, start + token.end())
-                if close and not any(
-                    _markdown.markdown_fence_opening(following)
-                    for following in text[offset:close.end()].splitlines()
-                ):
-                    skip = close.end()
+                if (close := _markdown.code_span_end(text, token[0], start + token.end(), offset)) is not None:
+                    skip = close
             else:
                 link = LINK.match(text, position)
                 if link:

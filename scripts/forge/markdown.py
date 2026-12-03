@@ -142,7 +142,8 @@ def parse_project_config(text: str) -> tuple[dict[str, str], list[str]]:
 
 def markdown_fence_opening(line: str) -> tuple[str, int, str] | None:
     match = re.fullmatch(r" {0,3}(`{3,}|~{3,})([^\r\n]*)", line.rstrip("\r\n"))
-    if not match:
+    # CommonMark: a backtick fence's info string has no backticks, so "```x```" is inline code.
+    if not match or match.group(1)[0] == "`" and "`" in match.group(2):
         return None
     marker = match.group(1)
     info = match.group(2).strip()
@@ -310,6 +311,23 @@ def test_names(text: str) -> list[str]:
     return sorted(found)
 
 
+LINE_BREAK = re.compile(r"[\r\n]")
+
+
+def code_span_end(text: str, run: str, position: int, next_line: int) -> int | None:
+    """Where the code span opened by the backtick `run` closes, searching from `position`, or None.
+
+    A fence opener on a later line, from `next_line` through the closing run's whole line,
+    ends the paragraph first; a line that only starts with backticks, like "```x```", does not.
+    """
+    close = re.compile(rf"(?<!`){run}(?!`)").search(text, position)
+    if not close:
+        return None
+    line_end = LINE_BREAK.search(text, close.end())
+    rows = text[next_line:line_end.start() if line_end else len(text)].splitlines()
+    return None if any(markdown_fence_opening(row) for row in rows) else close.end()
+
+
 def visible_markdown(text: str) -> str:
     """Remove HTML comments without treating code or escaped openers as comments."""
     if "<!--" not in text:
@@ -342,10 +360,8 @@ def visible_markdown(text: str) -> str:
                 close = text.find("-->", position + 4)
                 skip = len(text) if close < 0 else close + 3
                 removed.append((position, skip))
-            else:
-                close = re.compile(rf"(?<!`){token[0]}(?!`)").search(text, start + token.end())
-                if close and not any(markdown_fence_opening(row) for row in text[offset:close.end()].splitlines()):
-                    skip = close.end()
+            elif (close := code_span_end(text, token[0], start + token.end(), offset)) is not None:
+                skip = close
     parts = []
     previous = 0
     for start, end in removed:
