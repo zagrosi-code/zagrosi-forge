@@ -8,6 +8,15 @@
 
 No model trials were run for this release.
 
+## 0.7.25 — honest blocked and disputed outcomes
+
+- An ordinary section can now end `blocked`, when something it needs is missing, or `disputed`, when its contract is wrong, instead of done: `implement-progress --stage blocked|disputed --reason "<one line>"` cites `--receipt`, `--requirement` or both. The receipt must be this section's current `implement-verify --section` capture that failed with the check's own nonzero exit, or that `implement-verify` stopped at its timeout (exit 124 with the elapsed seconds), against current inputs; the requirement must be a `REQ-*` the section names. Manual evidence, other paths, stale or passing receipts, exits 125, 127 and 130, which are not the check's verdict, and placeholder or multi-line reasons are refused. The progress event keeps the reason and evidence, including the receipt's SHA-256. State-first and detached plans refuse outcomes.
+- An outcome stands, even after inputs change, until `--stage started` reopens the section; until then that section takes no other progress stage, not even a new outcome, and `implement-record-section` refuses it. A section with required compatibility checks must be activated first, so an outcome never blocks its activation.
+- Unproven sections never count complete. `status`, `next-section`, `implement-setup` and section records list `unproven_sections` with their reasons and evidence and never offer them in `ready_sections`, so a host cannot dispatch them as parallel work. When nothing else is ready, `next_section` still names one, and its entry stops with only the postflight command. Final postflight fails `unproven-sections` with one `section-blocked` or `section-disputed` finding per section and still runs the test-integrity scan. `attest-build` refuses with `unproven-sections`, naming each with its reason. `--pretty` lists them as `Unproven:` lines before other details.
+- [Blocked or disputed](../skills/zagrosi-implement/references/verification.md#blocked-or-disputed) says how to end a section; at Finish, list unproven sections first, claim only recorded sections done and ask the user to rule.
+
+No model trials were run for this release.
+
 ## 0.7.24 — redacted receipts, visible index flags
 
 - Verification receipts redact secrets from their stdout and stderr tails before anything is written: private-key blocks (also JSON-escaped, behind a line prefix such as pytest's `E   + `, or cut by the 2,000-byte tail limit), known token formats, `Authorization` and `Bearer` credentials, URL passwords, and `name=value` or `"name": "value"` pairs whose name marks a secret. Failure lines, paths, `file:line` locations, traceback source and values under 8 characters stay, and the same output always redacts the same way.

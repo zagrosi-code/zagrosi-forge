@@ -49,7 +49,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir pl
 It writes `.forge/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
 with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupported-plan`,
 `external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
-path with characters other than letters, digits, `.`, `_`, `-` and `/`), `incomplete-sections`,
+path with characters other than letters, digits, `.`, `_`, `-` and `/`), `unproven-sections`
+(blocked or disputed sections, each named with its reason, wait for the user's ruling), `incomplete-sections`,
 `failed-integration`, `stale-integration` (also when a capture failed after the integration run),
 `missing-finish-review`, `invalid-record` (also a run that finishes before it starts),
 `invalid-schema` (the schema file differs from its pinned digest), `invalid-predicate`,

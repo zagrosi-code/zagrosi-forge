@@ -386,11 +386,17 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--implementation-root", help="External detached implementation root created by implement-setup.")
     p.add_argument("--section", required=True)
-    p.add_argument("--stage", choices=["started", "red", "green", "refactor", "review", "verified", "recorded", "baseline", "done"],
-                   required=True, help="baseline and done apply to state-first plans.")
+    p.add_argument("--stage", choices=["started", "red", "green", "refactor", "review", "verified", "recorded", "baseline", "done",
+                                       "blocked", "disputed"],
+                   required=True, help="baseline and done apply to state-first plans. blocked and disputed end an ordinary "
+                                       "section unproven: they need --reason and --receipt, --requirement or both.")
     p.add_argument("--command")
     p.add_argument("--result")
     p.add_argument("--notes")
+    p.add_argument("--reason", help="Blocked or disputed: one line saying why the section cannot be done as written.")
+    p.add_argument("--receipt", help="Blocked or disputed: this section's current implement-verify receipt, failed or "
+                                     "timed out against current inputs.")
+    p.add_argument("--requirement", help="Blocked or disputed: a REQ-* this section names that it cannot meet as written.")
     p.add_argument("--file", action="append", dest="files", default=[],
                    help="State-first done: files the section changed; defaults to files changed since the last status write.")
     p.add_argument("--review-status", choices=["pass", "fixed", "blocked"], help="State-first done: the review verdict.")

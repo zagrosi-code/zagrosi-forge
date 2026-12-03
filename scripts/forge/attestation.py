@@ -209,6 +209,11 @@ def build(args) -> int:
                                                     f"git check-ignore -v {evidence_path} names the rule. Anchor "
                                                     "it, such as /planning/, or add !/.forge/evidence/** after it.")
         status = state.implementation_recording_status(planning, target_dir=target)
+        if unproven := status["unproven_sections"]:
+            return _refuse("unproven-sections", "Blocked and disputed sections are unproven, never finished: "
+                                                + "; ".join(output.unproven_summary(section, entry) for section, entry in unproven.items())
+                                                + f". Report them and ask the user to rule: {state.RULING}.",
+                           unproven_sections=unproven)
         if not status["sections_recorded_complete"]:
             return _refuse("incomplete-sections", "Every manifest section needs a current record. Record and build "
                                                   "in the checkout where the sections ran: records bind its paths.",
