@@ -14,6 +14,7 @@ from detached_test_support import (
     handoff_receipt_for_test,
 )
 from forge_test_helpers import (
+    ROOT,
     load_zagrosi_module,
 )
 
@@ -224,16 +225,16 @@ def test_handoff_commands_use_only_fixed_root_runner_and_exact_frozen_hashes() -
     module = load_zagrosi_module()
     expected = {
         "S26": (
-            "/usr/local/libexec/santander-unit12-gates/s26-privileged-darwin-apfs-gate-runner-v1.py",
+            "/usr/local/libexec/unit12-gates/s26-privileged-darwin-apfs-gate-runner-v1.py",
             "sha256:2adb5c10c313b7bb758d539ffaf6313439cf562f7f0dad99ac3ed8ff705adc1d",
-            "sha256:3cc96ce9be563930630c151e0b854f140e3e2e2421c49b888d1751946f8d672b",
-            "sha256:c415905a53f5ad02d97336b65d21a6a31a469c21f2ae5745ddef74ed9de1c862",
+            "sha256:d583ef7f792f7d19bbd20d11892179eb848fa904db00fd1283aa9213455ec508",
+            "sha256:55860d1936aa3ad41f628dbe41f36fb9ca5f50cb26bc754e503655daf7fc2d17",
         ),
         "S28": (
-            "/usr/local/libexec/santander-unit12-gates/s28-privileged-darwin-apfs-gate-runner-v1.py",
+            "/usr/local/libexec/unit12-gates/s28-privileged-darwin-apfs-gate-runner-v1.py",
             "sha256:43db5942eeb65b2d69e306aa7086f04c346ce1fd453fa930c39d9e713de824c1",
-            "sha256:783c80921f7c9bb431fec5c0f1d77a538aa5761149987804a841800ece2f2c3c",
-            "sha256:3d4ac7e265610fca5106c8dedcf89564f7ee424376a60707db6590131d273e57",
+            "sha256:5f719b0fbb11109213539696ddca4b9cd5fc3f9d8d1fcfefc66034f0b4a59757",
+            "sha256:780dad1a254da08ba29c666b96a4b7756d4b83d6c7fc30b53614f793482e58ca",
         ),
     }
     for token, (runner, gate_hash, root_hash, verifier_hash) in expected.items():
@@ -259,6 +260,20 @@ def test_handoff_commands_use_only_fixed_root_runner_and_exact_frozen_hashes() -
         )
         with pytest.raises(module.models.DetachedImplementationError, match="runner selection"):
             module.handoff_wire.verify_handoff_command_identities(mutable_repo_mutant)
+
+
+def test_fixed_command_literals_match_live_constants_and_protocol() -> None:
+    module = load_zagrosi_module()
+    contract = module.detached_contract
+    live = {name: getattr(contract, name) for name in ("HANDOFF_SUDO", "HANDOFF_STAT", "HANDOFF_PYTHON", "HANDOFF_GIT")}
+    module.unit12_adapter.require_fixed_commands(live)
+    with pytest.raises(module.models.DetachedImplementationError) as drift:
+        module.unit12_adapter.require_fixed_commands({**live, "HANDOFF_PYTHON": live["HANDOFF_PYTHON"] + "-moved"})
+    assert drift.value.code == "handoff-command-drift"
+    protocol = (ROOT / "skills/zagrosi-implement/references/detached-protocol.md").read_text()
+    runner_dirs = {f"{Path(entry['runner']).parent}/" for entry in contract.HANDOFF_SECTION_CONTRACTS.values()}
+    for literal in (live["HANDOFF_GIT"], *runner_dirs):
+        assert f"`{literal}`" in protocol
 
 
 @pytest.mark.parametrize("section_token", ("S26", "S28"))

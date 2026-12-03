@@ -40,7 +40,7 @@ Run every helper command, including returned argv arrays, with the exact prefix
 
 Only with `--implementation-root`, read [detached-frozen.md](references/detached-frozen.md)
 fully and obey it. Before reading, require a regular single-link file with
-complete-file SHA-256 `51a217ee516dff42a355f0ad8416c76149d28ec045b3374c1007b042583fcae1`;
+complete-file SHA-256 `6d748a53abd0b8c5a18c4fc253c37437412478fdec63ba2c3f3cb47c40bcd95f`;
 stop on mismatch. Setup rechecks it. Do not load that large reference otherwise.
 Detached execution uses that pinned protocol's evidence wire format; the mutable
 receipt commands below apply only to ordinary implementation.
