@@ -29,7 +29,9 @@ ARCHIVE = "implementation/direct-record.json"
 CAPTURED = ("red", "baseline", "green", "integration")
 RULINGS = ("Whole-change rulings: ", "Not reviewed: ")
 UNRUNNABLE = (126, 127)  # Shells, and Forge when a command cannot spawn, report a check that never ran.
-SCHEMA_RE = re.compile(r"\bschemas?\b", re.I)
+# Beyond state-first's triggers, Direct refuses these contract words.
+CONTRACT_RE = re.compile(r"\b(?:schemas?|public\s+contracts?)\b", re.I)
+OID_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # SHA-1 or SHA-256 object names
 CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 CRITERIA = [
     "Git target: scope is measured against the tree Direct starts from",
@@ -53,17 +55,18 @@ def load(planning_dir: Path) -> dict[str, Any]:
     if (not isinstance(record, dict) or record.get("version") != 1 or record.get("mode") != MODE
             or not all(isinstance(record.get(key), str) and record[key]
                        for key in ("request", "target_dir", "base_tree", "created_at"))
+            or not OID_RE.fullmatch(record["base_tree"])  # It reaches git diff's argv.
             or not isinstance(record.get("scope"), dict) or not isinstance(record.get("reds"), list)
             or not all(_captured(red) and isinstance(red.get("tree_after"), str) for red in record["reds"])
             or not all(_captured(record[key]) for key in ("baseline", "green", "final") if key in record)
             or not isinstance(record.get("review", {}), dict)):
-        raise ValueError(f'{path} must be a regular file with version 1, mode "direct", request, target_dir, base_tree, '
-                         "created_at, reds and scope, whose checks keep their command and tree.")
+        raise ValueError(f'{path} must be a regular file with version 1, mode "direct", request, target_dir, a Git '
+                         "object name as base_tree, created_at, reds and scope, whose checks keep their command and tree.")
     return record
 
 
-def _schema(text: str) -> list[str]:
-    return sorted({term.lower() for term in SCHEMA_RE.findall(text)})
+def _contract_terms(text: str) -> list[str]:
+    return sorted({" ".join(term.lower().split()) for term in CONTRACT_RE.findall(text)})
 
 
 def entry_reasons(request: str, *, team: bool) -> list[str]:
@@ -72,14 +75,14 @@ def entry_reasons(request: str, *, team: bool) -> list[str]:
     CamelCase names count word by word, so PaymentService names a payment.
     """
     text = CAMEL_RE.sub(" ", request)
-    schema = _schema(state_first.CODE_SPAN_RE.sub(" ", text))
-    return [*state_first.triggers({"cells": [text]}, team=team), *(f"risk term: {term}" for term in schema)]
+    terms = _contract_terms(state_first.CODE_SPAN_RE.sub(" ", text))
+    return [*state_first.triggers({"cells": [text]}, team=team), *(f"risk term: {term}" for term in terms)]
 
 
 def _path_risks(path: str) -> list[str]:
     """Risk words a path names; separators and camelCase humps split words, since "_" joins them at word boundaries."""
     words = CAMEL_RE.sub(" ", re.sub(r"[^A-Za-z0-9]+", " ", path))
-    return sorted({*sections.risk_terms(words), *_schema(words)})
+    return sorted({*sections.risk_terms(words), *_contract_terms(words)})
 
 
 def _git(target: Path, *args: str, index: Path | None = None) -> str:
@@ -249,6 +252,8 @@ def _problem(args: argparse.Namespace, argv: list[str]) -> str | None:
         return f"{stage} takes no check; only {', '.join(CAPTURED)} capture one."
     if stage != "start" and (args.request or args.target_dir):
         return "--request and --target-dir belong to start."
+    if args.notes and stage in ("start", "convert"):
+        return f"--notes belongs to the stages that record it: {', '.join((*CAPTURED, 'review'))}."
     if stage == "start" and not (args.request or "").strip():
         return "start needs --request with the change, verbatim."
     if stage == "review" and not (args.notes or "").strip().startswith(RULINGS):

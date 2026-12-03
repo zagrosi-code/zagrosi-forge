@@ -24,8 +24,8 @@ Use the least process that preserves correctness. Apply the all-depth
 [engineering standard](references/engineering.md). Keep control flow readable,
 reuse shared behavior with its caller contracts, and measure performance claims.
 Use the admitted plan's depth as `{depth}` throughout. Require `sections/index.md`; its parent is
-`planning_dir`; `target_dir` defaults to the repo. A `status.json` follows
-[state-first](references/state-first.md) beside `plan.md`, else [Direct](references/direct.md).
+`planning_dir`; `target_dir` defaults to the repo. A `status.json` follows its mode:
+[state-first](references/state-first.md) or [Direct](references/direct.md).
 
 Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
 folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code

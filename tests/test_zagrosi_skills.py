@@ -125,10 +125,12 @@ def test_skills_describe_direct() -> None:
     router = " ".join((ROOT / "skills/zagrosi-forge/SKILL.md").read_text().split())
     assert "Direct `status.json` | [Direct](../zagrosi-implement/references/direct.md);" in router
     for given in ("is opt-in too", f"about {forge.direct.LINE_LIMIT} changed lines or fewer",
-                  "no public contract, schema, migration, auth or payments; one owner",
+                  "none of its risk triggers, such as a public contract, schema, migration, auth or payments; one owner",
                   "say so in one line, naming each", "keep the default route unless the user opts in"):
         assert given in router, given
-    assert "[Direct](references/direct.md)" in (ROOT / "skills/zagrosi-implement/SKILL.md").read_text()
+    implement = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text().split())
+    # The helper routes a status.json by its mode key, so the skill does too.
+    assert "A `status.json` follows its mode: [state-first](references/state-first.md) or [Direct](references/direct.md)." in implement
     assert "[Direct](direct.md) follows this review" in (
         ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text()
     assert "](skills/zagrosi-implement/references/direct.md)" in (ROOT / "README.md").read_text()

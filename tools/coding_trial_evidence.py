@@ -155,6 +155,22 @@ def _direct_record(marker: Path) -> bool:
     return isinstance(record, dict) and record.get("mode") == "direct"
 
 
+def _route(planning: Path) -> str:
+    """The route the planning root records: direct, converted (from Direct), state-first or standard."""
+    path = planning / "status.json"
+    if not path.is_file():
+        return "standard"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unknown"
+    if not isinstance(record, dict):
+        return "unknown"
+    if record.get("converted_from") == "direct":
+        return "converted"
+    return str(record.get("mode") or "unknown")
+
+
 def planning_root(workspace: Path) -> Path:
     """Find the single plan permitted beneath .planning without selecting among rivals."""
     root = workspace / ".planning"
@@ -242,7 +258,7 @@ def workflow_summary(plugin_root: Path, workspace: Path, depth: str) -> int:
             if phase == "plan":
                 admitted = True
         report.update(admission_success=admitted, selected_depth=depth, planning_depth=resolved_depth,
-                      planning_dir=str(planning))
+                      planning_dir=str(planning), route=_route(planning))
         return original_print(report, 0 if report.get("success") is True else 1)
     finally:
         output.print_json = original_print

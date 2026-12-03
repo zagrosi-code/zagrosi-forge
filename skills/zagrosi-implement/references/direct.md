@@ -13,7 +13,8 @@ Start refuses, naming each reason, unless every criterion holds:
 - one owner: team coordination is not configured;
 - the request names none of [state-first's risk triggers](state-first.md#risk-triggers),
   such as auth, payments, migration, security, a public interface, a `risk:` tag or
-  REQ IDs, and no schema; camelCase names such as `PaymentService` count word by word.
+  REQ IDs, and no schema or public contract; camelCase names such as `PaymentService`
+  count word by word.
 
 Every later stage measures scope again: at most 100 changed lines, counting
 insertions plus deletions since start, and no changed path that names a risk word,
@@ -39,7 +40,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" direct --planning-dir "{planni
   saves the whole change, new files included, as `{planning_dir}/implementation/code_review/whole-change.diff`.
 
 Each capture binds the tree it ran on. A failing green or integration stays
-recorded; fix and rerun it. `--notes` on any stage adds a decision to `notes.md`.
+recorded; fix and rerun it. `--notes` on a stage that records a check, or on
+review, adds a decision to `notes.md`.
 
 ## Review
 

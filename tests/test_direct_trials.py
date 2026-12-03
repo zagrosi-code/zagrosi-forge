@@ -57,7 +57,7 @@ def test_direct_prompt_opts_in_and_records_the_arm(tmp_path):
     trial = tmp_path / "trial"
     trials.prepare(trial, "summary", "lean", direct=True)
     prompt = (trial / "prompt.md").read_text()
-    assert "Direct route" in prompt and "references/direct.md" in prompt
+    assert "Direct route" in prompt and "references/direct.md" in prompt and "task below as --request" in prompt
     assert json.loads((trial / "trial.json").read_text())["direct"] is True
     for name, depth, options in (("standard", "standard", {}), ("plain", "lean", {"plain_agent": True}),
                                  ("resume", "lean", {})):
@@ -88,4 +88,19 @@ def test_a_finished_direct_record_passes_the_trial_workflow(tmp_path, capsys):
     direct("review", "--notes", "Not reviewed: trial fixture.")
     verdict = trials.workflow_verdict(workspace, "lean")
     assert verdict["success"], verdict
-    assert verdict["report"]["planning_dir"] == str(planning)
+    assert verdict["report"]["planning_dir"] == str(planning) and verdict["report"]["route"] == "direct"
+
+
+def test_default_direct_cases_fit_direct_when_started_with_their_request():
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    for case in matrix.DIRECT_CASES:
+        assert forge.direct.entry_reasons(trials.CASES[case]["request"], team=False) == [], case
+
+
+@pytest.mark.parametrize(("route", "passes"), [("direct", True), ("converted", True), ("state-first", False),
+                                               ("standard", False)])
+def test_the_direct_arm_counts_only_records_that_used_direct(tmp_path, monkeypatch, route, passes):
+    report = {"success": True, "sections_recorded_complete": True, "route": route}
+    monkeypatch.setattr(trials, "execute", lambda *args: {"returncode": 0, "stdout": json.dumps(report)})
+    assert trials.workflow_verdict(tmp_path, "lean", direct=True)["success"] is passes
+    assert trials.workflow_verdict(tmp_path, "lean")["success"] is True

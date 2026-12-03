@@ -91,6 +91,7 @@ def test_start_saves_one_record_and_says_why_direct_fits(run, workspace):
     ("REQ-001: trim labels.", "requirement IDs: REQ-001"),
     ("Version the label schema.", "risk term: schema"),
     ("Round totals in PaymentService.", "risk term: payment"),
+    ("Change the public contract of labels.", "risk term: public contract"),
 ])
 def test_start_refuses_work_that_needs_a_plan(run, workspace, text, reason):
     planning, code, payload = start(run, workspace, text)
@@ -355,13 +356,24 @@ def test_a_failed_convert_can_be_retried(forge, run, workspace, monkeypatch):
     assert step(run, planning, "convert")[0] == 0
 
 
-def test_a_hand_edited_record_reports_its_shape(run, workspace):
+def test_a_hand_edited_record_reports_its_shape(run, workspace, tmp_path):
     planning = started(run, workspace)
     saved = record(planning)
-    saved["reds"] = [{"outcome": "failed"}]
-    (planning / "status.json").write_text(json.dumps(saved))
-    code, payload = step(run, planning, "green", *CHECK)
-    assert code == 1 and payload["error_code"] == "direct-record"
+    for change in ({"reds": [{"outcome": "failed"}]}, {"base_tree": f"--output={tmp_path / 'written'}"}):
+        (planning / "status.json").write_text(json.dumps({**saved, **change}))
+        code, payload = step(run, planning, "red", *CHECK)
+        assert code == 1 and payload["error_code"] == "direct-record", change
+    assert not (tmp_path / "written").exists()
+
+
+def test_notes_belong_to_stages_that_record_them(run, workspace):
+    planning, code, payload = (workspace / ".planning/direct", *run(
+        "direct", "--planning-dir", str(workspace / ".planning/direct"), "--stage", "start", "--request", REQUEST,
+        "--target-dir", str(workspace), "--notes", "Chose Direct."))
+    assert code == 1 and payload["error_code"] == "direct-stage" and not planning.exists()
+    planning = started(run, workspace)
+    code, payload = step(run, planning, "convert", notes="Grew.")
+    assert code == 1 and payload["error_code"] == "direct-stage" and record(planning)["mode"] == "direct"
 
 
 def test_a_subdirectory_target_with_planning_outside_it(run, workspace, tmp_path):

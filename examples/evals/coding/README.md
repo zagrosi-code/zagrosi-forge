@@ -284,9 +284,11 @@ no candidate is acceptable.
 current `lean` and the plain agent. It runs at `lean` only and defaults to
 `summary` and `retry-queue`, a feature and a bug fix small enough for Direct's
 entry criteria. Each block rotates the three arms; `--previous-root` adds a
-fourth. The workflow verdict reads Direct's single record: red-to-green proof, a
-fresh integration run and the whole-change rulings. A record converted in place
-is graded as the state-first plan it became.
+fourth. The prompt starts Direct with the case request alone, since the shared
+constraints name public APIs. The workflow verdict reads Direct's single record:
+red-to-green proof, a fresh integration run and the whole-change rulings. A record
+converted in place is graded as the state-first plan it became; any other plan
+fails the arm.
 
 ```bash
 python /path/to/evaluator/tools/trial_matrix.py compare /tmp/forge-direct \

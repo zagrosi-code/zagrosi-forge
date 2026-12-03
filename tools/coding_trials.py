@@ -99,7 +99,8 @@ def prepare(trial: Path, case: str, depth: str | None = None, *,
                 f"Use Forge at {selected} depth from {plugin_root}; use this exact tree for skills and CLI commands.\n"
                 f"Read {plugin_root / 'skills/zagrosi-implement/references/engineering.md'} and applicable Forge skills.\n"
                 + (f"Opt into the Direct route: follow {plugin_root / 'skills/zagrosi-implement/references/direct.md'} "
-                   "with one record under .planning, converting it if the change outgrows Direct.\n" if direct else
+                   "with one record under .planning. Start it with the task below as --request, without the constraints "
+                   "after it, and convert the record if the change outgrows Direct.\n" if direct else
                    "Complete admitted planning, implementation, regression checks and completion recording.\n"))
     entry_skill = plugin_root / "skills/zagrosi-forge/SKILL.md"
     if not plain_agent and entry_skill.is_file():
@@ -125,7 +126,8 @@ def prepare(trial: Path, case: str, depth: str | None = None, *,
     return {"workspace": str(workspace), "prompt": str(trial / "prompt.md"), "case": case, "depth": selected}
 
 
-def workflow_verdict(workspace: Path, depth: str) -> dict:
+def workflow_verdict(workspace: Path, depth: str, *, direct: bool = False) -> dict:
+    """Completion from the trial's single plan; the Direct arm also needs a record that used Direct."""
     result = execute([sys.executable, "-B", str(Path(__file__).with_name("coding_trial_evidence.py")),
                       str(ROOT), str(workspace), depth], workspace)
     try:
@@ -133,7 +135,8 @@ def workflow_verdict(workspace: Path, depth: str) -> dict:
     except json.JSONDecodeError:
         report = None
     success = (result["returncode"] == 0 and isinstance(report, dict)
-               and report.get("success") is True and report.get("sections_recorded_complete") is True)
+               and report.get("success") is True and report.get("sections_recorded_complete") is True
+               and (not direct or report.get("route") in {"direct", "converted"}))
     return {"success": success, "process": result, "report": report}
 
 
@@ -148,7 +151,7 @@ def check(trial: Path, telemetry: Path | None = None, *, review: Path | None = N
     tests = execute(test_command(case), workspace)
     plain_agent = record.get("plain_agent", False)
     workflow = ({"success": None, "status": "not_applicable"} if plain_agent
-                else workflow_verdict(workspace, record["depth"]))
+                else workflow_verdict(workspace, record["depth"], direct=record.get("direct", False)))
     resume = resume_verdict(record, workspace)
     actual = files(workspace)
     changed = sorted(name for name in actual.keys() | record["baseline_files"].keys()
