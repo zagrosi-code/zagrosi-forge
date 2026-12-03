@@ -106,6 +106,15 @@ def run_text(*args: str, cwd: Path | None = None, timeout: float = CLI_TIMEOUT_S
     return result.stdout
 
 
+def git_out(root: Path, *args: str, stdin: str | None = None) -> str:
+    """Run git in root and return its stripped stdout. Input goes as UTF-8 bytes: a text-mode pipe turns
+    LF into CRLF on Windows, which would end a name such as a tree's `board.json` with CR."""
+    result = subprocess.run(["git", "-C", str(root), *args], input=None if stdin is None else stdin.encode(),
+                            capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    return result.stdout.decode().strip()
+
+
 def home_env(home: Path, codex_home: Path | None = None) -> dict[str, str]:
     # Windows reads the home directory from USERPROFILE, not HOME.
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}

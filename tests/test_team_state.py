@@ -9,7 +9,7 @@ import tarfile
 
 import pytest
 
-from forge_test_helpers import ROOT, load_zagrosi_module, run_raw, run_script_raw
+from forge_test_helpers import ROOT, git_out, load_zagrosi_module, run_raw, run_script_raw
 from test_team_collaboration import repositories  # noqa: F401  (pytest fixture)
 
 
@@ -314,18 +314,12 @@ def test_shared_plain_text_rule_handles_unicode_empty_and_non_strings(team):
 NEW_REF, OLD_REF = "refs/heads/nicodeen/team", "refs/heads/forge/team"
 
 
-def _git(root, *args, stdin=None):
-    result = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    return result.stdout.strip()
-
-
 def _publish(remote, ref, content, parent=None):
-    blob = _git(remote, "hash-object", "-w", "--stdin", stdin=json.dumps(content, sort_keys=True) + "\n")
-    tree = _git(remote, "mktree", stdin=f"100644 blob {blob}\tboard.json\n")
-    commit = _git(remote, "-c", "user.name=Test engineer", "-c", "user.email=test@example.invalid",
+    blob = git_out(remote, "hash-object", "-w", "--stdin", stdin=json.dumps(content, sort_keys=True) + "\n")
+    tree = git_out(remote, "mktree", stdin=f"100644 blob {blob}\tboard.json\n")
+    commit = git_out(remote, "-c", "user.name=Test engineer", "-c", "user.email=test@example.invalid",
                   "commit-tree", tree, *(("-p", parent) if parent else ()), "-m", "Team board")
-    _git(remote, "update-ref", ref, commit)
+    git_out(remote, "update-ref", ref, commit)
 
 
 def _discovery(root, directory, value):
@@ -342,8 +336,8 @@ def _forge_era_team(remote, *roots):
 
 def _move_board(remote, board_id=BOARD):
     """The board continues on the new ref; the old ref keeps only a stop marker."""
-    head = _git(remote, "rev-parse", OLD_REF)
-    _git(remote, "update-ref", NEW_REF, head)
+    head = git_out(remote, "rev-parse", OLD_REF)
+    git_out(remote, "update-ref", NEW_REF, head)
     _publish(remote, OLD_REF, {"version": 3, "board_id": board_id, "moved_to": NEW_REF}, parent=head)
     return head
 
@@ -370,10 +364,10 @@ def test_moved_board_stop_marker_is_followed_for_the_same_board(repositories):
     assert _join(first)[0] == 0
     head = _move_board(remote)  # This branch still has the Forge-era marker.
     code, status = _team(first, "status")
-    assert (code, status["status"], status["revision"]) == (0, "fresh", _git(remote, "rev-parse", NEW_REF)), status
+    assert (code, status["status"], status["revision"]) == (0, "fresh", git_out(remote, "rev-parse", NEW_REF)), status
     code, started = _team(first, "start", "--task", "Update docs", "--host", "codex")
     assert code == 0, started
-    assert _git(remote, "rev-parse", f"{NEW_REF}~1") == head and _git(remote, "rev-parse", f"{OLD_REF}^") == head
+    assert git_out(remote, "rev-parse", f"{NEW_REF}~1") == head and git_out(remote, "rev-parse", f"{OLD_REF}^") == head
 
 
 def test_moved_board_stop_marker_for_another_board_fails_team_marker(repositories):
@@ -399,7 +393,7 @@ def test_moved_discovery_tombstone_yields_to_the_new_marker(repositories, beside
     assert (code, status["status"]) == (0, "fresh"), status
     assert load_zagrosi_module().team.configured(second)
     code, joined = _join(second, "Blair")
-    assert (code, joined["joined"], joined["revision"]) == (0, True, _git(remote, "rev-parse", NEW_REF)), joined
+    assert (code, joined["joined"], joined["revision"]) == (0, True, git_out(remote, "rev-parse", NEW_REF)), joined
 
 
 def test_moved_discovery_files_must_name_one_board(repositories):
@@ -423,7 +417,7 @@ def test_joining_from_a_branch_before_the_move_follows_only_its_board(repositori
     assert (code, joined["joined"], joined["revision"]) == (0, True, head), joined
     code, started = _team(second, "start", "--task", "Write docs", "--host", "codex")
     assert code == 0, started
-    assert _git(remote, "rev-parse", f"{NEW_REF}~1") == head and _git(remote, "rev-parse", f"{OLD_REF}^") == head
+    assert git_out(remote, "rev-parse", f"{NEW_REF}~1") == head and git_out(remote, "rev-parse", f"{OLD_REF}^") == head
 
 
 def test_pending_forge_era_write_is_retried_on_the_moved_board(repositories, capsys, monkeypatch):
@@ -441,10 +435,10 @@ def test_pending_forge_era_write_is_retried_on_the_moved_board(repositories, cap
                       lambda *args: {"returncode": 124, "stdout": "", "stderr": "", "timed_out": True})
         assert invoke("start", "--task", "Before the move")[1]["error_code"] == "team-write-unknown"
     head = _move_board(remote)
-    stop = _git(remote, "rev-parse", OLD_REF)
+    stop = git_out(remote, "rev-parse", OLD_REF)
     code, retried = invoke("retry")
     assert (code, retried["recovered_operation"]) == (0, True), retried
-    assert _git(remote, "rev-parse", f"{NEW_REF}~1") == head and _git(remote, "rev-parse", OLD_REF) == stop
+    assert git_out(remote, "rev-parse", f"{NEW_REF}~1") == head and git_out(remote, "rev-parse", OLD_REF) == stop
 
 
 @pytest.mark.parametrize("case", ["moved-to-forge-era-ref", "stop-on-current-ref", "stop-on-both-refs"])
@@ -455,7 +449,7 @@ def test_stop_marker_must_lead_from_the_forge_era_ref_to_the_current_one(reposit
         _publish(remote, NEW_REF, {"version": 2, "board_id": BOARD, "sessions": {}})
         _discovery(first, ".nicodeen", {"version": 1, "board_id": BOARD, "ref": NEW_REF})
         assert _join(first)[0] == 0
-        _publish(remote, NEW_REF, stop, parent=_git(remote, "rev-parse", NEW_REF))
+        _publish(remote, NEW_REF, stop, parent=git_out(remote, "rev-parse", NEW_REF))
     else:
         _forge_era_team(remote, first)
         assert _join(first)[0] == 0
@@ -514,16 +508,16 @@ def test_client_joined_on_the_current_ref_never_returns_to_a_forge_era_board(rep
     _publish(remote, NEW_REF, {"version": 2, "board_id": BOARD, "sessions": {}})
     _discovery(first, ".nicodeen", {"version": 1, "board_id": BOARD, "ref": NEW_REF})
     assert _join(first)[0] == 0
-    current = _git(remote, "rev-parse", NEW_REF)
+    current = git_out(remote, "rev-parse", NEW_REF)
     # An older branch's Forge-era discovery file, and a restored live board under the Forge-era ref.
     (first / ".nicodeen/team.json").unlink()
     _discovery(first, ".forge", {"version": 1, "board_id": BOARD, "ref": OLD_REF})
     _publish(remote, OLD_REF, {"version": 1, "board_id": BOARD, "sessions": {}})
-    restored = _git(remote, "rev-parse", OLD_REF)
+    restored = git_out(remote, "rev-parse", OLD_REF)
     assert restored != current
     code, status = _team(first, "status")
     assert (code, status["revision"]) == (0, current), status
-    assert _git(remote, "rev-parse", OLD_REF) == restored
+    assert git_out(remote, "rev-parse", OLD_REF) == restored
 
 
 def test_a_forge_file_is_not_a_discovery_family(repositories):
@@ -559,7 +553,7 @@ def test_moved_board_halts_a_forge_060_client(forge_060, repositories):
     _forge_era_team(remote, first, second)
     assert _join(first, script=forge_060)[0] == 0
     head = _move_board(remote)
-    stop = _git(remote, "rev-parse", OLD_REF)
+    stop = git_out(remote, "rev-parse", OLD_REF)
     # The stop marker halts it on a branch from before the move; the tombstone halts it once the move is merged.
     assert _outcomes(joined=_team(first, "status", script=forge_060), joining=_join(second, "Blair", script=forge_060)) == {
         "joined": (1, "team-invalid-board"), "joining": (1, "team-invalid-board")}
@@ -567,4 +561,4 @@ def test_moved_board_halts_a_forge_060_client(forge_060, repositories):
     _move_discovery(second)
     assert _outcomes(joined=_team(first, "status", script=forge_060), joining=_join(second, "Blair", script=forge_060)) == {
         "joined": (1, "team-marker"), "joining": (1, "team-marker")}
-    assert (_git(remote, "rev-parse", NEW_REF), _git(remote, "rev-parse", OLD_REF)) == (head, stop)
+    assert (git_out(remote, "rev-parse", NEW_REF), git_out(remote, "rev-parse", OLD_REF)) == (head, stop)

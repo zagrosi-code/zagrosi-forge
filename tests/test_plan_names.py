@@ -3,14 +3,13 @@
 import json
 from pathlib import Path
 import shutil
-import subprocess
 
 import pytest
 
 from detached_test_support import (
     canonical_json_bytes_for_test, file_sha256, implementation_source_args, make_detached_record_fixture,
 )
-from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, run_cmd, run_raw, run_script_raw
+from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, git_out, run_cmd, run_raw, run_script_raw
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, invoke, make_plan
 from test_compatibility_workflows import workspace
@@ -94,12 +93,6 @@ def test_eval_discovery_reads_only_forge_plan_md(forge, tmp_path):
     mode, _, _, benchmarks, errors = forge.evaluations.eval_suite_benchmarks(tmp_path / "examples", "lean")
     assert (mode, errors) == ("glob", [])
     assert [item["name"] for item in benchmarks] == ["labels"]
-
-
-def _git(root, *args, stdin=None):
-    result = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    return result.stdout.strip()
 
 
 def _failure(*args):
@@ -237,20 +230,20 @@ def test_nicodeen_team_init_writes_new_names(repositories):
     marker = json.loads((first / ".nicodeen/team.json").read_text())
     assert marker["ref"] == "refs/heads/nicodeen/team"
     assert not (first / ".forge").exists()
-    remote_refs = _git(remote, "for-each-ref", "--format=%(refname)").split()
+    remote_refs = git_out(remote, "for-each-ref", "--format=%(refname)").split()
     assert "refs/heads/nicodeen/team" in remote_refs and not any("forge" in ref for ref in remote_refs)
-    assert _git(remote, "log", "-1", "--format=%an <%ae>", "refs/heads/nicodeen/team") == "nicodeen <nicodeen@example.invalid>"
-    assert not _git(first, "for-each-ref", "refs/forge")
+    assert git_out(remote, "log", "-1", "--format=%an <%ae>", "refs/heads/nicodeen/team") == "nicodeen <nicodeen@example.invalid>"
+    assert not git_out(first, "for-each-ref", "refs/forge")
 
 
 def _forge_era_board(remote, board_id):
     """Publish a board the way Forge 0.6.0 did, under its ref."""
     board = json.dumps({"version": 2, "board_id": board_id, "sessions": {}}, sort_keys=True, separators=(",", ":"))
-    blob = _git(remote, "hash-object", "-w", "--stdin", stdin=board + "\n")
-    tree = _git(remote, "mktree", stdin=f"100644 blob {blob}\tboard.json\n")
-    commit = _git(remote, "-c", "user.name=Forge", "-c", "user.email=forge@example.invalid",
+    blob = git_out(remote, "hash-object", "-w", "--stdin", stdin=board + "\n")
+    tree = git_out(remote, "mktree", stdin=f"100644 blob {blob}\tboard.json\n")
+    commit = git_out(remote, "-c", "user.name=Forge", "-c", "user.email=forge@example.invalid",
                   "commit-tree", tree, "-m", "Forge team initialized")
-    _git(remote, "update-ref", "refs/heads/forge/team", commit)
+    git_out(remote, "update-ref", "refs/heads/forge/team", commit)
 
 
 def test_nicodeen_team_init_refuses_beside_a_forge_era_board(repositories):
@@ -258,17 +251,17 @@ def test_nicodeen_team_init_refuses_beside_a_forge_era_board(repositories):
     _forge_era_board(remote, "a" * 32)
     code, payload = _failure("team", "init", "--target-dir", str(first), "--remote", "origin", "--name", "Alex")
     assert (code, payload["error_code"]) == (1, "team-already-initialized")
-    assert "nicodeen" not in _git(remote, "for-each-ref", "--format=%(refname)")
+    assert "nicodeen" not in git_out(remote, "for-each-ref", "--format=%(refname)")
     assert not (first / ".nicodeen").exists()
 
 
 def test_nicodeen_release_drops_a_forge_era_pending_ref(forge, repositories):
     first, _, _ = repositories
-    head = _git(first, "rev-parse", "HEAD")
-    _git(first, "update-ref", f"refs/forge/team-pending/{head}", head)
+    head = git_out(first, "rev-parse", "HEAD")
+    git_out(first, "update-ref", f"refs/forge/team-pending/{head}", head)
     receipt = {"revision": head, "expected": None, "board_id": "a" * 32}
     forge.team_git.GitBoard(forge.team_git.Repository.discover(first)).release(receipt)
-    assert not _git(first, "for-each-ref", "refs/forge", "refs/nicodeen")
+    assert not git_out(first, "for-each-ref", "refs/forge", "refs/nicodeen")
 
 
 def test_forge_era_interrupted_team_init_finishes_under_forge_names(forge, repositories):
@@ -287,7 +280,7 @@ def test_forge_era_interrupted_team_init_finishes_under_forge_names(forge, repos
     assert result["joined"] and ".forge/team.json" in result["next_action"]
     assert (first / ".forge/team.json").read_bytes() == marker
     assert local.load()["pending_init"] is None and not (first / ".nicodeen").exists()
-    assert "nicodeen" not in _git(remote, "for-each-ref", "--format=%(refname)")
+    assert "nicodeen" not in git_out(remote, "for-each-ref", "--format=%(refname)")
 
 
 def test_nicodeen_team_init_retry_refuses_a_forge_era_board_that_appeared(forge, repositories, capsys, monkeypatch):
