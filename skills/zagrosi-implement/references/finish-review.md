@@ -17,11 +17,17 @@ rulings, finish their fix wave, including its one re-review of the fixes; never
 review the whole change again. A current receipt already covers the fixes made
 before it.
 
+A sealed plan (plan config `sealed_tests.commitment`) follows the
+[sealed tests Finish order](sealed-tests.md#finish-order) first, even when this
+review is skipped: reveal and run the sealed tests before the integration capture
+this review uses, never edit them in the fix wave, and after any fix rerun the
+sealed tests, integration capture and mutation gate before saving the rulings.
+
 Where the host supports fresh-context subagents, use
 [same-host review](../../zagrosi-forge/references/providers.md#same-host-review);
 otherwise use its fallback. If the host lets you choose the subagent's model,
-choose its most capable one. In Claude Code, run
-[delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
+choose its most capable one ([model tiers](../../zagrosi-forge/references/providers.md#model-tiers)). Wait for
+[delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 A packet-only review inlines the diff and new files; above the 256 KiB packet
 cap, split it by responsibility, and all parts together are the one review. If
 the user asked for two providers, run
@@ -115,9 +121,9 @@ quotation marks, apostrophes, `$` and backticks.
    - the diff of the fixes, naming fixed files no section owns
    - the rerun results
 4. If the re-review or the capture shows that a fix broke something, wait for
-   any running capture to end, then revert that fix and its check, rule its
-   finding deferred, and capture integration again. If a verification allowance
-   cannot cover that capture, ask the user to extend it.
+   any running capture to end and the re-review to return, then revert that fix
+   and its check, rule its finding deferred, and capture integration again. If a
+   verification allowance cannot cover that capture, ask the user to extend it.
 
 Start no further round. Other re-review findings are disputed or deferred,
 never fixed.
@@ -129,7 +135,7 @@ reason. Include deferrals that section records' notes keep, and name fixed files
 no section owns.
 
 After the fix wave's last capture, if any, save the rulings once under the last
-section, with the reviewer's model (the one you selected, or the host default):
+section, with the reviewer's model as [model tiers](../../zagrosi-forge/references/providers.md#model-tiers) records it:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage review --notes 'Whole-change rulings: {model}: {rulings}'
@@ -184,3 +190,12 @@ Retire each entry whose `retire_when` holds, and merge overlapping entries
 before adding: keep the file to 30 entries and 12,000 bytes. The final
 postflight's `lessons` gate fails on a missing field or an exceeded cap.
 Report what you added and retired with the Finish summary.
+
+## Review map
+
+After Learn, build the [review map](review-map.md) once from the last
+integration capture; never capture again for it. Build it again after a later
+capture, and a resumed session builds it again before postflight: it is cheap,
+and mutation results may have arrived since. When you write a PR body under
+existing authorization, add the map's PR snippet. The map reports proof; it
+never gates completion.

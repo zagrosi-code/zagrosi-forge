@@ -128,7 +128,10 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--for-detached", action="store_true", help="Prepare physical artifacts for detached implementation.")
     p.add_argument("--state-first", action="store_true", help="Opt into a lean plan kept as plan.md, status.json and notes.md.")
     p.add_argument("--review-mode", choices=["agent_review", "codex_review", "external_llm", "skip"], default="agent_review")
+    p.add_argument("--model", action="append", help="The model writing the plan: the ID the host reports, else the model passed, else host default; repeat for each. Saved when the plan is new.")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
+    p.add_argument("--sealed-tests", choices=["auto", "on", "off"],
+                   help="Require acceptance tests sealed apart from the implementer; auto is on at standard and deep in Git.")
     add_flight_args(p)
     p.set_defaults(func=invoke_command, handler=('workflows', 'deep_plan_setup'))
 
@@ -284,6 +287,8 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--test-file", action="append", dest="test_files", default=[])
     p.add_argument("--review-artifact", action="append", dest="review_artifacts", default=[])
     p.add_argument("--review-status", choices=["pass", "fixed", "blocked"])
+    p.add_argument("--model", action="append", help="The model that wrote the section: the ID the host reports, else the model passed, else host default; repeat for each.")
+    p.add_argument("--review-model", action="append", help="The section reviewer's model: the ID the host reports, else the model passed, else host default; repeat for each.")
     p.add_argument("--evidence-row", action="append", dest="evidence_rows", default=[], help="Detached canonical evidence binding as lower_snake_name=path.")
     p.add_argument("--verification", action="append", default=[])
     p.add_argument("--verification-outcome", choices=["passed", "failed", "timed_out", "skipped", "pending"])
@@ -312,6 +317,17 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--evidence", action="append", default=[])
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Explicit argument vector after --; never read from the plan.")
     p.set_defaults(func=invoke_command, handler=('verification', 'implement_verify'))
+
+    p = sub.add_parser("review-map", help="Classify changed lines as proven, weak or unproven against the integration receipt.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir")
+    p.add_argument("--base", required=True, help="Commit to measure from, through its merge base with HEAD.")
+    p.add_argument("--coverage", action="append", default=[], help="coverage.py JSON, Istanbul JSON or lcov report; repeat to merge.")
+    p.add_argument("--mutations", help="Mutation results; default implementation/verification/mutation.json when present.")
+    p.add_argument("--timeout", type=float, default=540, help="Seconds before a coverage command stops.")
+    p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this plan's checks, as implement-verify takes it.")
+    p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Coverage command after --; {coverage_dir} names its report folder.")
+    p.set_defaults(func=invoke_command, handler=('review_map', 'run'))
 
     p = sub.add_parser("next-section", help=command_help("next-section"))
     p.add_argument("--planning-dir", required=True)
@@ -416,6 +432,36 @@ def add_debug_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--applies-when", help="Lesson: the code or situation it applies to.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="The command Forge runs for --symptom, --evidence or --fix.")
     p.set_defaults(func=invoke_command, handler=('debugging', 'debug_record'))
+
+
+def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
+    parser = sub.add_parser("sealed-tests", help="Seal acceptance tests at Plan; reveal, run and gate them at Finish.")
+    actions = parser.add_subparsers(dest="sealed_action", required=True)
+    for action, help_text in (("seal", "Archive staged tests and their run command; record only a commitment and counts."),
+                              ("reveal", "At Finish, check the commitment and leaks, then write the sealed tests."),
+                              ("run", "Run the sealed command over the revealed tests.")):
+        p = actions.add_parser(action, help=help_text)
+        p.add_argument("--planning-dir", required=True)
+        p.add_argument("--target-dir")
+        p.set_defaults(func=invoke_command, handler=("sealed", action))
+        if action == "seal":
+            p.add_argument("--from", dest="staging", required=True, help="Folder outside the repository holding the staged tests.")
+            p.add_argument("--author", required=True, help="Provider and model or agent that wrote the tests.")
+            p.add_argument("--reseal-reason", help="Required after implementation starts; recorded in the plan.")
+            p.add_argument("--mutation-threshold", type=float, help="Mutation score the Finish gate requires (default 0.6).")
+            p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Sealed-test command after --; it must name every sealed file.")
+        if action == "run":
+            p.add_argument("--timeout", type=float, default=540)
+    p = sub.add_parser("mutation-gate", help="Mutate changed lines in a copy of the target; gate the score at the sealed threshold.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir")
+    p.add_argument("--report", help="Report the command writes, relative to the target: Stryker JSON, PIT mutations.xml or cosmic-ray dump.")
+    p.add_argument("--timeout", type=float, default=540, help="Seconds for the baseline or the tool run.")
+    p.add_argument("--estimate", action="store_true", help="Count mutants and project the time without writing a record.")
+    p.add_argument("--keep-env", action="append", default=[], metavar="NAME",
+                   help="Pass this variable to the copy although its name looks secret; repeat for more (recorded by name).")
+    p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Test command, or the mutation tool's with --report, after --.")
+    p.set_defaults(func=invoke_command, handler=("mutation", "run"))
 
 
 def add_utility_commands(sub: argparse._SubParsersAction) -> None:
@@ -654,6 +700,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_project_commands(sub)
     add_plan_commands(sub)
     add_implement_commands(sub)
+    add_sealed_commands(sub)
     add_debug_commands(sub)
     add_utility_commands(sub)
     from .section_groups import add_commands as add_section_groups
@@ -682,9 +729,19 @@ def main(argv: list[str] | None = None) -> int:
         or (args.command == "preflight" and args.phase == "implement")
     )
     read_cache = local_gates
+    pretty = pretty or getattr(args, "pretty", False)
+    agent_view = None
+    subcommand = raw_args[0]  # implement-progress --command reuses args.command.
+    if (not (pretty or full_output) and subcommand in _output.AGENT_VIEW_COMMANDS
+            and not getattr(args, "implementation_root", None)):
+        from .hosts import detect_host
+
+        if detect_host() != "other":
+            # Activation follows the setup or record entry that sent this section's packet; next-section always sends it.
+            agent_view = {"repeat_packet": subcommand == "implement-setup" and bool(getattr(args, "section", None))}
     token = _session._CLI_CONTEXT.set({
-        "parser": parser, "pretty": pretty or getattr(args, "pretty", False),
-        "full_output": full_output,
+        "parser": parser, "pretty": pretty,
+        "full_output": full_output, "agent_view": agent_view,
         "local_gates": local_gates, "texts": {} if read_cache else None,
         "owned_paths": {} if read_cache else None,
     })

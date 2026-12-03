@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 
@@ -21,7 +22,15 @@ def write(root, name, text):
 
 
 def commands(evidence, root):
-    return evidence.repository_commands(root, evidence.evidence_files(root))
+    found = evidence.repository_commands(root, evidence.evidence_files(root))
+    # A planner may declare any suggestion as test_command, which an integration receipt must bind.
+    for command in found:
+        load_zagrosi_module().verification.declared_command(command)
+    return found
+
+
+def within(directory, command):
+    return shlex.join(["sh", "-c", f"cd {directory} && {command}"])
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="Git is unavailable")
@@ -72,7 +81,7 @@ def test_git_discovery_includes_repository_boundaries(evidence, tmp_path, monkey
     if boundary == "submodule":
         expected.add(Path(".gitmodules"))
     assert set(evidence.evidence_files(root)) == expected
-    assert commands(evidence, root) == ["cd services/billing && python -m unittest discover -s tests"]
+    assert commands(evidence, root) == [within("services/billing", "python -m unittest discover -s tests")]
     if boundary == "submodule":
         subprocess.run(["git", "-C", str(root), "submodule", "--quiet", "deinit", "-f", "--", "services/billing"], check=True)
         assert evidence.evidence_files(root) == [Path(".gitmodules")]
@@ -116,14 +125,14 @@ def test_workspace_commands_inherit_manager(evidence, tmp_path, manager, lock):
     write(tmp_path, lock, "")
     write(tmp_path, "package.json", json.dumps({"scripts": {"test": "run-tests"}}))
     write(tmp_path, "packages/invoices/package.json", json.dumps({"scripts": {"test:unit": "run-tests"}}))
-    assert commands(evidence, tmp_path) == sorted([f"cd packages/invoices && {manager} run test:unit", f"{manager} run test"])
+    assert commands(evidence, tmp_path) == sorted([within("packages/invoices", f"{manager} run test:unit"), f"{manager} run test"])
 
 
 def test_explicit_package_manager_and_nested_override(evidence, tmp_path):
     write(tmp_path, "yarn.lock", "")
     write(tmp_path, "package.json", json.dumps({"packageManager": "pnpm@10.0.0", "scripts": {"test": "run-tests"}}))
     write(tmp_path, "packages/a b/package.json", json.dumps({"packageManager": "npm@11", "scripts": {"lint": "lint"}}))
-    assert commands(evidence, tmp_path) == ["cd 'packages/a b' && npm run lint", "pnpm run test"]
+    assert commands(evidence, tmp_path) == ["pnpm run test", within("'packages/a b'", "npm run lint")]
 
 
 def test_unconfigured_python_does_not_invent_pytest(evidence, tmp_path):
@@ -161,7 +170,7 @@ def test_invalid_configuration_does_not_abort_evidence(evidence, tmp_path):
     write(tmp_path, "package.json", "{invalid")
     write(tmp_path, "pyproject.toml", "[unfinished")
     write(tmp_path, "services/invoices/go.mod", "module invoices")
-    assert commands(evidence, tmp_path) == ["cd services/invoices && go test ./..."]
+    assert commands(evidence, tmp_path) == [within("services/invoices", "go test ./...")]
 
 
 @pytest.mark.parametrize("name,content", [
@@ -184,7 +193,7 @@ def test_nested_python_package_inherits_uv_workspace(evidence, tmp_path):
     write(tmp_path, "pyproject.toml", "[tool.uv.workspace]\nmembers=['packages/*']\n")
     write(tmp_path, "uv.lock", "")
     write(tmp_path, "packages/invoices/pyproject.toml", "[dependency-groups]\ndev=['pytest']\n")
-    assert commands(evidence, tmp_path) == ["cd packages/invoices && uv run pytest"]
+    assert commands(evidence, tmp_path) == [within("packages/invoices", "uv run pytest")]
 
 
 def test_malformed_table_shapes_and_unreadable_tests_do_not_abort_discovery(evidence, tmp_path):
@@ -192,9 +201,9 @@ def test_malformed_table_shapes_and_unreadable_tests_do_not_abort_discovery(evid
     write(tmp_path, "services/invoices/go.mod", "module invoices")
     write(tmp_path, "tests/test_invoice.py", "")
     (tmp_path / "tests/test_invoice.py").write_bytes(b"\xff")
-    assert commands(evidence, tmp_path) == ["cd services/invoices && go test ./..."]
+    assert commands(evidence, tmp_path) == [within("services/invoices", "go test ./...")]
     write(tmp_path, "pyproject.toml", "[project]\nname='invoices'\n")
-    assert commands(evidence, tmp_path) == ["cd services/invoices && go test ./..."]
+    assert commands(evidence, tmp_path) == [within("services/invoices", "go test ./...")]
 
 
 def test_source_packages_do_not_require_conventional_directory_names(evidence, tmp_path, capsys):

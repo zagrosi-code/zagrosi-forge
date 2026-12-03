@@ -31,8 +31,8 @@ When detached execution is requested, select the
 [physical authoring route](references/detached-plan-format.md) before writing.
 Only when the user asks for state-first lean, or the planning directory has
 `status.json`, follow [state-first](../zagrosi-implement/references/state-first.md)
-instead: write `plan.md`, run setup with `--state-first`, and skip the contract and
-postflight below.
+instead: write `plan.md`, run setup with `--state-first` and no `--model`, and
+skip the contract and postflight below.
 
 Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
 folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code
@@ -49,9 +49,10 @@ For a chat-only brief, first save the user's requirements unchanged as `spec.md`
 in the chosen planning directory; keep the implementation contract separate.
 
 ```bash
-python3 "{plugin_root}/scripts/zagrosi_skills.py" plan-setup --file "{spec_file}" --plugin-root "{plugin_root}" --target-dir "{target_dir}" --depth "{depth}"
+python3 "{plugin_root}/scripts/zagrosi_skills.py" plan-setup --file "{spec_file}" --plugin-root "{plugin_root}" --target-dir "{target_dir}" --depth "{depth}" --model "{model}"
 ```
 
+`{model}` is your own model ID, as the host reports it, or `host default`.
 For detached authoring, add `--for-detached`; setup then leaves physical artifacts
 to that route. Normal setup seeds a draft only in a new planning directory.
 Choose section boundaries before filling it; a scaffold is never admission.
@@ -78,6 +79,9 @@ ones, ask at most five costly ones per round, and log each under `## Decisions`.
    none, assign IDs there with source line links, preserving every constraint.
    Rule a requirement with several plausible meanings by [examples](../zagrosi-forge/references/examples.md).
    Generated/delegated prompts: at most 300 words, precise links, no copied context.
+5. When setup reports `sealed_tests` policy `required`, have another author write
+   acceptance tests and seal them before postflight, following
+   [sealed tests](../zagrosi-implement/references/sealed-tests.md).
 
 Load only applicable packs: [auth](references/domain-auth.md),
 [frontend](references/domain-frontend.md), [payments](references/domain-payments.md),

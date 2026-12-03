@@ -1,5 +1,69 @@
 # Releases
 
+## 0.7.24 — redacted receipts, visible index flags
+
+- Verification receipts redact secrets from their stdout and stderr tails before anything is written: private-key blocks (also JSON-escaped, behind a line prefix such as pytest's `E   + `, or cut by the 2,000-byte tail limit), known token formats, `Authorization` and `Bearer` credentials, URL passwords, and `name=value` or `"name": "value"` pairs whose name marks a secret. Failure lines, paths, `file:line` locations, traceback source and values under 8 characters stay, and the same output always redacts the same way.
+- The integrity scan reads the files Git's assume-unchanged or skip-worktree flags hide. A hidden test or config file is a blocking `hidden-index-state` flag that names the command clearing it, and its edits are scanned like any other. Patch-scope lists hidden edits, and Direct refuses to start or record while a test or config file is hidden. Files a sparse checkout leaves out stay out.
+- The README offers Codex and Claude reviews only. Since Google's 2026-06-18 cutoff, free, Google AI Pro and Ultra logins no longer reach the Gemini CLI; Code Assist Standard or Enterprise, Google Cloud and paid API-key logins still do, and `provider-review` still runs them.
+
+No model trials were run for this release.
+
+## 0.7.21 — model tiers per role
+
+- [Providers](../skills/zagrosi-forge/references/providers.md#model-tiers) map each delegated role to a model tier: Fast for locating code and bounded research, Mid for section review, and the most capable model for the whole-change review and its re-review, the section review of a one-section plan, which replaces it, Debug's `model` escalation, a Debug fix attempt after a failed one and the sealed acceptance-test author. A model the user names for a tier, in the request or in agent instructions such as `CLAUDE.md` or `AGENTS.md`, replaces the default.
+- Forge never swaps models silently: an unavailable or refused tier stops that step until the user decides, and a host that cannot choose a subagent's model runs its default, asking first when the user named one for that tier.
+- Records name the models that ran: the ID the host reports, else the model passed, else `host default`. `plan-setup --model` saves a new plan's planner; `implement-record-section --model` and `--review-model` save a section's writer and reviewer; `sealed-tests seal --author` names the test author's model. Each flag repeats when several models ran, and the record lists them all. A blank or unfilled value such as `<model>`, `{model}` or `${MODEL}` is refused as `invalid-model` before anything is written, with every bad flag named. State-first plans and detached implementation records keep their fixed formats: `plan-setup --state-first` and a detached `implement-record-section` refuse the flags as `model-not-recorded`. Records and configs without the flags keep their old shape.
+
+No model trials were run for this release.
+
+## 0.7.20 — proof-weighted review map
+
+- New `review-map` helper command. For each changed code line it reports one status:
+  - **proven:** a green test runs the line and every mutant there is detected, by the normal suite or by sealed acceptance tests.
+  - **weak:** tests run the line, but a mutant there survives, errored, was skipped or is stale, or no current mutation results cover it.
+  - **unproven:** no green test runs the line.
+
+  The [review map](../skills/zagrosi-implement/references/review-map.md) lists line ranges per file with the tests that prove them, shows each surviving mutant once as a diff that passes every test, and ranks "look here first" hotspots, unproven before weak, by gap, decision points and sensitive code (auth, money, migrations, concurrency). A Python line takes the status of the statement coverage.py reports it on; in other languages, a line no report measures takes the status of the nearest measured line. It saves Markdown, compact JSON and a PR-body snippet under `implementation/code_review/`, which receipts ignore.
+- The map binds to the current passing integration receipt by digest and run. Coverage comes from coverage.py JSON, Istanbul JSON or lcov, detected by content. A report that the integration capture wrote, into a file or folder its command names, is labelled `integration`, so the suite runs once when `test_command` carries the coverage options; any other report is `supplied` and earns no whole-file mutation credit. Otherwise `review-map` can run the argv given after `--`, and nothing else, with `{coverage_dir}` and `COVERAGE_FILE` pointing into the records folder, and charges the verification allowance. That run must exit 0 and leave sources unchanged.
+- PROJECT_CONFIG may declare `coverage_command` as a JSON array. Plan text never runs: `review-map` builds the map without coverage and returns the command as an explicit `next_command` to check and run.
+- Mutation results use a versioned `forge-mutation-results` file. A mutant whose original text no longer matches is stale, and results bound to other sources are stale as a whole. A covered line with no mutant counts as proven only when results bound to the receipt's sources mutated its whole file.
+- `review_map.attestation_summary()` returns a digest-bound summary for evidence attestations, or nothing once the integration receipt, its sources or the mutation results read change. A map whose sources change while it is built, or whose save fails, is not kept.
+- Finish builds the map once after the whole-change rulings and Learn, in a new [review map step](../skills/zagrosi-implement/references/finish-review.md#review-map), and a resumed session rebuilds it before postflight. It reports proof and never gates completion.
+
+No model trials were run for this release.
+
+## 0.7.19 — completion needs every section, the declared suite and returned reviews
+
+- Final `postflight --phase implement` now fails `implementation-progress` until every section is recorded complete, and its error names the sections that remain, also in `--pretty`. Before, it passed while sections were still unbuilt: the gate only deferred state lint, and a stale record, such as one left by a renamed section, sent it through state lint, which blocks unrecorded sections only under `--flight strict`. A section record's own flight still defers that lint. Detached runs finish through their pinned protocol; this postflight is for ordinary plans.
+- In an ordinary plan, a captured integration receipt must run the declared `test_command` as literal argv. Only the program's directory, Windows suffix or Python version may differ. `implement-verify` refuses other argv before running it, and postflight rejects a receipt with another command. Before, any passing command, even `true`, could stand in for the suite there. Direct, state-first and attestation receipts declare no suite and are unchanged.
+  - Leading `NAME=value` words belong to the host shell: `status` names them as `integration_inputs`, and the refusal names them too.
+  - Shell syntax such as `&&`, `|` or `>` cannot bind, since its literal words would run only the first program: declare one program, such as `sh -c "..."`. A backslash before whitespace, a quote, `$`, a backtick or another backslash, or at the end, is refused too, even inside quotes, since a shell may read it as an escape or line continuation. Other backslashes stay literal, as in Windows paths such as `tests\unit\test_x.py`. Standalone plan postflight now fails such a `test_command` while changing it is cheap, and an unreadable index is left to `lint-sections`. Admission skips that check, so a plan already started meets it at Finish, where changing `test_command` stales every section record: the refusal says to re-verify and re-record each section.
+  - `codebase-evidence` suggests a subdirectory's test command as `sh -c 'cd <dir> && <command>'`, which binds, instead of `cd <dir> && <command>`.
+  - The binding covers argv, not environment variables or which executable a name resolves to.
+- [Delegated agents](../skills/zagrosi-forge/references/providers.md#delegated-agents) is host-neutral: wait for every delegated agent and every background check or capture before editing what it inspects, recording its result or finishing. Never record review `pass` while that review is pending; an agent that fails, times out or is stopped returned no result. Claude Code's foreground option stays as advice where `Agent` offers it.
+  - Implement, Finish, state-first, Direct, sealed-test authoring, Cleanup, research, user tests and Debug escalation link to it. Compatibility waits for derived checks before the baseline, and Finish's fix wave waits for its re-review before reverting a fix.
+
+No model trials were run for this release.
+
+## 0.7.18 — sealed acceptance tests and a mutation gate
+
+- New standard and deep plans in Git default to [sealed acceptance tests](../skills/zagrosi-implement/references/sealed-tests.md); `plan-setup --sealed-tests auto|on|off` chooses, and setup output shows the cost in tokens and time. Lean plans, targets outside Git and existing plans are unchanged.
+- At Plan, another provider (`codex exec`) or the new `forge-test-author` agent writes acceptance tests from a brief of at most 300 words. `sealed-tests seal` stores them as a Git blob under `refs/forge/sealed/`, which `git log --all` skips; the plan records only a SHA-256 commitment and counts per requirement. Every sealed file carries a canary comment, so files that take no comment line, such as JSON fixtures, are refused. The seal also fixes the run command, the mutation threshold and the base commit.
+- At Finish, `sealed-tests reveal` waits until every section is recorded, checks the commitment and refuses leaks: canary copies in source or planning files, copies in commits since the base, or sealed folders created early. `sealed-tests run` records a receipt. `implement-setup` pins the seal; plan postflight fails on a tampered or dropped seal, and final postflight also fails on an edited or added sealed test or a missing, failed or stale run.
+- `mutation-gate` mutates changed lines outside tests and generated files, counting from the seal's base plus work from the remote default branch merged or rebased in since, in a copy of the target: built-in Python operators, constants, conditions and returns, at most 100 mutants. Two passing baselines and two controls come first and an unchanged run comes last, so a suite that ignores the copy, checks source bytes or depends on earlier runs is refused instead of scored. The copy links only `node_modules`, holds tracked `.env` files as Git has them, and drops variables named like secrets unless `--keep-env NAME` passes one. `--report` reads Stryker, PIT or cosmic-ray results for other languages; a run that scores no mutant while changed files stay unmutated fails as untested, and a tool run stopped at `--timeout` is refused, not scored. The record at `implementation/verification/mutation.json` uses the review-map v1 shape, and the final `mutation-score` gate checks its mutants against the current change and fails below the sealed threshold, untested or stale. Failing final gates keep the edited files, copies, survivors and unmutated files inline in the default failure summary, not only in its saved report.
+- A wrong sealed test is never edited: resealing after implementation starts needs `--reseal-reason`, kept with the old ref in the plan.
+
+No model trials were run for this release.
+
+## 0.7.17 — compact agent output
+
+- In Claude Code and Codex, a successful `plan-setup`, `status`, `implement-setup`, `next-section`, `implement-record-section`, `implement-progress`, `implement-verify`, `preflight` or `postflight` now prints a compact view. One `next_command` line replaces the `commands` arrays; follow it as `next_action` says. Echoed inputs, saved records, readiness lists and passed gates are left out; failed gates, a failed admission and their findings stay. One lean section's 11 calls printed 5.4k characters instead of 27.7k.
+  - `next_command` and the planning, receipt and found-file paths are relative to the working directory, with forward slashes on Windows. The check after `--` is kept exactly, so a compatibility candidate still repeats its baseline.
+  - Section activation (`implement-setup --section`) replaces the packet with a note naming `next-section` when one section is ready and it has no resume brief: the setup or record entry before it sent that packet. `next-section` always sends it. `files_found` lists each path once, under all its roles. `ready_sections` shows only when several can run in parallel; `implement-progress` shows only a contract snapshot error.
+  - `--full-output`, `--pretty`, failures, detached runs, team commands, Direct and state-first keep the full JSON. `tools/benchmark_forge.py` drops the host markers so it still measures the full JSON.
+- Returned argv now start with `python3` (`python` on Windows) and the launcher path the host ran, not the resolved interpreter, so host pre-approvals match them.
+
+No model trials were run for this release.
 ## 0.7.16 — learning loop
 
 - Implement's Finish ends with a [Learn](../skills/zagrosi-implement/references/finish-review.md#learn) step after the rulings, on every path, a skipped or finding-free review included. Each confirmed review finding, reverted fix, debug-record lesson and surprise while building goes to the cheapest durable form that would have caught it earlier: a regression test, a rule in a lint or static check the repository already runs, one line in a standards file it keeps, or an entry in the target's `.forge/lessons.md` with `applies_when` and `retire_when`. Deferred findings and reverted fixes take only an entry, and `status` names Learn in each Finish action.

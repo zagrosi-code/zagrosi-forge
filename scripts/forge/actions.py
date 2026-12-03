@@ -33,6 +33,15 @@ FINISH_ACTIONS = {
 OBJECT_NAME = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
+def _integration_command(planning_dir: Path) -> tuple[list[str], list[str]]:
+    from .verification import integration_command
+
+    try:
+        return integration_command(planning_dir)
+    except ValueError:
+        return [], ["<command>", "<argument>"]
+
+
 def implementation_profile(planning_dir: Path, profile: str | None = None) -> str:
     if profile is not None:
         return profile
@@ -101,9 +110,10 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
             "implement-record-section", "--sections-dir", str(planning_dir / "sections"), "--section", section,
             "--target-dir", target, "--depth", depth, "--profile", profile, "--review-status", "<review-status>",
             "--verification-receipt", str(receipt_path(planning_dir, section)),
-            "--file", "<changed-file>", "--flight", "strict" if pending else "off",
+            "--file", "<changed-file>", "--model", "<model>", "--review-model", "<review-model>",
+            "--flight", "strict" if pending else "off",
         )
-        payload["record_inputs"] = "Capture the authorized targeted checks with verify_section, then replace record placeholders with actual pass/fixed review and changed files. The receipt must still match current inputs."
+        payload["record_inputs"] = "Capture the authorized targeted checks with verify_section, then replace record placeholders with actual pass/fixed review, changed files, and the models that wrote and reviewed the section: the ID the host reports, else the model passed, else host default. The receipt must still match current inputs."
         commands["verify_section"] = command("implement-verify", "--planning-dir", str(planning_dir),
                                              "--target-dir", target, "--section", section, "--", "<command>", "<argument>")
         payload["record_options"] = {"--test-file": "Repeat for actual changed test files.",
@@ -136,8 +146,13 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
         payload["test_command"] = sections.check_section_progress(planning_dir).get("project_config", {}).get("test_command")
         review = payload["whole_change_review"] = whole_change_review(planning_dir)
         if not integration["success"]:
+            environment, argv = _integration_command(planning_dir)
             commands["verify_integration"] = command("implement-verify", "--planning-dir", str(planning_dir),
-                                                     "--target-dir", target, "--", "<command>", "<argument>")
+                                                     "--target-dir", target, "--", *argv)
+            if environment:
+                from .verification import host_shell_inputs
+
+                payload["integration_inputs"] = host_shell_inputs(environment)
         payload["next_action"] = (
             "repair the file at whole_change_review.path, then check status again"
             if review["state"] == "unreadable" else FINISH_ACTIONS[review["state"], integration["success"]]

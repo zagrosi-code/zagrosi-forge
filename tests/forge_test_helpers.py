@@ -4,6 +4,7 @@ import json
 from functools import cache
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -117,6 +118,20 @@ def home_env(home: Path, codex_home: Path | None = None) -> dict[str, str]:
 def load_zagrosi_module(script: Path = SCRIPT):
     from runtime_support import load_runtime
     return load_runtime(script)
+
+
+def write_test_command(planning_dir: Path, declared: str) -> None:
+    """Make declared, as a planner types it, the plan's test_command."""
+    index = planning_dir / "sections" / "index.md"
+    # Forge reads the index as UTF-8, and a command may hold any character; Windows defaults to cp1252.
+    text, count = re.subn(r"(?m)^test_command:.*$", lambda _: f"test_command: {declared}", index.read_text(encoding="utf-8"))
+    assert count == 1, index
+    index.write_text(text, encoding="utf-8")
+
+
+def declare_test_command(planning_dir: Path, *argv: str) -> None:
+    """Make argv the plan's declared test_command, the only command an integration receipt may run."""
+    write_test_command(planning_dir, shlex.join(argv))
 
 
 def write_required_plan_artifacts(planning_dir: Path) -> None:
