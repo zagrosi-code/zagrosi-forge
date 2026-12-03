@@ -36,6 +36,8 @@ def copy(finished, tmp_path):
 
 
 def test_collect_lifts_runs_rulings_and_record_hashes(runtime, finished):
+    # No background maintenance runs while the copy fixture copies `.git`.
+    assert [git(finished, "config", key) for key in ("maintenance.auto", "gc.auto")] == ["false", "0"]
     planning = finished / PLAN
     collected = runtime.attestation_records.collect(planning, finished)
 

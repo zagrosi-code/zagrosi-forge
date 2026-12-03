@@ -98,6 +98,8 @@ BRAND_ALLOWED = [
     ("docs/attestations.md", r"https://github\.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1",
      "DEC-002: kept predicate type, which statements name"),
     ("docs/attestations.md", r"scripts/forge/schemas/forge-evidence-v1\.schema\.json", "DEC-002: kept schema file"),
+    ("docs/intent-blame.md", r"\.git/forge-plans", "DEC-002: kept .git internals for team plans"),
+    ("skills/nicodeen/references/hooks.md", r"no-forge-run", "DEC-002: kept error code"),
     ("docs/collaboration.md", r"forge-team-", "DEC-002: kept push alias"),
     ("docs/delivery.md", r"forge-delivery\.json", "DEC-002: kept delivery evidence file"),
     (".github/workflows/validate.yml", r"test_benchmark_forge\.py", "DEC-002: tools/benchmark_forge.py's test"),

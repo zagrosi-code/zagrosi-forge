@@ -9,7 +9,6 @@ from typing import Any
 import argparse
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -19,6 +18,7 @@ import time
 from . import codex_config as _codex_config
 from .codex_config import default_codex_config_path, expected_codex_config
 from . import child_process as _child_process
+from . import command_args as _command_args
 from .doctor import SKILL_NAMES
 from . import gates as _gates
 from . import hosts as _hosts
@@ -28,6 +28,9 @@ from . import policy as _policy
 from . import storage as _storage
 
 DOCTOR_TIMEOUT_SECONDS = 60
+SUITE_COMMAND = ["uv", "run", "--with", "pytest", "python", "-m", "pytest"]
+# Packages leave out .github/ and most of tools/, which the suite reads, so only a source tree holds this file.
+SUITE_INPUT = ".github/workflows/validate.yml"
 
 def release_check(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="forge-release-check-") as directory:
@@ -36,6 +39,14 @@ def release_check(args: argparse.Namespace) -> int:
 
 def _release_check(args: argparse.Namespace, config_path: Path) -> int:
     plugin_root = _storage.resolve_path(args.plugin_root)
+    if args.run_tests and not (plugin_root / SUITE_INPUT).is_file():
+        return _output.print_json({
+            "success": False, "plugin_root": str(plugin_root), "error_code": "run-tests-needs-source-checkout",
+            "error": ("release-check --run-tests needs a source checkout: a packaged install ships tests/ only so detached "
+                      "mode can verify its bytes, and the suite reads tools/ and .github/ files the package leaves out. "
+                      f"Run `{' '.join(SUITE_COMMAND)}` in a source checkout; release-check without --run-tests still "
+                      "verifies this package."),
+        }, 1)
     checks: list[tuple[str, list[str]]] = [
         ("compile-cli", [sys.executable, "-m", "py_compile", *map(str, sorted((plugin_root / "scripts").rglob("*.py")))]),
         ("release-version", [sys.executable, str(plugin_root / "tools/sync_release.py"), "--plugin-root", str(plugin_root), "--check"]),
@@ -70,7 +81,7 @@ def _release_check(args: argparse.Namespace, config_path: Path) -> int:
             ]
         )
     if args.run_tests:
-        checks.append(("tests", ["uv", "run", "--with", "pytest", "python", "-m", "pytest"]))
+        checks.append(("tests", SUITE_COMMAND))
 
     def run(check: tuple[str, list[str]]) -> dict[str, Any]:
         name, command = check
@@ -179,8 +190,8 @@ def update_check(args: argparse.Namespace) -> int:
     restart_required = not codex_current or claude["current"] is False or "legacy" in claude
     next_steps: list[str] = []
     if not codex_current:
-        command = shlex.join([
-            sys.executable, str(plugin_root / "scripts/zagrosi_skills.py"), "self-update",
+        command = _output.shell_command([
+            _command_args.INTERPRETER, str(plugin_root / "scripts/zagrosi_skills.py"), "self-update",
             "--plugin-root", str(plugin_root), "--config", str(config_path),
         ])
         next_steps.append(f"Run {command} to refresh Codex config and plugin cache.")

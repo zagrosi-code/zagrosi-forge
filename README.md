@@ -17,7 +17,7 @@ targeted checks, one integration result.
 
 - **Plans first:** requirements, owned files and proving tests; [examples](skills/nicodeen/references/examples.md) settle ambiguity.
 - **Builds test-first** with sealed tests, a mutation gate and [attestations](docs/attestations.md); any session or host resumes it from disk.
-- **Behavior-preserving cleanup:** passing checks run before the edit and replay unchanged after.
+- **Behavior-preserving cleanup:** passing checks run before edits and replay unchanged after.
 - **Optional second opinions:** Codex or Claude review one packet; one agent writes.
 
 [Evaluations](examples/evals/README.md#session-break-protocol) include
@@ -116,7 +116,7 @@ Try the [first task](examples/first-task/README.md).
 Use $nicodeen:nicodeen to add this feature and finish verification.
 ```
 
-The router picks the phases (`/nicodeen:project`, `/nicodeen:plan`, `/nicodeen:implement`);
+The router picks phases (`/nicodeen:project`, `/nicodeen:plan`, `/nicodeen:implement`);
 planning-only requests stop at the plan.
 
 ## Multiple models
@@ -134,8 +134,8 @@ access is reported, never silently replaced. See [provider setup](skills/nicodee
 
 Commit `.nicodeen/team.json` to share plans and reserve work across clones and
 hosts ([setup](docs/collaboration.md)). [Section groups](docs/section-groups.md)
-hand a verified PR to another worktree; [delivery status](docs/delivery.md) tracks
-stacked PRs and deployment.
+hand verified PRs to other worktrees; [delivery status](docs/delivery.md) tracks
+stacked PRs and deployment; [`why`](docs/intent-blame.md) traces requirements.
 
 ## Workflows
 
@@ -194,7 +194,7 @@ Python script on your machine.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
   which never push, run checks or call models; other commands keep your host's prompt.
 - **Install:** the Codex installer writes under `CODEX_HOME` (default `~/.codex`);
-  `release-check --run-tests` may download pytest through `uv`.
+  `release-check --run-tests` (checkouts only) may download pytest through `uv`.
 
 Support: [GitHub issues](https://github.com/zagrosi-code/nicodeen/issues).
 

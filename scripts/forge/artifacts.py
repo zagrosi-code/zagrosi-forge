@@ -18,6 +18,8 @@ from . import sections as _sections
 from . import session as _session
 from . import storage as _storage
 
+INCOMPLETE_SECTIONS = "Compact plan requires a valid, complete section manifest."
+
 def artifact(path: Path, names: Sequence[str]) -> Path | None:
     for name in names:
         candidate = path / name
@@ -100,7 +102,7 @@ def _compact_plan_descriptor(planning_dir: Path, observe) -> dict[str, Any] | No
     progress = _sections.check_section_progress(planning_dir)
     sections = progress.get("sections", [])
     if progress.get("state") != "complete":
-        errors.append("Compact plan requires a valid, complete section manifest.")
+        errors.append(INCOMPLETE_SECTIONS)
     if not physical and len(sections) != 1:
         errors.append("An index-owned compact plan requires exactly one section.")
     path = physical or (planning_dir / "sections" / f"{sections[0]}.md" if len(sections) == 1 else None)
@@ -358,6 +360,11 @@ def plan_artifact_state(planning_dir: Path) -> dict[str, Path | None]:
         paths = planning_artifacts(planning_dir)
         state.update({name: paths.get(name) for name in ("plan", "research", "tdd", "integration_notes", "review")})
         state["spec"] = compact["source"]
+    elif compact and set(compact["errors"]) == {INCOMPLETE_SECTIONS}:
+        # Sections still being written hold back every other artifact, but a passing review is not asked for again.
+        # With any other error the review stays unrecorded, so a verdict never hides it.
+        if _markdown.passing_review(compact["headings"].get("review", "")):
+            state["review"] = state["review"] or compact["path"]
     return state
 
 

@@ -44,7 +44,6 @@ FILTER_OPTIONS = frozenset({
 })
 ATTACHED_FILTERS = ("-k", "-m", "-o")  # Python tools also accept -kEXPR, -mEXPR and -oNAME=VALUE.
 INTERPRETER = re.compile(r"(python|pypy)[\d.]*(\.exe)?|py(\.exe)?", re.IGNORECASE)
-RUNNER_CACHES = frozenset({".pytest_cache", ".mypy_cache", ".ruff_cache"})
 QUOTING = ("implementation/code_review", "implementation/verification")  # Records that quote revealed tests.
 COST = {"tokens": "about 15,000-50,000 for one fresh-context test-author run at Plan (estimate)",
         "time": "about 2-6 minutes at Plan; at Finish, one sealed-test run plus the mutation gate"}
@@ -215,12 +214,7 @@ def _folder(path: str) -> str | None:
 
 
 def _bytecode(name: str) -> bool:
-    return name.endswith((".pyc", ".pyo")) or "__pycache__" in PurePosixPath(name).parts
-
-
-def _runner_cache(name: str) -> bool:
-    """Bytecode and test-runner caches, which a sealed run may leave in a sealed folder."""
-    return _bytecode(name) or not RUNNER_CACHES.isdisjoint(PurePosixPath(name).parts)
+    return name.endswith(mutable_inputs.BYTECODE_SUFFIXES) or "__pycache__" in PurePosixPath(name).parts
 
 
 def _cache(name: str) -> bool:
@@ -368,8 +362,9 @@ def _extra(target: Path, archive: Archive) -> list[str]:
             here = Path(directory)
             for name in [*directories, *names]:
                 relative = (here / name).relative_to(target).as_posix()
+                # A sealed run may leave bytecode and test-runner caches in a sealed folder.
                 if (here / name).is_symlink() or (name in names and relative not in archive.files
-                                                  and not _runner_cache(relative)):
+                                                  and not mutable_inputs.cache_artifact(relative)):
                     extra.append(relative)
     return sorted(extra)
 

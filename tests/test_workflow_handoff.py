@@ -237,15 +237,35 @@ def test_integration_command_names_host_shell_assignments(tmp_path):
     assert view["integration_inputs"] == result["integration_inputs"]
 
 
-@pytest.mark.parametrize("declared", ['pytest "unterminated', "cd web && npm run test"])
-def test_unbindable_test_command_keeps_integration_placeholders(tmp_path, declared):
+@pytest.mark.parametrize("declared", ['pytest "unterminated', "cd web && npm run test", "PYTHONPATH=src",
+                                      r"pytest tests\ unit"])
+def test_status_says_why_test_command_cannot_bind(tmp_path, capsys, monkeypatch, declared):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
     planning = make_plan(tmp_path / "plan")
     write_test_command(planning, declared)
     target = tmp_path / "repo"
     target.mkdir()
-    result = forge.actions.implementation_commands(planning, target_dir=target)
-    assert result["commands"]["verify_integration"][-3:] == ["--", "<command>", "<argument>"]
+    code, payload = invoke(forge, capsys, "implement-setup", "--sections-dir", str(planning / "sections"),
+                           "--target-dir", str(target), "--depth", "lean", "--flight", "off")
+    assert code == 0, payload
+    verify = ("implement-verify", "--planning-dir", str(planning), "--target-dir", str(target))
+    code, receipt = invoke(forge, capsys, *verify, "--section", SECTION, "--", sys.executable, "-c", "pass")
+    assert code == 0, receipt
+    code, recorded = invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
+                            "--target-dir", str(target), "--section", SECTION, "--review-status", "pass",
+                            "--verification-receipt", receipt["receipt_path"], "--flight", "off")
+    assert code == 0, recorded
+    code, refused = invoke(forge, capsys, *verify, "--", sys.executable, "-c", "pass")
+    assert code == 1 and refused["error"].startswith("Declared test_command"), refused
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, full = invoke(forge, capsys, "status", "--path", str(planning), "--full-output")
+    assert code == 0, full
+    assert full["commands"]["verify_integration"][-3:] == ["--", "<command>", "<argument>"]
+    assert full["test_command_error"] == refused["error"]
+    code, compact = invoke(forge, capsys, "status", "--path", str(planning))
+    assert code == 0 and "commands" not in compact, compact
+    assert compact["next_command"].endswith(" -- '<command>' '<argument>'")
+    assert compact["test_command_error"] == refused["error"]
 
 
 def test_context_retry_preserves_target_and_profile(tmp_path, capsys):

@@ -16,6 +16,7 @@ from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
 PLAN = "planning/feature"
+SECOND = "section-02-consumer"
 STATEMENT = f".nicodeen/evidence/{PLAN}.intoto.json"
 RULINGS = "Whole-change rulings: test-model: No findings."
 LATER = "2999-01-01T00:00:00+00:00"
@@ -49,6 +50,9 @@ def new_repository(repo: Path, *, ignore: str = "") -> Path:
     """A Git work tree holding one source file and a compact single-section plan; `ignore` fills .gitignore."""
     repo.mkdir(parents=True)
     git(repo, "init", "-q")
+    # Commits start detached maintenance whose locks and packs come and go while tests copy `.git`.
+    git(repo, "config", "maintenance.auto", "false")
+    git(repo, "config", "gc.auto", "0")
     git(repo, "config", "user.email", "nicodeen@example.test")
     git(repo, "config", "user.name", "nicodeen tests")
     git(repo, "config", "commit.gpgsign", "false")
@@ -74,19 +78,30 @@ def check(runtime, repo: Path, code: int, *section: str) -> dict:
     return result
 
 
-def declare_red(runtime, repo: Path, command: str) -> None:
-    run(runtime, "implement-progress", "--planning-dir", str(repo / PLAN), "--section", SECTION, "--stage", "red",
+def declare_red(runtime, repo: Path, command: str, section: str = SECTION) -> None:
+    run(runtime, "implement-progress", "--planning-dir", str(repo / PLAN), "--section", section, "--stage", "red",
         "--command", command, "--result", "1 failed")
 
 
-def record_section(runtime, repo: Path, *, red: bool = True) -> None:
+def add_section(repo: Path, name: str = SECOND) -> None:
+    """Give the plan a second section beside a physical plan file, the shape in which lean runs defer reviews."""
+    planning = repo / PLAN
+    index, first = planning / "sections/index.md", planning / "sections" / f"{SECTION}.md"
+    marker, rest = index.read_text().split("END_FORGE_META -->\n", 1)
+    (planning / "codex-plan.md").write_text(marker + "END_FORGE_META -->\n" + first.read_text())
+    index.write_text(rest.replace("END_MANIFEST", f"{name}\nEND_MANIFEST"))
+    (planning / "sections" / f"{name}.md").write_text(first.read_text().replace(SECTION, name))
+    commit(repo, "second section")
+
+
+def record_section(runtime, repo: Path, *, red: bool = True, section: str = SECTION, review: str = "pass") -> None:
     """Red first (captured and declared) unless `red` is false, then green, then the section record."""
     if red:
-        check(runtime, repo, 1, "--section", SECTION)
-        declare_red(runtime, repo, "pytest tests/test_labels.py")
-    green = check(runtime, repo, 0, "--section", SECTION)
+        check(runtime, repo, 1, "--section", section)
+        declare_red(runtime, repo, "pytest tests/test_labels.py", section)
+    green = check(runtime, repo, 0, "--section", section)
     code, result = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"),
-                       "--target-dir", str(repo), "--section", SECTION, "--review-status", "pass", "--flight", "off",
+                       "--target-dir", str(repo), "--section", section, "--review-status", review, "--flight", "off",
                        "--notes", "Deferred: Unicode labels.", "--verification-receipt", green["receipt_path"])
     assert code == 0, result
 

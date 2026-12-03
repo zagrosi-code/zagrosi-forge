@@ -20,6 +20,11 @@ NEXT_ACTION = {
     "review": "resolve review findings and verify {section}",
     "verified": "record {section}",
     "recorded": "revalidate {section} before recording completion",
+    # Saved outcomes stand until the user rules or the section is reopened, even after its inputs change.
+    **dict.fromkeys(_state.UNPROVEN_OUTCOMES, (
+        "stop: {section} is unproven; report unproven_sections first with their reasons and evidence, claim only "
+        "recorded sections done, and ask the user to rule: " + _state.RULING + "; after the ruling, "
+        "implement-progress --stage started reopens {section}")),
 }
 
 
@@ -52,7 +57,7 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
             if (previous or {}).get(group, {}).get(name) != current.get(group, {}).get(name)
         ) if isinstance(previous, dict) else []
         action = NEXT_ACTION.get(event.get("stage"), "revalidate {section} before reusing saved verification")
-        if not fresh:
+        if not fresh and event.get("stage") not in _state.UNPROVEN_OUTCOMES:
             action = "revalidate changed inputs for {section}; rerun targeted checks and review" if changed else "revalidate {section} before reusing saved verification"
         return {"section": section, "stage": event.get("stage"), "evidence_current": fresh,
                 "changed_inputs": changed, "command": event.get("command"), "result": event.get("result"),
@@ -79,9 +84,11 @@ def section_entry(planning_dir: Path, section: str, *, target_dir: Path | None =
     if team is not None:
         payload["team"] = team
     if packet["success"]:
-        payload.update(_actions.implementation_commands(planning_dir, section, target_dir=target_dir,
-                                                       profile=profile,
-                                                       pending=bool(brief and brief.get("verification_pending"))))
+        commands = _actions.implementation_commands(planning_dir, section, target_dir=target_dir, profile=profile,
+                                                    pending=bool(brief and brief.get("verification_pending")))
+        if brief and brief.get("stage") in _state.UNPROVEN_OUTCOMES:
+            commands = {"commands": {"postflight": commands["commands"]["postflight"]}}  # It waits for the user's ruling.
+        payload.update(commands)
     elif packet.get("required_words"):
         payload["commands"] = {"retry_context": _actions.command(
             "next-section", "--planning-dir", str(planning_dir),

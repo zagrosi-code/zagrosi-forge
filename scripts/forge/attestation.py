@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import json
 import math
@@ -13,11 +14,13 @@ import shlex
 import subprocess
 
 from . import mutable_inputs, output, policy, storage
+from .actions import uncovered_deferrals
 from .attestation_records import BUILDER_ID, PREDICATE_TYPE, EvidenceError, Records, collect, is_link, moment
 from .attestation_records import finishes_before_start, plan_files, predicate_errors, red_time, run_start
 from .direct import UNRUNNABLE
 from .handoff_wire import reject_json_constant
 from .json_schema import pointer
+from .policy import DEFERRED_REVIEW
 from .team_git import _REPOSITORY_ENV, _object
 
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -25,6 +28,8 @@ STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 STATEMENT_LIMIT = 16 * 1024 * 1024
 # Forge nests about eight levels; the bound keeps every later walk of hostile input off the recursion limit.
 STATEMENT_DEPTH = 64
+# attest-build writes statements here; Forge-era ones under the other evidence folder still verify.
+EVIDENCE = policy.EVIDENCE_DIRS[0]
 # actions/attest splits `subject-path` on commas and line breaks and expands globs, so names stay literal.
 STATEMENT_NAME = re.compile(r"[A-Za-z0-9._/-]+")
 NAME_RULE = "Signing needs statement names of letters, digits, '.', '_', '-' and '/'"
@@ -128,10 +133,13 @@ def source_tree(target: Path) -> str:
 
 
 def dirty_paths(target: Path) -> list[str]:
-    """Changed, untracked or status-hidden paths other than statements; a rename names both of its paths."""
+    """Changed, untracked or status-hidden paths other than statements and untracked `__pycache__` bytecode; a rename
+    names both of its paths."""
     status = _git(target, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
                   "--ignore-submodules=none")
-    paths = [os.fsdecode(entry[3:]) for entry in status.split(b"\0") if entry]
+    entries = [(entry[:2], os.fsdecode(entry[3:])) for entry in status.split(b"\0") if entry]
+    # A clean checkout lacks the bytecode a test run caches, which Python loads only for the source beside it.
+    paths = [path for state, path in entries if not (state == b"??" and mutable_inputs.cached_bytecode(path))]
     # Skip-worktree (S) and assume-unchanged (lowercase) entries hide edits from status.
     paths += [os.fsdecode(entry[2:]) for entry in _git(target, "ls-files", "-v", "-z").split(b"\0")
               if entry[:1] == b"S" or entry[:1].islower()]
@@ -174,14 +182,23 @@ def _private_paths(value, roots: tuple[str, ...]) -> list[str]:
     return [pointer for pointer, text in _strings(value) if any(root in text for root in roots)]
 
 
+def private_path_warnings(value, target: Path) -> list[str]:
+    """A `private-path` warning per string of `value` naming `target` or the home folder."""
+    try:
+        homes = [Path.home()]
+    except RuntimeError:  # No home folder is known.
+        homes = []
+    roots = tuple(str(path) for path in (target, *homes) if len(path.parts) > 2)
+    return [f"private-path: {pointer}" for pointer in _private_paths(value, roots)]
+
+
+def statement_bytes(statement: dict) -> bytes:
+    """The one form statements are written in on every platform: sorted keys, two-space indent, ASCII, LF."""
+    return (json.dumps(statement, indent=2, sort_keys=True) + "\n").encode("ascii")
+
+
 def _refuse(code: str, message: str, **details) -> int:
     return output.print_json({"success": False, "error_code": code, "error": message, **details}, 1)
-
-
-def _evidence_folder(target: Path, planning_path: str) -> str:
-    """DEC-003: a plan whose statement sits in a Forge-era folder keeps it there; a new one takes the current name."""
-    return next((folder for folder in policy.EVIDENCE_DIRS
-                 if os.path.lexists(target / folder / f"{planning_path}.intoto.json")), policy.EVIDENCE_DIRS[0])
 
 
 def _forge_version() -> str | None:
@@ -204,15 +221,19 @@ def build(args) -> int:
         planning_path = planning.resolve().relative_to(target).as_posix()
         if not STATEMENT_NAME.fullmatch(planning_path):
             return _refuse("invalid-evidence-path", f"{NAME_RULE}; rename the planning folder: {planning_path}")
-        folder = _evidence_folder(target, planning_path)
-        destination = target / folder / f"{planning_path}.intoto.json"
+        destination = target / EVIDENCE / f"{planning_path}.intoto.json"
         if any(is_link(path) for path in (destination, *destination.parents) if path.is_relative_to(target)):
             return _refuse("invalid-evidence-path", f"Write statements to real folders, never through links: {destination}")
         if _ignored(target, evidence_path := destination.relative_to(target).as_posix()):
             return _refuse("invalid-evidence-path", f"Git ignores {evidence_path}, so it would not be committed: "
                                                     f"git check-ignore -v {evidence_path} names the rule. Anchor "
-                                                    f"it, such as /planning/, or add !/{folder}/** after it.")
+                                                    f"it, such as /planning/, or add !/{EVIDENCE}/** after it.")
         status = state.implementation_recording_status(planning, target_dir=target)
+        if unproven := status["unproven_sections"]:
+            return _refuse("unproven-sections", "Blocked and disputed sections are unproven, never finished: "
+                                                + "; ".join(output.unproven_summary(section, entry) for section, entry in unproven.items())
+                                                + f". Report them and ask the user to rule: {state.RULING}.",
+                           unproven_sections=unproven)
         if not status["sections_recorded_complete"]:
             return _refuse("incomplete-sections", "Every manifest section needs a current record. Record and build "
                                                   "in the checkout where the sections ran: records bind its paths.",
@@ -245,19 +266,14 @@ def build(args) -> int:
             return _refuse("converted-record", "Git converts these records on checkout, so CI would hash other bytes. "
                                                "Mark the planning folder -text in .gitattributes and check it out again.",
                            paths=converted)
-        storage.write_json(destination, statement)
+        storage.write_bytes(destination, statement_bytes(statement))
     except EvidenceError as exc:
         return _refuse(exc.code, str(exc))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return _refuse("invalid-record", str(exc))
-    try:
-        homes = [Path.home()]
-    except RuntimeError:  # No home folder is known.
-        homes = []
-    roots = tuple(str(path) for path in (target, *homes) if len(path.parts) > 2)
     return output.print_json({"success": True, "statement_path": str(destination), "tree": tree,
                               "sections": list(collected["sections"]),
-                              "warnings": [f"private-path: {pointer}" for pointer in _private_paths(predicate, roots)]})
+                              "warnings": private_path_warnings(predicate, target)})
 
 
 def _passed(run: dict) -> bool:
@@ -296,6 +312,11 @@ def _time_errors(predicate: dict) -> list[str]:
                       for where, run in _runs(predicate) if finishes_before_start(run)]
 
 
+def _repeated(names: list[str]) -> list[str]:
+    """Each name listed more than once, in order of first appearance."""
+    return [name for name, count in Counter(names).items() if count > 1]
+
+
 def statement_errors(statement) -> list[str]:
     """Check a statement on its own: envelope, schema and the evidence chain it claims."""
     if not isinstance(statement, dict) or statement.get("_type") != STATEMENT_TYPE:
@@ -313,11 +334,24 @@ def statement_errors(statement) -> list[str]:
                 and subjects[0].get("digest") == {"gitTree": predicate["source"]["tree"]})
     errors = [] if one_tree else ["subject-mismatch: need one subject whose only digest is gitTree, equal to source.tree"]
     plan, entries = predicate["plan"], predicate["sections"]
+    # Repeats would multiply the work of anything that pairs requirements with sections, such as a certificate.
+    errors += [f"duplicate-requirement: {requirement}" for requirement in _repeated(plan["requirements"])]
+    errors += [f"duplicate-section: {name}" for name in _repeated(plan["sections"])]
+    errors += [f"duplicate-requirement: {requirement} in {name}" for name, entry in entries.items()
+               for requirement in _repeated(entry["requirements"])]
+    listed = set(plan["sections"])
     errors += [f"unbuilt-section: {name}" for name in plan["sections"] if name not in entries]
-    errors += [f"unknown-section: {name}" for name in entries if name not in plan["sections"]]
+    errors += [f"unknown-section: {name}" for name in entries if name not in listed]
     covered = {requirement for entry in entries.values() for requirement in entry["requirements"]}
     errors += [f"uncovered-requirement: {requirement}" for requirement in plan["requirements"] if requirement not in covered]
     errors += [f"unknown-requirement: {requirement}" for requirement in sorted(covered - set(plan["requirements"]))]
+    # A deferred section had no fresh review: only the Finish rulings, saved after its record by a review that ran,
+    # cover it, by declaring it right after the model as Finish's own gate requires.
+    review = predicate["finish_review"]
+    body = review["rulings"] if review["model"] is None else f"{review['model']}: {review['rulings']}"
+    deferred = {name: entry["recorded_at"] for name, entry in entries.items() if entry["review"] == DEFERRED_REVIEW}
+    errors += [f"uncovered-deferred-review: {name}"
+               for name in uncovered_deferrals(deferred, body if review["reviewed"] else None, review["recorded_at"])]
     if not _passed(predicate["integration"]):
         errors.append("failed-integration: the integration run did not pass")
     finish = run_start(predicate["integration"])
@@ -388,22 +422,36 @@ def _depth(value) -> int:
     return deepest
 
 
-def verify_statement(path: Path, target: Path, *, require_records: bool = False) -> tuple[dict, dict | None]:
+def read_regular(path: Path, limit: int) -> bytes:
+    """At most `limit` bytes of the regular file at `path`; a link, folder or larger file is refused unread."""
+    if not os.path.lexists(path):
+        raise ValueError("no such file")
+    if is_link(path) or not path.is_file():
+        raise ValueError("not a regular file")
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"larger than {limit} bytes")
+    return data
+
+
+def load_statement(data: bytes):
+    """Parse untrusted statement bytes within the size and nesting bounds."""
+    if len(data) > STATEMENT_LIMIT:
+        raise ValueError(f"larger than {STATEMENT_LIMIT} bytes")
+    # Repeated keys, NaN or 1e999 would let another parser read a statement other than the one checked here.
+    statement = json.loads(data, object_pairs_hook=_object, parse_constant=reject_json_constant, parse_float=_finite)
+    if _depth(statement) > STATEMENT_DEPTH:
+        raise ValueError(f"nested deeper than {STATEMENT_DEPTH} levels")
+    return statement
+
+
+def verify_statement(path: Path, target: Path, *, require_records: bool = False,
+                     data: bytes | None = None) -> tuple[dict, dict | None]:
+    """Verify the statement at `path`, or `data` already read for it, such as one a certificate embeds."""
     report = {"statement": str(path), "errors": [], "warnings": [], "records_checked": False}
     try:
-        if not os.path.lexists(path):
-            raise ValueError("no such file")
-        if is_link(path) or not path.is_file():
-            raise ValueError("not a regular file")
-        with path.open("rb") as handle:
-            data = handle.read(STATEMENT_LIMIT + 1)
-        if len(data) > STATEMENT_LIMIT:
-            raise ValueError(f"larger than {STATEMENT_LIMIT} bytes")
-        # Repeated keys, NaN or 1e999 would let another parser read a statement other than the one checked here.
-        statement = json.loads(data, object_pairs_hook=_object, parse_constant=reject_json_constant,
-                               parse_float=_finite)
-        if _depth(statement) > STATEMENT_DEPTH:
-            raise ValueError(f"nested deeper than {STATEMENT_DEPTH} levels")
+        statement = load_statement(read_regular(path, STATEMENT_LIMIT) if data is None else data)
     except (OSError, ValueError, RecursionError) as exc:
         report["errors"].append(f"invalid-statement: {exc}")
         return report, None
@@ -451,11 +499,16 @@ def _changed_statements(target: Path, revision: str) -> list[Path]:
     return [target / path for path in paths]
 
 
+def checkout(target_dir: str | None) -> Path:
+    """The work tree root named by `target_dir`, or holding the current directory; it must have a commit."""
+    target = (storage.resolve_path(target_dir) if target_dir else _toplevel(Path.cwd())).resolve()
+    _repository(target)
+    return target
+
+
 def verify(args) -> int:
     try:
-        target = (storage.resolve_path(args.target_dir) if getattr(args, "target_dir", None)
-                  else _toplevel(Path.cwd())).resolve()
-        _repository(target)
+        target = checkout(getattr(args, "target_dir", None))
         # A named statement is checked as given: a link there fails like a link from the tree.
         paths = ([storage.absolute_path_no_follow(args.statement)] if args.statement is not None
                  else _changed_statements(target, args.changed_since))

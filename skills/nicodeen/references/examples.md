@@ -104,7 +104,8 @@ spec as the user wrote it. Notes and generated reports do not count.
   plan's test author also gets each ruled example as one brief line.
 - `clarifications`: one `REQ-… clarified by examples:` line, on its own line under
   each requirement.
-- `decisions`: rows for a decision log table with the header
+- `decisions`: rows for the [decision log](elicitation.md#log) under `## Decisions`,
+  a table with the header
   `| ID | REQ | Decision | Reversibility | Decided by | Rationale |` and its
   `|---|` separator. IDs continue after the highest `DEC-<n>` in the planning
   records; replace a row that has the same ID.

@@ -5,13 +5,36 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import stat
 import subprocess
 
 from . import artifacts, context, lessons, ownership, policy, sections, session, storage
 
-_IGNORED_SOURCE_DIRECTORIES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+# Bytecode and the caches test runners leave beside sources; they are inputs only where Git tracks them.
+CACHE_DIRECTORIES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
+BYTECODE_SUFFIXES = (".pyc", ".pyo")
+_IGNORED_SOURCE_DIRECTORIES = {".git", ".venv", "venv", "node_modules", *CACHE_DIRECTORIES}
+
+
+def cache_artifact(name: str) -> bool:
+    """Bytecode, or anything in a cache folder, by its relative POSIX path."""
+    return name.endswith(BYTECODE_SUFFIXES) or not CACHE_DIRECTORIES.isdisjoint(PurePosixPath(name).parts)
+
+
+def cached_bytecode(name: str) -> bool:
+    """Bytecode in a `__pycache__` folder, by its relative POSIX path. Python loads it only for the source beside
+    that folder, so, unlike a sourceless `.pyc` elsewhere, it never stands in for a missing module."""
+    return PurePosixPath(name).parent.name == "__pycache__" and name.endswith(BYTECODE_SUFFIXES)
+
+
+def _link_mode(path: Path) -> int:
+    """A link target's mode, or 0 when it is missing or unresolvable: Windows reports a link it cannot
+    resolve with errors such as WinError 123 or EINVAL, not FileNotFoundError."""
+    try:
+        return path.stat().st_mode
+    except OSError:
+        return 0
 
 
 def is_statement(path: str) -> bool:
@@ -53,10 +76,7 @@ def _code_observation(target_dir: Path, path: Path) -> str | None:
     if path != target_dir and not path.parent.resolve().is_relative_to(target_dir):
         raise ValueError(f"Observed code path must stay within the target directory: {name}")
     if path.is_symlink():
-        try:
-            linked_mode = path.stat().st_mode
-        except FileNotFoundError:
-            linked_mode = 0
+        linked_mode = _link_mode(path)
         if not linked_mode or stat.S_ISDIR(linked_mode):
             return "link:" + digest({"link": os.readlink(path), "target_type": "directory" if linked_mode else "missing"})
     if not path.resolve().is_relative_to(target_dir):
@@ -67,7 +87,7 @@ def _code_observation(target_dir: Path, path: Path) -> str | None:
                 child.name: _code_observation(target_dir, child)
                 for child in sorted(path.iterdir())
                 if not (child.name in _IGNORED_SOURCE_DIRECTORIES and child.is_dir())
-                and not child.name.endswith((".pyc", ".pyo"))
+                and not child.name.endswith(BYTECODE_SUFFIXES)
             })
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(descriptor, "rb") as handle:
@@ -220,7 +240,7 @@ def _filesystem_paths(target_dir: Path, *, include_directories: bool) -> list[Pa
         directories[:] = [name for name in directories if name not in _IGNORED_SOURCE_DIRECTORIES]
         paths.extend(Path(directory) / name for name in directories
                      if include_directories or (Path(directory) / name).is_symlink())
-        paths.extend(Path(directory) / name for name in files if not name.endswith((".pyc", ".pyo")))
+        paths.extend(Path(directory) / name for name in files if not name.endswith(BYTECODE_SUFFIXES))
     return paths
 
 
@@ -257,6 +277,8 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
                 (target_dir / parent).is_symlink() for parent in relative.parents if parent.parts
             ):
                 raise ValueError(f"Observed repository boundary must stay within the target directory: {relative}")
+            if tag == b"?" and cache_artifact(relative.as_posix()):
+                continue  # As in the walk without Git: a test run writes these.
             path = target_dir / relative
             paths.setdefault(path, [])
             if metadata:
@@ -282,10 +304,7 @@ def source_identities(target_dir: Path, paths: dict[Path, list[str]], observed: 
         if path.is_symlink():
             if not path.parent.resolve().is_relative_to(target_dir):
                 raise ValueError(f"Observed code path must stay within the target directory: {name}")
-            try:
-                linked_mode = path.stat().st_mode
-            except FileNotFoundError:
-                linked_mode = 0
+            linked_mode = _link_mode(path)
             if not linked_mode or stat.S_ISDIR(linked_mode):
                 # Bind the entry, never enumerate linked directories or read outside source roots.
                 identities[name] = {"content": None, "mode": stat.S_IMODE(path.lstat().st_mode),
@@ -303,6 +322,27 @@ def source_identities(target_dir: Path, paths: dict[Path, list[str]], observed: 
         if metadata := paths[target_dir / name]:
             identity["gitlink"] = sorted(metadata)
     return identities
+
+
+def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
+    """Forge's own records in a planning directory: neither receipts nor provenance maps count them as code.
+
+    A directory in the set covers everything inside it.
+    """
+    records = {planning_dir / name for name in (".zagrosi-project", ".deep-project", "implementation/verification",
+                                               "implementation/code_review")}
+    records.update(planning_dir / state / name for state in policy.STATE_DIRS for name in ("scores", "report.html"))
+    records.update(planning_dir / "sections" / f"{name}.md" for name in ["index", *names])
+    records.update(planning_dir / "implementation" / name for name in (
+        "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",
+        "deep_implement_state.json", *policy.PROGRESS_FILES, *(f"{name}.lock" for name in policy.PROGRESS_FILES),
+        ".mutable-state.lock", "debug.json", "debug.json.lock", "provenance.json",
+    ))
+    records.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
+    records.update(planning_dir / name for name in (
+        "zagrosi_plan_config.json", "deep_plan_config.json", "traceability.md", "forge-report.md",
+    ))
+    return records
 
 
 def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | None = None) -> dict:
@@ -323,21 +363,9 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     }
     contracts["artifacts"] = authoritative
     contracts["planning_config"] = artifacts.planning_config(planning_dir)
-    excluded = {planning_dir / name for name in (".zagrosi-project", ".deep-project", "implementation/verification",
-                                                "implementation/code_review")}
-    excluded.update(planning_dir / state / name for state in policy.STATE_DIRS for name in ("scores", "report.html"))
-    excluded.update(planning_dir / "sections" / f"{name}.md" for name in ["index", *names])
-    excluded.update(planning_dir / "implementation" / name for name in (
-        "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",
-        "deep_implement_state.json", *policy.PROGRESS_FILES, *(f"{name}.lock" for name in policy.PROGRESS_FILES),
-        ".mutable-state.lock", "debug.json", "debug.json.lock",
-    ))
-    excluded.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
+    excluded = planning_records(planning_dir, names)
     # Finish's learning step may add lessons after the integration capture.
     excluded.update(target_dir / name for name in lessons.PATHS)
-    excluded.update(planning_dir / name for name in (
-        "zagrosi_plan_config.json", "deep_plan_config.json", "traceability.md", "forge-report.md",
-    ))
     paths = source_paths(target_dir)
     for name in sorted(owned):
         relative = Path(name)

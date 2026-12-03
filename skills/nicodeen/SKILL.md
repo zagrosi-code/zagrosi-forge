@@ -28,6 +28,7 @@ https://github.com/zagrosi-code/nicodeen#install.
 Run every helper command, including returned argv arrays, with the exact prefix
 `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+; `python` or
 `py -3` on Windows); host pre-approvals match that text.
+Install optional [project hooks](references/hooks.md) only when the user asks.
 
 Choose the shortest route that completes the user's request. Inspect repository
 instructions, the working tree, relevant callers/tests, and any existing nicodeen
@@ -38,7 +39,7 @@ artifacts before creating new ones. Preserve unrelated work.
 | Starting point | Load |
 |---|---|
 | Several independent products or planning units | [Project](../project/SKILL.md), then each ready unit |
-| Bug, failing test, crash or regression whose cause is unknown, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement |
+| Bug, failing test, crash or regression whose cause is unknown, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement, tied to a `REQ-*` |
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |

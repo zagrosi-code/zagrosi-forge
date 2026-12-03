@@ -6,6 +6,7 @@ import hashlib
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
+import math
 import re
 import shlex
 import stat
@@ -63,6 +64,10 @@ def _archive_receipts(planning: Path, paths) -> None:
             storage.write_bytes(archive, raw)
 
 
+def _argv(command) -> bool:
+    return isinstance(command, list) and bool(command) and all(isinstance(value, str) and value for value in command)
+
+
 def result_error(result) -> str | None:
     if not isinstance(result, dict) or result.get("version") != 1:
         return "Legacy verification has no explicit outcome; record an attestation, inspection, or captured result."
@@ -70,8 +75,7 @@ def result_error(result) -> str | None:
         return f"Verification outcome is {result.get('outcome', 'unknown')}, not passed."
     source = result.get("source")
     if source == "captured":
-        command = result.get("command")
-        if type(result.get("exit_code")) is not int or result["exit_code"] != 0 or not isinstance(command, list) or not command or not all(isinstance(value, str) and value for value in command):
+        if type(result.get("exit_code")) is not int or result["exit_code"] != 0 or not _argv(result.get("command")):
             return "Captured verification requires a command and exit code zero."
     elif source in ("attestation", "inspection"):
         evidence = result.get("evidence")
@@ -82,9 +86,9 @@ def result_error(result) -> str | None:
     return None
 
 
-def _receipt_status(receipt, planning_dir: Path, target_dir: Path,
-                    section: str | None = None) -> tuple[str | None, list[str] | None]:
-    if error := result_error(receipt):
+def _receipt_status(receipt, planning_dir: Path, target_dir: Path, section: str | None = None,
+                    *, outcome_error=result_error) -> tuple[str | None, list[str] | None]:
+    if error := outcome_error(receipt):
         return error, None
     try:
         previous = receipt.get("snapshot")
@@ -117,6 +121,31 @@ def _receipt_status(receipt, planning_dir: Path, target_dir: Path,
 
 def receipt_error(receipt, planning_dir: Path, target_dir: Path, section: str | None = None) -> str | None:
     return _receipt_status(receipt, planning_dir, target_dir, section)[0]
+
+
+def _failure_error(result) -> str | None:
+    """Only a captured run shows that a check fails; manual evidence cannot."""
+    if not isinstance(result, dict) or result.get("version") != 1 or result.get("source") != "captured":
+        return "Cite a receipt captured by implement-verify; manual evidence cannot show that a check fails."
+    if result.get("outcome") not in {"failed", "timed_out"}:
+        return f"Verification outcome is {result.get('outcome', 'unknown')}, not failed or timed_out."
+    exit_code, seconds = result.get("exit_code"), result.get("seconds")
+    if not _argv(result.get("command")) or type(exit_code) is not int:
+        return "A failing capture needs a command and an exit code; capture it again."
+    if result["outcome"] == "timed_out":
+        # _capture stores 124 and the elapsed seconds for a run it stopped at its timeout.
+        if exit_code != 124 or type(seconds) not in (int, float) or not (math.isfinite(seconds) and seconds > 0):
+            return "A timed-out capture needs exit code 124 and its elapsed seconds; capture it again."
+    # child_process reports 125 for a pass whose descendants escaped cleanup, 127 for a command that never
+    # started and 130 for a cancelled run: none is the check's own verdict.
+    elif exit_code in (0, 125, 127, 130):
+        return "A failed capture needs the check's own nonzero exit code; capture it again."
+    return None
+
+
+def failing_receipt_error(receipt, planning_dir: Path, target_dir: Path, section: str) -> str | None:
+    """Why a receipt cannot show that this section's check fails against current inputs, or None."""
+    return _receipt_status(receipt, planning_dir, target_dir, section, outcome_error=_failure_error)[0]
 
 
 def section_result(args, planning_dir: Path, target_dir: Path) -> dict:

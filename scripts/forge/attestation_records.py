@@ -12,17 +12,16 @@ import stat
 
 from . import artifacts, json_schema, markdown, models, mutable_inputs, planning_contract, sections, state, state_first
 from . import storage
-from .actions import WHOLE_CHANGE_RULINGS
+from .actions import NOT_REVIEWED, WHOLE_CHANGE_RULINGS
 from .direct import UNRUNNABLE
 
 BUILDER_ID = "https://github.com/zagrosi-code/zagrosi-forge"
 PREDICATE_TYPE = f"{BUILDER_ID}/attestations/evidence/v1"
 SCHEMA_PATH = Path(__file__).with_name("schemas") / "forge-evidence-v1.schema.json"
 # The runtime verifies only Python sources; this digest binds the schema bytes to them.
-SCHEMA_SHA256 = "299ba8cd352bc7d4e12a6b74404d873abf16d68028df23162cc49a1bcf60c3b7"
+SCHEMA_SHA256 = "1f099314745064fe7d67c812f546bd4614e298b6028256ebeb30a9febb842592"
 # Forge's records are small; anything larger, or not a regular file, is refused unread.
 RECORD_LIMIT = 16 * 1024 * 1024
-NOT_REVIEWED = "Not reviewed:"
 MODEL = re.compile(r"\S+")
 
 

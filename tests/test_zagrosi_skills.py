@@ -530,6 +530,35 @@ def test_finish_reviews_whole_change_once() -> None:
     assert "the section or plan contract, or cleanup scope" in providers
 
 
+def test_lean_sections_defer_to_the_whole_change_review() -> None:
+    forge = load_zagrosi_module()
+    status = forge.policy.DEFERRED_REVIEW
+    # The documented status is the one the record command accepts.
+    parsed = forge.cli.build_parser().parse_args(["implement-record-section", "--sections-dir", "sections",
+                                                  "--section", "section-01-api", "--review-status", status])
+    assert parsed.review_status == status
+    _, body = skill_parts(ROOT / "skills/implement/SKILL.md")
+    review_step = " ".join(body.split("\n5. ", 1)[1].split("\n6. ", 1)[0].split())
+    assert (f"except at `lean` with several sections: record review status `{status}`; the whole-change review "
+            "covers them.") in review_step
+    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8").split())
+    # This review replaces the deferred ones, so it never skips, sees their contracts and declares each section.
+    example = "{model}: Reviewed: section-01-api, section-02-ui. No findings."
+    for rule in (f"Never skip it when a section's review status is `{status}`",
+                 f"the contracts of `{status}` sections, which no section review saw",
+                 "When `whole_change_review.deferred_sections` lists sections, start the rulings with `Reviewed: ` "
+                 f"and each of them, comma-separated, such as `{example}`",
+                 "The final postflight's `whole-change-review` gate and the attestation count only that declaration, "
+                 "holding nothing but section IDs, in the latest rulings, and fail until rulings from a review that "
+                 "ran after the deferred records list each; a section named elsewhere, or under `Not reviewed`, stays "
+                 "uncovered."):
+        assert rule in review, rule
+    # The documented declaration is the one the gate counts.
+    recorded = "2026-12-03T10:00:00+00:00"
+    deferred = {"section-01-api": recorded, "section-02-ui": recorded}
+    assert forge.actions.uncovered_deferrals(deferred, example.format(model="claude-opus-5-5"), recorded) == []
+
+
 def test_finish_learns_from_the_run() -> None:
     review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
     # Learn follows the rulings, so finding-free, skipped and resumed reviews reach it too.

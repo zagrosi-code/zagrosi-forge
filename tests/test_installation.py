@@ -102,6 +102,19 @@ def test_update_check_reports_cache_and_config_status(tmp_path: Path) -> None:
     assert not config.exists()
 
 
+def test_update_check_renders_the_self_update_command_for_the_host_shell(tmp_path: Path) -> None:
+    config = tmp_path / "codex" / "config.toml"
+
+    status = run_cmd("update-check", "--plugin-root", str(ROOT), "--config", str(config))
+
+    # The launcher keeps the documented quoted form that host pre-approvals match; POSIX quoting is not used.
+    interpreter = "python" if os.name == "nt" else "python3"
+    launcher = ROOT / "scripts" / "zagrosi_skills.py"
+    step = status["next_steps"][0]
+    assert step.startswith(f'Run {interpreter} "{launcher}" self-update --plugin-root ')
+    assert step.endswith(" to refresh Codex config and plugin cache.")
+
+
 @pytest.mark.parametrize("use_codex_home", [True, False], ids=["codex-home", "home-fallback"])
 def test_update_check_resolves_default_codex_config_path(tmp_path: Path, use_codex_home: bool) -> None:
     home = tmp_path / "home"

@@ -55,7 +55,7 @@ def next_section(args: argparse.Namespace) -> int:
         profile = _actions.implementation_profile(planning_dir, getattr(args, "profile", None))
         readiness = _state.mutable_admitted_readiness(planning_dir, target_dir=target, profile=profile)
         payload = {"planning_dir": str(planning_dir), **readiness}
-        payload["success"] = readiness["success"] and bool(readiness["ready_sections"] or not readiness["remaining_sections"])
+        payload["success"] = readiness["success"] and bool(readiness["next_section"] or not readiness["remaining_sections"])
         if payload["success"] and readiness["next_section"]:
             payload.update(_resume.section_entry(planning_dir, readiness["next_section"], target_dir=target,
                                                 profile=profile, max_words=getattr(args, "max_words", 2000)))
@@ -108,11 +108,13 @@ def parallel_plan(args: argparse.Namespace) -> int:
     available = set(completed)
     layers: list[list[str]] = []
     unresolved = set(remaining)
+    unproven = readiness["unproven_sections"]
 
     while unresolved:
         layer: list[str] = []
         claimed: set[str | tuple[int, int]] = set()
-        for section in sorted(unresolved):
+        # Unproven sections wait for the user's ruling, as in ready_sections: no layer takes them or what waits on them.
+        for section in sorted(unresolved.difference(unproven)):
             paths = ownership[section]
             if all(dep in available for dep in deps.get(section, [])) and not ownership_overlaps(claimed, paths):
                 layer.append(section)
@@ -131,6 +133,7 @@ def parallel_plan(args: argparse.Namespace) -> int:
             "completed_sections": sorted(completed),
             "layers": layers,
             "blocked_or_cyclic": sorted(unresolved),
+            "unproven_sections": unproven,
             "unknown_dependencies": unknown_dependencies,
         },
         0 if success else 1,
@@ -166,6 +169,13 @@ def implement_progress(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
     if not getattr(args, "implementation_root", None) and direct.active(planning_dir):
         return direct.redirect(planning_dir)
+    unproven = args.stage in _state.UNPROVEN_OUTCOMES
+    if not unproven and any(getattr(args, name, None) for name in ("reason", "receipt", "requirement")):
+        return state_first.failure(planning_dir, "outcome-unsupported", "--reason, --receipt and --requirement belong to "
+                                   "--stage blocked or disputed.")
+    if unproven and (getattr(args, "implementation_root", None) or state_first.active(planning_dir)):
+        return state_first.failure(planning_dir, "outcome-unsupported", "Blocked and disputed outcomes need an ordinary "
+                                   "plan; state-first and detached plans do not record them.")
     if not getattr(args, "implementation_root", None) and state_first.active(planning_dir):
         return state_first.progress(args, planning_dir)
     if state_first.options_used(args):
@@ -175,6 +185,9 @@ def implement_progress(args: argparse.Namespace) -> int:
         from . import detached_progress as _detached_progress
 
         return _detached_progress.detached_implement_progress(args)
+    # Only --stage started reopens an unproven section; even a new outcome waits for the user's ruling.
+    if args.stage != "started" and (error := _state.reopen_error(planning_dir, args.section)):
+        return state_first.failure(planning_dir, "section-unproven", error)
     state_dir = planning_dir / "implementation"
     state_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -190,6 +203,13 @@ def implement_progress(args: argparse.Namespace) -> int:
         "result": args.result,
         "notes": args.notes,
     }
+    if unproven:
+        try:
+            event.update(_state.unproven_outcome(planning_dir, args.section, reason=getattr(args, "reason", None),
+                                                 receipt=getattr(args, "receipt", None),
+                                                 requirement=getattr(args, "requirement", None)))
+        except (OSError, ValueError) as exc:
+            return state_first.failure(planning_dir, "outcome-evidence", str(exc))
     try:
         event["snapshot"] = _state.contract_snapshot(planning_dir, args.section)
     except (OSError, ValueError) as exc:

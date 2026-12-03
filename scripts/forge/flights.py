@@ -365,10 +365,25 @@ def _implement_postflight_report(
         gates.append(_gates.direct_gate("integration-verification", integration["success"], integration))
         if (scan := integrity.postflight_report(planning_dir, target_dir)) is not None:
             gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
-        from . import mutation, sealed
+        from . import actions, differential, mutation, sealed
+
+        # Every section is recorded here, so none is unproven: this gate and unproven-sections never meet.
+        review = actions.whole_change_review(planning_dir)
+        if review.get("deferred_sections"):
+            # No section review saw these sections, so only whole-change rulings that declare each close them.
+            uncovered = review["uncovered_sections"]
+            gates.append(_gates.direct_gate("whole-change-review", not uncovered, {
+                **{key: review[key] for key in ("state", "deferred_sections", "uncovered_sections", "error") if key in review},
+                "message": ("Sections recorded with review status deferred need the latest whole-change rulings, from "
+                            "a review that ran after their records, to declare each uncovered section right after the "
+                            "model: implement-progress --stage review --notes 'Whole-change rulings: <model>: "
+                            "Reviewed: <section>, <section>. <rulings>'. The declaration holds section IDs only; a "
+                            "section named elsewhere, or under Not reviewed, stays uncovered."),
+            }))
 
         gates.extend(gate for gate in (sealed.gate(planning_dir, target_dir, final=True),
-                                       mutation.gate(planning_dir, target_dir)) if gate)
+                                       mutation.gate(planning_dir, target_dir),
+                                       differential.gate(planning_dir, target_dir)) if gate)
         if (lessons_report := lessons.check(target_dir)) is not None:
             gates.append(_gates.direct_gate("lessons", lessons_report["success"], lessons_report))
     if final and recording_status["pending_sections"]:
@@ -376,6 +391,17 @@ def _implement_postflight_report(
             "pending_sections": recording_status["pending_sections"],
             "message": "Retry completion recording to resolve pending or failed postflight checks.",
         }))
+    if final and recording_status["unproven_sections"]:
+        progress_path = _storage.progress_path(planning_dir / "implementation")
+        gates.append(_gates.direct_gate("unproven-sections", False, {
+            "findings": [_quality.finding("high", f"section-{entry['outcome']}", _output.unproven_summary(section, entry),
+                                          progress_path, f"Ask the user to rule: {_state.RULING}.").to_dict()
+                         for section, entry in recording_status["unproven_sections"].items()],
+            "message": "Blocked and disputed sections are unproven: report them first and claim only recorded sections done.",
+        }))
+        # An unproven plan never reaches Finish, so its recorded work still faces Finish's test-integrity scan.
+        if (scan := integrity.postflight_report(planning_dir, target_dir)) is not None:
+            gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
     return _gates.flight_payload(
         phase="implement",
         stage="postflight",
@@ -456,6 +482,11 @@ def postflight(args: argparse.Namespace) -> int:
             raise
         except (OSError, ValueError) as exc:
             return _output.print_json({"success": False, "planning_dir": str(planning_dir), "error": str(exc)}, 1)
+        if payload["success"] and payload.get("sections_recorded_complete"):
+            from . import provenance
+
+            # Finish: map each section's surviving hunks while its commits and records are at hand.
+            payload["provenance"] = provenance.finish(planning_dir, Path(payload["target_dir"]))
     else:
         payload = release_postflight_report(_storage.resolve_path(args.plugin_root or _storage.current_plugin_root()), args)
     return _output.print_json(payload, 0 if payload["success"] else 1)

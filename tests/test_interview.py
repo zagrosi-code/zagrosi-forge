@@ -217,6 +217,8 @@ def test_legacy_decision_notes_stay_unchecked(forge, tmp_path, capsys):
     pytest.param("Example:\n\n" + textwrap.indent(COSTLY_LOG, "    "), [], id="indented-code-example"),
     pytest.param("- Decide once.\n\nExample:\n\n" + textwrap.indent(COSTLY_LOG, "\t"), [], id="tab-indented-code-after-a-list"),
     pytest.param("- Decisions:\n\n" + textwrap.indent(COSTLY_LOG, "    "), ["costly-default-decision"], id="table-in-a-list-item"),
+    pytest.param("```x```\n\n" + COSTLY_LOG, ["costly-default-decision"], id="one-line-code-span-is-not-a-fence"),
+    pytest.param("~~~ `x`\n" + COSTLY_LOG + "~~~\n", [], id="tilde-fenced-example"),
 ])
 def test_decision_logs_parse_like_github_tables(forge, log, expected):
     findings = forge.decisions.decision_findings([(Path("spec.md"), log)], {"REQ-001"})

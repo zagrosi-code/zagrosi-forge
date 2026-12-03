@@ -14,7 +14,8 @@ attests. Other files in those folders stay source. The predicate, which keeps it
 - the plan's requirements and manifest sections, and which sections cover each requirement;
 - each section's red runs (failed captures and declared `red` events saved before its green run; a
   capture that exits 126 or 127 never ran, so it is not red), late red runs (saved after it and
-  before the integration run, such as Finish fixes), its green run, review verdict, recorded notes
+  before the integration run, such as Finish fixes), its green run, review verdict (`pass`, `fixed`,
+  or `deferred` to the Finish review on a `lean` plan with several sections), recorded notes
   (deviations), compatibility mode and journeys;
 - the integration run and the Finish whole-change rulings with the reviewer's model;
 - the SHA-256 of every planning file and receipt it was lifted from.
@@ -46,11 +47,11 @@ state-first plans keep their own evidence.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir planning/feature --target-dir .
 ```
 
-It writes `.nicodeen/evidence/planning/feature.intoto.json`, mirroring the planning path (a plan
-whose statement sits under Forge-era `.forge/evidence/` keeps it there), and refuses
+It writes `.nicodeen/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
 with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupported-plan`,
 `external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
-path with characters other than letters, digits, `.`, `_`, `-` and `/`), `incomplete-sections`,
+path with characters other than letters, digits, `.`, `_`, `-` and `/`), `unproven-sections`
+(blocked or disputed sections, each named with its reason, wait for the user's ruling), `incomplete-sections`,
 `failed-integration`, `stale-integration` (also when a capture failed after the integration run),
 `missing-finish-review`, `invalid-record` (also a run that finishes before it starts),
 `invalid-schema` (the schema file differs from its pinned digest), `invalid-predicate`,
@@ -72,12 +73,16 @@ Verify reports each problem with a code. On the statement itself: `invalid-state
 a regular file, over 16 MiB, nested deeper than 64 levels, repeated keys, `NaN` or out-of-range
 numbers, or a wrong envelope), `schema`, `subject-mismatch` (anything but one subject whose only
 digest is the `gitTree` in `source.tree`), `invalid-time` (a date the calendar lacks, or a run that
-finishes before it starts), `unbuilt-section`, `unknown-section`, `uncovered-requirement`,
+finishes before it starts), `duplicate-requirement` and `duplicate-section` (a name listed twice),
+`unbuilt-section`, `unknown-section`, `uncovered-requirement`,
 `unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a red run that passed or
-never ran), `red-after-green` and `late-red-out-of-order`. Against the
+never ran), `red-after-green`, `late-red-out-of-order` and `uncovered-deferred-review` (a `deferred`
+section the Finish rulings, saved after its record by a review that ran, do not declare as
+`{model}: Reviewed: section-01-api, section-02-ui.`). Against the
 checkout: `tree-mismatch` when HEAD's tree without statements differs from the subject,
-`dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones, and
-`invalid-evidence-path` for a statement name that holds a link or submodule. When the statement's
+`dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones but not
+untracked bytecode in `__pycache__/`, and `invalid-evidence-path` for a statement name that holds
+a link or submodule. When the statement's
 planning folder is in the checkout, verify rehashes every listed record (`missing-record`,
 `record-digest-mismatch`; on every record, usually converted line endings; `invalid-record` or
 `external-plan-file` when one cannot be read) and recollects the predicate from them
@@ -183,6 +188,56 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .nic
 Pin `--signer-workflow` and `--source-ref`: any workflow can sign any predicate, and pull-request
 runs execute the pull request's own workflow file. Add `--deny-self-hosted-runners` if you sign only
 on GitHub-hosted runners.
+
+## Delivery certificates
+
+A certificate turns a verified statement into one HTML page a client can read: what was delivered
+(the Git tree, plan, nicodeen version and dates), each requirement with the work items (sections)
+covering it, each work item's failing run before the change, passing run after it and late red
+runs, the integration run, the Finish rulings with the reviewer's model, the records' SHA-256, and
+what the certificate does not prove. A panel gives the statement's SHA-256 and the commands that
+recheck it. The page embeds the statement as inert JSON, so the one file is both the report and
+its proof.
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" certificate build .nicodeen/evidence/planning/feature.intoto.json
+python3 "{plugin_root}/scripts/zagrosi_skills.py" certificate verify ../repo-feature.certificate.html
+```
+
+Build runs every check `attest-verify --require-records` runs, so the planning folder must be in
+the checkout, and refuses with an `error_code` and the next step: `not-git`, `invalid-statement`
+(it cannot be read), `invalid-evidence-path` (a planning path the commands could not name safely),
+`unverified-statement` (the checks failed; `errors` lists them), `non-canonical-statement` (the
+bytes differ from those `attest-build` writes, so the SHA-256 would not match the committed or
+signed file), `uncommitted-statement` (`HEAD` does not hold these bytes at
+`.nicodeen/evidence/<planning path>.intoto.json`, where the certificate tells its reader to look),
+`certificate-too-large` or `invalid-output`. It writes beside the checkout, as
+`<checkout>-<plan>.certificate.html`, unless `--output` names another file, and refuses any path
+inside the work tree: there the certificate would dirty the checkout or get committed and change
+the tree its statement binds. Send the file; never commit it. Build repeats attest-build's
+`private-path` warnings and warns `records-not-committed` when the planning folder is not
+committed: a clone then needs a copy of it to recheck the certificate.
+
+The page is the same bytes for the same statement and release, on any machine. It loads
+nothing: no fonts, images, links or network, and a content security policy forbids scripts. It
+prints on A4 and Letter and reads on a phone. Recorded strings are escaped as text; controls,
+bidirectional overrides and other invisible characters show as `[U+XXXX]`, and paths in home
+folders (`/Users/NAME`, `/home/NAME`, `/root`, `C:\Users\NAME`) show as `~/…/NAME`. The embedded
+statement keeps them whole: build warns, as attest-build does, so capture with relative argv.
+
+Verify reads the certificate (64 MiB at most), takes the embedded statement or the one
+`--statement` names, runs the statement checks against the checkout with records required and,
+only once they all pass, renders it again and compares bytes. Beside the statement's codes it reports
+`invalid-certificate` (missing, not a regular file, too large, or not exactly one embedded
+statement), `non-canonical-statement`, `invalid-evidence-path`, `renderer-mismatch` (another
+release rendered it: verify with that release) and `certificate-mismatch` (any other edit,
+including converted line endings), with `first_difference` naming the line. It never runs a
+recorded command.
+
+A client who gets the certificate can check it without trusting the sender: clone the repository,
+check out the commit that last changed the statement, put the release that built the
+statement beside it, and run the commands the certificate prints. Without a signature, the
+certificate shows only that the evidence is consistent with the repository, not who produced it.
 
 ## Limits
 

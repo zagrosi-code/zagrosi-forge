@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 import json
@@ -170,6 +171,21 @@ def format_direct(payload: dict[str, Any]) -> list[str]:
     return lines
 
 
+def unproven_summary(section: str, entry: dict[str, Any]) -> str:
+    """One line: the section, its outcome and reason, then the requirement or failing check it cites."""
+    evidence = entry.get("evidence") if isinstance(entry.get("evidence"), dict) else {}
+    cited = [str(evidence["requirement"])] if evidence.get("requirement") else []
+    receipt = evidence.get("receipt")
+    if isinstance(receipt, dict):
+        command = receipt.get("command")
+        if not (isinstance(command, list) and all(isinstance(part, str) for part in command)):
+            command = "check"
+        verdict = (f"timed out after {receipt.get('seconds')} s" if receipt.get("outcome") == "timed_out"
+                   else f"exited {receipt.get('exit_code')}")
+        cited.append(f"`{pretty_command(command)}` {verdict}")
+    return f"{section} {entry.get('outcome')}: {entry.get('reason')}" + (f" [{'; '.join(cited)}]" if cited else "")
+
+
 def format_attestation(payload: dict[str, Any]) -> list[str]:
     lines = [f"{_policy.PRODUCT} ATTESTATION", f"Status: {plain_status(payload.get('success'))}"]
     if payload.get("statement_path"):
@@ -188,7 +204,8 @@ def format_attestation(payload: dict[str, Any]) -> list[str]:
 
 
 def format_workflow_details(payload: dict[str, Any]) -> list[str]:
-    lines = []
+    # Unproven sections lead, so the reader sees what is not done before any progress.
+    lines = [f"Unproven: {unproven_summary(section, entry)}" for section, entry in (payload.get("unproven_sections") or {}).items()]
     if "recorded" in payload:
         lines.append(f"Recorded: {'yes' if payload['recorded'] else 'no'}")
     if payload.get("section"):
@@ -214,11 +231,33 @@ def format_workflow_details(payload: dict[str, Any]) -> list[str]:
         lines.append(f"Notes: {resume['notes']}")
     lines.extend(format_dependency_awareness(payload.get("team"), scope="Current task"))
     lines.extend(format_actions(payload))
+    if isinstance(payload.get("debug"), dict):
+        lines.extend(format_debug(payload))
+    # Only a next-section entry is a result; a recorded debug or state-first entry has no success of its own.
     entry = payload.get("entry")
-    if isinstance(entry, dict):
-        lines.append(f"Next entry: {'READY' if entry.get('success') else 'BLOCKED'}")
+    if isinstance(entry, dict) and "success" in entry:
+        lines.append(f"Next entry: {'READY' if entry['success'] else 'BLOCKED'}")
         lines.extend(format_dependency_awareness(entry.get("team"), scope="Next entry"))
         lines.extend(format_actions(entry))
+    return lines
+
+
+def format_debug(payload: dict[str, Any]) -> list[str]:
+    """The entry just recorded, the case's symptom and state or why its record is unreadable, and its next action
+    unless the payload already leads with it."""
+    debug, entry = payload["debug"], payload.get("entry")
+    lines = []
+    if isinstance(entry, dict) and "id" in entry and "success" not in entry:
+        lines.append(f"Recorded: {entry['id']}" + (f" ({entry['outcome']})" if "outcome" in entry else ""))
+        if isinstance(run := entry.get("run"), dict):
+            lines.append(f"Run: {run.get('outcome')}, exit {run.get('exit_code')}")
+    symptom = debug.get("symptom") or {}
+    lines.append(f"Debug case: {symptom['id']} ({debug['state']}): {symptom['text']}" if symptom
+                 else f"Debug case: {debug['state']}")
+    if debug.get("error"):
+        lines.append(f"Debug record: {debug['error']}")
+    if debug["next_action"] != payload.get("next_action"):
+        lines.append(f"Debug next: {debug['next_action']}")
     return lines
 
 
@@ -311,7 +350,7 @@ def _format_diagnostics(payload: dict[str, Any], label: str, *, actions_shown: b
     shown: dict[str, set[str]] = {}
     if actions_shown:
         fields = {"message", "next_action", "next_command", "commands"}
-        actions = [(payload, fields), (payload.get("entry") or {}, fields)]
+        actions = [(payload, fields), (payload.get("entry") or {}, fields), (payload.get("debug") or {}, fields | {"path"})]
         # format_actions prints only the error from an embedded packet.
         actions.extend((action.get("packet") or {}, {"message"}) for action, _ in list(actions))
         for action, fields in actions:
@@ -357,7 +396,17 @@ def format_flight(payload: dict[str, Any], indent: str = "") -> list[str]:
     blocking = payload.get("blocking_gates") or []
     if blocking:
         lines.append(f"{indent}Blocking: {', '.join(blocking)}")
+    provenance = payload.get("provenance")
+    if isinstance(provenance, dict):
+        lines.append(f"{indent}Provenance: {_provenance_line(provenance)}")
     return lines
+
+
+def _provenance_line(result: dict[str, Any]) -> str:
+    if not result.get("success"):
+        return f"not recorded ({result.get('error')})"
+    line = f"{result.get('path')} ({str(result.get('digest', ''))[:12]})"
+    return f"{line}; {result['warning']}" if result.get("warning") else line
 
 
 def _next_step_lines(payload: dict[str, Any]) -> list[str]:
@@ -572,7 +621,8 @@ def format_pretty(payload: dict[str, Any]) -> str:
     else:
         lines = [_policy.PRODUCT, f"Status: {plain_status(payload.get('success', True))}"]
         # Refusals list what to act on, such as dirty paths or sections still to record.
-        for key in ("planning_dir", "output", "state_path", "path", "paths", "remaining_sections", "pending_sections"):
+        for key in ("planning_dir", "output", "state_path", "path", "record_path", "paths", "remaining_sections",
+                    "pending_sections"):
             if value := payload.get(key):
                 shown = ", ".join(map(str, value)) if isinstance(value, list) else value
                 lines.append(f"{key.replace('_', ' ').title()}: {shown}")
@@ -710,7 +760,7 @@ def _relative(value: Any, roots: tuple[str, ...]) -> Any:
     return value.replace(os.sep, "/") if os.name == "nt" else value
 
 
-def _shell_command(argv: list[str], roots: tuple[str, ...]) -> str:
+def shell_command(argv: list[str], roots: tuple[str, ...] = ()) -> str:
     interpreter, launcher, *args = argv
     # The check after -- stays byte-identical: a compatibility candidate must repeat its baseline exactly.
     split = args.index("--") if "--" in args else len(args)
@@ -743,7 +793,7 @@ def _agent_entry(value: dict[str, Any], roots: tuple[str, ...], *, repeat_packet
         if key == "commands" and isinstance(item, dict) and set(item) <= _WORKFLOW_COMMANDS:
             chosen = next((name for name in _NEXT_COMMANDS if name in item), None)
             if chosen:
-                view["next_command"] = _shell_command(item[chosen], roots)
+                view["next_command"] = shell_command(item[chosen], roots)
             continue
         if key == "packet" and isinstance(item, dict) and item.get("success") is not False:
             # With one ready section, the setup or record entry before activation already sent this packet.
@@ -790,7 +840,9 @@ def agent_view(payload: dict[str, Any], *, repeat_packet: bool = False) -> dict[
     return _agent_entry(payload, roots, repeat_packet=repeat_packet)
 
 
-def print_json(payload: dict[str, Any], exit_code: int = 0) -> int:
+def print_json(payload: dict[str, Any], exit_code: int = 0,
+               text: Callable[[dict[str, Any]], list[str]] | None = None) -> int:
+    """Print JSON, or text with --pretty: `text` renders a payload `format_pretty` does not know."""
     streams = _session._GATE_STREAMS.get()
     context = _session._CLI_CONTEXT.get()
     pretty = context["pretty"] if context is not None else _session.PRETTY_OUTPUT
@@ -804,7 +856,7 @@ def print_json(payload: dict[str, Any], exit_code: int = 0) -> int:
     elif streams is None and view is not None and payload.get("success") is True:
         payload = agent_view(payload, repeat_packet=view["repeat_packet"])
     if streams is None and pretty:
-        print(format_pretty(payload))
+        print("\n".join(text(payload)) if text else format_pretty(payload))
     else:
         print(json.dumps(payload, sort_keys=True, separators=(",", ":")), file=streams[0] if streams else None)
     return exit_code

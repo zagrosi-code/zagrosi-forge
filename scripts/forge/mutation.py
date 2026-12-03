@@ -147,11 +147,16 @@ def _changes(target: Path, base: str) -> list[tuple[str | None, str]]:
     return pairs
 
 
+def _first_ref(target: Path, refs) -> str | None:
+    """The first of refs that names a commit."""
+    return next((ref for ref in refs if sealed._git(target, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}").returncode == 0),
+                None)
+
+
 def _diff_base(target: Path, base: str) -> str:
     """The seal's base plus the remote default branch's work merged or rebased in since, so only the branch's own
     lines count, whatever other branches it merges; the seal's base alone when no remote default branch is known."""
-    upstream = next((ref for ref in UPSTREAM
-                     if sealed._git(target, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}").returncode == 0), None)
+    upstream = _first_ref(target, UPSTREAM)
     found = sealed._git(target, "merge-base", "HEAD", upstream) if upstream else None
     newest = found.stdout.decode().strip() if found and found.returncode == 0 else ""
     if not newest or sealed._git(target, "merge-base", "--is-ancestor", newest, base).returncode == 0:
@@ -253,6 +258,12 @@ def _program(argv: list[str], copy: Path, target: Path) -> list[str]:
     if not program.is_absolute() and len(program.parts) > 1 and not (copy / program).exists() and (target / program).exists():
         return [str(target / program), *argv[1:]]
     return argv
+
+
+def _check_keep(keep: list[str]) -> None:
+    if located := sorted(GIT_LOCATION.intersection(map(_fold, keep))):
+        raise ValueError(f"--keep-env cannot pass {', '.join(located)}: Git location variables would point Git in "
+                         "the copy at the real repository.")
 
 
 def _environment(copy: Path, keep: list[str]) -> tuple[dict[str, str], list[str], list[str]]:
@@ -566,9 +577,7 @@ def run(args) -> int:
             raise ValueError("Pass the explicit test command (or mutation-tool command with --report) after --.")
         if not 0 < args.timeout <= 86400:
             raise ValueError("Use a timeout from 1 to 86400 seconds.")
-        if located := sorted(GIT_LOCATION.intersection(map(_fold, args.keep_env))):
-            raise ValueError(f"--keep-env cannot pass {', '.join(located)}: Git location variables would point Git in "
-                             "the copy at the real repository.")
+        _check_keep(args.keep_env)
         started, started_at = time.monotonic(), storage.now_iso()
         with tempfile.TemporaryDirectory(prefix=f"{PRODUCT}-mutation-", ignore_cleanup_errors=True) as temporary:
             copy = Path(temporary).resolve() / "target"

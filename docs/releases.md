@@ -21,12 +21,122 @@
   From a checkout, Codex `install` and `self-update` disable the old `zagrosi-forge@zagrosi` entry and never delete it.
 - Commands: `/zagrosi-forge:zagrosi-forge` is now `/nicodeen:nicodeen`, and `/zagrosi-forge:zagrosi-<skill>` is `/nicodeen:<skill>` for `project`, `plan`, `implement`, `cleanup`, `usertest` and `debug`. In Codex, `$zagrosi-forge:zagrosi-forge` is `$nicodeen:nicodeen` and `$zagrosi-forge:zagrosi-<skill>` is `$nicodeen:<skill>`. The agents `zagrosi-forge:forge-reviewer` and `zagrosi-forge:forge-user-tester` are `nicodeen:reviewer` and `nicodeen:user-tester`. The helper's `forge-score` is now `score`; the old name still works.
 - New plans and runs write `.nicodeen/`, `NICODEEN_META`, `NICODEEN_SCAFFOLD`, `nicodeen-progress.json`, `refs/heads/nicodeen/team` and `refs/nicodeen/*`. Forge-era `.forge/`, `FORGE_META`, `FORGE_SCAFFOLD`, `forge-progress.json`, `refs/heads/forge/team` and `refs/forge/*` still load, and existing state keeps its names, including a root plan's outputs beside the `.nicodeen/team.json` that `team migrate` adds; a run with both progress files, or plan outputs in both state directories, fails closed.
-- [Attestations](attestations.md): `attest-build` writes new statements under `.nicodeen/evidence/`, and a plan whose statement sits under `.forge/evidence/` keeps it there; receipts and the attested tree leave out both folders. The predicate type and builder id keep their `zagrosi-code/zagrosi-forge` URLs, so 0.7.23 statements still verify.
+- [Attestations](attestations.md): `attest-build` writes every new statement under `.nicodeen/evidence/`, a rebuilt Forge-era plan's included, and statements under `.forge/evidence/` still verify; receipts and the attested tree leave out both folders. Before the next build, commit `/.nicodeen/evidence/** -text` in `.gitattributes`, and `!/.nicodeen/evidence/**` after any ignore rule that hides it. The predicate type and builder id keep their `zagrosi-code/zagrosi-forge` URLs, so 0.7.23 statements still verify.
+- [Certificates](attestations.md#delivery-certificates) expect the product's checkout in `nicodeen/` and name the signing workflow `nicodeen-evidence.yml`; rename a `forge-evidence.yml` set up from 0.7.33 to match. `why` reads Forge-era progress files.
+- [Project hooks](../skills/nicodeen/references/hooks.md) speak as nicodeen, and `hooks install` and `uninstall` replace or remove Forge-era entries too. Entries name the helper's path, so run `hooks install` and `hooks self-test` again after replacing a Forge-era install.
 - Sealed tests: the `zagrosi-forge:forge-test-author` agent is `nicodeen:test-author`. New seals write `refs/nicodeen/sealed/`, `nicodeen-req:` comments and `nicodeen-canary-` canaries; Forge-era seals keep `refs/forge/sealed/`, `forge-req:` and `forge-canary-` and still verify. Mutation tools get `NICODEEN_CHANGED_FILES` and `NICODEEN_CHANGED_RANGES`, and `review-map` coverage commands `NICODEEN_COVERAGE_DIR`; each `FORGE_` name is still set.
 - [`team migrate --expect`](collaboration.md#move-a-forge-era-board) moves a Forge-era team board to `refs/heads/nicodeen/team` in one atomic push, one way. Upgrade every clone first: Forge clients halt on a moved board.
 - SARIF exports name their tool `nicodeen` instead of `Zagrosi Forge`; update code-scanning filters that match the tool name.
 - New ember graphics, brand colour `#E8551E` and a parody notice in the README and Codex listing.
 - Unchanged: the `scripts/zagrosi_skills.py` helper and its other commands, the `lean` depth, evaluation and gate names such as `forge_score`, and earlier tags.
+
+No model trials were run for this release.
+
+## 0.7.34 — examples in the elicitation guide, and four review fixes
+
+- In Plan, lean route included, the [elicitation](../skills/nicodeen/references/elicitation.md) guide's Ask step sends a requirement with 2–3 plausible meanings to [examples](../skills/nicodeen/references/examples.md), and the examples round counts as one question. Only Plan postflight checks a round, so Project notes such meanings in the split spec for Plan to settle, and other routes ask a plain question. The examples guide now puts its decision rows in the same `## Decisions` log.
+- `parallel-plan` no longer schedules [blocked or disputed](../skills/implement/references/verification.md#blocked-or-disputed) sections or the sections that wait on them, as `ready_sections` already did, so a host cannot dispatch them as parallel work. They stay in `blocked_or_cyclic`, now with their reasons under `unproven_sections`, and `success` stays false until the user's ruling reopens them.
+- A passing review embedded in a compact plan counts while its sections are still being written: `status` and `plan-setup` move on to the sections instead of asking again to review the plan. It counts only when the unwritten sections are the plan's one error; a blocked verdict, a missing `Reviewed:` scope, a repeated Review heading or any other plan error still gets the review asked for again. The unwritten sections still hold back every other artifact and fail the plan gates.
+- `update-check` prints its `self-update` step as the other next commands do, `python3` (`python` on Windows) and the double-quoted launcher path, instead of POSIX quoting that Windows shells cannot run.
+- `release-check --run-tests` is a source-checkout check. A packaged install, which ships `tests/` only so detached mode can verify its bytes, now refuses it up front as `run-tests-needs-source-checkout` and names `uv run --with pytest python -m pytest` for a checkout, instead of failing in collection or timing out. A source tree runs the suite as before: the test is whether `.github/workflows/validate.yml`, which the suite reads and packages leave out, exists, so a package copy that kept `.git` is still refused and an export without `.git` is not. The README says so.
+
+No model trials were run for this release.
+
+## 0.7.33 — delivery certificates
+
+- `certificate build STATEMENT` turns a committed statement that passes every `attest-verify --require-records` check into a [delivery certificate](attestations.md#delivery-certificates): one self-contained HTML page a client can read, the same bytes for the same statement on any machine. It shows the delivered Git tree, plan, Forge version and dates; each requirement with the work items covering it and their failing, passing, late red and integration runs; the Finish rulings with the reviewer's model; the records' SHA-256; a panel with the statement's SHA-256 and the commands that recheck it, `gh attestation verify` included; and what the certificate does not prove. It loads nothing from the network, prints on A4 and Letter, and reads on a phone. It is written beside the checkout, never inside it, so it cannot dirty the work tree or get committed.
+- A work item whose review was deferred to the whole-change review says so.
+- The statement rides along as inert JSON, with `<`, `>`, `&`, U+2028 and U+2029 escaped; the page has no executable script. Recorded strings are escaped as text, invisible and bidirectional characters show as `[U+XXXX]`, and home-folder paths show as `~/…/NAME`; build repeats attest-build's `private-path` warnings.
+- `certificate verify CERTIFICATE` rechecks the embedded statement, or the one `--statement` names, against the checkout with its records required, renders it again and compares bytes; any edit is reported with the first differing line. Refusals and errors carry codes: `unverified-statement`, `non-canonical-statement`, `uncommitted-statement`, `invalid-certificate`, `renderer-mismatch`, `certificate-mismatch` and more.
+- `attest-build` now writes statements with LF line endings on every platform, so their SHA-256 matches the certificate's.
+- Statement checks refuse a requirement or section listed twice (`duplicate-requirement`, `duplicate-section`), and `certificate verify` renders only a statement that passed every check, so a hostile statement cannot make either command work quadratically.
+- Finish's attest step names the certificate for client deliveries.
+
+No model trials were run for this release.
+
+## 0.7.32 — intent blame
+
+- `why PATH:LINE` explains a line Forge wrote: the section that wrote it, that section's requirements, decision-log entries, red and green checks, verification receipt, tests and review rulings. `why REQ-12` lists the lines, tests and receipts behind a requirement, including one the brief has since dropped. Answers are JSON, or text with `--pretty`. See [intent blame](intent-blame.md).
+- Finish writes `implementation/provenance.json` beside the section records: for each section, digests of the hunks it added and of their context, never source text. Answers match by digest, so they survive squash merges, rebases, moved blocks and edited lines, and name the match (`exact`, `moved` or `edited`) with a confidence. A map failure is reported without failing Finish.
+- The map's `digest` covers its canonical JSON, so an attestation can sign it; `why` reports a map changed since as `modified`.
+- A line no map holds answers `no Forge provenance; plain git blame: ...`.
+- `provenance-record` records or replaces a finished plan's map. The map counts lines from the base the integrity scan saved, else the `base_commit` Implement setup saves, unless a recorded section commit precedes it.
+
+No model trials were run for this release.
+
+## 0.7.31 — debug fixes tied back to the spec
+
+- A debug fix names the requirement it restores: `debug-record --fix "{change}" --req REQ-003 -- {check}`. Forge refuses a requirement the plan lacks, or any `--req` while the plan's contract does not hold, checks again as it saves the fix, and names the spec it read. A [Direct](../skills/implement/references/direct.md) record keeps no requirements, so its fixes take no `--req`; a state-first plan's requirements include the IDs in its `plan.md`, and without any its fixes take none either.
+- The fix's check must first be captured failing in the same case and directory, after any passing fix, and the tree must have changed since its latest failing run, a failed fix's run included. Unless the check is the symptom's reproduction, the reproduction runs again as evidence after the fix, on the tree the check runs on, and the fix passes only when both pass. Each captured run records the tree it saw. Forge no longer reruns a saved reproduction itself, so it runs only commands the caller wrote.
+- A requirement that was wrong or missing is corrected or added under a `## Spec deltas` block at the end of the spec, never by rewriting earlier lines. `--spec-delta` marks such a fix, and Forge refuses it without the delta line, which names the requirement it changes first, or when another top-level section follows the block. [Tie the fix to the spec](../skills/debug/references/fix-to-spec.md) keeps the fix to one section with no separate plan file.
+- `traceability` lists each fix under its requirement and marks spec deltas. It flags a fix whose requirement has gone, a fix that held, with no later fix in its case, whose spec delta has gone, and an unreadable record.
+- Captured debug runs record their directory and spend the plan's verification allowance wherever they run, as other helper checks do; `debug-record --allowance-seconds` raises it, and a symptom or fix it cut short is refused with that reason. Runs saved before this release kept no directory and match any, so an open case can still be fixed. A run that cannot run (exit 126 or 127), times out or leaves processes behind proves nothing, so it is refused as a symptom or a fix and never counts as a red run. An entry is refused when another call opened a new case while it ran, and a re-hashed entry whose fields have the wrong types reads as damaged.
+- A damaged record's remedy now leads `status`, even with a plan. `status --path` accepts the record path, and `--pretty` shows the case, and how a captured run ended, instead of a false `Next entry` line. Fixes saved before this release show only what their reproduction ran and how it ended.
+- Known limit: a case kept in another planning directory inside the target, and not ignored by Git, is ordinary source for this plan, so its entries stale this plan's receipts.
+
+No model trials were run for this release.
+
+## 0.7.30 — one-line code spans no longer open fences
+
+- A line that starts with a one-line code span, such as ```` ```make check``` runs the suite. ````, no longer opens a code fence when Forge reads Markdown. CommonMark forbids backticks in a backtick fence's info string, so GitHub shows that line as inline code. Before, every gate skipped the rest of the file after such a line, up to the next bare fence:
+  - plan gates missed the headings, owned files and cases that followed;
+  - verification and review checks failed with an unclosed fence;
+  - decision logs that followed went unchecked.
+- A code span that closes at the start of such a line now ends there, as on GitHub, so an HTML comment after it is still removed and a link inside it is not followed.
+- In a brief without requirement IDs, such a line now counts as brief content that Contract source links must cover.
+- Ordinary backtick fences, and tilde fences whose info string holds backticks, open as before.
+
+No model trials were run for this release.
+
+## 0.7.29 — opt-in project hooks
+
+- New `hooks install --host claude|codex --planning-dir <run> [--stop-gate] [--dry-run]` writes Forge's [project hooks](../skills/nicodeen/references/hooks.md) into `.claude/settings.json` or `.codex/hooks.json`. Other settings and hooks stay as they were, a reinstall replaces only Forge's entries, and `--dry-run` prints the exact file without writing it. `hooks uninstall` removes only Forge's entries. Install refuses user configuration, a symbolic link anywhere on the settings path, a folder without a Forge run and unreadable files. The plugins still ship no hooks.
+- Each hook runs the helper, which answers from the run's records:
+  - **Permission** (`PermissionRequest`): allows exactly `python3 "<plugin_root>/scripts/zagrosi_skills.py"` followed by `status`, `next-section`, `team status` or `resume`, matched word for word. Any metacharacter, expansion, chaining, redirection or other subcommand gets no decision.
+  - **Compaction brief** (`SessionStart` after compaction): section, stage, next action, owned files and open rulings, unproven sections included, in at most 4,000 characters. The new read-only `resume --planning-dir` command prints the same brief.
+  - **Scope line** (`UserPromptSubmit`): the active section and its owned files, and whether it is unproven until the user rules.
+  - **Stop gate** (opt-in): blocks a stop once while a section is unrecorded, a receipt is stale, the final integration receipt is missing or the whole-change rulings don't yet declare each deferred section, and names the exact postflight command. Blocked and disputed sections wait for the user's ruling, so they never block; a one-line warning names them.
+- Only the Stop gate blocks. Without a run, hooks print nothing. On errors they exit 1, which both hosts report without blocking, including when Forge has moved and the helper is gone.
+- `hooks self-test` runs every installed entry with sample events and compares its answers with what Forge computes from the same records. It refuses entries whose run is gone.
+- Shorter `commands` summaries keep the catalog under its size cap; `hooks` and `resume` are listed in `--help`.
+
+No model trials were run for this release.
+
+## 0.7.28 — one fresh review per lean run
+
+- At `lean`, a plan with several sections records each section with review status `deferred` instead of starting a fresh-context section review; the [whole-change review](../skills/implement/references/finish-review.md) at Finish replaces those reviews, never skips, and also receives the deferred sections' contracts. An N-section lean run now starts one fresh reviewer instead of N + 1. A one-section lean run keeps the [lean route](../skills/nicodeen/references/lean-route.md)'s single fresh review, and `standard` and `deep` keep their section reviews.
+- `implement-record-section --review-status deferred` is refused as `review-not-deferrable` at `standard` or `deep` and for a one-section plan, and as `deferred-review-model` with `--review-model`, since no section reviewer ran. A deferred section still unlocks its successors, and on a lean plan with several sections the returned record command already says `deferred` and asks for no reviewer model.
+- Fail closed: once a recorded section is deferred, the final implement postflight adds a `whole-change-review` gate that fails until the latest `Whole-change rulings:`, saved after the deferred records by a review that ran, declare every deferred section right after the reviewer's model, as `{model}: Reviewed: section-01-api, section-02-ui. {rulings}`. Only that declaration counts, and only when it holds nothing but section IDs: missing rulings, findings without rulings, `Not reviewed` rulings, a section named anywhere else, even as not reviewed, a declaration that skips a section or names only a longer section ID, and rulings saved before a section's record all fail it and list `uncovered_sections`. A [blocked or disputed](../skills/implement/references/verification.md#blocked-or-disputed) section is never covered: the gate runs only once every section is recorded, so it never meets `unproven-sections`, and rulings saved before a reopened section's record miss it. `status` lists `whole_change_review.deferred_sections` and `uncovered_sections`, and its next action names the sections the rulings still miss. Runs without deferred sections get no new gate.
+- [Attestations](attestations.md) accept the `deferred` review verdict: the evidence schema allows it, and `attest-build` and `attest-verify` report `uncovered-deferred-review` for a deferred section the statement's Finish rulings do not cover by the same rule.
+- No cheaper reviewer tier: [model tiers](../skills/nicodeen/references/providers.md#model-tiers) are unchanged, so the whole-change review stays on the most capable one.
+
+No model trials were run for this release.
+
+## 0.7.27 — differential check for behavior-preserving cleanup
+
+- New `differential-check` helper command. It runs the probes declared in `{planning_dir}/differential-probes.json` on the base and on the change and compares canonicalized results. The base is the merge base with `--base`, by default the default branch; an unchanged tree is refused as proving nothing, and so is a default branch that already holds commits made since implement-setup. Both sides are copies made the way the mutation gate makes them, secrets dropped unless kept with `--keep-env`; in the base copy every path the change touched returns to the base commit. Plan text never runs unseen: the first call lists every probe in full, every example input included, and returns `next_command` with `--approve` and the probes' digest; probes too large to list in full are refused.
+- Two probe kinds: **command probes** (literal argv, stdin and input files; exit code, stdout and stderr compared after declared `paths`, `timestamps`, `addresses` or regex normalizations) and **Python callable probes** (`module:function` with examples or a corpus; without either, up to 100 inputs generated from type hints of primitive and container types, edge samples first, fixed seed). Each probe runs twice on the base, which must agree with itself. A callable whose module or code lies outside the copy is refused before it is imported or called; a result with no comparable state and a probe file that would replace a copy's file are errors.
+- Divergences are findings with a reproducer: the probe and the input, with both results. The record under `implementation/verification/differential.json` claims equivalence only for the exercised inputs it lists, and binds the probes, the base commit and the current sources by digest.
+- When probes are declared, final `postflight --phase implement` adds a `differential-equivalence` gate that fails on a divergence, a probe error, a missing or stale record (probes, base or sources changed), an edited record, or a record whose probes file was deleted.
+- Evidence statements under `.forge/evidence/` never count as a change, files Git skips reading are refused (`differential-hidden-index-state`), and findings redact secrets the way receipts do. The check takes no verification lock, so `implement-verify --section` can capture it and a divergence can end a section with `--stage blocked`.
+- The [cleanup skill](../skills/cleanup/SKILL.md) points to the new [differential check reference](../skills/cleanup/references/differential.md).
+
+No model trials were run for this release.
+
+## 0.7.26 — sturdier verification inputs
+
+- In a Git target, untracked bytecode and test-runner caches (`__pycache__/`, `*.pyc`, `*.pyo`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`) are no longer verification inputs, as outside Git. Before, a Python `test_command` in a target whose ignore rules miss `__pycache__/` wrote bytecode, and `implement-verify` refused its own passing capture with `changed_components: ["source"]`. Bytecode that Git tracks, and every other untracked file, still counts. `attest-build` and `attest-verify` skip only untracked bytecode in `__pycache__/`.
+- A link whose target cannot be resolved, which Windows reports with errors such as `WinError 123` or `EINVAL` rather than as a missing file, now binds like a link to a missing target. Before, verification snapshots failed with a traceback.
+- When the declared `test_command` cannot bind, `status`, in full and compact output, gives the reason as `test_command_error`, the same text the `implement-verify` refusal and plan postflight give. Before, it showed only the `<command> <argument>` placeholders.
+
+No model trials were run for this release.
+
+## 0.7.25 — honest blocked and disputed outcomes
+
+- An ordinary section can now end `blocked`, when something it needs is missing, or `disputed`, when its contract is wrong, instead of done: `implement-progress --stage blocked|disputed --reason "<one line>"` cites `--receipt`, `--requirement` or both. The receipt must be this section's current `implement-verify --section` capture that failed with the check's own nonzero exit, or that `implement-verify` stopped at its timeout (exit 124 with the elapsed seconds), against current inputs; the requirement must be a `REQ-*` the section names. Manual evidence, other paths, stale or passing receipts, exits 125, 127 and 130, which are not the check's verdict, and placeholder or multi-line reasons are refused. The progress event keeps the reason and evidence, including the receipt's SHA-256. State-first and detached plans refuse outcomes.
+- An outcome stands, even after inputs change, until `--stage started` reopens the section; until then that section takes no other progress stage, not even a new outcome, and `implement-record-section` refuses it. A section with required compatibility checks must be activated first, so an outcome never blocks its activation.
+- Unproven sections never count complete. `status`, `next-section`, `implement-setup` and section records list `unproven_sections` with their reasons and evidence and never offer them in `ready_sections`, so a host cannot dispatch them as parallel work. When nothing else is ready, `next_section` still names one, and its entry stops with only the postflight command. Final postflight fails `unproven-sections` with one `section-blocked` or `section-disputed` finding per section and still runs the test-integrity scan. `attest-build` refuses with `unproven-sections`, naming each with its reason. `--pretty` lists them as `Unproven:` lines before other details.
+- [Blocked or disputed](../skills/implement/references/verification.md#blocked-or-disputed) says how to end a section; at Finish, list unproven sections first, claim only recorded sections done and ask the user to rule.
 
 No model trials were run for this release.
 
