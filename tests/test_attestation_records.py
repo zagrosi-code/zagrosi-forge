@@ -11,8 +11,8 @@ import subprocess
 
 import pytest
 
-from attestation_support import (PLAN, STATEMENT, check, finish, finished_repository, forge, git, new_repository,
-                                 record_section, run)
+from attestation_support import (LATER, PLAN, STATEMENT, check, finish, finished_repository, forge, git,
+                                 new_repository, record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
@@ -100,6 +100,9 @@ def test_collect_refuses_a_failed_capture_after_integration(runtime, copy):
 
 def test_collect_skips_unreadable_history(runtime, finished, copy):
     history = copy / PLAN / "implementation/verification/history" / SECTION
+    [red] = history.glob("*.json")
+    reversed_red = json.loads(red.read_text()) | {"started_at": LATER}  # It finishes before it starts.
+    (history / "reversed.json").write_text(json.dumps(reversed_red))
     (history / "empty.json").write_bytes(b"")
     (history / "legacy.json").write_text("[]\n")
     partial = {"version": 1, "source": "captured", "outcome": "failed", "exit_code": 1, "command": ["x"],
@@ -113,6 +116,9 @@ MALFORMED = {
     "naive-red-time": ("forge-progress.json", lambda data: data["events"].append(
         {"section": SECTION, "stage": "red", "timestamp": "2026-12-03T10:00:00", "command": "x", "result": "failed"})),
     "numeric-start": ("verification/integration.json", lambda data: data.update(started_at=5)),
+    "reversed-integration": ("verification/integration.json", lambda data: data.update(started_at=LATER)),
+    "reversed-green": ("zagrosi_implement_state.json",
+                       lambda data: data["completed_sections"][SECTION]["verification_result"].update(started_at=LATER)),
     "journeys": ("zagrosi_implement_state.json", lambda data: data["completed_sections"][SECTION].update(journeys=5)),
 }
 

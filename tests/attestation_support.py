@@ -18,6 +18,7 @@ from test_compact_plan import SECTION, make_plan
 PLAN = "planning/feature"
 STATEMENT = f".forge/evidence/{PLAN}.intoto.json"
 RULINGS = "Whole-change rulings: test-model: No findings."
+LATER = "2999-01-01T00:00:00+00:00"
 # Every capture runs the plan's declared test_command, as integration must; the exit code comes from the environment.
 CHECK = (sys.executable, "-c", "import os; raise SystemExit(int(os.environ['FORGE_TEST_EXIT']))")
 

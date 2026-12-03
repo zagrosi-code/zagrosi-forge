@@ -11,7 +11,7 @@ import shutil
 
 import pytest
 
-from attestation_support import (PLAN, STATEMENT, check, commit, finish, finished_repository, forge, git,
+from attestation_support import (LATER, PLAN, STATEMENT, check, commit, finish, finished_repository, forge, git,
                                  new_repository, record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
@@ -410,7 +410,6 @@ def first_red(data: dict, kind: str) -> dict:
     return next(red for red in entry(data)["red"] if red["kind"] == kind)
 
 
-LATER = "2999-01-01T00:00:00+00:00"
 CONTENT_EDITS = {
     "dropped-red-entry": lambda data: entry(data)["red"].pop(),
     "dropped-late-red": lambda data: entry(data)["late_red"].pop(),
@@ -420,6 +419,8 @@ CONTENT_EDITS = {
     "red-after-green": lambda data: first_red(data, "captured").update(finished_at=LATER),
     "declared-red-extra-time": lambda data: first_red(data, "declared").update(finished_at=5),
     "failed-green": lambda data: entry(data)["green"].update(exit_code=1),
+    "reversed-green": lambda data: entry(data)["green"].update(started_at=LATER),
+    "reversed-integration": lambda data: data["predicate"]["integration"].update(started_at=LATER),
     "failed-integration": lambda data: data["predicate"]["integration"].update(exit_code=1),
     "uncovered-requirement": lambda data: entry(data).update(requirements=[]),
     "unknown-requirement": lambda data: entry(data)["requirements"].append("REQ-999"),
@@ -454,6 +455,8 @@ SOURCE_EDITS = {
     ("red-after-green", f"red-after-green: {SECTION}"),
     ("declared-red-extra-time", f"recollect-mismatch: sections/{SECTION}$"),
     ("failed-green", f"failed-green: {SECTION}"),
+    ("reversed-green", f"invalid-time: /sections/{SECTION}/green: finishes before it starts"),
+    ("reversed-integration", "invalid-time: /integration: finishes before it starts"),
     ("failed-integration", "failed-integration"),
     ("unknown-requirement", "unknown-requirement: REQ-999"),
     ("unknown-section", "unknown-section: section-99-extra"),

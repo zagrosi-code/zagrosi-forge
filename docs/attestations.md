@@ -51,10 +51,11 @@ with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupporte
 `external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
 path with characters other than letters, digits, `.`, `_`, `-` and `/`), `incomplete-sections`,
 `failed-integration`, `stale-integration` (also when a capture failed after the integration run),
-`missing-finish-review`, `invalid-record`, `invalid-schema` (the schema file differs from its pinned
-digest), `invalid-predicate`, `untracked-record` (some records committed, others not) or
-`converted-record` (Git converts a committed record, such as its line endings, on checkout). Commit
-the statement on its own, after the change. Building signs nothing and uses no network.
+`missing-finish-review`, `invalid-record` (also a run that finishes before it starts),
+`invalid-schema` (the schema file differs from its pinned digest), `invalid-predicate`,
+`untracked-record` (some records committed, others not) or `converted-record` (Git converts a
+committed record, such as its line endings, on checkout). Commit the statement on its own, after
+the change. Building signs nothing and uses no network.
 
 Statements are meant to be published. They hold commands, notes and rulings, never captured output.
 A `private-path` warning gives the JSON pointer of each predicate string that contains this
@@ -69,9 +70,10 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .for
 Verify reports each problem with a code. On the statement itself: `invalid-statement` (missing, not
 a regular file, over 16 MiB, nested deeper than 64 levels, repeated keys, `NaN` or out-of-range
 numbers, or a wrong envelope), `schema`, `subject-mismatch` (anything but one subject whose only
-digest is the `gitTree` in `source.tree`), `invalid-time`, `unbuilt-section`, `unknown-section`,
-`uncovered-requirement`, `unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red`
-(a red run that passed or never ran), `red-after-green` and `late-red-out-of-order`. Against the
+digest is the `gitTree` in `source.tree`), `invalid-time` (a date the calendar lacks, or a run that
+finishes before it starts), `unbuilt-section`, `unknown-section`, `uncovered-requirement`,
+`unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a red run that passed or
+never ran), `red-after-green` and `late-red-out-of-order`. Against the
 checkout: `tree-mismatch` when HEAD's tree without statements differs from the subject,
 `dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones, and
 `invalid-evidence-path` for a statement name that holds a link or submodule. When the statement's

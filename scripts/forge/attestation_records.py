@@ -148,17 +148,25 @@ def plan_files(planning: Path, target: Path) -> tuple[list[str], list[Path]]:
 def _run(result, where: str) -> dict:
     try:
         if result["source"] == "captured":
-            return {"kind": "captured", "command": result["command"], "exit_code": result["exit_code"],
-                    "outcome": result["outcome"], "started_at": result["started_at"],
-                    "finished_at": result["finished_at"],
-                    "output_digest": mutable_inputs.digest([result.get("stdout_tail", ""), result.get("stderr_tail", "")]),
-                    "source_digest": result["snapshot"]["source_digest"]}
+            run = {"kind": "captured", "command": result["command"], "exit_code": result["exit_code"],
+                   "outcome": result["outcome"], "started_at": result["started_at"],
+                   "finished_at": result["finished_at"],
+                   "output_digest": mutable_inputs.digest([result.get("stdout_tail", ""), result.get("stderr_tail", "")]),
+                   "source_digest": result["snapshot"]["source_digest"]}
+            if finishes_before_start(run):
+                raise EvidenceError("invalid-record", f"{where} finishes before it starts: run it again.")
+            return run
         if result["source"] in ("attestation", "inspection"):
             return {"kind": result["source"], "outcome": result["outcome"], "evidence": result["evidence"],
                     "completed_at": result.get("completed_at")}
     except (KeyError, TypeError):
         pass
     raise EvidenceError("invalid-record", f"{where} is not a captured or manual verification result.")
+
+
+def finishes_before_start(run: dict) -> bool:
+    """A captured run timed backwards, as a clock stepping back mid-run can leave it, orders nothing."""
+    return run["kind"] == "captured" and moment(run["started_at"]) > moment(run["finished_at"])
 
 
 def run_start(run: dict) -> str | None:
@@ -185,7 +193,6 @@ def _failures(records: Records, planning: Path, section: str, events: list) -> l
                       and type(run["exit_code"]) is int and run["exit_code"] not in (0, *UNRUNNABLE))
             if not failed:
                 continue
-            moment(run["finished_at"])
         except EvidenceError:
             continue  # History keeps legacy and partial bytes; they prove nothing either way.
         records.keep(path, data)

@@ -14,7 +14,7 @@ import subprocess
 
 from . import mutable_inputs, output, storage
 from .attestation_records import BUILDER_ID, PREDICATE_TYPE, EvidenceError, Records, collect, is_link, moment
-from .attestation_records import plan_files, predicate_errors, red_time, run_start
+from .attestation_records import finishes_before_start, plan_files, predicate_errors, red_time, run_start
 from .direct import UNRUNNABLE
 from .handoff_wire import reject_json_constant
 from .json_schema import pointer
@@ -257,30 +257,36 @@ def _passed(run: dict) -> bool:
     return run["outcome"] == "passed" and (run["kind"] != "captured" or run["exit_code"] == 0)
 
 
+def _runs(predicate: dict):
+    """Each run the schema defines, with its JSON pointer."""
+    yield "/integration", predicate["integration"]
+    for name, entry in predicate["sections"].items():
+        where = pointer("/sections", name)
+        yield f"{where}/green", entry["green"]
+        for field in ("red", "late_red"):
+            yield from ((pointer(f"{where}/{field}", index), run) for index, run in enumerate(entry[field]))
+
+
 def _times(predicate: dict):
     """Each time the schema defines, with its JSON pointer; fields it leaves open, such as extensions, stay unread."""
     yield "/built_at", predicate["built_at"]
     yield "/finish_review/recorded_at", predicate["finish_review"]["recorded_at"]
-    runs = [("/integration", predicate["integration"])]
-    for name, entry in predicate["sections"].items():
-        where = pointer("/sections", name)
-        yield f"{where}/recorded_at", entry["recorded_at"]
-        runs += [(f"{where}/green", entry["green"]), *((pointer(f"{where}/{field}", index), run)
-                                                       for field in ("red", "late_red")
-                                                       for index, run in enumerate(entry[field]))]
-    for where, run in runs:
+    yield from ((f"{pointer('/sections', name)}/recorded_at", entry["recorded_at"])
+                for name, entry in predicate["sections"].items())
+    for where, run in _runs(predicate):
         yield from ((f"{where}/{key}", run[key]) for key in RUN_TIMES[run["kind"]] if run.get(key) is not None)
 
 
 def _time_errors(predicate: dict) -> list[str]:
-    """Record times the schema's pattern admits but the calendar does not, such as month 13."""
+    """Times the schema's pattern admits but the calendar does not, such as month 13, then runs timed backwards."""
     errors = []
     for where, text in _times(predicate):
         try:
             moment(text)
         except ValueError as exc:
             errors.append(f"invalid-time: {where}: {exc}")
-    return errors
+    return errors or [f"invalid-time: {where}: finishes before it starts"
+                      for where, run in _runs(predicate) if finishes_before_start(run)]
 
 
 def statement_errors(statement) -> list[str]:
