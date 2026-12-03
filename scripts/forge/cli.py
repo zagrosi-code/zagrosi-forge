@@ -662,9 +662,24 @@ def main(argv: list[str] | None = None) -> int:
         or (args.command == "preflight" and args.phase == "implement")
     )
     read_cache = local_gates
+    pretty = pretty or getattr(args, "pretty", False)
+    agent_view = None
+    subcommand = raw_args[0]  # implement-progress --command reuses args.command.
+    if (not (pretty or full_output) and subcommand in _output.AGENT_VIEW_COMMANDS
+            and not getattr(args, "implementation_root", None)):
+        from .hosts import detect_host
+
+        if detect_host() != "other":
+            # Activation and a plain next-section follow a delivered packet; a resume brief or --max-words retry needs it.
+            if subcommand == "implement-setup":
+                repeat_packet = bool(getattr(args, "section", None))
+            else:
+                repeat_packet = (subcommand == "next-section"
+                                 and not any(item.split("=")[0] == "--max-words" for item in raw_args))
+            agent_view = {"repeat_packet": repeat_packet}
     token = _session._CLI_CONTEXT.set({
-        "parser": parser, "pretty": pretty or getattr(args, "pretty", False),
-        "full_output": full_output,
+        "parser": parser, "pretty": pretty,
+        "full_output": full_output, "agent_view": agent_view,
         "local_gates": local_gates, "texts": {} if read_cache else None,
         "owned_paths": {} if read_cache else None,
     })

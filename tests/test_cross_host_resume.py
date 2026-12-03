@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from test_claude_plugin import helper, package, run
+from test_claude_plugin import helper, package, returned, run
 from test_compact_plan import SECTION, make_plan
 
 
@@ -68,7 +68,7 @@ def test_interrupted_checkpoint_resumes_across_host_packages(package, tmp_path, 
         assert entry["resume"]["evidence_current"]
         assert entry["resume"]["stage"] == "red" and entry["resume"]["result"] == red.stderr
         command = entry["commands"]["record"]
-        assert command[:2] == helper(second)
+        returned(second, command)
         assert command[command.index("--depth") + 1] == depth
     assert json.loads(log.read_text())["events"] == [original_event]
     source.write_text("def normalize(value):\n    return value.strip()\n")
