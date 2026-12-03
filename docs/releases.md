@@ -1,5 +1,17 @@
 # Releases
 
+## 0.7.29 — one-line code spans no longer open fences
+
+- A line that starts with a one-line code span, such as ```` ```make check``` runs the suite. ````, no longer opens a code fence when Forge reads Markdown. CommonMark forbids backticks in a backtick fence's info string, so GitHub shows that line as inline code. Before, every gate skipped the rest of the file after such a line, up to the next bare fence:
+  - plan gates missed the headings, owned files and cases that followed;
+  - verification and review checks failed with an unclosed fence;
+  - decision logs that followed went unchecked.
+- A code span that closes at the start of such a line now ends there, as on GitHub, so an HTML comment after it is still removed and a link inside it is not followed.
+- In a brief without requirement IDs, such a line now counts as brief content that Contract source links must cover.
+- Ordinary backtick fences, and tilde fences whose info string holds backticks, open as before.
+
+No model trials were run for this release.
+
 ## 0.7.28 — one fresh review per lean run
 
 - At `lean`, a plan with several sections records each section with review status `deferred` instead of starting a fresh-context section review; the [whole-change review](../skills/zagrosi-implement/references/finish-review.md) at Finish replaces those reviews, never skips, and also receives the deferred sections' contracts. An N-section lean run now starts one fresh reviewer instead of N + 1. A one-section lean run keeps the [lean route](../skills/zagrosi-forge/references/lean-route.md)'s single fresh review, and `standard` and `deep` keep their section reviews.
