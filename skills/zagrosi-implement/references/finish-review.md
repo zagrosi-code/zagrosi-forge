@@ -59,11 +59,11 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" integrity-scan --planning-dir 
 
 It flags skipped, focused, deleted or emptied tests, lost or loosened
 assertions, new suppressions, and lowered coverage or raised timeout limits
-since the commit the first `implement-setup` recorded. On `integrity-no-base`,
-or once the branch has merged or rebased onto newer upstream work, rerun with
-`--base` and the commit the saved diff starts from; the scan saves it. A base
-other than setup's adds a blocking `base-moved` flag, since the scan then skips
-part of the change.
+since the work started: the commit the first `implement-setup` recorded, with
+any edits already uncommitted then. On `integrity-no-base`, or once the branch
+has merged or rebased onto newer upstream work, rerun with `--base` and the
+commit the saved diff starts from; the scan saves it. A base other than setup's
+adds a blocking `base-moved` flag, since the scan then skips part of the change.
 
 Give the reviewer:
 

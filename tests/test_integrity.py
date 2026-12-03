@@ -678,3 +678,40 @@ def test_moving_the_base_off_the_setup_commit_needs_a_reason(forge, capsys, tmp_
     # Back on the setup commit, the move needs no reason and the committed skip shows again.
     code, payload = scan(forge, capsys, planning, repo, "--base", base)
     assert code == 1 and [flag["kind"] for flag in payload["flags"]] == ["test-skip"]
+
+
+def test_executable_config_files_flag_suppressions_too(forge):
+    flags = forge.integrity.scan_diff(
+        diff("vitest.config.ts", (3, 1, 3, 3, ["-  testTimeout: 5000,", "+  // @ts-ignore", "+  testTimeout: 50000,",
+                                              "+  plugins: [coverage as any],"]))
+        + diff("jest.config.js", (1, 0, 1, 1, ["+/* eslint-disable */"]))
+        + diff("pyproject.toml", (1, 0, 1, 1, ["+# noqa: E501 is not a marker in TOML"]))
+    )
+    assert [(flag["kind"], flag["path"], flag["line"]) for flag in flags] == [
+        ("suppression", "vitest.config.ts", 3), ("threshold-loosened", "vitest.config.ts", 4),
+        ("suppression", "vitest.config.ts", 5), ("suppression", "jest.config.js", 1)]
+
+
+def test_edits_made_before_the_first_setup_are_not_new(forge, capsys, tmp_path, repo):
+    # Setup allows a dirty tree, so the scan starts from that tree rather than from its commit.
+    add_skip(repo)
+    (repo / "tests/test_draft.py").write_text("import pytest\n\n\n@pytest.mark.skip\ndef test_later():\n    pass\n")
+    planning = make_plan(tmp_path / "plan")
+    config = setup(forge, capsys, planning, repo)
+    assert config["base_commit"] == git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    code, payload = scan(forge, capsys, planning, repo)
+    assert code == 0 and payload["flags"] == [], payload
+    assert setup(forge, capsys, planning, repo)["base_tree"] == config["base_tree"]  # resumed setups keep it
+
+    # Edits after setup still count, even in a file that held edits before.
+    path = repo / "tests/test_labels.py"
+    path.write_text(path.read_text().replace("assert normalize(' Ada ') == 'Ada'", "pass"))
+    code, payload = scan(forge, capsys, planning, repo)
+    assert code == 1 and [flag["kind"] for flag in payload["flags"]] == ["assertion-removed"], payload
+
+    # Once Git prunes the snapshot, the scan starts from the commit and needs a reason for that.
+    config_path = planning / "implementation/zagrosi_implement_config.json"
+    config_path.write_text(json.dumps({**config, "base_tree": "0" * 40}))
+    code, payload = scan(forge, capsys, planning, repo)
+    assert code == 1 and payload["flags"][0]["kind"] == "snapshot-lost" and payload["flags"][0]["blocking"], payload
+    assert {flag["kind"] for flag in payload["flags"][1:]} == {"test-skip", "assertion-removed"}

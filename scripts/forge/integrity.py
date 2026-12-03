@@ -248,9 +248,11 @@ def _identify(flags: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _patterns(path: str, file_class: str | None) -> dict[str, list[re.Pattern[str]]]:
     """Each line kind's patterns that apply to this file."""
+    suffix = PurePosixPath(path).suffix.lower()
+    if file_class == "config" and suffix in CODE_SUFFIXES:
+        file_class = "code"  # an executable config, such as `jest.config.js`, runs like code
     if file_class not in {"test", "code"}:
         return {}
-    suffix = PurePosixPath(path).suffix.lower()
     found = {kind: [pattern for pattern, suffixes, tests_only in alternatives
                     if (suffixes is None or suffix in suffixes) and (file_class == "test" or not tests_only)]
              for kind, (_, alternatives) in LINE_KINDS.items()}
@@ -480,22 +482,25 @@ def _excluded(planning_dir: Path, target_dir: Path) -> tuple[str, ...]:
     return (relative.as_posix() + "/",)
 
 
-def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = ()) -> list[FileChange]:
-    """Changes from base to the working tree; untracked files Git does not ignore count as added."""
+def _checked(result: subprocess.CompletedProcess[bytes], doing: str) -> subprocess.CompletedProcess[bytes]:
+    if result.returncode:
+        raise IntegrityError("integrity-git-failed", f"Git could not {doing}: {_stderr(result)}")
+    return result
+
+
+@contextmanager
+def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str) -> Generator[dict[str, str], None, None]:
+    """Git's environment over a scratch copy of the index holding the untracked files Git does not ignore, added
+    with `add` options; the real index stays untouched."""
     from .mutable_inputs import _IGNORED_SOURCE_DIRECTORIES
 
-    listed = _git(target_dir, "ls-files", "-z", "--others", "--exclude-standard")
-    index = _git(target_dir, "rev-parse", "--git-path", "index")
-    for result in (listed, index):
-        if result.returncode:
-            raise IntegrityError("integrity-git-failed", f"Git could not list the change: {_stderr(result)}")
+    listed = _checked(_git(target_dir, "ls-files", "-z", "--others", "--exclude-standard"), "list the change")
+    index = _checked(_git(target_dir, "rev-parse", "--git-path", "index"), "list the change")
     # Like receipts, skip dependency and tool folders such as an unignored `venv/`.
     untracked = [name for name in listed.stdout.split(b"\0") if name
                  and not (text := name.decode("utf-8", "replace")).startswith(excluded) and _file_class(text)
                  and _IGNORED_SOURCE_DIRECTORIES.isdisjoint(text.split("/")[:-1])]
     with tempfile.TemporaryDirectory() as scratch:
-        # Intent-to-add entries in a scratch copy of the index let rename detection pair files moved without
-        # `git add`; the real index stays untouched.
         scratch_index = Path(scratch) / "index"
         with _refuse("integrity-git-failed"):
             shutil.copyfile(target_dir / index.stdout.decode("utf-8", "replace").strip(), scratch_index)
@@ -503,16 +508,34 @@ def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = ())
         env = {**{key: value for key, value in os.environ.items() if key != "GIT_DIFF_OPTS"},
                "GIT_INDEX_FILE": str(scratch_index)}
         if untracked:
-            added = _git(target_dir, "--literal-pathspecs", "-c", "core.splitIndex=false", "add", "--intent-to-add",
-                         "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=b"\0".join(untracked))
-            if added.returncode:
-                raise IntegrityError("integrity-git-failed", f"Git could not list untracked files: {_stderr(added)}")
-        diff = _git(target_dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=1",
-                    "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--", env=env)
-    if diff.returncode:
-        raise IntegrityError("integrity-git-failed", f"Git could not diff the change: {_stderr(diff)}")
+            _checked(_git(target_dir, "--literal-pathspecs", "-c", "core.splitIndex=false", "add", *add,
+                          "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=b"\0".join(untracked)),
+                     "list untracked files")
+        yield env
+
+
+def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = ()) -> list[FileChange]:
+    """Changes from base, a commit or setup's snapshot tree, to the working tree; untracked files Git does not ignore
+    count as added."""
+    # Intent-to-add entries let rename detection pair files moved without `git add`.
+    with _scratch_index(target_dir, excluded, "--intent-to-add") as env:
+        diff = _checked(_git(target_dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=1",
+                             "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/",
+                             "--relative", base, "--", env=env), "diff the change")
     return [change for change in parse_diff(diff.stdout.decode("utf-8", "replace"))
             if not change.path.startswith(excluded)]
+
+
+def start_snapshot(planning_dir: Path, target_dir: Path) -> str | None:
+    """The tree of the working tree as the scan reads it, or None when that is the tree of `HEAD`. Setup allows
+    uncommitted edits, and the scan diffs from this so edits made before the work are not the change."""
+    with _scratch_index(target_dir, _excluded(planning_dir, target_dir)) as env:
+        _checked(_git(target_dir, "-c", "core.splitIndex=false", "add", "--update", "--", ".", env=env),
+                 "snapshot uncommitted edits")
+        tree = _checked(_git(target_dir, "write-tree", env=env), "snapshot uncommitted edits")
+    snapshot = tree.stdout.decode("ascii", "replace").strip()
+    head = _git(target_dir, "rev-parse", "--verify", "--quiet", "HEAD^{tree}")
+    return None if head.returncode == 0 and head.stdout.decode("ascii", "replace").strip() == snapshot else snapshot
 
 
 def _load_record(planning_dir: Path) -> dict[str, Any]:
@@ -531,21 +554,31 @@ def _load_record(planning_dir: Path) -> dict[str, Any]:
     return record
 
 
-def _setup_base(planning_dir: Path) -> str | None:
-    """The commit the first `implement-setup` recorded, when it recorded one."""
+def _setup_start(planning_dir: Path) -> tuple[str | None, str | None]:
+    """The commit the first `implement-setup` recorded, and its snapshot of uncommitted edits, when it recorded them."""
     from .state import load_implementation_config
 
     with _refuse("integrity-invalid-config"):
-        base = load_implementation_config(planning_dir).get("base_commit")
-    return base if isinstance(base, str) and base else None
+        config = load_implementation_config(planning_dir)
+    base, tree = config.get("base_commit"), config.get("base_tree")
+    if tree is not None and not (isinstance(tree, str) and COMMIT_ID.fullmatch(tree)):
+        raise IntegrityError("integrity-invalid-config", "The implementation config's base_tree is not an object id.")
+    return (base if isinstance(base, str) and base else None), tree
 
 
-def _moved(setup_base: str | None, base: str) -> list[dict[str, Any]]:
-    """Scanning from another commit than setup's leaves part of the change unscanned, so that needs a reason too."""
-    if setup_base is None or base == setup_base:
-        return []
-    return _identify([_flag("base-moved", ".", None, f"Scan base moved from {setup_base[:12]} to {base[:12]}",
-                            identity=f"{setup_base} {base}")])
+def _flags(planning_dir: Path, target_dir: Path, setup: tuple[str | None, str | None], base: str) -> list[dict[str, Any]]:
+    """Scanning from another commit than setup's, or without its snapshot, leaves part of the change unscanned or
+    counts earlier edits as new, so either needs a reason too."""
+    (setup_base, tree), source, flags = setup, base, []
+    if setup_base is not None and base != setup_base:
+        flags.append(_flag("base-moved", ".", None, f"Scan base moved from {setup_base[:12]} to {base[:12]}",
+                           identity=f"{setup_base} {base}"))
+    elif tree is not None and _git(target_dir, "cat-file", "-e", f"{tree}^{{tree}}").returncode == 0:
+        source = tree
+    elif tree is not None:
+        flags.append(_flag("snapshot-lost", ".", None, f"Setup's snapshot {tree[:12]} of uncommitted edits is gone, "
+                           "so edits made before the work count as new", identity=tree))
+    return _identify(flags) + scan(collect_changes(target_dir, source, _excluded(planning_dir, target_dir)))
 
 
 def _report(planning_dir: Path, base: str, flags: list[dict[str, Any]], record: dict[str, Any]) -> dict[str, Any]:
@@ -566,14 +599,13 @@ def postflight_report(planning_dir: Path, target_dir: Path) -> dict[str, Any] | 
     """The final gate's scan, or None when no base was ever recorded (older plans, non-Git targets)."""
     try:
         record = _load_record(planning_dir)
-        setup_base = _setup_base(planning_dir)
-        base = record.get("base") or setup_base
+        setup = _setup_start(planning_dir)
+        base = record.get("base") or setup[0]
         if base is None:
             return None
         _require_work_tree(target_dir)
         base = _resolve_base(target_dir, base)
-        flags = scan(collect_changes(target_dir, base, _excluded(planning_dir, target_dir)))
-        return _report(planning_dir, base, _moved(setup_base, base) + flags, record)
+        return _report(planning_dir, base, _flags(planning_dir, target_dir, setup, base), record)
     except IntegrityError as exc:
         return {"success": False, "error_code": exc.code, "error": str(exc)}
 
@@ -592,13 +624,13 @@ def integrity_scan(args: argparse.Namespace) -> int:
                 with _refuse("integrity-write-failed"):
                     stack.enter_context(_storage.file_lock(planning_dir / RECORD))
             record = _load_record(planning_dir)
-            setup_base = _setup_base(planning_dir)
-            base = args.base or record.get("base") or setup_base
+            setup = _setup_start(planning_dir)
+            base = args.base or record.get("base") or setup[0]
             if base is None:
                 raise IntegrityError("integrity-no-base", f"No base commit is recorded for this plan; pass --base with "
                                                           f"{BASE_RULE}.")
             base = _resolve_base(target_dir, base)
-            flags = _moved(setup_base, base) + scan(collect_changes(target_dir, base, _excluded(planning_dir, target_dir)))
+            flags = _flags(planning_dir, target_dir, setup, base)
             by_id = {flag["id"]: flag for flag in flags}
             for flag_id, reason in args.justify:
                 if flag_id not in by_id:
