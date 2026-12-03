@@ -50,22 +50,12 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
     if meta and meta.get("artifact_type") not in {"implementation_plan", "compact_plan"}:
         findings.append(_quality.finding("medium", "metadata-type", "FORGE_META artifact_type should be implementation_plan.", plan_path))
 
-    plan_words = _markdown.word_count(plan_text)
-    _quality.add_budget_finding(findings, plan_words, budgets["plan"], "Implementation plan", "plan-too-large", plan_path)
+    plan_words = _quality.add_budget_finding(findings, plan_text, budgets["plan"], "Implementation plan", "plan-too-large", plan_path)
     mapped = bool(descriptor and descriptor["headings"].get("contract"))
     terms = {key: value for key, value in _policy.LEAN_PLAN_TERMS.items() if not mapped or key not in {"goal", "design-contract", "testing", "acceptance"}}
-    _quality.require_terms(findings, plan_text, terms, plan_path, "medium")
+    _quality.add_term_findings(findings, plan_text, terms, plan_path)
     if not compact:
-        _quality.require_terms(
-            findings,
-            plan_text,
-            {
-                "rationale": ["why", "rationale", "tradeoff", "alternative"],
-                "security-privacy": ["security", "privacy", "permission", "auth"],
-                "migration": ["migration", "schema", "data migration", "backward", "compatibility"],
-            },
-            plan_path,
-        )
+        _quality.add_term_findings(findings, plan_text, _policy.STANDARD_PLAN_TERMS, plan_path)
     if not _policy.FILE_PATH_RE.search(plan_text):
         findings.append(_quality.finding("high", "no-file-paths", "Plan does not name concrete files or paths.", plan_path))
 
@@ -90,7 +80,7 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
             and spec_path == normalized_spec
             and (configured_source is None or normalized_spec.resolve() != configured_source.resolve())
         ):
-            _quality.add_budget_finding(findings, spec_words, budgets["spec"], "Normalized spec", "spec-too-large", spec_path)
+            _quality.add_budget_finding(findings, spec_text, budgets["spec"], "Normalized spec", "spec-too-large", spec_path)
         spec_ids, _ = _contract.requirements(planning_dir)
         if not spec_ids:
             findings.append(_quality.finding("medium", "no-requirement-ids", "Brief needs explicit requirements or a source-linked canonical contract.", spec_path))
@@ -115,8 +105,10 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
         tdd_words = 0
     else:
         tdd_text = _artifacts.planning_artifact_text(planning_dir, "tdd", tdd_path)
-        tdd_words = _markdown.word_count(tdd_text)
-        _quality.add_budget_finding(findings, tdd_words, budgets["tdd"], "TDD plan", "tdd-plan-too-large", tdd_path)
+        # A compact plan's tests live under one of its headings, not in a TDD file.
+        tdd_label = (f"`## {_artifacts.compact_heading(descriptor, 'tdd').capitalize()}` in {tdd_path.name}"
+                     if descriptor and tdd_path == descriptor["path"] else "TDD plan")
+        tdd_words = _quality.add_budget_finding(findings, tdd_text, budgets["tdd"], tdd_label, "tdd-plan-too-large", tdd_path)
         if not _markdown.has_verification(tdd_text):
             findings.append(_quality.finding("medium", "thin-tdd-plan", "TDD plan needs a regression case and command, or justified inspection with an expected result.", tdd_path,
                                              _markdown.verification_hint(tdd_text)))
@@ -129,16 +121,16 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
     research_path = _artifacts.artifact(planning_dir, ["codex-research.md", "claude-research.md"])
     research_words = None
     if research_path:
-        research_words = _markdown.word_count(_storage.read_text(research_path))
-        _quality.add_budget_finding(findings, research_words, budgets["research"], "Research artifact", "research-too-large", research_path)
+        research_words = _quality.add_budget_finding(
+            findings, _storage.read_text(research_path), budgets["research"], "Research artifact", "research-too-large", research_path,
+        )
     interview_path = _artifacts.artifact(planning_dir, ["codex-interview.md", "claude-interview.md"])
     integration_path = _artifacts.artifact(planning_dir, ["codex-integration-notes.md", "claude-integration-notes.md"])
     integration_words = None
     if integration_path:
-        integration_words = _markdown.word_count(_storage.read_text(integration_path))
-        _quality.add_budget_finding(
+        integration_words = _quality.add_budget_finding(
             findings,
-            integration_words,
+            _storage.read_text(integration_path),
             budgets["integration_notes"],
             "Integration notes",
             "integration-notes-too-large",
@@ -146,11 +138,11 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
         )
 
     review_files = sorted((planning_dir / "reviews").glob("*.md")) if (planning_dir / "reviews").exists() else []
-    review_word_counts = {path.name: _markdown.word_count(_storage.read_text(path)) for path in review_files}
+    review_word_counts = {}
     for review_path in review_files:
-        _quality.add_budget_finding(
+        review_word_counts[review_path.name] = _quality.add_budget_finding(
             findings,
-            review_word_counts[review_path.name],
+            _storage.read_text(review_path),
             budgets["review"],
             f"Review file {review_path.name}",
             "review-too-large",
@@ -209,26 +201,16 @@ def section_analysis(planning_dir: Path, depth: str | None = None, *, allow_comp
                         for code, message, path in _contract.compatibility_errors(planning_dir))
     index_path = planning_dir / "sections" / "index.md"
     index_text = _storage.read_text(index_path)
-    index_words = _markdown.word_count(index_text)
-    _quality.add_budget_finding(
+    index_words = _quality.add_budget_finding(
         findings,
-        index_words,
+        index_text,
         budgets["section_index"],
         "Section index",
         "section-index-too-large",
         index_path,
     )
     dependencies = _sections.parse_section_dependencies(index_text, progress["sections"])
-    _quality.require_terms(
-        findings,
-        index_text,
-        {
-            "dependencies": ["dependency", "dependencies", "depends on", "blocks"],
-            "execution-order": ["execution order", "sequence", "run order"],
-            "parallelization": ["parallel", "concurrent"],
-        },
-        index_path,
-    )
+    _quality.add_term_findings(findings, index_text, _policy.SECTION_INDEX_TERMS, index_path)
 
     spec_ids, _ = _contract.requirements(planning_dir)
     all_section_text = ""
@@ -283,7 +265,7 @@ def section_analysis(planning_dir: Path, depth: str | None = None, *, allow_comp
         all_section_text += "\n" + text
         _quality.add_budget_finding(
             findings,
-            metrics["word_count"],
+            text,
             budgets["plan"] if section_path == canonical_path else budgets["section"],
             section,
             "section-too-large",
@@ -323,7 +305,7 @@ def section_analysis(planning_dir: Path, depth: str | None = None, *, allow_comp
                   or bool(shared) and _markdown.has_verification(text))
         terms = {key: value for key, value in _policy.LEAN_SECTION_TERMS.items() if not mapped or key == "risks"}
         for term_text, groups in _quality.shared_term_texts(terms, text, shared):
-            _quality.require_terms(findings, term_text, groups, section_path, "medium")
+            _quality.add_term_findings(findings, term_text, groups, section_path)
         if not _policy.FILE_PATH_RE.search(text):
             findings.append(_quality.finding("medium", "section-no-file-paths", f"{section} does not name concrete files.", section_path))
         allowed_owners = predecessor_closure[section] | {section}
@@ -600,17 +582,7 @@ def lint_review_integration(args: argparse.Namespace) -> int:
         integration_text = ""
     else:
         integration_text = _storage.read_text(integration)
-        _quality.add_term_findings(
-            findings,
-            integration_text,
-            {
-                "accepted-review-items": ["accepted", "integrated", "changed", "updated"],
-                "rejected-review-items": ["rejected", "deferred", "not accepted", "rationale"],
-                "plan-edits": ["plan", "codex-plan.md", "section", "tdd"],
-            },
-            integration,
-            "medium",
-        )
+        _quality.add_term_findings(findings, integration_text, _policy.REVIEW_INTEGRATION_TERMS, integration)
     if plan and plan.exists() and review_files and not _markdown.contains_any(_storage.read_text(plan), ["review integration", "review-integrated", "accepted review"]):
         findings.append(_quality.finding("medium", "plan-missing-review-integration", "Plan does not mention review integration.", plan))
     return _quality.emit_quality(

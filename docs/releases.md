@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.13 — compact agent output
+## 0.7.17 — compact agent output
 
 - In Claude Code and Codex, a successful `plan-setup`, `status`, `implement-setup`, `next-section`, `implement-record-section`, `implement-progress`, `implement-verify`, `preflight` or `postflight` now prints a compact view. One `next_command` line replaces the `commands` arrays; follow it as `next_action` says. Echoed inputs, saved records, readiness lists and passed gates are left out; failed gates, a failed admission and their findings stay. One lean section's 11 calls printed 5.4k characters instead of 27.7k.
   - `next_command` and the planning, receipt and found-file paths are relative to the working directory, with forward slashes on Windows. The check after `--` is kept exactly, so a compatibility candidate still repeats its baseline.
@@ -9,6 +9,32 @@
 - Returned argv now start with `python3` (`python` on Windows) and the launcher path the host ran, not the resolved interpreter, so host pre-approvals match them.
 
 No model trials were run for this release.
+## 0.7.15 — self-explaining plan gates
+
+- Every `missing-<term>` finding names the words that satisfy it and one line that passes, such as `Add one line containing risk, security or failure, e.g. "Risk: an empty label could raise; test_empty_label covers it."`. A placeholder such as `Risk: TODO` satisfies no term, and the finding names it.
+- A section's `## Owned files` list, or a sentence declaring what it owns, counts as its ownership in every plan, not only in multi-section compact plans.
+- Word-budget findings print `words/budget` for each file and name the largest part to shorten first: a section under the first heading level used twice, else a paragraph. A compact plan's contract is named as its `## Contract` heading.
+- The [section format](../skills/zagrosi-plan/references/section-format.md) and [plan format](../skills/zagrosi-plan/references/plan-format.md) examples pass the strict lean plan postflight once filled in, and the `plan-setup` scaffold carries `Risk:` and `Rollback:` lines.
+- `status` accepts `--planning-dir` as an alias of `--path`.
+
+No model trials were run for this release.
+
+## 0.7.14 — Implement fits Codex's skill cap
+
+- Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included. [Implement](../skills/zagrosi-implement/SKILL.md) was 8,660 bytes, so Codex lost its closing completion gate: the final `postflight --phase implement` and "Require success". It is now 7,896 bytes: sentences its linked references already state are gone, and every rule stays.
+- A test fails when any `skills/*/SKILL.md` grows past 8,000 bytes.
+
+No model trials were run for this release.
+
+## 0.7.13 — skill trigger evals
+
+- Every skill description now says when to use the skill and what it is not for, so a host picks Forge for features, fixes and plans and leaves typo fixes, one-line edits and questions alone. Implement shortens three sentences, keeping their rules, to stay under its 1,000-word budget.
+- [`evals/`](../evals) holds trigger cases for `claude plugin eval`, one `case.yaml` each: a new multi-file service should start the router, a pasted stack trace should start Debug, and a one-line typo fix in code should start no Forge skill. Run them with `--tag triggers`, as [the eval guide](../examples/evals/README.md#trigger-evals) shows.
+- A test checks each description's clauses, 1,024-character limit and plain YAML form, and that each case's Skill grader names one real skill or forbids them all. Run results stay out of Git.
+- Routing still rests on descriptions alone: no SessionStart hook routes requests.
+
+No model trials were run for this release: eval runs could not authenticate from the release session.
+
 ## 0.7.12 — bounded elicitation and decision logs
 
 - Project and Plan settle open choices in one short round, following a shared [elicitation guide](../skills/zagrosi-forge/references/elicitation.md) that replaces Project's six-line interview note:

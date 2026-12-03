@@ -68,7 +68,7 @@ TEST_MANIFEST = {
     "test_evidence_discovery.py": "1e2671eacebdbadda57d9f87a4570d7e1eb633574b8a01c78690d75d7bbcf0ce",
     "test_example_rounds.py": "097f7848bba0c6359816bcd95f407bb90eac3749dcc2457ee6ce7ebc4e519f08",
     "test_example_rulings.py": "5e03162e9a36e29077a474bcf9bd016c816f6841dcab5038fbff494071f93335",
-    "test_gate_diagnostics.py": "7a7ed7d49c18e427c5fddb081b7e277ccc2fd113d28f42203f063441264c9b4f",
+    "test_gate_diagnostics.py": "b90ba5222b7037037f8ea15d0329a4491e50391f1680e7074d3de80cc4c6620b",
     "test_gate_reports.py": "ec66506cd61ee4c63e3715e412db372f089cc4d498f03f7343b8eed3e004426f",
     "test_group_binding.py": "e1d08381988dac690dee00bd95cc6cbf674d71bdc9b4b22bbdd62ed934d57b57",
     "test_handoff_authority.py": "573d47956e760666c8d0bcf8d86acc65f3e953947ba9ae1eecdb1d687d5aa4df",
@@ -170,7 +170,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "6474f2739c18ee2da1cc746accc0330fd57ad94456401eb3f311462993cb5f47",
     "test_workflow_sequences.py": "7a9fd3be2278fc3f3f97739aa438cf73380fc92261ca42fa59a4d8dd72353672",
-    "test_zagrosi_skills.py": "f959dd9b846a847036fb59017b83e5e87354fd5277d3e8f63c95e8216b80fb9c"
+    "test_zagrosi_skills.py": "5ded6e0beb8b49f8f143a360c56500971cd56c113c1754c0227c848d39980a2c"
 }
 # END TEST MANIFEST
 
