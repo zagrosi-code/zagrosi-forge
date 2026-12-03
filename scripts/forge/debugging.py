@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 import subprocess
 from typing import Any
 
-from . import (artifacts, mutable_inputs, output, planning_contract, policy, state_first, storage, verification,
-               verification_allowance)
+from . import (artifacts, mutable_inputs, output, planning_contract, policy, sections, state_first, storage,
+               verification, verification_allowance)
+from .state import load_implementation_config
 
 PREFIX = {"symptom": "S", "hypothesis": "H", "evidence": "E", "cause": "C", "fix": "F", "escalation": "X", "lesson": "L"}
 # Options that qualify one entry kind; any other kind refuses them.
@@ -45,6 +47,8 @@ def _entry(args) -> tuple[dict[str, Any], list[str]]:
     command = args.command_argv[1:] if args.command_argv[:1] == ["--"] else args.command_argv
     if command and args.command_argv[:1] != ["--"]:
         raise ValueError("Separate the command with --.")
+    if args.allowance_seconds is not None and not command:
+        raise ValueError("--allowance-seconds applies to a captured command after --.")
     if command and kind not in {"symptom", "evidence", "fix"}:
         raise ValueError("A command after -- applies only to --symptom, --evidence and --fix.")
     if command and not 0 < args.timeout <= 86400:
@@ -118,7 +122,7 @@ def _well_formed(entry: dict[str, Any]) -> bool:
             and ident[1:].isascii() and ident[1:].isdigit()
             and ("run" not in entry or isinstance(run, dict) and RUN_KEYS <= run.keys()
                  and type(run["exit_code"]) is int and run["outcome"] in RUN_OUTCOMES
-                 and all(isinstance(run.get(key, ""), str) for key in ("target", "tree", "tree_after"))
+                 and all(isinstance(run.get(key, ""), str) for key in ("target", "tree", "tree_after", "unobserved"))
                  and isinstance(run["command"], list) and bool(run["command"])
                  and all(isinstance(part, str) for part in run["command"]))
             and (kind != "symptom" or "run" in entry)
@@ -128,6 +132,7 @@ def _well_formed(entry: dict[str, Any]) -> bool:
             and (kind != "fix" or entry.get("outcome") in ("passed", "failed"))
             and ("req" not in entry or isinstance(entry["req"], str) and bool(policy.REQ_ID_RE.fullmatch(entry["req"])))
             and ("spec_delta" not in entry or entry["spec_delta"] is True)
+            and isinstance(entry.get("seen_passing", ""), str)
             # Fixes saved before 0.7.31 kept their whole reproduction run; later ones name its evidence.
             and ("reproduction" not in entry or isinstance(entry["reproduction"], (str, dict))))
 
@@ -209,11 +214,23 @@ def _admit(entries: list[dict[str, Any]], entry: dict[str, Any], check: dict[str
         raise ValueError(f"{ESCALATE_AFTER} fixes failed since the last escalation. Stop: question the design, use "
                          "a stronger model or ask the user, and record --escalation with its --route first.")
     if kind == "fix" and check:
-        _reproduced(case, check)
+        _reproduced(case, check)  # Refuses a check this fix cannot stand on.
 
 
-def _reproduced(case: list[dict[str, Any]], check: dict[str, Any]) -> dict[str, Any] | None:
-    """The reproduction evidence a fix with this check stands on; None when the check is the reproduction itself."""
+def _seen_passing(case: list[dict[str, Any]], red: int, check: dict[str, Any]) -> dict[str, Any] | None:
+    """The check captured passing on its tree since the failed fix at `red`: the one sign of a change the tree cannot
+    show, such as rebuilt ignored output. None after any other red run, so a chance pass of a flaky check never stands
+    in for a change before a fix was tried."""
+    if case[red]["kind"] != "fix":
+        return None
+    return next((item for item in reversed(case[red + 1:]) if "run" in item and _same(item["run"], check)
+                 and _finished(item["run"], "passed") and _on_tree(item["run"], check)), None)
+
+
+def _reproduced(case: list[dict[str, Any]],
+                check: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The evidence a fix with this check stands on: the reproduction, None when the check is the reproduction itself,
+    and the check seen passing when the tree is unchanged since a failed fix, else None."""
     runs = [(index, item) for index, item in enumerate(case) if "run" in item]
     # The check must have failed in this case, in the same directory and after any passing fix, so its green proves the fix;
     # a failed fix's own run counts, so the next attempt needs a change too.
@@ -222,22 +239,31 @@ def _reproduced(case: list[dict[str, Any]], check: dict[str, Any]) -> dict[str, 
     if not red:
         raise ValueError("Capture the check failing first, in the same target and after any passing fix: record it as "
                          "--evidence after --, then fix and record --fix with the same check.")
-    if not _changed(case[red[-1]]["run"], check):
-        raise ValueError(f"Nothing changed since {case[red[-1]]['id']} failed: fix at the source, then record --fix "
-                         "with the same check.")
+    last = case[red[-1]]
+    changed = _changed(last["run"], check)
+    seen = None if changed else _seen_passing(case, red[-1], check)
+    if not changed and seen is None:
+        hint = (" After a failed fix, a change outside the observed tree, such as rebuilt ignored output, needs "
+                "the check captured passing as --evidence first." if last["kind"] == "fix" else "")
+        raise ValueError(f"Nothing changed since {last['id']} failed: fix at the source, then record --fix with the "
+                         f"same check.{hint}")
     reproduction = case[0]["run"]
     if _same(reproduction, check):
-        return None
+        return None, seen
     # The case's own reproduction must have run to its end since the check failed and since the last fix, on the tree
     # the check runs on.
     since = max([red[-1], *(index for index, item in enumerate(case) if item["kind"] == "fix")])
     after = [item for index, item in runs if item["kind"] != "fix" and index > since and _same(item["run"], reproduction)
              and _on_tree(item["run"], check) and (_finished(item["run"], "passed") or _failed(item["run"]))]
-    if not after:
-        raise ValueError(f"Capture the reproduction after the fix, on the tree this check runs on: record --evidence "
-                         f"with the command of {case[0]['id']} after --, in its target, then record this fix; it holds "
-                         "only if both pass.")
-    return after[-1]
+    if after:
+        return after[-1], seen
+    if (where := reproduction.get("target")) and check.get("target") not in (None, where):
+        raise ValueError(f"The check runs in {check['target']}, but the reproduction of {case[0]['id']} runs in {where}, "
+                         f"so no capture of it shows the tree this check runs on: capture the check failing in {where}, "
+                         "then record the fix there.")
+    raise ValueError(f"Capture the reproduction after the fix, on the tree this check runs on: record --evidence "
+                     f"with the command of {case[0]['id']} after --, in its target, then record this fix; it holds "
+                     "only if both pass.")
 
 
 def _append(record: dict[str, Any], entry: dict[str, Any], planning: Path, case_id: str | None) -> None:
@@ -251,9 +277,11 @@ def _append(record: dict[str, Any], entry: dict[str, Any], planning: Path, case_
     _admit(entries, entry, entry.get("run"))
     if entry["kind"] == "fix":
         # Decided under the lock, from the latest reproduction run of the case the fix lands in.
-        evidence = _reproduced(case, entry["run"]) if "run" in entry else None
+        evidence, seen = _reproduced(case, entry["run"]) if "run" in entry else (None, None)
         if evidence:
             entry["reproduction"] = evidence["id"]
+        if seen:
+            entry["seen_passing"] = seen["id"]
         entry["outcome"] = ("passed" if "run" in entry and entry["run"]["outcome"] == "passed"
                             and (evidence is None or evidence["run"]["outcome"] == "passed") else "failed")
     if entry["kind"] == "hypothesis" and entry["rank"] is None:
@@ -265,54 +293,109 @@ def _append(record: dict[str, Any], entry: dict[str, Any], planning: Path, case_
     record["head"] = entry["digest"]
 
 
-def _tree(planning: Path, target: Path) -> str:
-    """The target's source tree, apart from the plan's bookkeeping, where this record lives."""
-    return mutable_inputs.digest(state_first.observe_tree(planning, target))
+def _tree(planning: Path, target: Path) -> dict[str, str]:
+    """The target's code tree without the plan's own files, so no plan or spec edit fixes code. When the tree cannot be
+    observed, such as through a link that leaves the target, the reason instead: the run binds no tree."""
+    try:
+        spec = artifacts.requirement_source_spec(planning)
+        if target.is_relative_to(planning):  # The plan shares the directory with the code: only its own files stay out.
+            names = sections.check_section_progress(planning).get("sections", [])
+            own = (*mutable_inputs.planning_records(planning, names), planning / state_first.PLAN)
+        else:
+            own = (planning,)
+        tree = state_first.observe_tree(planning, target, (*own, *((spec,) if spec else ())))
+        return {"tree": mutable_inputs.digest(tree)}
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return {"unobserved": str(exc) or type(exc).__name__}
 
 
-def _allowance_target(planning: Path, target: Path) -> Path:
-    """The target the plan's allowance was set for, so a capture elsewhere, such as a bisect worktree, spends it too."""
+def _plan_target(planning: Path) -> Path | None:
+    """The target a state-first or Direct record names, else the one implement-setup saved; None when the plan names
+    none or cannot be read, so a damaged plan never stops a capture."""
+    try:
+        if state_first.record_mode(planning):
+            status = storage.load_json(planning / state_first.STATUS)
+            named = status.get("target_dir") if isinstance(status, dict) else None
+            return state_first.target_dir(planning, status) if isinstance(named, str) and named else None
+        configured = load_implementation_config(planning).get("target_dir")
+        return storage.resolve_path(configured) if configured else None
+    except (OSError, ValueError):
+        return None
+
+
+def _allowance_target(planning: Path, target: Path, total: float | None, home: str | None) -> Path:
+    """The target the plan's allowance is set for: the saved one; else, as one is set, the plan's own, else `home`, its
+    case's, so a capture elsewhere, such as in a bisect worktree, sets the allowance its plan's checks share. Without
+    an allowance none binds, so this capture's own."""
     path = verification_allowance.checked_path(planning)
     saved = storage.load_json(path) if path.exists() else None
-    return Path(saved["target_dir"]) if isinstance(saved, dict) and isinstance(saved.get("target_dir"), str) else target
+    if isinstance(saved, dict) and isinstance(saved.get("target_dir"), str):
+        return Path(saved["target_dir"])
+    return (_plan_target(planning) or Path(home or target)) if total is not None else target
 
 
-def _capture(planning: Path, command: list[str], target: Path, timeout: float,
-             total: float | None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Run one command where it is recorded, on the tree it saw, charged to the plan's verification allowance like any
-    helper check; returns the run and the allowance it spent."""
+def _capture(planning: Path, command: list[str], target: Path, timeout: float, total: float | None, home: str | None,
+             admit: Callable[[dict[str, str]], None]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run one command where it is recorded, charged to the plan's verification allowance like any helper check, once
+    `admit` accepts the tree it runs on; returns the run, with the trees it saw, and the allowance it spent."""
     if not target.is_dir():
         raise ValueError(f"Target directory not found: {target}")
     try:
         with verification._verification_lock(planning):
-            allowance = verification_allowance.Allowance(planning, _allowance_target(planning, target), total)
-            tree = _tree(planning, target)
+            bound = _allowance_target(planning, target, total, home)
+            allowance = verification_allowance.Allowance(planning, bound, total)
+            before = _tree(planning, target)
+            admit(before)
             result = verification._capture(command, target, allowance.reserve(timeout))
             allowance.settle(result)
-            tree_after = _tree(planning, target)
+            after = _tree(planning, target)
     except TimeoutError as exc:
         raise ValueError(f"{exc}. Another {policy.PRODUCT} command is using this plan; retry once it finishes. "
                          "Nothing was recorded.") from exc
-    # execute counts output for every process it starts, so a command that never started has no count.
-    if "stdout_bytes" not in result:
-        raise ValueError(f"Could not start {command[0]}: {result['stderr_tail']}. Nothing was recorded.")
+    trees = ({"tree": before["tree"], "tree_after": after["tree"]} if "tree" in before and "tree" in after
+             else {"unobserved": before.get("unobserved", after.get("unobserved"))})
     run = {"command": command, "target": str(target), "outcome": result["outcome"], **verification._capture_summary(result),
-           **({"termination_error": result["termination_error"]} if "termination_error" in result else {}),
-           "tree": tree, "tree_after": tree_after}
+           **({"termination_error": result["termination_error"]} if "termination_error" in result else {}), **trees}
     return run, allowance.report()
 
 
+def _cut_short(subject: str, run: dict[str, Any], limit: float | None) -> str | None:
+    """Why a run timed out early: the allowance cut its timeout to `limit`, which None says it did not."""
+    if limit is None or run["outcome"] != "timed_out":
+        return None
+    return (f"The {subject} stopped when the plan's verification allowance ran out after {limit:g} seconds; raise it "
+            "with --allowance-seconds, then capture it again.")
+
+
+def _warnings(entry: dict[str, Any], limit: float | None) -> list[str]:
+    """What a recorded entry leaves unproven: a run with no tree to check fixes against, evidence the allowance cut
+    short, or a fix that stands on its check passing since a failed fix, as a flaky check can by chance."""
+    run = entry.get("run") or {}
+    warnings = [f"The tree was not observed ({run['unobserved']}), so this run binds none: a fix that stands on it "
+                "is checked neither for a changed tree nor for a reproduction on its check's tree."
+                ] if "unobserved" in run else []
+    if entry["kind"] == "evidence" and (cut := _cut_short("evidence", run, limit)):
+        warnings.append(cut)
+    if "seen_passing" in entry:
+        warnings.append(f"The tree is unchanged since the last failed fix, so {entry['id']} stands on "
+                        f"{entry['seen_passing']}, its check passing since; a flaky check can pass both by chance, so "
+                        "rerun it to be sure.")
+    return warnings
+
+
 def _refusal(kind: str, run: dict[str, Any], limit: float | None) -> str | None:
-    """Why a captured run cannot stand as this symptom or fix: a passing reproduction, or a run that could not run or
-    did not finish, which shows neither; `limit` is the allowance's cut when it shortened the timeout."""
+    """Why a captured run cannot be recorded: a command that never started, or, as this symptom or fix, a passing
+    reproduction or a run that could not run or did not finish, which shows neither; `limit` is the allowance's cut
+    when it shortened the timeout."""
+    # execute counts output for every process it starts, so a command that never started has no count.
+    if "stdout_bytes" not in run:
+        return f"Could not start {run['command'][0]}: {run.get('stderr_tail')}. Nothing was recorded."
     if kind not in {"symptom", "fix"} or _failed(run) or kind == "fix" and _finished(run, "passed"):
         return None
     if kind == "symptom" and _finished(run, "passed"):
         return "The reproduction passed; a symptom needs a command that fails."
-    subject = "reproduction" if kind == "symptom" else "check"
-    if limit is not None and run["outcome"] == "timed_out":
-        return (f"The {subject} stopped when the plan's verification allowance ran out after {limit:g} seconds; raise "
-                "it with --allowance-seconds, then capture it again.")
+    if cut := _cut_short("reproduction" if kind == "symptom" else "check", run, limit):
+        return cut
     if _finished(run, "failed"):
         problem = f"could not run (exit {run['exit_code']})"
     else:
@@ -329,12 +412,12 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     brief = {key: value for key, value in entry.items() if key not in {"kind", "recorded_at", "previous", "digest"}}
     for key in ("run", "reproduction"):  # A fix saved before 0.7.31 kept its whole reproduction run.
         if isinstance(brief.get(key), dict):
-            brief[key] = {name: brief[key][name] for name in ("command", "target", "exit_code", "outcome")
+            brief[key] = {name: brief[key][name] for name in ("command", "target", "exit_code", "outcome", "unobserved")
                           if name in brief[key]}
     return brief
 
 
-def _next_action(state: str, hypotheses: list[dict[str, Any]], failed: int, lessons: list) -> str:
+def _next_action(state: str, hypotheses: list[dict[str, Any]], failed: int, lessons: list, takes_req: bool) -> str:
     if state == "resolved":
         finish = ("finish through Implement: green and integration receipts, the whole-change review, then postflight; "
                   "record --fix with --failed if a wider check breaks")
@@ -348,7 +431,8 @@ def _next_action(state: str, hypotheses: list[dict[str, Any]], failed: int, less
         if failed:
             return f"{failed} of {ESCALATE_AFTER} fixes failed; check the cause against new evidence before the next fix"
         return ("capture a regression check failing as --evidence, fix at the source, capture the reproduction "
-                "as --evidence unless it is the check, then record --fix with --req and the check after --")
+                f"as --evidence unless it is the check, then record --fix{' with --req and' if takes_req else ' with'} "
+                "the check after --")
     if any(item["status"] == "supported" for item in hypotheses):
         return "state the root cause with --cause, citing the evidence that shows it"
     if candidates := [item for item in hypotheses if item["status"] == "open"]:
@@ -358,8 +442,9 @@ def _next_action(state: str, hypotheses: list[dict[str, Any]], failed: int, less
     return "rank hypotheses with --hypothesis, each with a --falsifier"
 
 
-def summary(path: Path, entries: list[dict[str, Any]]) -> dict[str, Any]:
-    """The latest case, grouped, with hypothesis statuses, its state and the next action."""
+def summary(path: Path, entries: list[dict[str, Any]], takes_req: bool) -> dict[str, Any]:
+    """The latest case, grouped, with hypothesis statuses, its state and the next action; `takes_req` says whether its
+    fixes name a requirement, which a Direct record or a state-first plan without IDs keeps none of."""
     case = _case(entries)
     verdicts: dict[str, set[str]] = {}
     for entry in case:
@@ -373,12 +458,12 @@ def summary(path: Path, entries: list[dict[str, Any]]) -> dict[str, Any]:
                for kind in ("evidence", "cause", "fix", "escalation", "lesson")}
     state = _state(case)
     failed = _failed_fixes(case)
+    lead = "check the run shows the reported failure, or record a corrected --symptom; then " if len(case) == 1 else ""
     return {"path": str(path), "cases": sum(entry["kind"] == "symptom" for entry in entries), "state": state,
             "symptom": _brief(case[0]), "hypotheses": hypotheses, "evidence": grouped["evidence"],
             "cause": grouped["cause"][-1] if grouped["cause"] else None, "failed_fixes": failed,
             "fixes": grouped["fix"], "escalations": grouped["escalation"], "lessons": grouped["lesson"],
-            "next_action": ("check the run shows the reported failure, or record a corrected --symptom; then "
-                            if len(case) == 1 else "") + _next_action(state, hypotheses, failed, grouped["lesson"])}
+            "next_action": lead + _next_action(state, hypotheses, failed, grouped["lesson"], takes_req)}
 
 
 def requirement_fixes(planning_dir: Path) -> dict[str, list[dict[str, Any]]]:
@@ -409,8 +494,15 @@ def _plan_requirements(planning: Path) -> tuple[Path, list[str], list[str]] | No
     requirements, errors = planning_contract.requirements(planning)
     if mode != "state-first":
         return artifacts.requirement_source_spec(planning) or planning, requirements, errors
-    requirements = sorted({*requirements, *state_first.parse_plan(planning)["req_ids"]})
     return (planning / state_first.PLAN, requirements, errors) if requirements or errors else None
+
+
+def _takes_req(planning: Path) -> bool:
+    """Whether a fix here names its requirement; a plan that cannot be read yet is assumed to keep some."""
+    try:
+        return _plan_requirements(planning) is not None
+    except (OSError, ValueError):
+        return True
 
 
 def _known_requirement(planning: Path, entry: dict[str, Any], checked: bool) -> None:
@@ -436,41 +528,53 @@ def _known_requirement(planning: Path, entry: dict[str, Any], checked: bool) -> 
                          "the missing one under ## Spec deltas there, mapped in the plan's contract when it has one.")
     if entry.get("spec_delta") and entry["req"] not in planning_contract.spec_delta_requirements(planning):
         spec = artifacts.requirement_source_spec(planning) or planning
-        raise ValueError(f"--spec-delta needs the corrected {entry['req']} under ## Spec deltas, the last section of "
-                         f"{spec}, linked from the contract when it assigns the IDs.")
+        raise ValueError(f"--spec-delta needs a bullet correcting {entry['req']} under ## Spec deltas, the last "
+                         f"section of {spec}: name it first on the bullet, or link the bullet from the contract when "
+                         "it assigns the IDs.")
 
 
 def view(planning_dir: Path) -> dict[str, Any] | None:
     """The saved record for status, or None when the planning directory has none."""
     path = record_path(planning_dir)
     entries = _load(path)
-    return summary(path, entries) if entries else None
+    return summary(path, entries, _takes_req(planning_dir)) if entries else None
 
 
 def debug_record(args) -> int:
     planning = storage.resolve_path(args.planning_dir)
     path = record_path(planning)
+    spent: dict[str, Any] = {}
+    limit = None
     try:
         entry, command = _entry(args)
-        # A capture can take minutes, so check the rules first and again under the lock.
+        # A capture can take minutes, so check the rules first, against the tree it runs on, and again under the lock.
         entries = _load(path)
         case = _case(entries)
-        target = mutable_inputs.target_directory(planning, args.target_dir) if command else None
-        check = {"command": command, "target": str(target)} if command else None
-        if check and entry["kind"] == "fix":
-            check["tree"] = _tree(planning, target)  # Refuse an unchanged tree before a long check runs.
         _known_requirement(planning, entry, bool(command))
-        _admit(entries, entry, check)
-        if command:
-            run, spent = _capture(planning, command, target, args.timeout, args.allowance_seconds)
-            entry["run"] = run
+        if not command:
+            _admit(entries, entry, None)
+        else:
+            target = mutable_inputs.target_directory(planning, args.target_dir)
+            check = {"command": command, "target": str(target)}
+            _admit(entries, entry, check)
+
+            def admit(tree: dict[str, str]) -> None:
+                if entry["kind"] == "fix":
+                    _admit(entries, entry, {**check, **tree})
+
+            # The case's own target binds a first allowance when the plan names none; a symptom opens a new case.
+            home = case[0]["run"].get("target") if case and entry["kind"] != "symptom" else None
+            entry["run"], spent = _capture(planning, command, target, args.timeout, args.allowance_seconds, home, admit)
             limit = (spent.get("allowance") or {}).get("effective_timeout_seconds")
-            if refusal := _refusal(entry["kind"], run, limit if limit is not None and limit < args.timeout else None):
+            limit = limit if limit is not None and limit < args.timeout else None
+            if refusal := _refusal(entry["kind"], entry["run"], limit):
                 return output.print_json({"success": False, "record_path": str(path), "run": _brief(entry)["run"],
                                           **spent, "error": refusal}, 1)
         record = storage.update_json_locked(path, lambda: {"version": 1, "entries": []},
                                             lambda saved: _append(saved, entry, planning, case[0]["id"] if case else None))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return output.print_json({"success": False, "record_path": str(path), "error": str(exc)}, 1)
-    return output.print_json({"success": True, "record_path": str(path), "entry": entry,
-                              "debug": summary(path, record["entries"])})
+        return output.print_json({"success": False, "record_path": str(path), **spent, "error": str(exc)}, 1)
+    warnings = _warnings(entry, limit)
+    return output.print_json({"success": True, "record_path": str(path), "entry": entry, **spent,
+                              **({"warnings": warnings} if warnings else {}),
+                              "debug": summary(path, record["entries"], _takes_req(planning))})

@@ -1,5 +1,16 @@
 # Releases
 
+## 0.8.2 — debug fix gates see only the code
+
+- A debug fix's tree is the target's code without the plan's own files, so editing the plan or its spec no longer counts as a change, including for a plan kept in its target. After a failed fix, a change outside the observed tree, such as rebuilt ignored output, passes the gate once its check is captured passing as `--evidence`; the fix names that run as `seen_passing` and warns, since a flaky check can pass by chance. Before any fix, a chance pass never stands in for a change.
+- A tree that cannot be observed, such as through a link that leaves the target, no longer stops the capture: the run records why and binds no tree, and `debug-record` warns, `--pretty` included, that the fix gates cannot check it. Each capture observes the tree once before and once after it runs, and refuses an unchanged tree before a long check starts.
+- Captures report the verification allowance they spend under `allowance`, a command that could not start included; evidence the allowance cut short warns, and `--allowance-seconds` without a captured command is refused. A first allowance binds the plan's target, else the case's, so a capture in a bisect worktree sets the allowance its plan's checks share, and a damaged plan status no longer stops a capture. [Tie the fix to the spec](../skills/debug/references/fix-to-spec.md) links the [allowance](../skills/implement/references/verification.md#allowance).
+- A fix whose check runs elsewhere than the reproduction is refused with both directories named, and a Direct record's next step no longer suggests `--req`.
+- `debug-record` and `traceability` agree on a state-first plan's requirements, its `plan.md` IDs included, and a state-first brief under any name, such as a converted Direct record's `request.md`, holds its spec deltas. Only a top-level bullet under `## Spec deltas` names the requirement it changes: wrapped lines, nested bullets, later IDs and lines outside a bullet are references, and a contract's Source range reaches a delta only through its bullet's first line.
+- Upgrading: turn plain lines under `## Spec deltas` into bullets, or a held `--spec-delta` fix reads as `missing-spec-delta`. When a case's plan or spec sits in its target, unignored, runs saved before 0.8.1 match no new tree: its next fix skips the unchanged-tree check once and needs its reproduction captured again.
+
+No model trials were run for this release.
+
 ## 0.8.1 — upgrading from forge
 
 - [Upgrading](upgrading.md) has a prompt to paste into Claude Code or Codex that moves a Forge install to nicodeen, asking before it edits any file, plus the commands it runs. The commands now remove and re-add the `zagrosi` marketplace: one pinned to a Forge tag kept serving `zagrosi-forge` after `marketplace update` or `upgrade`, so the 0.8.0 steps then failed with "Plugin "nicodeen" not found".

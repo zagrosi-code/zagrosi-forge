@@ -33,7 +33,11 @@ do a state-first plan's when its `plan.md` and brief name no `REQ-*` IDs.
 ## Red, then green
 
 Run each `debug-record` below with the symptom's `--planning-dir` and
-`--target-dir`, and describe what each run showed.
+`--target-dir`, and describe what each run showed. Captures spend the plan's
+[verification allowance](../../implement/references/verification.md#allowance);
+pass `--allowance-seconds TOTAL` only when the user sets one. A symptom or fix
+the allowance cut short is refused with that reason; evidence it cut short, and
+a run that could not observe the tree, are kept with a `warnings` entry.
 
 1. Write a regression check that fails for this cause, and capture it failing:
    `debug-record --evidence "{what it shows}" -- {check}`. A symptom whose
@@ -49,14 +53,19 @@ Run each `debug-record` below with the symptom's `--planning-dir` and
    captured failing in this case and directory since any passing fix, a tree
    unchanged since its latest failing run (a failed fix's included), a
    reproduction not captured on the check's tree since then, and a requirement
-   the plan lacks or whose contract does not hold.
+   the plan lacks or whose contract does not hold. The tree is the target's
+   code: plan and spec edits are no change. After a failed fix, a change
+   outside it, such as rebuilt ignored output, needs the check captured
+   passing as `--evidence` first; the fix names that run as `seen_passing`
+   and warns, since a flaky check can pass by chance.
 5. Finish through Implement. `traceability` lists each fix under its
    requirement and flags a fix whose requirement has gone.
 
 ## Spec deltas
 
-For a gap or a wrong requirement, append a line under `## Spec deltas`, kept
-last in the spec; never rewrite earlier lines:
+For a gap or a wrong requirement, append a bullet under `## Spec deltas`, kept
+last in the spec, which for a state-first plan is its brief; never rewrite
+earlier lines:
 
 ```markdown
 ## Spec deltas
@@ -65,17 +74,18 @@ last in the spec; never rewrite earlier lines:
 - REQ-009 added: an expired coupon is refused at checkout. Debug S2.
 ```
 
-Name the requirement when the spec's requirements carry IDs, first on its line;
-later IDs on the line are references. When the contract
-assigns them instead, write `Changed:` or `Added:` without an ID, and cover the
-new lines, heading included, with Source ranges: extend a changed requirement's
-range to its delta line, or point an added one at the heading through its line.
-Map an added requirement in the contract before its fix, then record the fix
-with `--spec-delta`; nicodeen refuses it without the delta line, and
-`traceability` flags a fix that held, with no later fix in its case, whose
-delta disappears. A delta changes the plan's inputs: review and record again
-every recorded section whose contract reads the new lines, which for the heading
-or a line without an ID is every section, with fresh receipts. In a team-prepared
-plan, commit the changed shared spec and prepare again, as
+Name the requirement when the spec's requirements carry IDs, first on its
+bullet; wrapped lines, nested bullets, later IDs and lines outside a bullet are
+references. When the contract assigns them instead, write `Changed:` or
+`Added:` without an ID, and cover the new lines, heading included, with Source
+ranges: extend a changed requirement's range to its delta bullet, or point an
+added one at the heading through its bullet. Map an added requirement in the
+contract before its fix, then record the fix with `--spec-delta`; nicodeen
+refuses it without the delta bullet, and `traceability` flags a fix that held,
+with no later fix in its case, whose delta disappears. A delta changes the
+plan's inputs: review and record again every recorded section whose contract
+reads the new lines, which for the heading or a line without an ID is every
+section, with fresh receipts. In a team-prepared plan, commit the changed
+shared spec and prepare again, as
 [team coordination](../../nicodeen/references/collaboration.md) describes.
 Leave an earlier plan's spec as it is: its contract would no longer hold.

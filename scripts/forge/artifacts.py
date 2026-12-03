@@ -198,11 +198,15 @@ def configured_source_spec(planning_dir: Path) -> Path | None:
     compact = compact_plan_descriptor(planning_dir)
     if compact and compact["source"] and not compact["errors"]:
         return compact["source"]
+    from . import state_first  # Local import: state_first reaches this module through mutable_inputs.
+
     configured = planning_config(planning_dir).get("initial_file")
     candidates: list[Path] = []
     if isinstance(configured, str) and configured.strip():
         candidate = Path(configured).expanduser()
         candidates.append(candidate if candidate.is_absolute() else planning_dir / candidate)
+    if brief := state_first.brief(planning_dir):
+        candidates.append(brief)  # Named in status.json, such as a converted Direct record's request.md.
     candidates.extend([planning_dir / "spec.md", planning_dir / "requirements.md"])
     for candidate in candidates:
         _session.observe_path(candidate)
