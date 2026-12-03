@@ -193,6 +193,8 @@ def test_assertion_free_tests_fail_the_threshold(forge, capsys, project):
     assert {"path": "src/pricing.py", "line": 2, "description": "and -> or"} in result["survivors"]
     gates = final_gates(forge, capsys, project)
     assert gates["mutation-score"]["payload"]["error_code"] == "mutation-score-low"
+    inline = final_gates(forge, capsys, project, full_output=False)["mutation-score"]["payload"]
+    assert inline["survivors"] == result["survivors"] and inline["threshold"] == 0.6, inline
     saved = receipt(project)
     kept = [item for item in saved["mutants"] if item["status"] != "survived"]
     forged = {**saved, "mutants": kept, **forge.mutation._score(kept, saved["threshold"], saved["unmutated"])}

@@ -80,8 +80,9 @@ and the mutation gate, in that order; the review is not repeated.
    or range; inside a longer argument they join with commas. `FORGE_CHANGED_FILES`
    and `FORGE_CHANGED_RANGES` list them one per line.
 5. One tests-only round may add tests that kill survivors.
-6. After the last capture, save the whole-change rulings, then run the final
-   postflight. If gates still fail, stop and report them.
+6. After the last capture, save the whole-change rulings, finish
+   [Learn](finish-review.md#learn), then run the final postflight. If gates
+   still fail, stop and report them.
 
 A wrong sealed test is never edited: a fresh author writes its replacement from
 the requirement and the failing assertion, you reseal with `--reseal-reason`,

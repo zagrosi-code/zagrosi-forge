@@ -114,10 +114,10 @@ def reveal(forge, capsys, p):
     return sealed(forge, capsys, p, "reveal")
 
 
-def final_gates(forge, capsys, p):
+def final_gates(forge, capsys, p, *, full_output=True):
     _, result = invoke(forge, capsys, "postflight", "--phase", "implement", "--planning-dir", p.planning,
                             "--sections-dir", p.planning / "sections", "--target-dir", p.target, "--depth", "standard",
-                            "--strict", "--full-output")
+                            "--strict", *(["--full-output"] if full_output else []))
     return {gate["name"]: gate for gate in result["gates"]}
 
 
@@ -453,6 +453,8 @@ def test_edited_sealed_test_fails_the_run_and_the_final_gate(forge, capsys, proj
     gate = final_gates(forge, capsys, project)["sealed-tests"]
     assert not gate["success"] and gate["payload"]["error_code"] == "sealed-test-edited"
     assert gate["payload"]["edited"] == [SEALED]
+    # The default failure summary keeps the files to restore inline, not only in its saved report.
+    assert final_gates(forge, capsys, project, full_output=False)["sealed-tests"]["payload"]["edited"] == [SEALED]
 
 
 @pytest.mark.parametrize("extra", ["added", "ignored", "linked"])

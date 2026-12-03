@@ -325,7 +325,7 @@ def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
     assert f"In Claude Code, run {link} in the foreground when offered." in text
     finish = guide.split("## Finish order", 1)[1]
     steps = ("Record every section", "sealed-tests reveal", "sealed-tests run", "Capture integration verification",
-             "mutation-gate", "tests-only round", "final postflight", "stop and report")
+             "mutation-gate", "tests-only round", "[Learn](finish-review.md#learn)", "final postflight", "stop and report")
     assert [finish.index(step) for step in steps] == sorted(finish.index(step) for step in steps)
     plan = " ".join((ROOT / "skills/zagrosi-plan/SKILL.md").read_text().split())
     assert "seal them before postflight" in plan
