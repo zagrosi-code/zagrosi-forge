@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.14 — completion needs every section, the declared suite and returned reviews
+## 0.7.15 — completion needs every section, the declared suite and returned reviews
 
 - Final `postflight --phase implement` now fails `implementation-progress` until every section is recorded complete, and its error names the sections that remain, also in `--pretty`. Before, it passed while sections were still unbuilt: the gate only deferred state lint, and a stale record, such as one left by a renamed section, sent it through state lint, which blocks unrecorded sections only under `--flight strict`. A section record's own flight still defers that lint. Detached runs finish through their pinned protocol; this postflight is for ordinary plans.
 - In an ordinary plan, a captured integration receipt must run the declared `test_command` as literal argv. Only the program's directory, Windows suffix or Python version may differ. `implement-verify` refuses other argv before running it, and postflight rejects a receipt with another command. Before, any passing command, even `true`, could stand in for the suite there. Direct, state-first and attestation receipts declare no suite and are unchanged.
@@ -10,6 +10,13 @@
   - The binding covers argv, not environment variables or which executable a name resolves to.
 - [Delegated agents](../skills/zagrosi-forge/references/providers.md#delegated-agents) is host-neutral: wait for every delegated agent and every background check or capture before editing what it inspects, recording its result or finishing. Never record review `pass` while that review is pending; an agent that fails, times out or is stopped returned no result. Claude Code's foreground option stays as advice where `Agent` offers it.
   - Implement, Finish, state-first, Direct, Cleanup, research, user tests and Debug escalation link to it. Compatibility waits for derived checks before the baseline, and Finish's fix wave waits for its re-review before reverting a fix.
+
+No model trials were run for this release.
+
+## 0.7.14 — Implement fits Codex's skill cap
+
+- Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included. [Implement](../skills/zagrosi-implement/SKILL.md) was 8,660 bytes, so Codex lost its closing completion gate: the final `postflight --phase implement` and "Require success". It is now 7,896 bytes: sentences its linked references already state are gone, and every rule stays.
+- A test fails when any `skills/*/SKILL.md` grows past 8,000 bytes.
 
 No model trials were run for this release.
 

@@ -96,6 +96,16 @@ def test_skill_files_are_codex_native() -> None:
     # exercised by host/workflow tests; prose wording is not an executable API.
 
 
+def test_skill_files_fit_codex_byte_cap() -> None:
+    # Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included
+    # (MAX_SKILL_PROMPT_BYTES), which would drop a long skill's closing completion gate.
+    sizes = {skill.relative_to(ROOT).as_posix(): len(skill.read_bytes())
+             for skill in sorted((ROOT / "skills").glob("*/SKILL.md"))}
+    assert sizes
+    oversized = {path: size for path, size in sizes.items() if size > 8_000}
+    assert not oversized, f"SKILL.md files over Codex's 8,000-byte cap: {oversized}"
+
+
 def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
     for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
         frontmatter, _ = skill_parts(skill)

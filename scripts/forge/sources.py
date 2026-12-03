@@ -170,7 +170,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "516c2ac9cb05e01075e42416a82ef99e64c1cb66b1f5f6cebe7ef5add2609786",
     "test_workflow_sequences.py": "b1f18dff1358350530bbb3dcaabb8910c7d12fca9c8934278719c00be43e67f0",
-    "test_zagrosi_skills.py": "93c0a9920e4cb3ecf1f46d698bd2bb3f4a1a11fb583f2d3ee61789a929d478e6"
+    "test_zagrosi_skills.py": "f77dab55a896b3077868957500c6aca0f1e10d532b0db6af8b9a60d2d7891a76"
 }
 # END TEST MANIFEST
 
