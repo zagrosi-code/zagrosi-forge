@@ -574,14 +574,15 @@ SECRET_OUTPUT = "\n".join([
     f"seen: {SECRETS['anthropic']} {SECRETS['aws_id']} {SECRETS['google']} {SECRETS['slack']} {SECRETS['jwt']}",
     "1 failed, 3 passed in 0.12s",
 ]) + "\n"
-PRINT_FILES = ("import sys; sys.stdout.write(open('out.txt').read()); sys.stderr.write(open('err.txt').read()); "
-               "raise SystemExit(1)")
+# The child copies bytes, so a captured tail ends its lines as the input does on every platform.
+PRINT_FILES = ("import sys; sys.stdout.buffer.write(open('out.txt', 'rb').read()); "
+               "sys.stderr.buffer.write(open('err.txt', 'rb').read()); raise SystemExit(1)")
 
 
 def capture_files(workspace, capsys, stdout, stderr):
     _, _, target = workspace
-    (target / "out.txt").write_text(stdout)
-    (target / "err.txt").write_text(stderr)
+    (target / "out.txt").write_bytes(stdout.encode())
+    (target / "err.txt").write_bytes(stderr.encode())
     command = [sys.executable, "-c", PRINT_FILES]
     code, result = invoke(workspace, capsys, *verify_args(workspace, "--section", SECTION, "--", *command))
     receipt = json.loads(Path(result["receipt_path"]).read_text())
@@ -623,6 +624,8 @@ def test_redaction_takes_every_body_line_of_a_key_whose_header_the_tail_limit_cu
     assert redact(f'{escaped[9:]}", "client_email": "ci"}}', cut=True) == '[REDACTED]", "client_email": "ci"}'
     prefixed = "".join(f"E   + {line}\n" for line in lines[:4])
     assert redact(prefixed[3:] + "FAILED x\n", cut=True) == "[REDACTED]\nFAILED x\n"
+    windows = prefixed[3:].replace("\n", "\r\n") + "E   + -----END PRIVATE KEY-----\r\nFAILED x\r\n"
+    assert redact(windows, cut=True) == "[REDACTED]\r\nFAILED x\r\n"
     for kept in ("98b98\n" + "3f6b188da6c472a71c122bfe60048d59fc698b98\n" * 3, "rupt\nKeyboardInterrupt\n"):
         assert redact(kept, cut=True) == kept
     # The command stopped before the footer, so the tail holds neither marker; or the footer stays behind a prefix.
@@ -671,7 +674,8 @@ def test_redaction_leaves_ordinary_output_alone_and_is_idempotent(workspace):
         "FAIL",
         "FAIL\texample.com/keys\t0.002s",
     ])
-    assert redact(ordinary) == ordinary
+    windows = ordinary.replace("\n", "\r\n")
+    assert redact(ordinary) == ordinary and redact(windows) == windows
     once = redact(SECRET_OUTPUT)
     assert once != SECRET_OUTPUT and redact(once) == once
 
@@ -735,6 +739,7 @@ REDACTIONS = {
     "key escaped twice": ('{"body": "{\\"key\\": \\"-----BEGIN PRIVATE KEY-----\\\\n' + KEY_LINE
                           + '\\\\n-----END PRIVATE KEY-----\\\\n\\"}"}',
                           '{"body": "{\\"key\\": \\"[REDACTED]\\\\n\\"}"}'),
+    "unterminated quoted pair": ('run -e "PASSWORD=' + SECRETS["password"] + "\nnext", 'run -e "PASSWORD=[REDACTED]\nnext'),
     "fixpoint": ("https://u:'password':'" + fake("ab/cd", "efgh") + "'@host", "https://u:'password':'[REDACTED]'@host"),
 }
 
@@ -743,6 +748,8 @@ REDACTIONS = {
 def test_redaction_covers_printed_secret_forms(workspace, output, expected):
     redact = workspace[0].verification.redact
     assert redact(output) == expected and redact(expected) == expected
+    # Windows output ends its lines with \r\n, and redaction keeps them.
+    assert redact(output.replace("\n", "\r\n")) == expected.replace("\n", "\r\n")
 
 
 def test_redaction_of_a_cut_tail_takes_its_partial_first_word(workspace):

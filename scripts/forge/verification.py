@@ -299,7 +299,8 @@ def _value_span(text: str, match: re.Match, own_line: bool) -> tuple[int, int, b
     """Return where a pair's value starts and ends, and whether it was unquoted."""
     start, name = match.end(), match.start("name")
     line_end = text.find("\n", start)
-    line_end = len(text) if line_end < 0 else line_end
+    # Windows output ends its lines with \r\n; the \r stays with the line ending.
+    line_end = len(text) if line_end < 0 else line_end - text.endswith("\r", 0, line_end)
     opening = _OPENING.search(text, max(0, name - 3), name)
     if opening and not match["close"] and not match["colon"]:
         # A quoted `NAME=value`, as in `-e "PASSWORD=..."` or `'--password=...'`, runs to its closing quote.
@@ -339,7 +340,8 @@ def _redact_assignments(text: str) -> str:
 
 
 def redact(text: str, *, cut: bool = False) -> str:
-    """Replace secrets in captured output with a marker; deterministic and idempotent.
+    """Replace secrets in captured output with a marker; deterministic and idempotent, and only secrets change,
+    so line endings stay as captured.
 
     `cut` says the text is a tail whose start the output limit removed.
     """
