@@ -1,12 +1,12 @@
 {
   "name": "zagrosi",
-  "description": "Lean engineering workflows from Zagrosi.",
+  "description": "Zagrosi plugins for test-first planning, implementation and cleanup in Claude Code and Codex.",
   "owner": {"name": "Zagrosi"},
   "plugins": [
     {
       "name": "zagrosi-forge",
       "source": "./",
-      "description": "Lean project decomposition, planning, and test-first implementation."
+      "description": "Test-first planning, implementation and behavior-preserving cleanup for Claude Code and Codex, with optional cross-model review."
     }
   ]
 }
