@@ -17,7 +17,7 @@ from . import storage as _storage
 
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
-    "attestation_support.py": "65787c9bef5eec957c956986f0c937a87dd9b1f034f504699a26b51dd1c5e85f",
+    "attestation_support.py": "342b66872b316dcee15a8ac7ad5d6bab25e698680f3766cfadc8e65a6c2b6c2f",
     "conftest.py": "9f1b02cc0a03711973ecdcc58eaaea58297a617c64e271fbda994571a9ad236a",
     "detached_test_support.py": "5deabb6b1dadbc155d450981e2836e730574f41f83e3feb53d7d462681467295",
     "fault_injection_support.py": "bf24273c5df0101b18d9f4f21147fde69211da35ecda2c7830c6f8c35017bad6",
@@ -25,7 +25,7 @@ TEST_MANIFEST = {
     "runtime_support.py": "1317eecfdb7a424b0cecefe808dce719b9d2a102a30360ef813e049f16751699",
     "test_acceptance_journeys.py": "03a853b408e8171736947aaa5b2c5ae2751d808783f55ba331fc4d4b8a2985f2",
     "test_adapter_loading.py": "d8c4086464c3cd401caa2d6887b6f4ebbb44d863620f02086507d90da60a8b7c",
-    "test_attestation_records.py": "09908b5831f6bb0dc10086d3c12e4504de7fcb75b14ebaff048668c4196bc38a",
+    "test_attestation_records.py": "8eeb3ad428915c698e8f33b12b5392a3b299ecba96fa239a9947ef41a1fa87b0",
     "test_attestations.py": "c9cc158edfab1bf3da1c7e8b3fdd65f923d5154b8df2d0098a2462e1103a81a1",
     "test_benchmark_forge.py": "1436b31c5fc07824a903fb4a2f5bccf565059dbffa67151da7819b932c2383eb",
     "test_build_measurements.py": "91963726a592276657010f2f253e319efa98fe071075ed31fa1933e4c3b02460",
