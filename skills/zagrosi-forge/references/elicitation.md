@@ -29,6 +29,8 @@ When unsure, treat the choice as costly. Never invent answers.
   1. Where do sessions live? Recommended: Postgres, the existing store. Consequence: Redis adds a service to deploy and monitor.
   ```
 
+- When a requirement has 2–3 plausible meanings, ask by [examples](examples.md)
+  instead of an abstract question; the examples round counts as one question.
 - Offer 2–3 approaches, one recommended with its tradeoff, only when the
   architecture is genuinely open: several designs fit and evidence picks none.
 - Name the defaults you took, with the questions or in the hand-off, so the

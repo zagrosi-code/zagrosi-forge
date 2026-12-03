@@ -1,5 +1,11 @@
 # Releases
 
+## 0.7.28 — examples in the elicitation guide
+
+- The [elicitation](../skills/zagrosi-forge/references/elicitation.md) guide's Ask step sends a requirement with 2–3 plausible meanings to [examples](../skills/zagrosi-forge/references/examples.md), and the examples round counts as one question. The examples guide now puts its decision rows in the same `## Decisions` log.
+
+Runtime code is unchanged. No model trials were run for this release.
+
 ## 0.7.27 — differential check for behavior-preserving cleanup
 
 - New `differential-check` helper command. It runs the probes declared in `{planning_dir}/differential-probes.json` on the base and on the change and compares canonicalized results. The base is the merge base with `--base`, by default the default branch; an unchanged tree is refused as proving nothing, and so is a default branch that already holds commits made since implement-setup. Both sides are copies made the way the mutation gate makes them, secrets dropped unless kept with `--keep-env`; in the base copy every path the change touched returns to the base commit. Plan text never runs unseen: the first call lists every probe in full, every example input included, and returns `next_command` with `--approve` and the probes' digest; probes too large to list in full are refused.
