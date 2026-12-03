@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from attestation_support import PLAN, commit, new_repository
 from detached_test_support import make_detached_record_fixture, tree_bytes_metadata_snapshot
 from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, expanded_section_prompt, run_cmd, run_raw, write_non_topological_section_fixture
 from runtime_support import load_runtime
@@ -370,3 +371,15 @@ def test_unproven_sections_print_apart(tmp_path, capsys):
         forge.entrypoint.main([*command, "--pretty"])
         lines = capsys.readouterr().out.splitlines()
         assert lines.count(f"Unproven: {SECTION} disputed: {reason} [REQ-001]") == 1, lines
+
+
+def test_attest_build_names_unproven_sections(tmp_path, capsys):
+    run = cli(load_runtime(ROOT / "scripts/zagrosi_skills.py"), capsys)
+    repo = new_repository(tmp_path / "repo")
+    reason = "REQ-001 contradicts the caller contract."
+    assert run("implement-progress", "--planning-dir", str(repo / PLAN), "--section", SECTION, "--stage", "disputed",
+               "--reason", reason, "--requirement", "REQ-001")[0] == 0
+    commit(repo)
+    code, payload = run("attest-build", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
+    assert (code, payload["error_code"]) == (1, "unproven-sections"), payload
+    assert f"{SECTION} disputed: {reason}" in payload["error"] and "ask the user to rule" in payload["error"], payload
