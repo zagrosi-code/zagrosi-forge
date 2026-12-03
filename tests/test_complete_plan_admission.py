@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, run_cmd, run_raw
+from forge_test_helpers import ROOT, declare_test_command, run_cmd, run_raw, write_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -50,6 +50,7 @@ def test_every_mutable_entry_requires_complete_selected_depth_admission(tmp_path
 def test_preexisting_completion_and_fresh_tests_do_not_hide_incomplete_plan(tmp_path, depth):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
     planning = incomplete_plan(tmp_path / "plan", depth)
+    declare_test_command(planning, sys.executable, "-c", "pass")
     # Represents a record accepted by the older artifact-only admission contract.
     record = {"completed_at": "2026-09-30T00:00:00Z", "review_status": "pass",
               "verification_result": {"version": 1, "source": "attestation", "outcome": "passed", "evidence": ["Targeted checks passed"]},
@@ -129,14 +130,43 @@ def test_portable_implementation_flight_uses_one_plan_batch(tmp_path, monkeypatc
         return execute(argv, *args, **kwargs)
 
     monkeypatch.setattr(forge.child_process, "execute", counted)
-    assert forge.entrypoint.main([phase, "--phase", "implement", "--planning-dir", str(planning),
+    code = forge.entrypoint.main([phase, "--phase", "implement", "--planning-dir", str(planning),
                                   "--sections-dir", str(planning / "sections"),
-                                  "--target-dir", str(tmp_path), "--depth", depth]) == 0
+                                  "--target-dir", str(tmp_path), "--depth", depth])
     payload = json.loads(capsys.readouterr().out)
+    # Final postflight blocks only on the unrecorded section; both flights run one plan batch.
+    assert (code, payload["blocking_gates"]) == ((0, []) if phase == "preflight" else (1, ["implementation-progress"]))
     names = [gate["name"] for gate in payload["gates"]]
     assert names.count("lint-plan") == 1
     assert names.count("forge-score") == (0 if depth == "lean" else 1)
     assert len(calls) == 1 and calls[0][2] == "gate-batch"
+
+
+@pytest.mark.parametrize(("declared", "error"), [
+    ("cd web && uv run pytest", "shell syntax '&&'"),
+    # A shell reads one directory; literal argv would run tests/unit\ and tests.
+    (r"uv run pytest tests/unit\ tests", "has a backslash escape"),
+])
+def test_plan_postflight_refuses_unbindable_test_command(tmp_path, capsys, declared, error):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = make_plan(tmp_path / "plan")
+    write_test_command(planning, declared)
+    postflight = ["postflight", "--phase", "plan", "--planning-dir", str(planning), "--depth", "lean", "--strict"]
+    assert forge.entrypoint.main(postflight) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["blocking_gates"] == ["integration-command"]
+    gate = next(gate for gate in payload["gates"] if gate["name"] == "integration-command")
+    assert error in gate["payload"]["error"]
+    # Admission, which every implementation step reruns, leaves a started plan going.
+    assert forge.flights.plan_admission_report(planning, depth="lean")["success"]
+    write_test_command(planning, "uv run pytest")
+    assert forge.entrypoint.main(postflight) == 0
+    capsys.readouterr()
+    # An unreadable index is for the index lint to report, not a missing test_command.
+    index = planning / "sections/index.md"
+    index.write_text(index.read_text(encoding="utf-8").replace("END_MANIFEST", f"{SECTION}\nEND_MANIFEST"), encoding="utf-8")
+    assert forge.entrypoint.main(postflight) == 1
+    assert "integration-command" not in [gate["name"] for gate in json.loads(capsys.readouterr().out)["gates"]]
 
 
 def test_legacy_physical_plan_preserves_admitted_depth_across_resume(tmp_path):

@@ -1,5 +1,18 @@
 # Releases
 
+## 0.7.19 — completion needs every section, the declared suite and returned reviews
+
+- Final `postflight --phase implement` now fails `implementation-progress` until every section is recorded complete, and its error names the sections that remain, also in `--pretty`. Before, it passed while sections were still unbuilt: the gate only deferred state lint, and a stale record, such as one left by a renamed section, sent it through state lint, which blocks unrecorded sections only under `--flight strict`. A section record's own flight still defers that lint. Detached runs finish through their pinned protocol; this postflight is for ordinary plans.
+- In an ordinary plan, a captured integration receipt must run the declared `test_command` as literal argv. Only the program's directory, Windows suffix or Python version may differ. `implement-verify` refuses other argv before running it, and postflight rejects a receipt with another command. Before, any passing command, even `true`, could stand in for the suite there. Direct, state-first and attestation receipts declare no suite and are unchanged.
+  - Leading `NAME=value` words belong to the host shell: `status` names them as `integration_inputs`, and the refusal names them too.
+  - Shell syntax such as `&&`, `|` or `>` cannot bind, since its literal words would run only the first program: declare one program, such as `sh -c "..."`. A backslash before whitespace, a quote, `$`, a backtick or another backslash, or at the end, is refused too, even inside quotes, since a shell may read it as an escape or line continuation. Other backslashes stay literal, as in Windows paths such as `tests\unit\test_x.py`. Standalone plan postflight now fails such a `test_command` while changing it is cheap, and an unreadable index is left to `lint-sections`. Admission skips that check, so a plan already started meets it at Finish, where changing `test_command` stales every section record: the refusal says to re-verify and re-record each section.
+  - `codebase-evidence` suggests a subdirectory's test command as `sh -c 'cd <dir> && <command>'`, which binds, instead of `cd <dir> && <command>`.
+  - The binding covers argv, not environment variables or which executable a name resolves to.
+- [Delegated agents](../skills/zagrosi-forge/references/providers.md#delegated-agents) is host-neutral: wait for every delegated agent and every background check or capture before editing what it inspects, recording its result or finishing. Never record review `pass` while that review is pending; an agent that fails, times out or is stopped returned no result. Claude Code's foreground option stays as advice where `Agent` offers it.
+  - Implement, Finish, state-first, Direct, sealed-test authoring, Cleanup, research, user tests and Debug escalation link to it. Compatibility waits for derived checks before the baseline, and Finish's fix wave waits for its re-review before reverting a fix.
+
+No model trials were run for this release.
+
 ## 0.7.18 — sealed acceptance tests and a mutation gate
 
 - New standard and deep plans in Git default to [sealed acceptance tests](../skills/zagrosi-implement/references/sealed-tests.md); `plan-setup --sealed-tests auto|on|off` chooses, and setup output shows the cost in tokens and time. Lean plans, targets outside Git and existing plans are unchanged.

@@ -2,20 +2,28 @@
 
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, declare_test_command, write_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
+
+
+def passing_plan(path: Path, depth: str = "lean") -> Path:
+    """A plan declaring the passing argv these receipts capture as its test_command."""
+    planning = make_plan(path, depth)
+    declare_test_command(planning, sys.executable, "-c", "pass")
+    return planning
 
 
 @pytest.fixture
 def workspace(tmp_path):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
-    planning = make_plan(tmp_path / "plan")
+    planning = passing_plan(tmp_path / "plan")
     target = tmp_path / "repo"
     target.mkdir()
     (target / "source.py").write_text("value = 1\n")
@@ -76,7 +84,93 @@ def test_captured_exit_status_overrides_output_text(workspace, capsys, exit_code
         assert record["record"]["verification_result"]["source"] == "captured"
 
 
+def test_integration_receipt_runs_declared_test_command(workspace, capsys):
+    forge, planning, target = workspace
+    declare_test_command(planning, "PYTHONHASHSEED=0", "python3", "-c", "pass")
+    for selectors in (["--section", SECTION, "--integration"], []):
+        code, refused = invoke(workspace, capsys, *verify_args(workspace, *selectors, "--", sys.executable, "-c", "print('subset')"))
+        assert code == 1 and "declared test_command" in refused["error"], refused
+        assert not (planning / "implementation/verification").exists()
+    # Leading NAME=value words are not argv; the declared program may run from another Python path.
+    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))
+    assert code == 0 and forge.verification.integration_report(planning, target)["success"], result
+    path = Path(result["receipt_path"])
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")),
+                                "command": [sys.executable, "-c", "print('subset')"]}), encoding="utf-8")
+    report = forge.verification.integration_report(planning, target)
+    assert not report["success"] and "declared test_command" in report["error"]
+
+
+def test_shell_syntax_in_test_command_cannot_bind(workspace, capsys):
+    # Its literal words would run only the first program, which passes without running the suite.
+    forge, planning, target = workspace
+    write_test_command(planning, f"{shlex.join([sys.executable, '-c', 'pass'])} && npm run test")
+    code, refused = invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass", "&&", "npm", "run", "test"))
+    assert code == 1 and "shell syntax '&&'" in refused["error"], refused
+    # A started plan learns what changing test_command costs.
+    assert "re-verify and re-record each section" in refused["error"]
+    assert not (planning / "implementation/verification").exists()
+
+
+@pytest.mark.parametrize(("declared", "argv"), [
+    ("PYTHONHASHSEED=0 python3 -c pass", (["PYTHONHASHSEED=0"], ["python3", "-c", "pass"])),
+    ("pytest -k 'x|y' 'a b'", ([], ["pytest", "-k", "x|y", "a b"])),
+    ('sh -c "cd web && npm test"', ([], ["sh", "-c", "cd web && npm test"])),
+    (r".\gradlew.bat test", ([], [r".\gradlew.bat", "test"])),
+    (r".venv\Scripts\python -m pytest tests\unit", ([], [r".venv\Scripts\python", "-m", "pytest", r"tests\unit"])),
+    (r"python -m pytest tests\unit\test_x.py", ([], ["python", "-m", "pytest", r"tests\unit\test_x.py"])),
+    (r"'C:\Program Files\Python\python.exe' -m pytest", ([], [r"C:\Program Files\Python\python.exe", "-m", "pytest"])),
+])
+def test_declared_test_command_reads_as_literal_argv(declared, argv):
+    # Leading NAME=value words are for the host shell; the rest is the argv a receipt must run.
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    assert forge.verification.declared_command(declared) == argv
+
+
+@pytest.mark.parametrize(("declared", "error"), [
+    ("cd web && npm run test", "shell syntax '&&'"), ("npm test | tee log", "shell syntax '|'"),
+    ("pytest; true", "shell syntax ';'"), ("pytest > out.txt", "shell syntax '>'"),
+    ("pytest 2>&1", "shell syntax '>&'"), ("(cd web; npm test)", "shell syntax '('"),
+    ("npm test &", "shell syntax '&'"), ('pytest "unterminated', "not literal argv"),
+    ("PYTHONPATH=src", "names no command"), ("", "names no command"),
+])
+def test_unbindable_test_command_is_refused(declared, error):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    with pytest.raises(ValueError, match=error.replace("(", r"\(").replace("|", r"\|")):
+        forge.verification.declared_command(declared)
+
+
+@pytest.mark.parametrize("declared", [
+    r"pytest tests/unit\ tests", "pytest tests/unit\\\ttests", "pytest \\\n  tests/unit", r"pytest -k \$HOME",
+    r"pytest -k \`id\`", r'sh -c "npm test -- --grep \"login flow\""', r"pytest -k it\'s",
+    r"python \\server\share\check.py", "pytest tests\\", r"pytest 'tests/unit\ tests'",
+])
+def test_shell_backslash_escape_is_refused(declared):
+    # Backslashes stay literal for Windows paths, so argv would split or quote these unlike a shell; fail closed.
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    with pytest.raises(ValueError, match="has a backslash escape"):
+        forge.verification.declared_command(declared)
+
+
+@pytest.mark.parametrize(("command", "declared", "binds"), [
+    (["/usr/bin/python3.12", "-m", "pytest"], ["python", "-m", "pytest"], True),
+    (["python3.13t", "-m", "pytest"], ["python3", "-m", "pytest"], True),
+    ([r"C:\tools\gradlew.BAT", "test"], [r".\gradlew.bat", "test"], True),
+    (["/opt/bin/uv", "run", "pytest"], ["uv", "run", "pytest"], True),
+    (["pypy3", "-m", "pytest"], ["python", "-m", "pytest"], False),
+    (["py", "-m", "pytest"], ["python", "-m", "pytest"], False),
+    (["Pytest"], ["pytest"], False),
+    (["uvx", "pytest"], ["uv", "run", "pytest"], False),
+    (["python", "-m", "pytest", "tests/test_a.py"], ["python", "-m", "pytest"], False),
+    (["python", "-m", "pytest"], ["python", "-m", "pytest", "-x"], False),
+])
+def test_only_program_location_suffix_or_python_version_may_differ(command, declared, binds):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    assert forge.verification.runs_declared_command(command, declared) is binds
+
+
 def test_timeout_is_saved_and_cannot_complete(workspace, capsys):
+    declare_test_command(workspace[1], sys.executable, "-c", "import time; time.sleep(10)")
     code, result = invoke(workspace, capsys, *verify_args(workspace, "--timeout", "0.1", "--", sys.executable,
                                                         "-c", "import time; time.sleep(10)"))
     assert code == 1 and result["outcome"] == "timed_out"
@@ -174,7 +268,7 @@ def test_postflight_uses_saved_target_from_another_directory(workspace, capsys, 
 @pytest.mark.parametrize("depth", ["lean", "standard", "deep"])
 def test_generated_reports_preserve_receipt_but_nested_source_changes_do_not(tmp_path, capsys, depth):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
-    planning = make_plan(tmp_path / "planning with spaces", depth)
+    planning = passing_plan(tmp_path / "planning with spaces", depth)
     source = planning / "implementation/source with spaces.py"
     source.parent.mkdir()
     source.write_text("value = 1\n")
@@ -194,23 +288,32 @@ def test_generated_reports_preserve_receipt_but_nested_source_changes_do_not(tmp
 
 def test_verifier_never_executes_plan_text_or_rewrites_child_arguments(workspace, capsys):
     _, planning, target = workspace
-    index = planning / "sections/index.md"
-    index.write_text(index.read_text().replace("uv run pytest tests/test_labels.py", "touch SHOULD_NOT_EXIST"))
+    declare_test_command(planning, "touch", "SHOULD_NOT_EXIST")
     code, _ = invoke(workspace, capsys, *verify_args(workspace))
     assert code == 1 and not (target / "SHOULD_NOT_EXIST").exists()
-    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c",
-                                                        "import sys; print(sys.argv[1:])", "$(touch SHOULD_NOT_EXIST)", "--pretty", "--full-output"))
+    argv = (sys.executable, "-c", "import sys; print(sys.argv[1:])", "$(touch SHOULD_NOT_EXIST)", "--pretty", "--full-output")
+    declare_test_command(planning, *argv)
+    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", *argv))
     assert code == 0 and "$(touch SHOULD_NOT_EXIST)" in result["stdout_tail"]
     assert "--pretty" in result["stdout_tail"] and "--full-output" in result["stdout_tail"]
     assert not (target / "SHOULD_NOT_EXIST").exists()
 
 
-def test_failed_new_execution_replaces_prior_passing_receipt(workspace, capsys):
+def test_failed_new_execution_replaces_prior_passing_receipt(workspace, capsys, tmp_path):
     forge, planning, target = workspace
-    assert invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))[0] == 0
-    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", str(target / "missing-executable")))
+    status = tmp_path / "status"
+    check = (sys.executable, "-c", "import sys; sys.exit(int(open(sys.argv[1]).read()))", str(status))
+    declare_test_command(planning, *check)
+    status.write_text("0")
+    assert invoke(workspace, capsys, *verify_args(workspace, "--", *check))[0] == 0
+    status.write_text("3")
+    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", *check))
     assert code == 1 and result["outcome"] == "failed"
     assert not forge.verification.integration_report(planning, target)["success"]
+    missing = str(target / "missing-executable")
+    declare_test_command(planning, missing)
+    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", missing))
+    assert code == 1 and result["outcome"] == "failed"
 
 
 def test_interrupted_execution_leaves_pending_receipt(workspace, capsys, monkeypatch):
@@ -258,7 +361,7 @@ def test_ignored_nested_target_still_binds_untracked_source(tmp_path, capsys, tr
     if tracked:
         (target / "tracked.py").write_text("tracked = True\n")
         subprocess.run(["git", "add", "-f", "scratch/workspace/tracked.py"], cwd=repository, check=True, capture_output=True)
-    planning = make_plan(tmp_path / "plan")
+    planning = passing_plan(tmp_path / "plan")
     workspace = forge, planning, target
     assert invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))[0] == 0
     assert forge.verification.integration_report(planning, target)["success"]
@@ -274,7 +377,7 @@ def test_nested_target_keeps_its_own_ignore_rules(tmp_path, capsys):
     target.mkdir()
     (target / ".gitignore").write_text("*\n!.gitignore\n!source.py\n")
     (target / "source.py").write_text("value = 1\n")
-    planning = make_plan(tmp_path / "plan")
+    planning = passing_plan(tmp_path / "plan")
     workspace = forge, planning, target
     assert invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))[0] == 0
     (target / "derived.bin").write_bytes(b"cache")
@@ -296,8 +399,9 @@ def test_external_authoritative_artifact_changes_invalidate_final_receipt(worksp
 
 
 def test_source_changed_during_verification_cannot_pass(workspace, capsys):
-    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c",
-                                                        "from pathlib import Path; Path('source.py').write_text('value = 2')"))
+    writer = (sys.executable, "-c", "from pathlib import Path; Path('source.py').write_text('value = 2')")
+    declare_test_command(workspace[1], *writer)
+    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", *writer))
     assert code == 1 and result["outcome"] == "failed"
 
 
@@ -378,7 +482,7 @@ def test_serialization_blocks_competing_verify_and_record_during_capture(
 
 def test_serialization_keeps_other_plans_independent(workspace, capsys, tmp_path, monkeypatch, serialization_lock):
     forge, _, target = workspace
-    other = make_plan(tmp_path / "other-plan")
+    other = passing_plan(tmp_path / "other-plan")
     capture = forge.verification._capture
 
     def inspect_capture(*args):

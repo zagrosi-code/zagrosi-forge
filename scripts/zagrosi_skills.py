@@ -158,7 +158,7 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 # BEGIN RUNTIME MANIFEST
 RUNTIME_MANIFEST = {
     "forge/__init__.py": "f6b2a10e6ee7118cac49c823f53216f5952058d206db18bf681db53864afa73f",
-    "forge/actions.py": "9acee2d9b24acbc61de44facfc65176d282dddeeaf76610c971f601632fc4fc6",
+    "forge/actions.py": "c8fe71652f6e9341518e6acd3c670e95e64024d54304a4162cfee77d002637ef",
     "forge/artifacts.py": "eaf93b639ac058c1777a7b0b977021b606544d7953c6699cbc67ea4a60bef2d8",
     "forge/authority.py": "dc3b592eeb2deba8e5778887f68c1435c4b04a7b215bc6b7f028c8a995563b41",
     "forge/build_measurements.py": "6ff2d3ac787003271ddfdc51e29d17836498d75947663bbd05ebd77299e76fa8",
@@ -189,9 +189,9 @@ RUNTIME_MANIFEST = {
     "forge/direct.py": "b01307115c0fd6339f30aaf1627b5ba610358ce2910ea7b78f225c25172b3803",
     "forge/doctor.py": "f312f65bf653d12d8ce8f16e2e1cfa02e48b6b4a77d28a1c78d636b63cbb7aaf",
     "forge/evaluations.py": "302b70123f249a29d5e15b082b55335be1cc7e1ee5c4ce69514cc41bb2fe93ff",
-    "forge/evidence.py": "b162cdd6f77960163dd7b2fc43fa572ccbd723f9777097c60cfdcd7d689c13ae",
+    "forge/evidence.py": "34772c78fda9f3749f944202604a2df4f914523cbc1c5336a6b11e3edd5aec86",
     "forge/example_rounds.py": "6f936c4dab1fdf501caaed7fcf339000cd6ec961b5ce2905abf5e01476dee10c",
-    "forge/flights.py": "91062c5c9a4eddbcdb91f4405e606fb2b565792c34b25830de9bced57a3e46e4",
+    "forge/flights.py": "62de2028d63f04b155c7e5763b084422f21f32880aef2968c2eaaba9b3ff98b6",
     "forge/gates.py": "5fbd9a87344e780bde5b8c990038c0ccec3e8dbb39286e94525878a9b294f3aa",
     "forge/group_evidence.py": "47f3d70460767799b99b3f22982d82a30440647cb1eaef95dca2b8a0660b540a",
     "forge/handoff.py": "24161c84f4c9c3df75201ea50958198ab65ec63b4ff567992571b3f6fef241da",
@@ -203,7 +203,7 @@ RUNTIME_MANIFEST = {
     "forge/journeys.py": "62672e06793efae842f4ef3aa91998097f21125f232ade1bf7a6ee179b3f6d26",
     "forge/lessons.py": "1b1d4b101fa8e31a4f09adc65c58b3c01872b4e4dece0ce90a2bd9285205be9b",
     "forge/locks.py": "6e397a9f89373971dcac166c0fb71b14f8e736acac26d49ad99903fbcc9c7ff1",
-    "forge/markdown.py": "e44c1a1928dabf28b17f3ae2ef79fe3bab143c257a6ee2becdb0ac8291d831f5",
+    "forge/markdown.py": "5c9a275ca598e77d48079ff6e970dc2526ac4e639bb6c6206d1bfe4c2dddbf2f",
     "forge/models.py": "939f0ff5b2936143e7265657dd51f3fc757d02a85cf68b796e8b939100efafec",
     "forge/mutable_inputs.py": "cdffa35ee14a0d7158532b0db80a9a89f89d2688a0d3b6c21e15fe54d0ef741e",
     "forge/mutants.py": "c3caa0961c033743f942207fee3e65b93f9fe990483c58013411d42bfdca402f",
@@ -232,7 +232,7 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "f236e0929ae1da8ebbca485e4298dc25595b51d97ebdf261ca69611fa6d72959",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "308df6d7434a7d76bb8d8e00d2274bce7a8b63815f8bdf9982aab9f2fbaa5858",
+    "forge/sources.py": "f2ae3157ee0fb2806a72b73fc9d8d5c75cf1adcedecd4dc10d3e3ae2702ead32",
     "forge/state.py": "6d3b10ff62fa25957e13dbfa8c577601f1b3c8b205a96cafb20960a9cec600b2",
     "forge/state_first.py": "02f6f5e85f8d4b2562b27655f9076a835886f150a93a35303e8e62d834709394",
     "forge/status.py": "d7dd3ece4fc46328361e07515276118d03584102187ee40b1d84a9f25296b6aa",
@@ -250,7 +250,7 @@ RUNTIME_MANIFEST = {
     "forge/transaction_state.py": "1ee1194d0816d63b3c4afae1ffd21408ed6251a013a50eea934f894a87fc3c8b",
     "forge/unit12_adapter.py": "e46f06441ddce35225be69ea559ce910b9b71c5fa5d0c5f0e98677fd8298ba36",
     "forge/validation.py": "072b5e74b5fa2f3b492fbaea8fb4ce4060a7390dd8beaf992b8e3af102d8fb35",
-    "forge/verification.py": "59be31fb63a3813b02a8e57c2415a1aa231827a6ce531e4d2762e28f29d3250e",
+    "forge/verification.py": "43b3e21e7d1119cdb76223d80ff2ca4fb42b533c19749dc68d5b1740e512cbdc",
     "forge/verification_allowance.py": "a380e9271095e919b98ecd24d77e68e01e252897e613190810db6e09ef050c28",
     "forge/workflows.py": "0f2be5951758a6016d9d598d3fb216b7d0ead5dd2df135e1ce47b8ddd6c72a6b"
 }
