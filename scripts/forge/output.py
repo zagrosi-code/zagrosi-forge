@@ -680,7 +680,7 @@ def _relative(value: Any, roots: tuple[str, ...]) -> Any:
     return value.replace(os.sep, "/") if os.name == "nt" else value
 
 
-def _shell_command(argv: list[str], roots: tuple[str, ...]) -> str:
+def shell_command(argv: list[str], roots: tuple[str, ...] = ()) -> str:
     interpreter, launcher, *args = argv
     # The check after -- stays byte-identical: a compatibility candidate must repeat its baseline exactly.
     split = args.index("--") if "--" in args else len(args)
@@ -713,7 +713,7 @@ def _agent_entry(value: dict[str, Any], roots: tuple[str, ...], *, repeat_packet
         if key == "commands" and isinstance(item, dict) and set(item) <= _WORKFLOW_COMMANDS:
             chosen = next((name for name in _NEXT_COMMANDS if name in item), None)
             if chosen:
-                view["next_command"] = _shell_command(item[chosen], roots)
+                view["next_command"] = shell_command(item[chosen], roots)
             continue
         if key == "packet" and isinstance(item, dict) and item.get("success") is not False:
             # With one ready section, the setup or record entry before activation already sent this packet.

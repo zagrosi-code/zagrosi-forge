@@ -399,6 +399,16 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py team status"],
     },
     {
+        "name": "hooks", "phase": "utility",
+        "summary": "Install opt-in project hooks.",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py hooks install --host claude --planning-dir planning/01-auth --dry-run"],
+    },
+    {
+        "name": "resume", "phase": "implement",
+        "summary": "Print the resume brief.",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py resume --planning-dir planning/01-auth"],
+    },
+    {
         "name": "provider-status", "phase": "utility",
         "summary": "Check reviewer login.",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py provider-status --check-auth"],

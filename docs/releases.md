@@ -1,5 +1,18 @@
 # Releases
 
+## 0.7.31 — opt-in project hooks
+
+- New `hooks install --host claude|codex --planning-dir <run> [--stop-gate] [--dry-run]` writes Forge's [project hooks](../skills/zagrosi-forge/references/hooks.md) into `.claude/settings.json` or `.codex/hooks.json`. Other settings and hooks stay as they were, a reinstall replaces only Forge's entries, and `--dry-run` prints the exact file without writing it. `hooks uninstall` removes only Forge's entries. Install refuses user configuration, symbolic links and unreadable files. The plugins still ship no hooks.
+- Each hook runs the helper, which answers from the run's records:
+  - **Permission** (`PermissionRequest`): allows exactly `python3 "<plugin_root>/scripts/zagrosi_skills.py"` followed by `status`, `next-section`, `team status` or `resume`, matched word for word. Any metacharacter, expansion, chaining, redirection or other subcommand gets no decision.
+  - **Compaction brief** (`SessionStart` after compaction): section, stage, next action, owned files and open rulings, in at most 4,000 characters. The new read-only `resume --planning-dir` command prints the same brief.
+  - **Scope line** (`UserPromptSubmit`): the active section and its owned files.
+  - **Stop gate** (opt-in): blocks a stop once while a section is unrecorded, a receipt is stale or the final integration receipt is missing, and names the exact postflight command.
+- Only the Stop gate blocks. Without a run, hooks print nothing. On errors they exit 1, which both hosts report without blocking, including when Forge has moved and the helper is gone.
+- `hooks self-test` runs every installed entry with sample events and compares its answers with what Forge computes from the same records.
+
+No model trials were run for this release.
+
 ## 0.7.21 — model tiers per role
 
 - [Providers](../skills/zagrosi-forge/references/providers.md#model-tiers) map each delegated role to a model tier: Fast for locating code and bounded research, Mid for section review, and the most capable model for the whole-change review and its re-review, the section review of a one-section plan, which replaces it, Debug's `model` escalation, a Debug fix attempt after a failed one and the sealed acceptance-test author. A model the user names for a tier, in the request or in agent instructions such as `CLAUDE.md` or `AGENTS.md`, replaces the default.
