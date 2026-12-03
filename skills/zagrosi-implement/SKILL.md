@@ -114,7 +114,8 @@ hooks. Do not push, open PRs, deploy, or watch without existing authorization.
 
 Review the diff and affected callers for justified cleanup. Reuse a fresh
 integration receipt from the last section; otherwise capture the full
-`test_command` once with `implement-verify` **without** `--section`. Run one final
+`test_command` once with `implement-verify` **without** `--section`. Then run the
+[whole-change review](references/finish-review.md). Run one final
 postflight without `--run-tests`. The receipt must match final code and contracts;
 later edits require refreshed verification.
 
