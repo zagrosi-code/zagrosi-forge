@@ -1,5 +1,12 @@
 # Releases
 
+## 0.8.3 — concurrent commands wait for each other
+
+- A command that finds another nicodeen command holding local state now waits up to 60 seconds for it, retrying with backoff, instead of giving up after 5. Team commands from linked worktrees of one clone hold the team lock across their board fetch and push, and section records hold the plan's state lock for their whole command, so on a slow machine the second command failed with `team-local-busy` or "Timed out waiting for state lock" while the first was still working. Installs keep their 30-second wait.
+- A team lock failure other than another command holding it is reported at once as `team-local-error`, not as `team-local-busy` after the wait.
+
+No model trials were run for this release.
+
 ## 0.8.2 — debug fix gates see only the code
 
 - A debug fix's tree is the target's code without the plan's own files, so editing the plan or its spec no longer counts as a change, including for a plan kept in its target. Once a fix failed on a tree, a change outside it, such as rebuilt ignored output, passes the gate when the check is captured passing there as `--evidence` since its last failing run; the fix names that run as `seen_passing`, which `traceability` shows, and warns, since a flaky check can pass by chance. Until a fix has failed there, a chance pass never stands in for a change.

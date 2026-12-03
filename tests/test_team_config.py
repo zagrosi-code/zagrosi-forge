@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from forge_test_helpers import load_zagrosi_module
+from forge_test_helpers import hold_lock_for, load_zagrosi_module
 from test_team_git import board, git, repositories
 
 
@@ -54,6 +54,23 @@ def test_state_survives_reopen_and_worktrees_have_separate_identity(repositories
         linked.save(other)
     with local.locked():
         assert local.checkout(local.load())["pending"] == receipt
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_state_lock_outlasts_a_peer_publication_before_reporting_busy(repositories, monkeypatch, stuck):
+    # A linked worktree's command holds the lock across its board fetch and push.
+    _, (alice, _) = repositories
+    forge = load_zagrosi_module()
+    local = forge.team_config.LocalTeam(forge.team_git.Repository.discover(alice))
+    budget = forge.storage.LOCK_WAIT_SECONDS
+    elapsed = hold_lock_for(monkeypatch, forge.storage, budget + 1 if stuck else 7)
+    if stuck:
+        with pytest.raises(forge.team_state.TeamError) as busy, local.locked():
+            pass
+        assert busy.value.code == "team-local-busy" and elapsed[0] >= budget
+        return
+    with local.locked():
+        assert elapsed[0] >= 7
 
 
 def test_marker_symlink_cannot_redirect_discovery_or_creation(repositories, tmp_path):

@@ -422,7 +422,7 @@ def test_failed_required_setup_gate_returns_failure_and_preserves_artifacts(work
 @pytest.fixture
 def serialization_lock(workspace, monkeypatch):
     original = workspace[0].storage.file_lock
-    # Exercise the real OS lock without a five-second contention wait per case.
+    # Exercise the real OS lock without the full contention wait per case.
     monkeypatch.setattr(workspace[0].storage, "file_lock", lambda path: original(path, timeout_seconds=0))
     return original
 

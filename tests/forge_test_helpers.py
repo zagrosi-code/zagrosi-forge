@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 from functools import cache
 import os
@@ -135,6 +136,28 @@ def without_user_excludes(repo: Path) -> None:
 def load_zagrosi_module(script: Path = SCRIPT):
     from runtime_support import load_runtime
     return load_runtime(script)
+
+
+def hold_lock_for(monkeypatch, storage, seconds: float) -> list[float]:
+    """Report every OS lock busy for `seconds` on a fake clock that only waiting advances."""
+    elapsed = [0.0]
+    monkeypatch.setattr(storage, "time", SimpleNamespace(
+        monotonic=lambda: elapsed[0], sleep=lambda delay: elapsed.__setitem__(0, elapsed[0] + delay)))
+    if os.name == "nt":
+        import msvcrt
+        module, name, acquire = msvcrt, "locking", msvcrt.LK_NBLCK
+    else:
+        import fcntl
+        module, name, acquire = fcntl, "flock", fcntl.LOCK_EX | fcntl.LOCK_NB
+    original = getattr(module, name)
+
+    def busy_until_peer_finishes(fd, operation, *rest):
+        if operation == acquire and elapsed[0] < seconds:
+            raise OSError(errno.EAGAIN, "Simulated peer command")
+        return original(fd, operation, *rest)
+
+    monkeypatch.setattr(module, name, busy_until_peer_finishes)
+    return elapsed
 
 
 def write_test_command(planning_dir: Path, declared: str) -> None:

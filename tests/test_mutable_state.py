@@ -1,5 +1,6 @@
 """Mutable completion stays current and survives concurrent writers."""
 
+import errno
 import json
 import os
 import subprocess
@@ -7,7 +8,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, run_cmd
+from forge_test_helpers import ROOT, hold_lock_for, run_cmd
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -175,6 +176,30 @@ with forge.storage.file_lock(Path(sys.argv[3])):
     with forge.storage.file_lock(path, timeout_seconds=.1):
         forge.storage.write_json(path, {"released": True})
     assert json.loads(path.read_text()) == {"released": True}
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_lock_outlasts_a_slow_peer_command(forge, tmp_path, monkeypatch, stuck):
+    # A peer holds the lock for its whole command, which a slow machine stretches past the old five seconds.
+    budget = forge.storage.LOCK_WAIT_SECONDS
+    elapsed = hold_lock_for(monkeypatch, forge.storage, budget + 1 if stuck else 7)
+    if stuck:
+        with (pytest.raises(TimeoutError, match="Timed out waiting for state lock"),
+              forge.storage.file_lock(tmp_path / "state.json")):
+            pass
+        assert elapsed[0] >= budget
+        return
+    with forge.storage.file_lock(tmp_path / "state.json"):
+        assert elapsed[0] >= 7
+
+
+def test_lock_errors_other_than_contention_are_not_retried(forge, tmp_path):
+    descriptor = os.open(tmp_path / "lock", os.O_RDWR | os.O_CREAT)
+    os.close(descriptor)
+    with (pytest.raises(OSError) as error,
+          forge.storage.exclusive_lock(descriptor, 1, lambda: AssertionError("retried as contention"))):
+        pass
+    assert error.value.errno == errno.EBADF
 
 
 def test_concurrent_independent_records_preserve_both(tmp_path):

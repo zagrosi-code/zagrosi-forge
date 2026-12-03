@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -117,47 +118,62 @@ def absolute_path_no_follow(raw: str | os.PathLike[str]) -> Path:
     return Path(os.path.abspath(os.fspath(expanded)))
 
 
+# Commands hold these locks across Git and subprocess work, so a waiter must
+# outlast a peer's whole command. The OS releases a lock when its owner exits,
+# so a long wait never outlives a crashed peer.
+LOCK_WAIT_SECONDS = 60.0
+_LOCK_BUSY = frozenset({errno.EACCES, errno.EAGAIN, errno.EDEADLK})
+
+
+def _lock_first_byte(descriptor: int, *, release: bool = False) -> None:
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_UNLCK if release else msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(descriptor, fcntl.LOCK_UN if release else fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 @contextmanager
-def file_lock(path: Path, timeout_seconds: float = 5.0):
+def exclusive_lock(descriptor: int, timeout_seconds: float, busy: Callable[[], Exception]):
+    """Hold an OS lock on descriptor, retrying with capped backoff; raise busy() once the wait runs out."""
+    deadline = time.monotonic() + timeout_seconds
+    delay = 0.01
+    while True:
+        try:
+            _lock_first_byte(descriptor)
+            break
+        except OSError as exc:
+            if exc.errno not in _LOCK_BUSY:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise busy() from exc
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, 0.1)
+    try:
+        yield
+    finally:
+        _lock_first_byte(descriptor, release=True)
+
+
+@contextmanager
+def file_lock(path: Path, timeout_seconds: float = LOCK_WAIT_SECONDS):
     """Lock a stable sibling inode; the OS releases it when its owner exits."""
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_name(f"{path.name}.lock")
-    if os.name == "nt":
-        import msvcrt
-        def acquire(handle):
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        def release(handle):
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-        def acquire(handle):
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        def release(handle):
-            fcntl.flock(handle, fcntl.LOCK_UN)
     with lock_path.open("a+b") as handle:
         if handle.tell() == 0:
             handle.write(b"\0")
             handle.flush()
-        deadline = time.monotonic() + timeout_seconds
-        while True:
-            try:
-                acquire(handle)
-                break
-            except OSError as exc:
-                if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                    raise
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"Timed out waiting for state lock: {lock_path}") from exc
-                time.sleep(0.01)
-        try:
+        with exclusive_lock(handle.fileno(), timeout_seconds,
+                            lambda: TimeoutError(f"Timed out waiting for state lock: {lock_path}")):
             yield
-        finally:
-            release(handle)
 
 
-def update_json_locked(path: Path, default_factory, mutator, timeout_seconds: float = 5.0) -> dict[str, Any]:
+def update_json_locked(path: Path, default_factory, mutator,
+                       timeout_seconds: float = LOCK_WAIT_SECONDS) -> dict[str, Any]:
     with file_lock(path, timeout_seconds):
         state = load_json(path) if path.exists() else default_factory()
         mutator(state)
