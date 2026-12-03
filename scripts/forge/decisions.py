@@ -26,6 +26,9 @@ LOG_MARKERS = frozenset({"reversibility", "decided by"})
 BLANK = {"", "-", "none", "n/a", "tbd", "todo", "pending"}
 CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
 DELIMITER_RE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?")
+# Blocks that end a table body; any other non-blank line is one more row, as GitHub renders it.
+BLOCK_START_RE = re.compile(r" {0,3}(?:#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|\d{1,9}[.)](?:\s|$)|<)")
+LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
 
 
 def decision_findings(
@@ -40,7 +43,7 @@ def decision_findings(
     `requirement_ids` and nothing else; None means the route has no requirement IDs.
     """
     findings: list[_models.Finding] = []
-    seen: dict[str, tuple[str, ...]] = {}
+    seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
         for header, rows in _tables(text):
             names = [re.sub(r"[^a-z]+", " ", cell.lower()).strip() for cell in header]
@@ -57,37 +60,46 @@ def decision_findings(
                 ))
             for row in rows:
                 cells = {name: _clean(row[index]) if 0 <= index < len(row) else "" for name, index in columns.items()}
-                row_findings = _row_findings(path, cells, seen, requirement_ids)
-                # A malformed log still surfaces its costly defaults.
-                findings.extend(item for item in row_findings if not missing or item.severity == "high")
+                if missing:
+                    # A malformed log still surfaces its costly defaults but claims no IDs.
+                    findings.extend(item for item in _row_findings(path, cells, {}, requirement_ids) if item.severity == "high")
+                else:
+                    findings.extend(_row_findings(path, cells, seen, requirement_ids))
     return findings
 
 
 def _row_findings(
     path: Path,
     cells: dict[str, str],
-    seen: dict[str, tuple[str, ...]],
+    seen: dict[str, set[tuple[str, ...]]],
     requirement_ids: Collection[str] | None,
 ) -> list[_models.Finding]:
     decision = cells["ID"]
-    content = tuple(" ".join(value.split()).casefold() for value in cells.values())
+    label = decision or "A decision log row"
+    reversibility, decider = cells["Reversibility"].lower(), cells["Decided by"].lower()
     findings = []
+    if reversibility in COSTLY and decider == "default":
+        findings.append(_quality.finding(
+            "high", "costly-default-decision",
+            f"{label} is {reversibility} but was decided by default and never put to the user.", path,
+            "Ask the user with a recommended answer and its consequence, then log their answer as Decided by: user.",
+        ))
     if not DECISION_ID_RE.fullmatch(decision):
         findings.append(_quality.finding("medium", "invalid-decision-row", f"Decision log row needs a DEC-* ID, not {decision!r}.", path))
-    elif decision not in seen:
-        seen[decision] = content
-    elif seen[decision] == content:
+        return findings
+    variants = seen.setdefault(decision, set())
+    content = tuple(" ".join(value.split()) for value in cells.values())
+    if content in variants:
         return []
-    else:
+    if variants:
         findings.append(_quality.finding("medium", "duplicate-decision", f"{decision} names two different decisions.", path))
-    label = decision or "A decision log row"
+    variants.add(content)
     if requirement_ids is not None:
         linked = _markdown.requirement_ids(cells["REQ"])
         unknown = sorted(set(linked) - set(requirement_ids))
         if not linked or unknown:
             message = f"{label} links unknown requirements: {', '.join(unknown)}." if unknown else f"{label} links no REQ-* requirement."
             findings.append(_quality.finding("medium", "decision-traceability-gap", message, path))
-    reversibility, decider = cells["Reversibility"].lower(), cells["Decided by"].lower()
     if reversibility not in REVERSIBILITY:
         findings.append(_quality.finding(
             "medium", "invalid-decision-row", f"{label} Reversibility must be {', '.join(REVERSIBILITY)}, not {reversibility!r}.", path))
@@ -96,41 +108,38 @@ def _row_findings(
             "medium", "invalid-decision-row", f"{label} Decided by must be {' or '.join(DECIDERS)}, not {decider!r}.", path))
     if cells["Decision"].lower() in BLANK or cells["Rationale"].lower() in BLANK:
         findings.append(_quality.finding("medium", "invalid-decision-row", f"{label} needs a Decision and a Rationale.", path))
-    if reversibility in COSTLY and decider == "default":
-        findings.append(_quality.finding(
-            "high", "costly-default-decision",
-            f"{label} is {reversibility} but was decided by default and never put to the user.", path,
-            "Ask the user with a recommended answer and its consequence, then log their answer as Decided by: user.",
-        ))
     return findings
 
 
 def _tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
     """GitHub-style tables outside fences and comments: optional outer pipes, escaped `\\|` in cells.
 
-    Unlike `markdown.markdown_tables`, a row missing an outer pipe stays in its table,
-    so a log cannot hide a row from these checks.
+    Unlike `markdown.markdown_tables`, a row missing an outer pipe or a pipe-less line
+    stays in its table, so a log cannot hide a row from these checks.
     """
     tables: list[tuple[list[str], list[list[str]]]] = []
     lines = _unfenced_lines(text)
-    for number, line in enumerate(lines[:-1]):
-        delimiter = lines[number + 1].strip()
+    number = 0
+    while number < len(lines) - 1:
+        line, delimiter = lines[number], lines[number + 1].strip()
+        number += 1
         if "|" not in line or not DELIMITER_RE.fullmatch(delimiter) or len(_cells(line)) != len(_cells(delimiter)):
             continue
         rows = []
-        for row in lines[number + 2:]:
-            if not row.strip() or not CELL_BORDER_RE.search(row):
+        for row in lines[number + 1:]:
+            if not row.strip() or BLOCK_START_RE.match(row):
                 break
             rows.append(_cells(row))
         tables.append((_cells(line), rows))
+        number += 1 + len(rows)
     return tables
 
 
 def _cells(line: str) -> list[str]:
     cells = CELL_BORDER_RE.split(line.strip())
-    if cells and not cells[0].strip():
+    if len(cells) > 1 and not cells[0].strip():
         cells = cells[1:]
-    if cells and not cells[-1].strip():
+    if len(cells) > 1 and not cells[-1].strip():
         cells = cells[:-1]
     return [cell.strip().replace("\\|", "|") for cell in cells]
 
@@ -143,7 +152,7 @@ def _unfenced_lines(text: str) -> list[str]:
     """Visible lines with fenced blocks blanked, so examples never form or join a log."""
     lines: list[str] = []
     fence = None
-    for line in _markdown.visible_markdown(text).splitlines():
+    for line in LINE_BREAK_RE.split(_markdown.visible_markdown(text)):
         if fence:
             if _markdown.markdown_fence_closes(line, *fence):
                 fence = None

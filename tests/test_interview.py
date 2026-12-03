@@ -200,6 +200,18 @@ def test_legacy_decision_notes_stay_unchecked(forge, tmp_path, capsys):
     pytest.param("| Step | Reversibility | Rollback |\n|---|---|---|\n| Drop the column | irreversible | Restore the backup. |\n",
                  [], id="other-reversibility-table"),
     pytest.param(DECISION_LOG + DECISION_ROWS + DECISION_ROWS.splitlines(keepends=True)[0], [], id="exact-copy"),
+    pytest.param(DECISION_LOG + "Defaults below.\n| DEC-001 | REQ-001 | Drop the column | irreversible | default | Faster. |\n",
+                 ["costly-default-decision", "invalid-decision-row"], id="pipe-less-line-stays-a-row"),
+    pytest.param(DECISION_LOG + "| DEC-001 | REQ-001 | Drop\u2028the column | costly | default | Faster. |\n",
+                 ["costly-default-decision"], id="unicode-line-separator-in-cell"),
+    pytest.param(DECISION_LOG + DECISION_ROWS + "## Next\nA note | with a pipe\n", [], id="heading-ends-the-log"),
+    pytest.param("A|B|C|D|E|F\n-|-|-|-|-|-\n" + DECISION_LOG + "| DEC-001 | REQ-001 | Drop | costly | default | Why. |\n",
+                 [], id="rows-of-an-earlier-table"),
+    pytest.param(DECISION_LOG + "".join(f"| DEC-001 | REQ-001 | {text} | reversible | user | Fits. |\n" for text in ("Set Foo", "Set foo", "Set foo")),
+                 ["duplicate-decision"], id="duplicate-reported-once"),
+    pytest.param("| ID | Decision | Reversibility | Decided by |\n|---|---|---|---|\n| DEC-001 | Drop | reversible | user |\n\n"
+                 + DECISION_LOG + "| DEC-001 | REQ-001 | Drop | reversible | user |  |\n",
+                 ["decision-log-columns", "invalid-decision-row"], id="malformed-log-claims-no-ids"),
 ])
 def test_decision_logs_parse_like_github_tables(forge, log, expected):
     findings = forge.decisions.decision_findings([(Path("spec.md"), log)], {"REQ-001"})
