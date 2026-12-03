@@ -1,8 +1,9 @@
 # Releases
 
-## 0.7.34 — delivery certificates
+## 0.7.33 — delivery certificates
 
 - `certificate build STATEMENT` turns a committed statement that passes every `attest-verify --require-records` check into a [delivery certificate](attestations.md#delivery-certificates): one self-contained HTML page a client can read, the same bytes for the same statement on any machine. It shows the delivered Git tree, plan, Forge version and dates; each requirement with the work items covering it and their failing, passing, late red and integration runs; the Finish rulings with the reviewer's model; the records' SHA-256; a panel with the statement's SHA-256 and the commands that recheck it, `gh attestation verify` included; and what the certificate does not prove. It loads nothing from the network, prints on A4 and Letter, and reads on a phone. It is written beside the checkout, never inside it, so it cannot dirty the work tree or get committed.
+- A work item whose review was deferred to the whole-change review says so.
 - The statement rides along as inert JSON, with `<`, `>`, `&`, U+2028 and U+2029 escaped; the page has no executable script. Recorded strings are escaped as text, invisible and bidirectional characters show as `[U+XXXX]`, and home-folder paths show as `~/…/NAME`; build repeats attest-build's `private-path` warnings.
 - `certificate verify CERTIFICATE` rechecks the embedded statement, or the one `--statement` names, against the checkout with its records required, renders it again and compares bytes; any edit is reported with the first differing line. Refusals and errors carry codes: `unverified-statement`, `non-canonical-statement`, `uncommitted-statement`, `invalid-certificate`, `renderer-mismatch`, `certificate-mismatch` and more.
 - `attest-build` now writes statements with LF line endings on every platform, so their SHA-256 matches the certificate's.

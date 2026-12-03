@@ -13,8 +13,8 @@ import time
 
 import pytest
 
-from attestation_support import (PLAN, STATEMENT, commit, finish, finished_repository, forge, git, new_repository,
-                                 record_section, run)
+from attestation_support import (PLAN, SECOND, STATEMENT, add_section, commit, finish, finished_repository, forge, git,
+                                 new_repository, record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
@@ -348,6 +348,30 @@ def test_hostile_records_round_trip(runtime, tmp_path):
     assert "\u202e".encode() not in page and page.lower().count(b"</script") == 1 and "[U+202E]" in visible(page)
     code, result = verify(runtime, repo)
     assert code == 0, result
+
+
+def test_deferred_reviews_read_as_deferred_to_the_whole_change_review(runtime, tmp_path):
+    """A lean plan with several sections defers each section's review; the certificate says to what, and verifies."""
+    repo = new_repository(tmp_path / "repo")
+    add_section(repo)
+    for name in (SECTION, SECOND):
+        record_section(runtime, repo, section=name, review="deferred")
+    finish(runtime, repo, rulings=f"Whole-change rulings: test-model: Reviewed: {SECTION}, {SECOND}. No findings.")
+    commit(repo, "implementation")
+    code, result = run(runtime, "attest-build", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
+    assert code == 0, result
+    assert {entry["review"] for entry in statement(repo)["predicate"]["sections"].values()} == {"deferred"}
+    commit(repo, "evidence")
+    code, built = build(runtime, repo)
+    assert code == 0, built
+    assert visible(certificate(repo).read_bytes()).count("; deferred to the whole-change review; recorded ") == 2
+    code, result = verify(runtime, repo)
+    assert code == 0, result
+
+
+def test_every_review_verdict_the_schema_allows_has_client_text(runtime):
+    schema = json.loads((ROOT / "scripts/forge/schemas/forge-evidence-v1.schema.json").read_text(encoding="utf-8"))
+    assert set(schema["$defs"]["section"]["properties"]["review"]["enum"]) <= set(runtime.certificate.REVIEWS)
 
 
 def test_private_path_warnings_name_checkout_and_home(runtime, tmp_path, monkeypatch):

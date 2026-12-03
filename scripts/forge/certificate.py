@@ -36,7 +36,8 @@ _PART = r"[^\\/\s\"'`<>|:;]"
 # Case counts outside drive paths, so routes such as /users/42 stay whole; so do paths in URLs, after a host.
 HOME_PATH = re.compile(rf"(?<![\w.\\/~-])(?:(?:/mnt/[a-z])?/Users/{_PART}+|/home/{_PART}+|/root(?![\w.-])"
                        rf"|[A-Za-z]:[\\/](?i:users)[\\/]{_PART}+)(?P<rest>(?:[\\/]{_PART}*)*)")
-REVIEWS = {"pass": "passed review", "fixed": "passed review after fixes"}
+REVIEWS = {"pass": "passed review", "fixed": "passed review after fixes",
+           "deferred": "deferred to the whole-change review"}
 COMPATIBILITY = {"required": "required", "not_required": "not required", None: "not recorded"}
 STYLE = """\
 :root{color-scheme:light;--ink:#1d2327;--muted:#56606a;--line:#d5dce1;--accent:#1f5f4a;--wash:#f3f6f5}
