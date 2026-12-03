@@ -16,7 +16,7 @@ reviewed change.
 
 - **Plans first:** requirements, owned files and proving tests; [examples](skills/zagrosi-forge/references/examples.md) settle ambiguity.
 - **Builds test-first** and saves progress to disk; another session or host resumes it.
-- **Behavior-preserving cleanup:** passing checks run before the edit and replay unchanged after.
+- **Behavior-preserving cleanup:** passing checks run before edits and replay unchanged after.
 - **Optional second opinions:** Codex, Claude or Gemini review one packet; one agent writes.
 
 [Evaluations](examples/evals/README.md#session-break-protocol) include
@@ -97,7 +97,7 @@ Use $zagrosi-forge:zagrosi-usertest to user-test this app.
 Use $zagrosi-forge:zagrosi-debug to debug this failing test.
 ```
 
-The router picks the phases (`zagrosi-project`, `zagrosi-plan`, `zagrosi-implement`);
+The router picks phases (`zagrosi-project`, `zagrosi-plan`, `zagrosi-implement`);
 planning-only requests stop at the plan. Optional
 [verification allowances](skills/zagrosi-implement/references/verification.md) cap check time.
 
@@ -121,9 +121,10 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" provider-status --check-cli --
 
 Commit `.forge/team.json` to share plans and reserve work across clones and
 hosts ([setup](docs/collaboration.md)). [Section groups](docs/section-groups.md)
-hand a verified PR to another worktree; [delivery status](docs/delivery.md) tracks
+hand verified PRs to other worktrees; [delivery status](docs/delivery.md) tracks
 stacked PRs, checks and deployment ([example](examples/release-handoff/README.md));
-[build reports](docs/build-measurements.md) show verification time.
+[build reports](docs/build-measurements.md) show verification time;
+[`why`](docs/intent-blame.md) traces requirements.
 
 ## Workflows
 
