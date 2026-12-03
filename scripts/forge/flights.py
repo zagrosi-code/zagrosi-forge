@@ -482,6 +482,11 @@ def postflight(args: argparse.Namespace) -> int:
             raise
         except (OSError, ValueError) as exc:
             return _output.print_json({"success": False, "planning_dir": str(planning_dir), "error": str(exc)}, 1)
+        if payload["success"] and payload.get("sections_recorded_complete"):
+            from . import provenance
+
+            # Finish: map each section's surviving hunks while its commits and records are at hand.
+            payload["provenance"] = provenance.finish(planning_dir, Path(payload["target_dir"]))
     else:
         payload = release_postflight_report(_storage.resolve_path(args.plugin_root or _storage.current_plugin_root()), args)
     return _output.print_json(payload, 0 if payload["success"] else 1)

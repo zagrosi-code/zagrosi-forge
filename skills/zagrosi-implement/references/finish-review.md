@@ -168,6 +168,9 @@ Finish summary.
 Findings and rulings become `review` events in
 `implementation/forge-progress.json`. Report the rulings with the Finish summary.
 
+A passing final postflight also records the [provenance map](../../../docs/intent-blame.md)
+that `why` reads, and reports it under `provenance`; a map failure never fails Finish.
+
 ## Learn
 
 After the rulings, on every path, including a skipped or finding-free review,
