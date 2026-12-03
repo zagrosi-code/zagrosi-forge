@@ -1,5 +1,21 @@
 # Releases
 
+## 0.7.9 — proof-weighted review map
+
+- New `review-map` helper command. For each changed code line it reports one status:
+  - **proven:** a green test runs the line and every mutant there is detected, by the normal suite or by sealed acceptance tests.
+  - **weak:** tests run the line, but a mutant there survives, errored, was skipped or is stale, or no current mutation results cover it.
+  - **unproven:** no green test runs the line.
+
+  The [review map](../skills/zagrosi-implement/references/review-map.md) lists line ranges per file with the tests that prove them, shows each surviving mutant as a diff that passes every test, and ranks "look here first" hotspots by gap, decision points and sensitive code (auth, money, migrations, concurrency). It saves Markdown, compact JSON and a PR-body snippet under `implementation/code_review/`, which receipts ignore.
+- The map binds to the current passing integration receipt by digest and run. Coverage comes from coverage.py JSON, Istanbul JSON or lcov, detected by content. A report written during that capture is labelled `integration`, so the suite runs once. Otherwise `review-map` can run the argv given after `--`, and nothing else, with `{coverage_dir}` and `COVERAGE_FILE` pointing into the records folder, and charges the verification allowance. That run must exit 0 and leave sources unchanged.
+- PROJECT_CONFIG may declare `coverage_command` as a JSON array. Plan text never runs: `review-map` returns it as an explicit `next_command` to check and run.
+- Mutation results use a versioned `forge-mutation-results` file. A mutant whose original text no longer matches is stale, and results bound to other sources are stale as a whole. A covered line with no mutant counts as proven only when results bound to the receipt's sources mutated its whole file.
+- `review_map.attestation_summary()` returns a digest-bound summary for evidence attestations, or nothing once the integration receipt changes.
+- Finish builds the map once after the whole-change rulings, in a new [review map step](../skills/zagrosi-implement/references/finish-review.md#review-map), and a resumed session rebuilds it when its run no longer matches the integration receipt. It reports proof and never gates completion.
+
+No model trials were run for this release.
+
 ## 0.7.8 — release gate covers skill-linked docs
 
 - The release check (`tools/sync_release.py --check --base`) now asks for a new version when a change reaches files that agents and skills load through relative Markdown links, not only `agents/`, `skills/` and `scripts/`. Before, a fix to `docs/delivery.md`, which the Forge router links, shipped under the old version, so Claude Code installs kept the stale copy.
