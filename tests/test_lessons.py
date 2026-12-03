@@ -58,6 +58,44 @@ def test_check_caps_entries_and_bytes(forge, tmp_path):
         ".forge/lessons.md has 12001 bytes; the cap is 12000. Retire or merge entries."]
 
 
+def test_check_skips_fenced_examples_and_platform_bytes(forge, tmp_path):
+    example = "```markdown\n## Example\napplies_when: anything\n```\n"
+    write(tmp_path, ENTRY + example)
+    report = forge.lessons.check(tmp_path)
+    assert report["entries"] == 1 and report["success"], report
+    write(tmp_path, "## Fenced fields\n" + example.replace("## Example", "retire_when: never"))
+    assert forge.lessons.check(tmp_path)["problems"] == [
+        "Lesson 'Fenced fields' lacks applies_when.", "Lesson 'Fenced fields' lacks retire_when."]
+    # An unclosed fence would hide every later entry from the checks.
+    write(tmp_path, "```\n" + entries(31))
+    assert forge.lessons.check(tmp_path)["problems"] == [".forge/lessons.md has an unclosed code fence."]
+
+    # A byte order mark or the CRLF line endings a Windows checkout writes change nothing.
+    write(tmp_path, b"\xef\xbb\xbf" + ENTRY.encode())
+    assert forge.lessons.check(tmp_path) == {"path": ".forge/lessons.md", "entries": 1, "bytes": len(ENTRY),
+                                             "problems": [], "success": True}
+    write(tmp_path, entries(30, 12_000).replace("\n", "\r\n"))
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and report["bytes"] == 12_000, report
+
+
+@pytest.mark.parametrize("kind", ["folder", "symlink"])
+def test_check_refuses_a_lessons_path_that_is_not_a_regular_file(forge, tmp_path, kind):
+    # A folder would hide the gate, and a link could read outside the target.
+    path = tmp_path / ".forge/lessons.md"
+    path.parent.mkdir()
+    if kind == "folder":
+        path.mkdir()
+    else:
+        (tmp_path / "lessons.md").write_text(ENTRY)
+        try:
+            path.symlink_to(tmp_path / "lessons.md")
+        except OSError as error:
+            pytest.skip(f"symlinks unavailable: {error}")
+    assert forge.lessons.check(tmp_path) == {"path": ".forge/lessons.md", "entries": 0, "bytes": 0,
+                                             "problems": [".forge/lessons.md is not a regular file."], "success": False}
+
+
 @pytest.fixture
 def target(tmp_path):
     path = tmp_path / "repo"
@@ -115,5 +153,15 @@ def test_final_postflight_gates_lessons_only_when_the_file_exists(forge, capsys,
     # Any other new file still stales the receipt.
     write(target, ENTRY)
     (target / "src/extra.py").write_text("VALUE = 1\n")
+    code, payload = postflight(forge, capsys, planning, target)
+    assert code == 1 and payload["blocking_gates"] == ["integration-verification"], payload["blocking_gates"]
+
+
+def test_receipts_ignore_only_the_lessons_file(forge, capsys, tmp_path, target):
+    planning = make_plan(tmp_path / "plan")
+    code, payload = finish(forge, capsys, planning, target)
+    assert code == 0, payload["blocking_gates"]
+    (target / ".forge").mkdir()
+    (target / ".forge/notes.md").write_text("Kept beside the lessons file.\n")
     code, payload = postflight(forge, capsys, planning, target)
     assert code == 1 and payload["blocking_gates"] == ["integration-verification"], payload["blocking_gates"]
