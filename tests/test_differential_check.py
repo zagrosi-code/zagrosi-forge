@@ -13,7 +13,8 @@ from types import SimpleNamespace
 import pytest
 
 import test_sealed_tests as sealed_tests
-from test_compact_plan import make_plan
+from forge_test_helpers import ROOT
+from test_compact_plan import SECTION, make_plan
 from test_sealed_tests import final_gates, git, invoke, record, repository
 
 forge = sealed_tests.forge
@@ -162,7 +163,8 @@ def test_equivalent_cleanup_claims_only_the_exercised_inputs(forge, capsys, clea
 
 def test_divergence_is_a_finding_with_its_reproducer(forge, capsys, cleanup):
     declare(cleanup, {"id": "normalize", "callable": "src.labels:normalize", "examples": [[" a "], ["b"]]},
-            {"id": "helper", "argv": [sys.executable, "-c", "import os; print(os.path.exists('src/helper.py'))"]})
+            {"id": "helper", "argv": [sys.executable, "-c", ("import os; print('GITHUB_TOKEN=' + 'q' * 32); "
+                                                            "print(os.path.exists('src/helper.py'))")]})
     (cleanup.target / "src/labels.py").write_text(CHANGED, encoding="utf-8")
     (cleanup.target / "src/helper.py").write_text("", encoding="utf-8")  # untracked, so absent from the base copy
     code, result = check(forge, capsys, cleanup)
@@ -171,7 +173,9 @@ def test_divergence_is_a_finding_with_its_reproducer(forge, capsys, cleanup):
     first, helper = result["divergences"]
     assert first["reproducer"] == {"callable": "src.labels:normalize", "args": [" a "], "kwargs": {}}
     assert json.loads(first["base"]) == {"returned": "a"} and json.loads(first["head"]) == {"returned": "a "}
-    assert json.loads(helper["base"])["stdout"].strip() == "False" and json.loads(helper["head"])["stdout"].strip() == "True"
+    assert json.loads(helper["base"])["stdout"].split() == ["GITHUB_TOKEN=[REDACTED]", "False"]
+    assert json.loads(helper["head"])["stdout"].split() == ["GITHUB_TOKEN=[REDACTED]", "True"]
+    assert "q" * 32 not in (cleanup.planning / RECEIPT).read_text(encoding="utf-8")
     assert saved(cleanup)["changed_paths"] == ["src/helper.py", "src/labels.py"]
     assert gate_error(forge, capsys, cleanup) == "differential-diverged"
 
@@ -241,6 +245,40 @@ def test_stale_tampered_and_dropped_records_fail_the_final_gate(forge, capsys, c
     (cleanup.planning / RECEIPT).unlink()
     record(forge, capsys, cleanup)
     assert "differential-equivalence" not in final_gates(forge, capsys, cleanup)
+
+
+def test_evidence_statements_and_hidden_index_state_never_pass_as_a_change(forge, capsys, cleanup):
+    declare(cleanup, {"id": "normalize", "callable": "src.labels:normalize", "examples": [[" a "]]})
+    (cleanup.target / "src/labels.py").write_text(TYPED, encoding="utf-8")
+    statement = cleanup.target / ".forge/evidence/change.intoto.json"
+    statement.parent.mkdir(parents=True)
+    statement.write_text("{}\n", encoding="utf-8")
+    code, result = check(forge, capsys, cleanup)
+    assert code == 1 and result["error_code"] == "differential-no-change", result
+    (cleanup.target / "src/labels.py").write_text(CHANGED, encoding="utf-8")
+    git(cleanup.target, "update-index", "--assume-unchanged", "src/labels.py")
+    code, result = check(forge, capsys, cleanup)
+    assert code == 1 and result["error_code"] == "differential-hidden-index-state", result
+    assert "src/labels.py" in result["error"] and not (cleanup.planning / RECEIPT).exists()
+
+
+def test_a_divergence_captured_by_implement_verify_blocks_the_section(forge, capsys, cleanup):
+    (cleanup.target / "src/labels.py").write_text(CHANGED, encoding="utf-8")
+    declare(cleanup, {"id": "normalize", "callable": "src.labels:normalize", "examples": [[" a "]]})
+    planning, target = cleanup.planning, cleanup.target
+    setup = ("implement-setup", "--sections-dir", planning / "sections", "--target-dir", target, "--flight", "off")
+    assert invoke(forge, capsys, *setup)[0] == 0
+    command = ("differential-check", "--planning-dir", planning, "--target-dir", target, "--base", "basis")
+    approve = ("--approve", invoke(forge, capsys, *command)[1]["probes_sha256"])
+    code, verified = invoke(forge, capsys, "implement-verify", "--planning-dir", planning, "--target-dir", target,
+                            "--section", SECTION, "--", sys.executable, ROOT / "scripts/zagrosi_skills.py", *command, *approve)
+    receipt = planning / "implementation/verification" / f"{SECTION}.json"
+    captured = json.loads(receipt.read_text(encoding="utf-8"))
+    assert (captured["outcome"], captured["exit_code"], saved(cleanup)["outcome"]) == ("failed", 1, "diverged"), verified
+    code, blocked = invoke(forge, capsys, "implement-progress", "--planning-dir", planning, "--section", SECTION,
+                           "--stage", "blocked", "--reason", "The cleanup changes normalize; split that change out.",
+                           "--receipt", receipt)
+    assert code == 0, blocked
 
 
 def test_default_base_never_hides_commits_made_since_implement_setup(forge, capsys, cleanup):

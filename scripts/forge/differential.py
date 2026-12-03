@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from . import command_args, gates, mutable_inputs, mutation, probe_runner, proof_inputs, sealed, storage, verification
+from . import command_args, diffs, gates, mutable_inputs, mutation, probe_runner, proof_inputs, sealed, storage, verification
 from .child_process import execute
 from .sealed import SealError
 
@@ -179,7 +179,7 @@ def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str
         if entry:
             meta, _, name = entry.partition(b"\t")
             modes[os.fsdecode(name)] = meta.split(b" ", 1)[0].decode()
-    reverted = sorted(name for name in names if not mutation._left_out(name, prefix))
+    reverted = sorted(name for name in names if not mutation._left_out(name, prefix) and not mutable_inputs.is_statement(name))
     # Every removal comes before any restore, so a case-only rename or a restored link never loses a restored file.
     for name in reverted:
         path = copy / name
@@ -334,6 +334,12 @@ def _reproducer(probe: dict, item: dict | None) -> dict:
     return {"callable": probe["callable"], **(item or {})}
 
 
+def _shown(text: str) -> str:
+    """A result as findings show it: secrets redacted the way receipts redact them, then cut to SHOWN characters.
+    Comparison uses the unredacted text, so differing secrets still diverge."""
+    return json.dumps(_tree(json.loads(text), verification.redact), sort_keys=True)[:SHOWN]
+
+
 def _compare(probe: dict, first: dict, second: dict, head: dict) -> tuple[dict, list[dict]]:
     """The probe's record entry and its divergences, each with the probe and input that reproduce it."""
     entry = {"id": probe["id"], "kind": "command" if "argv" in probe else "callable"}
@@ -343,7 +349,7 @@ def _compare(probe: dict, first: dict, second: dict, head: dict) -> tuple[dict, 
         error = ("base: two runs gave different results; declare normalizations (paths, timestamps, addresses or "
                  "replace) or keep probes from depending on files earlier runs leave")
     if error is not None:
-        return {**entry, "outcome": "error", "error": error, "cases": []}, []
+        return {**entry, "outcome": "error", "error": verification.redact(error), "cases": []}, []
     cases, divergences = [], []
     for index, (item, before, after) in enumerate(zip(first["inputs"], first["texts"], head["texts"])):
         digests = {"base_sha256": hashlib.sha256(before.encode()).hexdigest(),
@@ -352,7 +358,7 @@ def _compare(probe: dict, first: dict, second: dict, head: dict) -> tuple[dict, 
         cases.append({**({"input": item} if item is not None else {}), **digests, "equal": equal})
         if not equal:
             divergences.append({"probe": probe["id"], "case": index, "reproducer": _reproducer(probe, item),
-                                "base": before[:SHOWN], "head": after[:SHOWN]})
+                                "base": _shown(before), "head": _shown(after)})
     return {**entry, "outcome": "diverged" if divergences else "match", "cases": cases}, divergences
 
 
@@ -409,17 +415,22 @@ def run(args) -> int:
         mutation._check_keep(args.keep_env)
         declared, digest = load_probes(planning)
         base_ref, base = _base(planning, target, args.base)
+        if hidden := diffs.hidden_paths(target):
+            raise SealError("differential-hidden-index-state", "Git skips reading " + ", ".join(
+                f"{path} ({flag})" for path, flag in hidden) + ", so the base copy could not match the change; clear "
+                "the flags with git update-index --no-assume-unchanged or --no-skip-worktree, then run the check again.")
         if args.approve != digest:
             return _approval(args, planning, target, declared, digest, base_ref)
         started, started_at = time.monotonic(), storage.now_iso()
+        # No verification lock: implement-verify holds it while it captures this command, so a divergence can stand
+        # as a section's failed receipt. Writes are atomic, and the snapshot check below catches concurrent edits.
         with tempfile.TemporaryDirectory(prefix="forge-differential-", ignore_cleanup_errors=True) as temporary:
             copies = {side: Path(temporary).resolve() / side / "target" for side in ("base", "head")}
-            with verification._verification_lock(planning):  # Probes run in the copies, outside the lock.
-                before = mutable_inputs.verification_snapshot(planning, target)
-                head_commit = sealed._checked_git(target, "rev-parse", "HEAD")
-                notes = mutation._copy(target, planning, copies["head"])
-                mutation._copy(target, planning, copies["base"])
-                reverted = _revert(target, planning, base, copies["base"], notes)
+            before = mutable_inputs.verification_snapshot(planning, target)
+            head_commit = sealed._checked_git(target, "rev-parse", "HEAD")
+            notes = mutation._copy(target, planning, copies["head"])
+            mutation._copy(target, planning, copies["base"])
+            reverted = _revert(target, planning, base, copies["base"], notes)
             if not reverted:
                 raise SealError("differential-no-change", f"Nothing differs from the base {base_ref} ({base[:12]}), so "
                                 "the check would prove nothing; name the commit before the cleanup with --base.")
@@ -452,11 +463,10 @@ def run(args) -> int:
                      if value}}
         record["record_sha256"] = mutable_inputs.digest(record)
         path = _receipt_path(planning)
-        with verification._verification_lock(planning):
-            if mutable_inputs.verification_snapshot(planning, target) != before:
-                raise SealError("differential-stale", "Code or plan changed during the differential check; run it again.")
-            verification._archive_receipts(planning, [path])
-            storage.write_json(path, record)
+        if mutable_inputs.verification_snapshot(planning, target) != before:
+            raise SealError("differential-stale", "Code or plan changed during the differential check; run it again.")
+        verification._archive_receipts(planning, [path])
+        storage.write_json(path, record)
         shown = {"receipt_path": str(path), "outcome": record["outcome"], "claim": CLAIM, "base_ref": base_ref,
                  "base_commit": base, "counts": record["counts"], "changed_paths": len(reverted)}
         if record["outcome"] != "equivalent":

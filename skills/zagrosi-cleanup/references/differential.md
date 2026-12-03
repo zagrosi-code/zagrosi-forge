@@ -77,19 +77,26 @@ secrets dropped from the environment unless kept with `--keep-env NAME`, `.git`
 and caches left out. In the base copy every path the change touched, committed
 or not, returns to the base commit; ignored files such as build outputs stay as
 they are on both sides, and changed submodules are left out of the base.
-Nothing changed means nothing to prove: `differential-no-change`. Each probe
+Evidence statements under `.forge/evidence/` never count as a change, and
+nothing changed means nothing to prove: `differential-no-change`. Files Git
+skips reading (assume-unchanged or skip-worktree) are refused
+(`differential-hidden-index-state`) until their flags are cleared. Each probe
 runs twice on the base, which must agree with itself, then once on the change.
 
 ## Read the result
 
-The record is `implementation/verification/differential.json`.
+The record is `implementation/verification/differential.json`. Findings show
+output with secrets redacted the way receipts redact them; comparison uses the
+unredacted output.
 
 - `equivalent`: every probe matched on its exercised inputs.
 - `differential-diverged`: each divergence names the probe, the case and a
   reproducer (the argv, stdin and files, or the callable with its `args` and
   `kwargs`) with both results. Restore the old behavior. If the change is
   intended, it is not cleanup: split it out and ask the user before changing
-  the probe.
+  the probe. To end the section blocked instead, run `next_command` as the
+  argv of `implement-verify --section "{section}" -- …` and cite that failed
+  receipt with `implement-progress --stage blocked`.
 - `differential-probe-error`: a probe proved nothing. Causes: base reruns that
   disagree (declare normalizations, or stop depending on files earlier runs
   leave), timeouts, output over 1 MiB, programs that cannot start, missing type
