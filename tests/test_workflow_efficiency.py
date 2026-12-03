@@ -12,10 +12,9 @@ import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from forge_test_helpers import SCRIPT, load_zagrosi_module, run_script_raw, write_lean_plan_fixture
+from forge_test_helpers import SCRIPT, load_zagrosi_module, run_script_raw, simulate_detached_host, write_lean_plan_fixture
 from runtime_support import load_entrypoint
 from test_runtime_performance import requires_interval_timer
 
@@ -76,8 +75,7 @@ def non_posix_forge(monkeypatch):
     """A fresh runtime on a simulated non-POSIX host where, as on Windows, importing fcntl fails."""
     forge = load_zagrosi_module()
     monkeypatch.setitem(sys.modules, "fcntl", None)
-    # Patch only the gate's view: pathlib on Python 3.11 cannot build paths once os.name changes.
-    monkeypatch.setattr(forge.detached_contract, "os", SimpleNamespace(**(vars(os) | {"name": "nt"})))
+    simulate_detached_host(monkeypatch, forge, "nt")
     return forge
 
 

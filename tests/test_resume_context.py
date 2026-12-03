@@ -10,6 +10,7 @@ from types import ModuleType
 
 import pytest
 
+from forge_test_helpers import simulate_detached_host
 from test_compact_plan import SECTION, make_plan
 
 
@@ -226,6 +227,7 @@ def test_detached_profile_default_remains_solo(forge, workspace, monkeypatch, op
 
     # Exercise real profile dispatch without importing the Unix-only implementation.
     monkeypatch.setitem(sys.modules, "fcntl", None)
+    simulate_detached_host(monkeypatch, forge, "posix")
     detached = ModuleType(forge.package.MODULE_NAMES[f"forge/{module}.py"])
     setattr(detached, handler, dispatch)
     monkeypatch.setitem(sys.modules, detached.__name__, detached)
