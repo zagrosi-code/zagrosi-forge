@@ -232,7 +232,8 @@ def test_outcome_waits_for_compatibility_activation(tmp_path, capsys):
     planning, target = workspace(tmp_path)
     (planning / "implementation").mkdir()  # Set up, but this section is not activated yet.
     (planning / "implementation/zagrosi_implement_config.json").write_text(json.dumps({
-        "sections_dir": str(planning / "sections"), "target_dir": str(target), "planning_dir": str(planning),
+        "sections_dir": str((planning / "sections").resolve()), "target_dir": str(target.resolve()),
+        "planning_dir": str(planning.resolve()),
         "test_command": "uv run pytest tests/test_labels.py", "runtime": "python-uv", "profile": "solo", "depth_mode": "lean",
     }))
     dispute = ("implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "disputed",
