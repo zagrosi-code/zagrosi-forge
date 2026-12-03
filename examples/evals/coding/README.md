@@ -277,6 +277,35 @@ retain the incomplete block and schedule any replacement as a new attempt;
 never erase the original failure. An empty preferred-label list is allowed when
 no candidate is acceptable.
 
+### Direct arm
+
+`compare --direct` adds a `direct` arm: Forge opted into the
+[Direct route](../../../skills/zagrosi-implement/references/direct.md), beside
+current `lean` and the plain agent. It runs at `lean` only and defaults to
+`summary` and `retry-queue`, a feature and a bug fix small enough for Direct's
+entry criteria. Each block rotates the three arms; `--previous-root` adds a
+fourth. The prompt starts Direct with the case request alone, since the shared
+constraints name public APIs. The workflow verdict reads Direct's single record:
+red-to-green proof, a fresh integration run and the whole-change rulings. A record
+converted in place is graded as the state-first plan it became; any other plan
+fails the arm.
+
+```bash
+python /path/to/evaluator/tools/trial_matrix.py compare /tmp/forge-direct \
+  --plugin-root /path/to/current --direct \
+  --model gpt-5.5 --effort medium --repeats 2 --timeout 600
+```
+
+Direct stays opt-in, with the router only suggesting it, until one run shows,
+across every case and repetition, that `direct`:
+
+- accepts at least as many attempts as `current` and `plain`, with no more
+  failed common-quality checks than either;
+- wins blind review against `current` at least as often as it loses;
+- needs at most half of `current`'s median runner time.
+
+Missing timings or blind reviews leave the bar unmet. No such run exists yet.
+
 ### Native hosts and accepted outcomes
 
 The built-in writer adapter supports Codex and Claude Code. Compare Forge and

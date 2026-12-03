@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -105,6 +106,36 @@ def test_skills_describe_state_first() -> None:
         content = (ROOT / "skills" / skill / "SKILL.md").read_text()
         assert f"]({link})" in content and "state-first" in content, skill
         assert len(content.split()) < 1000, skill
+
+
+def test_skills_describe_direct() -> None:
+    forge = load_zagrosi_module()
+    commands = next(action for action in forge.cli.build_parser()._actions
+                    if isinstance(action, argparse._SubParsersAction)).choices
+    stages = next(action for action in commands["direct"]._actions if action.dest == "stage").choices
+    reference = " ".join((ROOT / "skills/zagrosi-implement/references/direct.md").read_text().split())
+    # Every stage the helper accepts is documented, and a new session resumes through status.
+    for stage in stages:
+        assert f"--stage {stage}" in reference, stage
+    for given in ("status --path", "`direct-scope`", f"at most {forge.direct.LINE_LIMIT} changed lines",
+                  "`{planning_dir}/implementation/code_review/whole-change.diff`",
+                  "--stage review --notes 'Whole-change rulings: {model}: {rulings}'", "`Not reviewed: {reason}`",
+                  "[whole-change review](finish-review.md)", "[state-first](state-first.md)"):
+        assert given in reference, given
+    # The router names why a change fits Direct but keeps the default route until the user opts in.
+    router = " ".join((ROOT / "skills/zagrosi-forge/SKILL.md").read_text().split())
+    assert "Direct `status.json` | [Direct](../zagrosi-implement/references/direct.md);" in router
+    for given in ("is opt-in too", "a Git work tree", f"about {forge.direct.LINE_LIMIT} changed lines or fewer",
+                  "no binary files",
+                  "none of its risk triggers, such as a public contract, schema, migration, auth or payments; one owner",
+                  "say so in one line, naming each", "keep the default route unless the user opts in"):
+        assert given in router, given
+    implement = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text().split())
+    # The helper routes a status.json by its mode key, so the skill does too.
+    assert "A `status.json` follows its mode: [state-first](references/state-first.md) or [Direct](references/direct.md)." in implement
+    assert "[Direct](direct.md) follows this review" in (
+        ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text()
+    assert "](skills/zagrosi-implement/references/direct.md)" in (ROOT / "README.md").read_text()
 
 
 # Pre-approved helper commands only read Forge state; commands that write caller-chosen
@@ -310,8 +341,9 @@ def test_delegated_work_returns_before_use() -> None:
                    "Headless `claude -p` offers it", "10 minutes after the last turn"):
         assert phrase in rule, phrase
     for path in ("zagrosi-implement/SKILL.md", "zagrosi-implement/references/state-first.md",
-                 "zagrosi-implement/references/finish-review.md", "zagrosi-cleanup/SKILL.md",
-                 "zagrosi-plan/references/research.md", "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
+                 "zagrosi-implement/references/finish-review.md", "zagrosi-implement/references/direct.md",
+                 "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md", "zagrosi-usertest/SKILL.md",
+                 "zagrosi-debug/SKILL.md"):
         text, link = delegation_text(path)
         assert f"Wait for {link} before recording or editing what they inspect." in text, path
         assert "in the foreground when offered" not in text, path
