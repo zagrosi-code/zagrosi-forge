@@ -238,37 +238,20 @@ def run_sessions(trial: Path, runner: list[str], timeout: int, *, resume_runner=
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, argument_default=argparse.SUPPRESS)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("prepare", "check", "run", "review-template"))
     parser.add_argument("trial", type=Path)
-    parser.add_argument("--case", choices=CASES)
+    parser.add_argument("--case", choices=CASES, default="summary")
     parser.add_argument("--depth", choices=("lean", "standard", "deep"))
-    parser.add_argument("--plugin-root", type=Path, help="Source under test; evaluator stays in this checkout")
+    parser.add_argument("--plugin-root", type=Path, default=ROOT, help="Source under test; evaluator stays in this checkout")
     parser.add_argument("--plain-agent", action="store_true", help="No Forge prompt or workflow requirement")
     parser.add_argument("--telemetry", type=Path)
     parser.add_argument("--review", type=Path, help="Independent review JSON outside the candidate workspace")
-    parser.add_argument("--timeout", type=int)
+    parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--interrupt-after", type=float, help="Kill the first resume-case runner after this many seconds")
     parser.add_argument("--resume-runner", help="JSON argv array for a fresh second session, including a different host if desired")
     parser.add_argument("--runner", nargs=argparse.REMAINDER, help="Agent argv; prompt arrives on stdin, cwd is the disposable workspace")
-    parser.add_argument("--suite", type=Path, help="Frozen task/product suite manifest")
-    parser.add_argument("--task", help="Task ID from the selected suite")
-    parser.add_argument("--arm", help="Arm ID from the selected suite")
-    parser.add_argument("--auth-file", type=Path, help="Existing native credential file; contents are never copied")
-    parser.add_argument("--qualify-loading", action="store_true", help="Authorize fresh native loading qualification for suite run")
     args = parser.parse_args()
-    from coding_trial_suite_cli import dispatch
-    selected = dispatch(args, parser)
-    if selected is not None:
-        result, status = selected
-        print(json.dumps(result, indent=2, allow_nan=False))
-        return status
-    defaults = {"case": "summary", "depth": None, "plugin_root": ROOT, "plain_agent": False,
-                "telemetry": None, "review": None, "timeout": 600, "interrupt_after": None,
-                "resume_runner": None, "runner": None}
-    for name, default in defaults.items():
-        if not hasattr(args, name):
-            setattr(args, name, default)
     trial = args.trial.resolve()
     if bool(args.resume_runner) != bool(args.interrupt_after) or (args.interrupt_after is not None and not 0 < args.interrupt_after < args.timeout):
         parser.error("resume runner requires a positive interrupt-after shorter than timeout")
