@@ -1,0 +1,15 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "nicodeen",
+  "description": "Habit-forming project decomposition, planning and test-first implementation.",
+  "folders": ["docs", "skills", "examples/first-task"],
+  "excludeFolders": ["docs/development", "docs/proposals", "tests"],
+  "excludeFiles": ["releases.md"],
+  "rules": [
+    "Install nicodeen as a plugin: after `claude plugin marketplace add zagrosi-code/nicodeen`, run `claude plugin install nicodeen@zagrosi`; after `codex plugin marketplace add zagrosi-code/nicodeen`, run `codex plugin add nicodeen@zagrosi`. Skill-only installs lack the helper the skills run.",
+    "nicodeen requires Python 3.11+; on Windows, use `python` or `py -3` for `python3`.",
+    "Start with `/nicodeen:nicodeen` in Claude Code or `$nicodeen:nicodeen` in Codex; the router picks the project, plan and implement phases.",
+    "Run helper commands as `python3 \"{plugin_root}/scripts/zagrosi_skills.py\" <command>`, where plugin_root is the installed plugin directory, never the target repository.",
+    "Plans and records are plain files in the planning directory; resume in either host with `status` or `next-section`."
+  ]
+}

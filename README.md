@@ -23,7 +23,7 @@ targeted checks, one integration result.
 [Evaluations](examples/evals/README.md#session-break-protocol) include
 runs where it lost. Skip it for one-line fixes.
 
-[Install](#install) · [Use](#use) · [Multiple models](#multiple-models) · [Privacy](#privacy-and-data) · [Contribute](#contribute)
+[Install](#install) · [Use](#use) · [Output](#what-it-looks-like) · [Multiple models](#multiple-models) · [Privacy](#privacy-and-data) · [Contribute](#contribute)
 
 ## Install
 
@@ -103,6 +103,17 @@ Use $nicodeen:nicodeen to add this feature and finish verification.
 
 The router picks phases (`/nicodeen:project`, `/nicodeen:plan`, `/nicodeen:implement`);
 planning-only requests stop at the plan.
+
+## What it looks like
+
+Finish's [review map](skills/implement/references/review-map.md) shows what the tests
+prove. Its PR summary, from a [test fixture](tests/test_review_map.py):
+
+> **Proof map:** 61% proven · 8 proven · 2 weak · 3 unproven of 13 changed code lines · 1 surviving mutant. Coverage: integration.
+> Look here first:
+> 1. `src/billing.py:12` unproven (money)
+> 2. `src/nocov.py:1` unproven
+> 3. `src/plain.py:2` unproven
 
 ## Multiple models
 
@@ -185,20 +196,7 @@ Support: [GitHub issues](https://github.com/zagrosi-code/nicodeen/issues).
 
 ## Contribute
 
-Runtime/test edits: run `python3 tools/update_runtime_manifest.py`.
-Package membership changes: stage intended files, then run
-`python3 tools/update_package_manifest.py`.
-
-```bash
-python3 tools/update_runtime_manifest.py --check
-python3 tools/update_package_manifest.py --check
-npm ci --prefix tools
-uv run --with pytest python -m pytest
-python3 scripts/zagrosi_skills.py doctor --plugin-root . --strict --pretty
-python3 scripts/zagrosi_skills.py release-check --plugin-root . --pretty
-plugin-scanner verify .
-claude plugin validate . --strict
-```
+See [AGENTS.md](AGENTS.md).
 
 [MIT License](LICENSE) · [Attribution](NOTICE.md)
 

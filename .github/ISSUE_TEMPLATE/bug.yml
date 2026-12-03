@@ -1,0 +1,60 @@
+name: Bug report
+description: nicodeen did something wrong or failed.
+labels: [bug]
+body:
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host
+      options:
+        - Claude Code
+        - Codex
+    validations:
+      required: true
+  - type: input
+    id: host-version
+    attributes:
+      label: Host version
+      description: Output of `claude --version` or `codex --version`.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: nicodeen version
+      description: "`claude plugin details nicodeen@zagrosi` or `codex plugin list` shows it."
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: macOS 26.1, Ubuntu 24.04, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor output
+      description: >-
+        From the plugin root, the folder holding `scripts/zagrosi_skills.py`
+        (`~/.claude/plugins/cache/zagrosi/nicodeen/<version>`, or the same path
+        under `~/.codex`), run
+        `python3 scripts/zagrosi_skills.py doctor --plugin-root <plugin root> --pretty`
+        and paste the output. On Windows use `python` or `py -3`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you asked nicodeen and what it did. Leave out secrets and private code.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+    validations:
+      required: true

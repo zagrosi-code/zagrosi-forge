@@ -82,9 +82,10 @@ BRAND = re.compile(r"(?i)(?<![a-z])forge(?![a-z])|zagrosi-(forge|project|plan|im
 CASED = re.compile(r"(?i)(?<!\w)nicodeen(?!\w)")
 # REQ-001's scope: tracked files only. DEC-002 keeps docs/proposals, past release notes and examples/evals but
 # its README; release notes still get the casing check.
-BRAND_PATHS = ("README.md", "NOTICE.md", "pyproject.toml", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
-               ".codex-plugin/plugin.json", ".agents/plugins/marketplace.json", ".github/workflows/validate.yml",
-               "docs", "skills", "agents", "assets", "examples")
+BRAND_PATHS = ("README.md", "NOTICE.md", "AGENTS.md", ".claude/CLAUDE.md", "context7.json", "pyproject.toml",
+               ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json",
+               ".agents/plugins/marketplace.json", ".github/workflows/validate.yml", ".github/ISSUE_TEMPLATE",
+               ".github/pull_request_template.md", "docs", "skills", "agents", "assets", "examples")
 BRAND_KEPT = ("docs/proposals/", "docs/releases.md", "examples/evals/")
 # (file or "*", Forge-era span, reason): every other match fails, and every entry must still match.
 BRAND_ALLOWED = [
@@ -103,6 +104,7 @@ BRAND_ALLOWED = [
     ("docs/collaboration.md", r"forge-team-", "DEC-002: kept push alias"),
     ("docs/delivery.md", r"forge-delivery\.json", "DEC-002: kept delivery evidence file"),
     (".github/workflows/validate.yml", r"test_benchmark_forge\.py", "DEC-002: tools/benchmark_forge.py's test"),
+    ("AGENTS.md", r"scripts/forge/[\w./*]*", "DEC-002: kept runtime package directory"),
     ("README.md", r"Coming from Forge\?", "migration note: replacing a Forge-era install"),
     ("README.md", r"zagrosi-forge@zagrosi", "migration note: the old plugin id"),
     ("docs/upgrading.md", r"(?i)(?<![a-z])forge(?![a-z])|zagrosi-(forge|project|plan|implement|cleanup|usertest|debug)\b",
