@@ -14,11 +14,13 @@ from detached_test_support import (
     handoff_receipt_for_test,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     ROOT,
     load_zagrosi_module,
 )
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize("section_token", ("S26", "S28"))
 def test_protected_source_observation_uses_exact_git_and_raw_source_contract(
     tmp_path: Path,
@@ -127,6 +129,7 @@ def test_protected_source_observation_uses_exact_git_and_raw_source_contract(
     }
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize(
     ("probe_frames", "expected_code"),
     (
@@ -156,6 +159,7 @@ def test_protected_source_observation_rejects_dirty_and_noncanonical_revision(
     assert caught.value.code == expected_code
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize(
     ("child_code", "expected_code"),
     (
@@ -194,6 +198,7 @@ def test_protected_source_probe_distinguishes_unavailability_from_semantic_failu
     assert caught.value.code == expected_code
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize("section_token", ("S26", "S28"))
 def test_fixed_runner_matches_only_current_implementation_source_bytes(
     tmp_path: Path,
@@ -270,8 +275,8 @@ def test_fixed_command_literals_match_live_constants_and_protocol() -> None:
     with pytest.raises(module.models.DetachedImplementationError) as drift:
         module.unit12_adapter.require_fixed_commands({**live, "HANDOFF_PYTHON": live["HANDOFF_PYTHON"] + "-moved"})
     assert drift.value.code == "handoff-command-drift"
-    protocol = (ROOT / "skills/zagrosi-implement/references/detached-protocol.md").read_text()
-    runner_dirs = {f"{Path(entry['runner']).parent}/" for entry in contract.HANDOFF_SECTION_CONTRACTS.values()}
+    protocol = (ROOT / "skills/zagrosi-implement/references/detached-protocol.md").read_text(encoding="utf-8")
+    runner_dirs = {entry["runner"].rpartition("/")[0] + "/" for entry in contract.HANDOFF_SECTION_CONTRACTS.values()}
     for literal in (live["HANDOFF_GIT"], *runner_dirs):
         assert f"`{literal}`" in protocol
 
@@ -303,6 +308,7 @@ def test_handoff_receipt_must_echo_selected_exact_gate_command_digest(section_to
     assert caught.value.code == "handoff-receipt-drift"
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize(
     ("mode", "link_count", "uid", "gid", "accepted"),
     (
@@ -369,6 +375,7 @@ def test_fixed_gate_runner_metadata_is_exact_and_no_follow(
     assert symbolic.value.code == "unsafe-handoff-dependency"
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize(
     ("link_count", "mode", "uid", "gid", "accepted"),
     (
@@ -425,6 +432,7 @@ def test_fixed_stat_dependency_accepts_supported_link_count_only_with_safe_metad
         assert caught.value.code == "unsafe-handoff-dependency"
 
 
+@DETACHED_POSIX_ONLY
 def test_fixed_executable_dependency_rejects_missing_and_symbolic_link(
     tmp_path: Path,
     monkeypatch,
@@ -448,6 +456,7 @@ def test_fixed_executable_dependency_rejects_missing_and_symbolic_link(
     assert symbolic.value.code == "unsafe-handoff-dependency"
 
 
+@DETACHED_POSIX_ONLY
 def test_handoff_platform_rejects_fixed_stat_path_mutation_before_spawn(
     tmp_path: Path,
     monkeypatch,
@@ -475,6 +484,7 @@ def test_handoff_platform_rejects_fixed_stat_path_mutation_before_spawn(
     assert child_calls == 0
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize(
     ("return_code", "stdout", "stderr", "accepted"),
     (

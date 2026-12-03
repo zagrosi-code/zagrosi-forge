@@ -44,7 +44,7 @@ DETACHED_CONTRACT_RELATIVE_PATH = Path("skills/zagrosi-implement/references/deta
 # The runtime reads this private global-lock anchor; conftest sets one per test.
 DETACHED_LOCK_ANCHOR_ENV = "ZAGROSI_TEST_DETACHED_LOCK_ANCHOR"
 # Detached execution locks with POSIX fcntl, which Windows lacks.
-DETACHED_POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="Detached execution requires POSIX fcntl locks")
+DETACHED_POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="Detached execution requires POSIX fcntl locks, descriptor-relative I/O and file ownership")
 
 # Leave room for the runtime's 120-second gate deadline and its cleanup.
 CLI_TIMEOUT_SECONDS = 180
