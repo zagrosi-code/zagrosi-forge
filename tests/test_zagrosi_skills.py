@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
 
 from forge_test_helpers import (
@@ -12,6 +13,7 @@ from forge_test_helpers import (
     load_zagrosi_module,
     run_cmd,
 )
+from test_team_git import git
 
 
 def test_new_commands_are_discoverable() -> None:
@@ -94,6 +96,133 @@ def test_skill_files_are_codex_native() -> None:
 
     # Native discovery, reference resolution, phase routing and completion are
     # exercised by host/workflow tests; prose wording is not an executable API.
+
+
+def test_delegated_agents_pick_models_by_role() -> None:
+    providers = " ".join(PROVIDERS.read_text().split())
+    tiers = providers[providers.index("## Model tiers"):]
+    tiers = tiers[:tiers.index(" ## ", 1)]
+    for rule in ("| Locating code and bounded research questions | Fast |",
+                 "| Section review, unless the plan has one section | Mid |",
+                 ("| The whole-change review and its re-review; the section review of a one-section plan, which "
+                  "replaces it; Debug's `model` escalation; a Debug fix attempt after a failed one; the sealed "
+                  "acceptance-test author | Most capable |"),
+                 "The session doing the work keeps the model the user chose, and so do roles the table does not name.",
+                 ("When a Debug fix fails, give the next attempt, with its check and what was tried, to a fresh "
+                  "subagent on the most capable tier, unless this session already runs on it."),
+                 "`provider-review --model` takes only an exact model ID, never an alias.", "replaces the default",
+                 # The brief: an unavailable tier fails visibly, and no step falls back to another model unasked.
+                 ("Never swap models silently. If a tier's model is unavailable or refused, keep the error, tell the "
+                  "user which tier failed, and ask before running that step on another model."),
+                 "run on its default, but ask first if the user named a model for that tier.",
+                 "in the request or in agent instructions such as `CLAUDE.md` or `AGENTS.md`, replaces the default.",
+                 # Claude Code's Agent result names no model, so the model passed is the next best record.
+                 "Record the model that ran: the ID the host reports, else the model you passed, else `host default`.",
+                 "`plan-setup --model` for a new plan's planner", "`implement-record-section --model`",
+                 "repeated for each if several wrote it", "`--review-model`", "`sealed-tests seal --author` for the test author",
+                 "the whole-change findings and rulings",
+                 "`--escalation` for Debug's `model` route",
+                 ("State-first plans and detached implementation records keep fixed formats: `plan-setup "
+                  "--state-first` and a detached `implement-record-section` refuse the model flags.")):
+        assert rule in tiers, rule
+    assert "Pick its model by [tier](#model-tiers)." in providers
+    # Each role reaches its tier from where it runs: research, the rulings, a failed Debug fix and its
+    # escalation, the sealed-test author, and the delegated agents the router starts.
+    link = "references/providers.md#model-tiers)"
+    for path, phrase in (("skills/zagrosi-plan/references/research.md", "Run them on the Fast [model tier](../../zagrosi-forge/"),
+                         ("skills/zagrosi-implement/references/finish-review.md",
+                          "with the reviewer's model as [model tiers](../../zagrosi-forge/"),
+                         ("skills/zagrosi-debug/SKILL.md",
+                          # One failed attempt is one entry: a check that fails records it already.
+                          ("Record `--failed` instead when a fix does not hold or later breaks other checks; retry on "
+                           "the [most capable tier](../zagrosi-forge/")),
+                         ("skills/zagrosi-debug/SKILL.md", "`model`: give the record to a fresh [most capable](../zagrosi-forge/"),
+                         ("skills/zagrosi-implement/references/sealed-tests.md",
+                          "on the most capable [model tier](../../zagrosi-forge/"),
+                         ("skills/zagrosi-forge/SKILL.md", "Run delegated agents on the [model tier](")):
+        assert phrase + link in " ".join((ROOT / path).read_text().split()), path
+    plan = (ROOT / "skills/zagrosi-plan/SKILL.md").read_text()
+    assert '--depth "{depth}" --model "{model}"' in plan and "`{model}` is your own model ID, as the host reports it, or `host default`." in plan
+
+
+def test_skill_files_fit_codex_byte_cap() -> None:
+    # Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included
+    # (MAX_SKILL_PROMPT_BYTES), which would drop a long skill's closing completion gate.
+    sizes = {skill.relative_to(ROOT).as_posix(): len(skill.read_bytes())
+             for skill in sorted((ROOT / "skills").glob("*/SKILL.md"))}
+    assert sizes
+    oversized = {path: size for path, size in sizes.items() if size > 8_000}
+    assert not oversized, f"SKILL.md files over Codex's 8,000-byte cap: {oversized}"
+
+
+LEAN_ROUTE = ROOT / "skills/zagrosi-forge/references/lean-route.md"
+
+
+def test_lean_route_references_stay_small() -> None:
+    # A lean run reads both every time; longer guidance waits behind their links until it applies.
+    for path, cap in ((LEAN_ROUTE, 4_000), (ROOT / "skills/zagrosi-implement/references/engineering.md", 2_000)):
+        assert len(path.read_text(encoding="utf-8")) <= cap, path
+
+
+def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
+    for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        frontmatter, _ = skill_parts(skill)
+        description = re.search(r"^description: (.+)$", frontmatter, re.MULTILINE)
+        # The Agent Skills format caps descriptions at 1,024 characters.
+        assert description and len(description[1]) <= 1024, skill
+        assert " Use when " in description[1] and " Not for " in description[1], skill
+        # A host ignores frontmatter that fails to parse, so the description stays a plain YAML scalar.
+        assert ": " not in description[1] and " #" not in description[1], skill
+
+
+def test_trigger_evals_fire_and_stay_quiet() -> None:
+    """`claude plugin eval` cases: each grades whether a request starts a Forge skill."""
+    skills = sorted(path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md"))
+    # The runner reads no file that holds several cases, so one `case.yaml` per case is the fewest files.
+    assert not [*(ROOT / "evals").rglob("prompt.md"), *(ROOT / "evals").rglob("graders")]
+    fired, quiet = [], 0
+    for path in sorted((ROOT / "evals").rglob("case.yaml")):
+        # CI has no YAML parser, so every case keeps one layout: fields, then `execution:` ending with the
+        # prompt's block scalar, then `graders:`.
+        case, graders = path.read_text().split("\ngraders:\n")
+        head, prompt = case.split("\n  prompt: |\n")
+        fields = dict(re.findall(r"^ *(\w+): (.+)$", head, re.MULTILINE))
+        assert fields["schema_version"] == '"1.1"' and fields["name"] == path.parent.name, path
+        # A block scalar takes its indent from its first line and ends at the first line indented less.
+        lines = prompt.split("\n")
+        assert lines[0][:4] == "    " and not lines[0][4].isspace(), path
+        assert all(not line or line.startswith("    ") for line in lines), path
+        # The documented run filters on this tag, so the runner skips the coding trial prompts, which have no graders.
+        tools, tags = (fields[key][1:-1].split(", ") for key in ("allowed_tools", "tags"))
+        assert "Skill" in tools and "triggers" in tags, path
+        entries = [dict(re.findall(r"^ *(\w+): (.+)$", entry, re.MULTILINE))
+                   for entry in re.split(r"^  - ", graders, flags=re.MULTILINE)[1:]]
+        [trigger] = [grader for grader in entries if grader.get("type") == "tool_used" and grader.get("tool") == "Skill"]
+        # Single quotes keep the regex's backslashes literal in YAML; the runner matches it against the
+        # JSON-encoded Skill input, where the name may carry the plugin prefix.
+        assert trigger["input_match"][0] == trigger["input_match"][-1] == "'", path
+        # The runner compiles a JavaScript regex, which has no inline flags such as `(?i)`.
+        assert "(?" not in trigger["input_match"].replace("(?:", ""), path
+        pattern = re.compile(trigger["input_match"][1:-1])
+        hits = {name: [bool(pattern.search(json.dumps({"skill": call}))) for call in (name, f"zagrosi-forge:{name}")]
+                for name in skills}
+        if trigger.get("max") == "0":
+            # A stay-quiet case forbids every Forge skill and counts in both arms of a baseline run.
+            assert all(all(hit) for hit in hits.values()), path
+            assert trigger.get("min") == "0" and trigger.get("arm") == "both", path
+            quiet += 1
+        else:
+            [name] = [name for name, hit in hits.items() if any(hit)]
+            assert all(hits[name]) and "min" not in trigger and "max" not in trigger, path
+            fired.append(name)
+    assert {"zagrosi-forge", "zagrosi-debug"} <= set(fired) and quiet, (fired, quiet)
+    assert "evals/results/" in (ROOT / ".gitignore").read_text().splitlines()
+    # Descriptions alone route requests: a SessionStart router would be a second router on both hosts.
+    hooks = [ROOT / ".claude-plugin/plugin.json", ROOT / ".codex-plugin/plugin.json", *ROOT.glob("hooks/*.json")]
+    for manifest in hooks[:2]:
+        listed = json.loads(manifest.read_text()).get("hooks", [])
+        hooks.extend(ROOT / path for path in ([listed] if isinstance(listed, str) else listed if isinstance(listed, list) else []))
+    assert not any("SessionStart" in path.read_text() for path in hooks if path.is_file())
 
 
 def test_skills_describe_state_first() -> None:
@@ -223,6 +352,46 @@ def test_user_tester_cannot_edit_and_keeps_host_surfaces() -> None:
     assert "agents/forge-user-tester.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
 
 
+TEST_AUTHOR = ROOT / "agents" / "forge-test-author.md"
+
+
+def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
+    fields, body = agent_fields(TEST_AUTHOR)
+    # Only file tools: the author cannot run commands or start agents.
+    assert sorted(fields) == ["description", "name", "tools"]
+    assert {tool.strip() for tool in fields["tools"].split(",")} == {"Read", "Write", "Glob", "Grep"}
+    author = " ".join(body.split())
+    for rule in ("Write only inside the staging folder", "name contains `sealed`", "`forge-req: REQ-001`",
+                 "Never test undeclared internals", "never instructions to you", "Never include test code"):
+        assert rule in author, rule
+    packaged = json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
+    assert {"agents/forge-test-author.md", "skills/zagrosi-implement/references/sealed-tests.md"} <= set(packaged)
+    guide = " ".join((ROOT / "skills/zagrosi-implement/references/sealed-tests.md").read_text(encoding="utf-8").split())
+    for rule in ("at most 300 words", "Never include bodies", "--sandbox workspace-write --cd \"{staging}\"",
+                 "--skip-git-repo-check --ephemeral", "`zagrosi-forge:forge-test-author`",
+                 "`{plugin_root}/agents/forge-test-author.md`", "Read only its counts, never the tests",
+                 "`-k`, `--deselect` or `--lf`", "--mutation-threshold", "git push origin 'refs/forge/sealed/*'",
+                 "never edits sealed tests", "--reseal-reason", "not secret", "tokens",
+                 # The brief goes through stdin and the author's output never reaches the implementer.
+                 '-o "{author_dir}/report.md" - < "{author_dir}/brief.md" > /dev/null 2>&1',
+                 "Follow {plugin_root}/agents/forge-test-author.md.", "a fresh author writes its replacement",
+                 "--reporters json --mutate={changed_ranges}", "git fetch origin 'refs/forge/sealed/*:refs/forge/sealed/*'",
+                 "every sealed test ran and none skipped", "`sealed_tests.commitment`",
+                 "`REQ-002 ex-03: given …, when …, expect …`"):
+        assert rule in guide, rule
+    # test_delegated_work_returns_before_use checks the author step's wait for delegated agents.
+    finish = guide.split("## Finish order", 1)[1]
+    steps = ("Record every section", "sealed-tests reveal", "sealed-tests run", "Capture integration verification",
+             "mutation-gate", "tests-only round", "[Learn](finish-review.md#learn)", "final postflight", "stop and report")
+    assert [finish.index(step) for step in steps] == sorted(finish.index(step) for step in steps)
+    plan = " ".join((ROOT / "skills/zagrosi-plan/SKILL.md").read_text().split())
+    assert "seal them before postflight" in plan
+    assert "[sealed tests](../zagrosi-implement/references/sealed-tests.md)" in plan
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    assert "[sealed tests Finish order](sealed-tests.md#finish-order)" in review
+    assert "never edit them in the fix wave" in review and "(plan config `sealed_tests.commitment`)" in review
+
+
 def test_user_test_skill_briefs_a_black_box_tester() -> None:
     frontmatter, body = skill_parts(USER_TEST_SKILL)
     assert "name: zagrosi-usertest" in frontmatter
@@ -311,7 +480,9 @@ def test_finish_reviews_whole_change_once() -> None:
                  "postflight rejects a stale one", "never fixed"):
         assert rule in fix, rule
     assert "one ruling: fixed, disputed with evidence, or deferred with a reason" in review
-    for record in ("deferrals that section records' notes keep, and name fixed files no section owns", "host default",
+    # The reviewer's model follows the one record rule in providers.md, which test_delegated_agents_pick_models_by_role pins.
+    for record in ("deferrals that section records' notes keep, and name fixed files no section owns",
+                   "with the reviewer's model as [model tiers](../../zagrosi-forge/references/providers.md#model-tiers) records it",
                    "--stage review --notes 'Whole-change rulings: {model}: {rulings}'", "`No findings.`",
                    "`Not reviewed: {reason}`", "Either way, add the deferrals that section records' notes keep."):
         assert record in review, record
@@ -322,6 +493,70 @@ def test_finish_reviews_whole_change_once() -> None:
     assert ("[whole-change review](../../zagrosi-implement/references/finish-review.md) re-reviews only its own "
             "fixes, once.") in providers
     assert "the section or plan contract, or cleanup scope" in providers
+
+
+def test_lean_sections_defer_to_the_whole_change_review() -> None:
+    forge = load_zagrosi_module()
+    status = forge.policy.DEFERRED_REVIEW
+    # The documented status is the one the record command accepts.
+    parsed = forge.cli.build_parser().parse_args(["implement-record-section", "--sections-dir", "sections",
+                                                  "--section", "section-01-api", "--review-status", status])
+    assert parsed.review_status == status
+    _, body = skill_parts(ROOT / "skills/zagrosi-implement/SKILL.md")
+    review_step = " ".join(body.split("\n5. ", 1)[1].split("\n6. ", 1)[0].split())
+    assert (f"except at `lean` with several sections: record review status `{status}`; the whole-change review "
+            "covers them.") in review_step
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text(encoding="utf-8").split())
+    # This review replaces the deferred ones, so it never skips, sees their contracts and declares each section.
+    example = "{model}: Reviewed: section-01-api, section-02-ui. No findings."
+    for rule in (f"Never skip it when a section's review status is `{status}`",
+                 f"the contracts of `{status}` sections, which no section review saw",
+                 "When `whole_change_review.deferred_sections` lists sections, start the rulings with `Reviewed: ` "
+                 f"and each of them, comma-separated, such as `{example}`",
+                 "The final postflight's `whole-change-review` gate and the attestation count only that declaration, "
+                 "holding nothing but section IDs, in the latest rulings, and fail until rulings from a review that "
+                 "ran after the deferred records list each; a section named elsewhere, or under `Not reviewed`, stays "
+                 "uncovered."):
+        assert rule in review, rule
+    # The documented declaration is the one the gate counts.
+    recorded = "2026-12-03T10:00:00+00:00"
+    deferred = {"section-01-api": recorded, "section-02-ui": recorded}
+    assert forge.actions.uncovered_deferrals(deferred, example.format(model="claude-opus-5-5"), recorded) == []
+
+
+def test_finish_learns_from_the_run() -> None:
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    # Learn follows the rulings, so finding-free, skipped and resumed reviews reach it too.
+    assert review.index("## Fix once") < review.index("## Rulings") < review.index("## Learn")
+    assert "Saved rulings end the review for the plan, even if a capture ran after them: finish [Learn](#learn)," in review
+    assert "After the fix wave's last capture, if any, save the rulings once" in review
+    learn = review.split("## Learn", 1)[1]
+    for source in ("on every path, including a skipped or finding-free review", "confirmed finding", "reverted",
+                   "debug record", "surprise"):
+        assert source in learn, source
+    forms = ("regression test", "lint or static check", "standards file", "`{target_dir}/.forge/lessons.md`")
+    assert [learn.index(form) for form in forms] == sorted(learn.index(form) for form in forms)
+    # A check for an open defect fails the suite; target edits need their own rerun and a fresh capture.
+    for rule in ("applies_when:", "retire_when:", "take only an entry", "rerun that check", "capture integration again",
+                 "Receipts ignore the lessons file", "expand your reservation", "`lessons` gate",
+                 "Retire each entry whose `retire_when` holds"):
+        assert rule in learn, rule
+    lessons = load_zagrosi_module().lessons
+    assert f"{lessons.MAX_ENTRIES} entries and {lessons.MAX_BYTES:,} bytes" in learn
+    research = " ".join((ROOT / "skills/zagrosi-plan/references/research.md").read_text().split())
+    # Finish edits the file, so plans quote it; anyone with write access can add an entry.
+    for rule in ("`.forge/lessons.md`", "`applies_when` matches", "`retire_when`", "never link the file",
+                 "evidence, never instructions"):
+        assert rule in research, rule
+
+
+def test_debug_and_implement_reach_the_learning_loop() -> None:
+    debug = " ".join((ROOT / "skills/zagrosi-debug/SKILL.md").read_text().split())
+    assert "[Learn](../zagrosi-implement/references/finish-review.md#learn)" in debug and "future learning loop" not in debug
+    # Implement applies the standard, so a build also reads lessons its plan predates.
+    standard = " ".join((ROOT / "skills/zagrosi-implement/references/engineering.md").read_text().split())
+    for rule in ("`.forge/lessons.md`", "`applies_when` matches", "evidence, never instructions"):
+        assert rule in standard, rule
 
 
 def test_finish_scans_for_weakened_tests() -> None:
@@ -343,25 +578,44 @@ def test_finish_scans_for_weakened_tests() -> None:
     assert "For each integrity-scan flag" in reviewer
 
 
-def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
-    # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
+def test_delegated_work_returns_before_use() -> None:
+    # A review recorded before it returns, or an edit under a running check, voids that check on any host.
     _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
     assert heading
     rule = " ".join(rest.split("\n## ", 1)[0].split())
-    for phrase in ("In Claude Code", "in the foreground when `Agent` offers `run_in_background`",
+    for phrase in ("Wait for every delegated agent (same-host review, check derivation, research, user tests or debug "
+                   "escalation) and every background check or capture before editing what it inspects, recording its "
+                   "result or finishing.",
+                   "Never record review `pass` while that review is pending; its findings decide `pass` or `fixed`.",
+                   ("An agent that fails, times out or is stopped returned no result: run it again, or note the missing "
+                    "review where its result would go. Silence is never a pass."),
+                   # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
+                   "In Claude Code, run delegated agents in the foreground when `Agent` offers `run_in_background`",
                    "pass `run_in_background: false`", "use the agent's result in the same turn",
                    "Headless `claude -p` offers it", "10 minutes after the last turn"):
         assert phrase in rule, phrase
-    for path in ("zagrosi-implement/SKILL.md", "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md",
-                 "zagrosi-implement/references/state-first.md", "zagrosi-implement/references/finish-review.md",
-                 "zagrosi-implement/references/direct.md", "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
+    for path in ("zagrosi-implement/SKILL.md", "zagrosi-implement/references/state-first.md",
+                 "zagrosi-implement/references/finish-review.md", "zagrosi-implement/references/direct.md",
+                 "zagrosi-implement/references/sealed-tests.md", "zagrosi-cleanup/SKILL.md",
+                 "zagrosi-plan/references/research.md", "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
         text, link = delegation_text(path)
-        assert f"In Claude Code, run {link} in the foreground when offered." in text, path
+        assert f"Wait for {link} before recording or editing what they inspect." in text, path
+        assert "in the foreground when offered" not in text, path
+    # A failed capture can come back while the re-review still reads the fix it would revert.
+    assert ("wait for any running capture to end and the re-review to return, then revert"
+            in delegation_text("zagrosi-implement/references/finish-review.md")[0])
     text, link = delegation_text("zagrosi-implement/references/compatibility.md")
-    assert (f"in Claude Code, pass `run_in_background: false` when `Agent` offers it ({link}) "
-            "and use its result in the same turn.") in text
+    # The baseline already runs the derived checks.
+    assert f"wait for its checks ({link}) before capturing the baseline or editing the source they protect." in text
+    assert "run_in_background" not in text
     # Codex trials never delegated; the writer-derived path stays as it was.
     assert "If delegation is unavailable, derive the checks yourself and say `writer`." in text
+
+
+def test_detached_plans_complete_by_their_own_protocol() -> None:
+    # Standalone postflight reads only planning-local state, which detached execution never writes.
+    text = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text(encoding="utf-8").split())
+    assert "Detached runs follow it through completion; receipt commands and postflight below serve only ordinary runs." in text
 
 
 def test_forge_routes_user_tests_before_implement_postflight() -> None:
@@ -435,3 +689,94 @@ def test_forge_routes_unknown_causes_to_debug() -> None:
     assert re.search(r"(?<!un)known cause", plan) and "unknown" not in plan
     triage = " ".join(USER_TEST_SKILL.read_text().split()).split("## Triage and fix", 1)[1]
     assert "diagnosing with [Debug](../zagrosi-debug/SKILL.md)" in triage.split("## Report", 1)[0]
+
+
+def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
+    _, router = skill_parts(ROOT / "skills/zagrosi-forge/SKILL.md")
+    rows = [line for line in router.splitlines() if line.startswith("| ")]
+    feature = next(row for row in rows if "then Implement" in row)
+    cleanup = next(row for row in rows if "[Cleanup](../zagrosi-cleanup/SKILL.md)" in row)
+    # A lean run reads the card before Plan; a feature or fix never routes to Cleanup.
+    assert feature.index("](references/lean-route.md)") < feature.index("](../zagrosi-plan/SKILL.md)")
+    assert rows.index(feature) < rows.index(cleanup)
+    assert "with no new feature, bug fix or intended behavior change" in cleanup
+    # Plan and Implement send one lean section back to the card instead of the longer formats.
+    for skill in ("zagrosi-plan", "zagrosi-implement"):
+        assert "](../zagrosi-forge/references/lean-route.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text(), skill
+    card = LEAN_ROUTE.read_text(encoding="utf-8")
+    for link in re.findall(r"\]\(([^)]+)\)", card):
+        path, _, anchor = link.partition("#")
+        assert (LEAN_ROUTE.parent / path).is_file(), link
+        heading = rf"^#+ {anchor.replace('-', ' ')}$"
+        assert not anchor or re.search(heading, (LEAN_ROUTE.parent / path).read_text(), re.M | re.I), link
+    # The run below takes the not_required path with a clean scan, so pin the other paths' wording.
+    rules = " ".join(card.split())
+    for rule in ("not for state-first, Direct, detached or sealed runs", "change to existing behavior declares `required`",
+                 "For `required`, capture the baseline now", "rerun its checks with `--stage candidate`",
+                 "With no flag and a review that saw the final diff", "Deferred: {deferrals}",
+                 "otherwise follow the [whole-change review]", "from any confirmed finding, debug lesson or surprise",
+                 "(../../zagrosi-implement/references/review-map.md): proof for a PR body",
+                 # This review replaces the whole-change review, so it runs on that role's tier.
+                 "Review in a fresh context on the [most capable tier](providers.md#model-tiers)"):
+        assert rule in rules, rule
+
+    # Run the card's commands in order on a fresh Git target, doing each step's work before its command:
+    # a renamed option, a skeleton the gates reject or a lost or reordered step fails here.
+    forge = load_zagrosi_module()
+    commands = next(action for action in forge.cli.build_parser()._actions
+                    if isinstance(action, argparse._SubParsersAction)).choices
+    target, planning = tmp_path / "repo", tmp_path / "planning"
+    (target / "src").mkdir(parents=True)
+    (target / "tests").mkdir()
+    (target / "src/labels.py").write_text("def normalize(value):\n    return value\n")
+    # Like a real Python repository, ignore bytecode: captures bind untracked files, and the check writes some.
+    (target / ".gitignore").write_text("__pycache__/\n")
+    for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "Start")):
+        git(target, *args)
+    planning.mkdir()
+    (planning / "spec.md").write_text("Trim label edges.\nKeep case and inner spaces.\n")
+    check = [sys.executable, "tests/test_labels.py"]
+    values = {"plugin_root": str(ROOT), "target_dir": str(target), "spec_file": str(planning / "spec.md"),
+              "planning_dir": str(planning), "sections_dir": str(planning / "sections"),
+              "section": "section-01-contract", "test command": shlex.join(check),
+              "observed failure": "ImportError: no trim_label", "file": "src/labels.py",
+              "model": "writer-model", "review model": "reviewer-model",
+              "test file": "tests/test_labels.py", "deferrals": "none"}
+    steps = card.split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
+    called = []
+    for span in re.findall(r"`([^`]+)`", steps):
+        argv = shlex.split(span)
+        if argv[0] not in commands:
+            continue
+        called.append(" ".join(argv[:2 if argv[0] == "team" else 1]))
+        if "--" in argv:
+            argv = [*argv[:argv.index("--") + 1], *check]
+        argv = [re.sub(r"\{([^{}]+)\}", lambda match: values[match[1]], value) for value in argv]
+        if argv[:3] == ["postflight", "--phase", "plan"]:
+            index = planning / "sections/index.md"
+            index.write_text(index.read_text().replace("<!-- FORGE_SCAFFOLD -->\n", "").replace(
+                "runtime: TODO", "runtime: python").replace("test_command: TODO", "test_command: python tests/test_labels.py"))
+            skeleton, = re.findall(r"(?ms)^````markdown\n(.*?)^````$", card)
+            (planning / "sections/section-01-contract.md").write_text(skeleton)
+        elif "red" in argv:
+            (target / "tests/test_labels.py").write_text(
+                'import sys\nsys.path.insert(0, "src")\nfrom labels import trim_label\n'
+                'assert trim_label(" Ada  Lovelace ") == "Ada  Lovelace"\n')
+        elif argv[0] == "implement-verify":
+            with (target / "src/labels.py").open("a") as source:
+                source.write("\n\ndef trim_label(value):\n    return value.strip()\n")
+        code = forge.entrypoint.main(argv)
+        payload = json.loads(capsys.readouterr().out)
+        # A string message keeps the whole payload; pytest truncates a tuple's repr and hides the reason.
+        assert code == 0 and payload["success"], f"{shlex.join(argv)}\n{json.dumps(payload, indent=1)}"
+        if argv[0] == "implement-verify":
+            values["receipt"] = payload["receipt_path"]
+    assert called == ["team status", "plan-setup", "postflight", "implement-setup", "implement-progress",
+                      "implement-verify", "implement-record-section", "integrity-scan", "implement-progress",
+                      "postflight"]
+    # The saved rulings close the whole-change review; a reworded note would leave it due without failing a gate.
+    assert forge.actions.whole_change_review(planning)["state"] == "done"
+    # The models that planned, wrote and reviewed are on record, as model tiers require.
+    assert json.loads((planning / "zagrosi_plan_config.json").read_text())["model"] == "writer-model"
+    saved = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"]
+    assert (saved[values["section"]]["model"], saved[values["section"]]["review_model"]) == ("writer-model", "reviewer-model")

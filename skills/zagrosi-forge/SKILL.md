@@ -1,6 +1,6 @@
 ---
 name: zagrosi-forge
-description: Take a software request through the appropriate Forge workflow, from a brief or existing plan to verified code. Use for end-to-end feature work, fixes, or continuing Forge work in Codex or Claude Code.
+description: Take a software request through the appropriate Forge workflow, from a brief or existing plan to verified code. Use when asked to build a feature, fix a bug, change code across files, or continue Forge work in Codex or Claude Code. Not for typo fixes, one-line edits or questions about code.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -15,10 +15,9 @@ allowed-tools:
 
 # Forge
 
-For a Git target, check `team status --target-dir "{target_dir}"` with Forge’s
-helper before work or resume.
-Follow [team coordination](references/collaboration.md) when configured or unavailable;
-reuse the same task across phases and delegated agents.
+For a Git target, run Forge’s `team status --target-dir "{target_dir}"` before
+work or resume and, unless it reports `unconfigured`, follow [team coordination](references/collaboration.md),
+reusing one task across phases and delegated agents.
 
 Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
 folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code
@@ -40,11 +39,11 @@ artifacts before creating new ones. Preserve unrelated work.
 |---|---|
 | Several independent products or planning units | [Project](../zagrosi-project/SKILL.md), then each ready unit |
 | Bug, failing test, crash or regression whose cause is unknown, or an unresolved `debug` case in `status` | [Debug](../zagrosi-debug/SKILL.md); it fixes through Plan and Implement |
-| Feature, bug with a known cause, or coherent change without an admitted plan | [Plan](../zagrosi-plan/SKILL.md), then Implement |
+| Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../zagrosi-plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../zagrosi-plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation | [Implement](../zagrosi-implement/SKILL.md); resume persisted progress |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../zagrosi-implement/references/direct.md); convert in place if it outgrows Direct |
-| Simplify a repository or remove accumulated bad code | [Cleanup](../zagrosi-cleanup/SKILL.md) |
+| Simplify a repository or remove accumulated bad code, with no new feature, bug fix or intended behavior change | [Cleanup](../zagrosi-cleanup/SKILL.md) |
 | Test a running project or a change as its users would | [User test](../zagrosi-usertest/SKILL.md) |
 
 Load a phase by invoking its skill, such as `zagrosi-forge:zagrosi-plan`, where the
@@ -78,13 +77,15 @@ When the user requests multiple providers/models, or another provider's perspect
 addresses a concrete risk, use [provider reviews](references/providers.md).
 Keep one primary writer and consolidate findings into the existing review.
 Never substitute another provider/model silently or treat reviewer agreement as
-proof that tests pass.
+proof that tests pass. Run delegated agents on the
+[model tier](references/providers.md#model-tiers) their role sets.
 
 For a PR that delivers part of a larger plan, use [section groups](../../docs/section-groups.md)
 to reserve and verify its sections. For stacked PRs or environment handoffs, use
 [delivery status](../../docs/delivery.md) to identify changed parents and cite each
 outcome. When reporting effort, use [build measurements](../../docs/build-measurements.md)
-and identify any missing observations.
+and identify any missing observations. To bind a finished compact plan's evidence
+to its PR, use [attestations](../../docs/attestations.md).
 
 Finish with the result, actual verification, remaining limitations, and the saved
 artifact location. Name runnable user-facing changes no user test exercised.

@@ -83,8 +83,8 @@ def test_compact_review_retains_structured_verdict_requirement(tmp_path, review,
     assert (result.returncode == 0) is valid, result.stdout
 
 
-def two_sections(path: Path, reference=lambda name: name, dependent: str | None = None) -> Path:
-    plan = documented_detached_plan(path, "lean")
+def two_sections(path: Path, reference=lambda name: name, dependent: str | None = None, depth: str = "lean") -> Path:
+    plan = documented_detached_plan(path, depth)
     second = "section-02-consumer"
     index = plan / "sections/index.md"
     index.write_text(index.read_text().replace("END_MANIFEST", second + "\nEND_MANIFEST") +

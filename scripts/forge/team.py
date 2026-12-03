@@ -179,7 +179,8 @@ def _team_hint(target):
 
 def roster(context, *, session_id=None):
     if context is None:
-        return {"success": True, "status": "unconfigured", "clearance": False, "sessions": []}
+        return {"success": True, "status": "unconfigured", "clearance": False, "sessions": [],
+                "note": "No team is configured; skip team coordination and work solo."}
     snapshot = context["snapshot"]
     now = time.time()
     rows = []

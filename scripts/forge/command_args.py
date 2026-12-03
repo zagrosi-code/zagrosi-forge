@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-import sys
+import os
+
+from . import CLI_PATH
+
+# Host pre-approvals match the documented prefix, not this interpreter's resolved path.
+INTERPRETER = "python" if os.name == "nt" else "python3"
 
 
 def command(name: str, *args: str) -> list[str]:
-    return [sys.executable, str(Path(__file__).resolve().parents[1] / "zagrosi_skills.py"), name, *args]
+    return [INTERPRETER, str(CLI_PATH), name, *args]

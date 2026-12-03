@@ -1,0 +1,24 @@
+schema_version: "1.1"
+name: typo-fix-stays-quiet
+description: A one-line typo fix in code needs no Forge workflow.
+tags: [triggers]
+execution:
+  max_turns: 4
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    Fix the typo in this function name in `notify.py`: `recieve_updates` should be `receive_updates`. Nothing calls it yet.
+
+    ```python
+    def recieve_updates(user):
+        return [item for item in user.feed if item.unread]
+    ```
+
+    Reply with the corrected line.
+graders:
+  - name: no-forge-skill
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?zagrosi-'
+    min: 0
+    max: 0
+    arm: both

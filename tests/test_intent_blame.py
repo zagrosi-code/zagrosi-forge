@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, declare_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -216,6 +216,7 @@ def finished_plan(tmp_path):
     repo = tmp_path / "repo"
     init_repo(repo)
     planning = make_plan(repo / "plan")
+    declare_test_command(planning, sys.executable, "check.py")
     write(repo / "src/labels.py", "def normalize(value):\n    return value\n")
     write(repo / "check.py", "import runpy\nnormalize = runpy.run_path('src/labels.py')['normalize']\n"
                              "assert normalize(' Ada ') == 'Ada'\n")

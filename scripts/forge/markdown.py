@@ -179,6 +179,46 @@ def markdown_h2_sections(text: str) -> list[tuple[str, str]]:
     return sections
 
 
+def largest_part(text: str) -> tuple[str, int] | None:
+    """Name the largest of two or more parts: the first heading level used twice, else paragraphs."""
+    lines = text.splitlines(keepends=True)
+    starts: dict[str, list[int]] = {"##": [], "###": [], "": []}
+    fence: tuple[str, int] | None = None
+    comment = False
+    blank = True
+    for index, line in enumerate(lines):
+        if fence:
+            fence = None if markdown_fence_closes(line, *fence) else fence
+            continue
+        if comment:
+            comment, blank = "-->" not in line, True
+            continue
+        opens_comment = line.lstrip().startswith("<!--")
+        if line.strip() and (blank or opens_comment):
+            starts[""].append(index)
+        if opens_comment:
+            # A comment block, such as PROJECT_CONFIG, is a paragraph of its own, even without blank lines around it.
+            comment, blank = "-->" not in line.lstrip()[4:], True
+            continue
+        blank = not line.strip()
+        if opening := markdown_fence_opening(line):
+            fence = opening[:2]
+        elif heading := re.match(r"(#{2,3})[ \t]", line):
+            starts[heading[1]].append(index)
+    # A heading level splits the text only when it repeats; a lone `##` over several `###` would name nearly all of it.
+    headings = next((level for level in (starts["##"], starts["###"]) if len(level) > 1), [])
+    marks = headings or starts[""]
+    parts = [(f"the text before `{lines[marks[0]].strip()}`", word_count("".join(lines[:marks[0]])))] if headings else []
+    for start, end in zip(marks, [*marks[1:], len(lines)]):
+        first = lines[start].strip()
+        if not headings and len(first) > 40:
+            first = first[:40].rsplit(" ", 1)[0].rstrip(" .,;:") + "..."
+        name = f"`{first}`" if headings else f'the paragraph starting "{first}"'
+        parts.append((name, word_count("".join(lines[start:end]))))
+    parts = [part for part in parts if part[1]]
+    return max(parts, key=lambda part: part[1]) if len(parts) > 1 else None
+
+
 def split_markdown_fences_with_closure(
     text: str,
 ) -> tuple[list[tuple[str, list[str], bool]], list[str]]:
@@ -314,6 +354,15 @@ def visible_markdown(text: str) -> str:
     return "".join(parts) + text[previous:]
 
 
+ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=.*")
+
+
+def program_name(word: str) -> str:
+    """A command word's program without directory or Windows suffix; every Python version reads as python."""
+    name = re.sub(r"\.(?:exe|cmd|bat)$", "", word.replace("\\", "/").rsplit("/", 1)[-1], flags=re.I)
+    return "python" if re.fullmatch(r"python(?:\d+(?:\.\d+)*t?)?", name) else name
+
+
 def is_test_command(command: str) -> bool:
     """Recognize runner invocations without executing shell input."""
     try:
@@ -322,10 +371,9 @@ def is_test_command(command: str) -> bool:
         return False
     while words:
         executable, *words = words
-        if re.fullmatch(r"[A-Za-z_]\w*=.*", executable):
+        if ENV_ASSIGNMENT.fullmatch(executable):
             continue
-        name = executable.replace("\\", "/").rsplit("/", 1)[-1]
-        name = re.sub(r"\.(?:exe|cmd|bat)$", "", name)
+        name = program_name(executable)
         if name in {"env", "npx"}:
             continue
         if name in {"uv", "poetry", "pipenv", "hatch"} and words[:1] == ["run"]:
@@ -339,7 +387,7 @@ def is_test_command(command: str) -> bool:
                 elif not option.removeprefix("--with="):
                     return False
             continue
-        if re.fullmatch(r"python[\d.]*", name):
+        if name == "python":
             while words and words[0] != "-m":
                 option, *words = words
                 if option in {"-W", "-X"} and words:

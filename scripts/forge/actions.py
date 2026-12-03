@@ -5,24 +5,36 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import artifacts, mutable_inputs, sections, state, storage
+from . import artifacts, mutable_inputs, policy, sections, state, storage
 from .command_args import command
 
 # Finish's whole-change review (skills/zagrosi-implement/references/finish-review.md) saves
-# review progress events with these note prefixes; whether they exist, not when, decides what is left.
+# review progress events with these note prefixes; whether they exist, not when, decides what is left. Only deferred
+# section coverage reads time: the latest rulings cover the deferred sections recorded before them.
 WHOLE_CHANGE_FINDINGS = "Whole-change findings:"
 WHOLE_CHANGE_RULINGS = "Whole-change rulings:"
+# Rulings from a review that ran declare what it covered right after the reviewer's model, which may hold a colon
+# but no colon and space: "{model}: Reviewed: section-01-api, section-02-ui. {rulings}". Only that declaration covers
+# a deferred section, so no other wording, such as "was not reviewed", needs parsing.
+COVERAGE = re.compile(r"(?P<model>(?:(?!:\s).)+):\s+Reviewed:\s*(?P<sections>[^.;]*)")
+# Rulings for a review that never ran start with this in place of the model, so they cover no deferred section.
+NOT_REVIEWED = "Not reviewed:"
 CAPTURE_INTEGRATION = "capture the authorized full test command once with implement-verify"
 # A fix stales any receipt, so a current one already covers the fixes made before it.
+# Learn follows the rulings on every path, including a skipped review; its target edits stale the receipt.
+LEARN = "apply Learn from finish-review.md unless done"
 FIX_WAVE = ("finish the whole-change fix wave from the findings in whole_change_review.notes: fix what is still open "
-            "once, then {capture}, re-review only the fixes, save the rulings, then postflight; never review the whole change again")
+            "once, then {capture}, re-review only the fixes, save the rulings, " + LEARN + ", then postflight; "
+            "never review the whole change again")
 FINISH_ACTIONS = {
-    ("due", True): "run the whole-change review, then postflight with the current passing integration receipt, then summarize",
-    ("due", False): f"{CAPTURE_INTEGRATION}, run the whole-change review, then postflight; an unchanged receipt is reused",
+    ("due", True): (f"run the whole-change review, {LEARN}, then postflight with the current passing integration "
+                    "receipt, then summarize"),
+    ("due", False): f"{CAPTURE_INTEGRATION}, run the whole-change review, {LEARN}, then postflight; an unchanged receipt is reused",
     ("fixing", True): FIX_WAVE.format(capture=f"{CAPTURE_INTEGRATION} only if that changes files"),
     ("fixing", False): FIX_WAVE.format(capture=f"{CAPTURE_INTEGRATION} after the fixes"),
-    ("done", True): "postflight with the current passing integration receipt, then summarize with the rulings in whole_change_review.notes",
-    ("done", False): f"{CAPTURE_INTEGRATION}, then postflight; the whole-change review is done",
+    ("done", True): (f"{LEARN}, then postflight with the current passing integration receipt, then summarize with the "
+                     "rulings in whole_change_review.notes"),
+    ("done", False): f"{LEARN}, then {CAPTURE_INTEGRATION}, then postflight; the whole-change review is done",
 }
 # Agents pass the saved start commit to git, so only a full object name may reach them.
 OBJECT_NAME = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -44,8 +56,12 @@ def _valid_start(start: object) -> bool:
 
 
 def whole_change_review(planning_dir: Path) -> dict:
-    """Finish's review state and marked notes from saved progress, and the commit implement setup started from."""
-    review: dict = {"start": state.load_implementation_state(planning_dir).get("start")}
+    """Finish's review state and marked notes from saved progress, the commit implement setup started from, and the
+    sections recorded with a deferred review, with those the latest rulings leave uncovered."""
+    saved = state.load_implementation_state(planning_dir)
+    review: dict = {"start": saved.get("start")}
+    if deferred := state.deferred_sections(saved):
+        review.update(deferred_sections=sorted(deferred), uncovered_sections=sorted(deferred))
     if review["start"] is not None and not _valid_start(review["start"]):
         # Ignored rather than sent for repair: the same file holds every section record.
         review.update(start=None, start_error=(f"Ignored the saved start in {state.implementation_state_path(planning_dir)}: "
@@ -53,13 +69,47 @@ def whole_change_review(planning_dir: Path) -> dict:
     path = planning_dir / "implementation" / "forge-progress.json"
     try:
         progress = state.validate_implementation_progress(storage.load_json(path), path) if path.exists() else {}
-        notes = [event["notes"] for event in progress.get("events", [])
-                 if isinstance(event, dict) and event.get("stage") == "review" and isinstance(event.get("notes"), str)
-                 and event["notes"].startswith((WHOLE_CHANGE_FINDINGS, WHOLE_CHANGE_RULINGS))]
+        events = [event for event in progress.get("events", [])
+                  if isinstance(event, dict) and event.get("stage") == "review" and isinstance(event.get("notes"), str)
+                  and event["notes"].startswith((WHOLE_CHANGE_FINDINGS, WHOLE_CHANGE_RULINGS))]
     except (OSError, ValueError) as exc:
         return {**review, "state": "unreadable", "error": str(exc), "path": str(path)}
-    done = any(note.startswith(WHOLE_CHANGE_RULINGS) for note in notes)
-    return {**review, "state": "done" if done else "fixing" if notes else "due", "notes": notes}
+    rulings = [event for event in events if event["notes"].startswith(WHOLE_CHANGE_RULINGS)]
+    if deferred and rulings:
+        latest = rulings[-1]
+        review["uncovered_sections"] = uncovered_deferrals(
+            deferred, latest["notes"].removeprefix(WHOLE_CHANGE_RULINGS), latest.get("timestamp"))
+    return {**review, "state": "done" if rulings else "fixing" if events else "due",
+            "notes": [event["notes"] for event in events]}
+
+
+def _declared_sections(body: str) -> set[str]:
+    """Sections whole-change rulings, as the text after their prefix, declare their review covered. `Not reviewed`
+    rulings, and a declaration holding anything but section IDs, declare none."""
+    body = body.strip()
+    match = None if body.startswith(NOT_REVIEWED) else COVERAGE.match(body)
+    if match is None:
+        return set()
+    sections = {section.strip() for section in match["sections"].split(",")}
+    return sections if all(policy.SECTION_RE.fullmatch(section) for section in sections) else set()
+
+
+def uncovered_deferrals(deferred: dict, body: str | None, ruled_at: object) -> list[str]:
+    """Deferred sections, each mapped to when it was recorded, that the latest whole-change rulings leave uncovered.
+
+    As in the attestation, only the latest rulings count, and only for sections recorded before they were saved: an
+    unproven section is never recorded, so rulings saved before it is reopened and recorded never cover it."""
+    from .group_evidence import utc_time
+
+    def saved_since(recorded_at: object) -> bool:
+        try:
+            return utc_time(ruled_at) >= utc_time(recorded_at)
+        except ValueError:  # A missing or unreadable time proves no order.
+            return False
+
+    declared = _declared_sections(body) if body is not None else set()
+    return sorted(section for section, recorded_at in deferred.items()
+                  if section not in declared or not saved_since(recorded_at))
 
 
 def plan_commands(planning_dir: Path, depth: str, target_dir: Path, *, detached: bool = False) -> dict:
@@ -92,13 +142,21 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
     if section:
         from .verification import receipt_path
 
+        # A deferred review has no section reviewer to name; the whole-change review at Finish covers it.
+        deferred = state.review_deferrable(planning_dir)
         commands["record"] = command(
             "implement-record-section", "--sections-dir", str(planning_dir / "sections"), "--section", section,
-            "--target-dir", target, "--depth", depth, "--profile", profile, "--review-status", "<review-status>",
+            "--target-dir", target, "--depth", depth, "--profile", profile,
+            "--review-status", policy.DEFERRED_REVIEW if deferred else "<review-status>",
             "--verification-receipt", str(receipt_path(planning_dir, section)),
-            "--file", "<changed-file>", "--flight", "strict" if pending else "off",
+            "--file", "<changed-file>", "--model", "<model>", *([] if deferred else ["--review-model", "<review-model>"]),
+            "--flight", "strict" if pending else "off",
         )
-        payload["record_inputs"] = "Capture the authorized targeted checks with verify_section, then replace record placeholders with actual pass/fixed review and changed files. The receipt must still match current inputs."
+        fill = ("changed files and the models that wrote the section" if deferred else
+                "pass/fixed review, changed files, and the models that wrote and reviewed the section")
+        payload["record_inputs"] = (f"Capture the authorized targeted checks with verify_section, then replace record "
+                                    f"placeholders with actual {fill}: the ID the host reports, else the model passed, "
+                                    "else host default. The receipt must still match current inputs.")
         commands["verify_section"] = command("implement-verify", "--planning-dir", str(planning_dir),
                                              "--target-dir", target, "--section", section, "--", "<command>", "<argument>")
         payload["record_options"] = {"--test-file": "Repeat for actual changed test files.",
@@ -131,10 +189,24 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
         payload["test_command"] = sections.check_section_progress(planning_dir).get("project_config", {}).get("test_command")
         review = payload["whole_change_review"] = whole_change_review(planning_dir)
         if not integration["success"]:
+            from .verification import host_shell_inputs, integration_command
+
+            try:
+                environment, argv = integration_command(planning_dir)
+            except ValueError as exc:
+                # The implement-verify refusal and plan postflight give this same reason.
+                environment, argv = [], ["<command>", "<argument>"]
+                payload["test_command_error"] = str(exc)
             commands["verify_integration"] = command("implement-verify", "--planning-dir", str(planning_dir),
-                                                     "--target-dir", target, "--", "<command>", "<argument>")
+                                                     "--target-dir", target, "--", *argv)
+            if environment:
+                payload["integration_inputs"] = host_shell_inputs(environment)
         payload["next_action"] = (
             "repair the file at whole_change_review.path, then check status again"
             if review["state"] == "unreadable" else FINISH_ACTIONS[review["state"], integration["success"]]
         )
+        if review["state"] != "unreadable" and (uncovered := review.get("uncovered_sections")):
+            payload["next_action"] += (f"; the latest whole-change rulings, from a review that ran after the deferred "
+                                       f"records, must declare Reviewed: {', '.join(uncovered)} right after the "
+                                       "reviewer's model")
     return payload
