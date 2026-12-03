@@ -110,8 +110,9 @@ acceptance first, or through a compact [Plan](../zagrosi-plan/SKILL.md), then
 [Implement](../zagrosi-implement/SKILL.md): first a regression check that fails
 for this cause, saved with `implement-progress --stage red`, then the fix.
 Record `--fix` with that check after `--`; it passes only when that check and
-the symptom's reproduction both exit 0. Record `--failed` instead when a fix
-does not hold or later breaks other checks. Finish through Implement: green
+the symptom's reproduction both exit 0. Record `--failed` when a fix fails or
+breaks other checks; retry on the
+[most capable tier](../zagrosi-forge/references/providers.md#model-tiers). Finish through Implement: green
 `implement-verify`, the integration receipt, the
 [whole-change review](../zagrosi-implement/references/finish-review.md), then
 postflight.
@@ -122,7 +123,8 @@ Three failed fixes mean the cause or the design is wrong. Forge refuses a fourth
 until `--escalation` records a route:
 
 - `design`: question the design, and re-plan rather than patch.
-- `model`: give the record to a fresh subagent on the most capable model, or to
+- `model`: give the record to a fresh subagent on the
+  [most capable model](../zagrosi-forge/references/providers.md#model-tiers), or to
   another provider through [provider reviews](../zagrosi-forge/references/providers.md).
   In Claude Code, run [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
 - `user`: report the record and ask how to proceed.

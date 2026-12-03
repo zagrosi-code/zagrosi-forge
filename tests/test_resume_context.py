@@ -156,8 +156,10 @@ def test_returned_record_command_preserves_paths_depth_and_evidence(forge, tmp_p
                           "--target-dir", str(root), "--depth", depth, "--profile", profile, "--flight", "off")
     assert code == 0, result
     command = result["commands"]["record"]
-    values = {"<review-status>": "pass", "<changed-file>": "src/labels.py"}
+    values = {"<review-status>": "pass", "<changed-file>": "src/labels.py", "<model>": "claude-opus-5-5",
+              "<review-model>": "host default"}
     args = forge.cli.build_parser().parse_args([values.get(arg, arg) for arg in command[2:]])
+    assert (args.model, args.review_model) == ("claude-opus-5-5", "host default")
     assert args.sections_dir == str(planning / "sections")
     assert args.target_dir == str(root)
     assert args.depth == depth
@@ -335,6 +337,77 @@ def test_final_record_returns_verification_without_repeating_tests(forge, worksp
     assert result["test_command"] == "uv run pytest tests/test_labels.py"
     assert "--run-tests" not in result["commands"]["postflight"]
     assert "record" not in result["commands"]
+
+
+def record(forge, capsys, root, planning, *extra):
+    return invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
+                  "--target-dir", str(root), "--section", SECTION, "--review-status", "pass",
+                  "--verification-outcome", "passed", "--verification-source", "attestation",
+                  "--verification", "pytest tests/test_labels.py", "--flight", "off", *extra)
+
+
+@pytest.mark.parametrize("models", [(), ("--model", " claude-opus-5-5 "), ("--review-model", "host default"),
+                                    ("--model", "claude-opus-5-5", "--review-model", "host default")])
+def test_records_name_the_models_that_ran(forge, workspace, capsys, models):
+    root, planning = workspace
+    code, result = record(forge, capsys, root, planning, *models)
+    assert code == 0, result
+    saved = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"][SECTION]
+    # Records without the flags keep their old shape; saved names are trimmed.
+    assert {key: saved[key] for key in ("model", "review_model") if key in saved} == {
+        flag[2:].replace("-", "_"): value.strip() for flag, value in zip(models[::2], models[1::2])}
+
+
+@pytest.mark.parametrize("flag", ["--model", "--review-model"])
+@pytest.mark.parametrize("value", ["<model>", "{model}", "{{model}}", "${MODEL}", "%MODEL%", " "])
+def test_unfilled_models_are_refused_before_recording(forge, workspace, capsys, flag, value):
+    root, planning = workspace
+    code, result = record(forge, capsys, root, planning, flag, value)
+    assert code == 1 and result["error_code"] == "invalid-model", result
+    assert flag in result["error"]
+    state = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())
+    assert state["completed_sections"] == {}
+
+
+def test_model_refusals_come_first_and_name_every_flag(forge, tmp_path, capsys):
+    planning = make_plan(tmp_path / ".planning")
+    code, result = record(forge, capsys, tmp_path, planning, "--model", "<model>", "--review-model", "<review-model>")
+    assert code == 1 and result["error_code"] == "invalid-model", result
+    assert "--model" in result["error"] and "--review-model" in result["error"]
+    assert not (planning / "implementation").exists()  # refused before the state lock
+    # Detached records keep their pinned format, so they refuse even a filled model.
+    code, result = invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
+                          "--implementation-root", str(tmp_path / "missing"), "--section", SECTION,
+                          "--model", "claude-opus-5-5")
+    assert code == 1 and result["error_code"] == "model-not-recorded", result
+
+
+def test_plan_setup_saves_the_planner_model_for_a_new_plan(forge, tmp_path, capsys):
+    (tmp_path / "spec.md").write_text("Keep existing invoice amounts correct.\n")
+    setup = ("plan-setup", "--file", str(tmp_path / "spec.md"), "--target-dir", str(tmp_path), "--depth", "lean",
+             "--flight", "off")
+    config = tmp_path / "zagrosi_plan_config.json"
+    for refused, error in ((("--model", "{model}"), "invalid-model"),
+                           (("--model", "claude-opus-5-5", "--state-first"), "model-not-recorded")):
+        code, result = invoke(forge, capsys, *setup, *refused)
+        assert code == 1 and result["error_code"] == error, result
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["spec.md"]  # nothing written
+    code, result = invoke(forge, capsys, *setup, "--model", "claude-opus-5-5")
+    assert code == 0, result
+    saved = config.read_bytes()
+    assert json.loads(saved)["model"] == "claude-opus-5-5"
+    # A resumed plan keeps its config byte for byte: receipts digest it.
+    code, result = invoke(forge, capsys, *setup, "--model", "claude-sonnet-5-5")
+    assert code == 0, result
+    assert config.read_bytes() == saved
+
+
+def test_plan_setup_without_a_model_keeps_the_config_shape(forge, tmp_path, capsys):
+    (tmp_path / "spec.md").write_text("Keep existing invoice amounts correct.\n")
+    code, result = invoke(forge, capsys, "plan-setup", "--file", str(tmp_path / "spec.md"), "--target-dir",
+                          str(tmp_path), "--depth", "lean", "--flight", "off")
+    assert code == 0, result
+    assert "model" not in json.loads((tmp_path / "zagrosi_plan_config.json").read_text())
 
 
 @pytest.mark.parametrize("flight", ["off", "auto"])

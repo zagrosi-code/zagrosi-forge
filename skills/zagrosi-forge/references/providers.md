@@ -23,6 +23,7 @@ section or plan contract, or cleanup scope, the changed files with their diff, a
 checks run with their results. It returns findings with `path:line` and a
 distinguishing check; verify them like provider findings below. Without subagent
 support, `provider-review` with the active provider is a packet-only fallback.
+Pick its model by [tier](#model-tiers).
 
 Use `provider-review` for other providers: Codex or Gemini from Claude Code,
 Claude or Gemini from Codex.
@@ -35,6 +36,41 @@ research, user tests or debug escalation) in the foreground when `Agent` offers 
 calls in one message still run concurrently. Headless `claude -p` offers it and
 by default stops background agents still running 10 minutes after the last turn,
 so their work is lost. Without that parameter, the host decides how agents run.
+
+## Model tiers
+
+Choose each delegated agent's model by its role. The session doing the work
+keeps the model the user chose, and so do roles the table does not name.
+
+| Role | Tier |
+|---|---|
+| Locating code and bounded research questions | Fast |
+| Section review, unless the plan has one section | Mid |
+| The whole-change review and its re-review; the section review of a one-section plan, which replaces it; Debug's `model` escalation; a fix attempt after a failed one | Most capable |
+
+When a fix fails its check, give the next attempt, with that check and what was
+tried, to a fresh subagent on the most capable tier, unless this session already
+runs on it.
+
+Where the host lets you choose a subagent's model, map each tier to one it
+offers. In Claude Code, pass `Agent` a `model`: `haiku` for Fast, `sonnet` for
+Mid, and the most capable it lists, such as `opus`. `provider-review --model`
+takes only an exact model ID, never an alias. A model the user names for a tier,
+in the request or in the repository's agent instructions such as `CLAUDE.md` or
+`AGENTS.md`, replaces the default.
+
+Never swap models silently. If a tier's model is unavailable or refused, keep
+the error, tell the user which tier failed, and ask before running that step on
+another model. Where the host cannot choose a subagent's model, run on its
+default, but ask first if the user named a model for that tier.
+
+Record the model that ran: the ID the host reports, else the model you passed,
+else `host default`. Use `plan-setup --model` for a new plan's planner,
+`implement-record-section --model` for a section's writer, naming each if
+several wrote it, and `--review-model` for its reviewer, the whole-change
+findings and rulings for their reviewer, and `--escalation` for Debug's `model`
+route. State-first plans and detached implementation records keep fixed formats
+and refuse the model flags.
 
 ## Native authentication
 

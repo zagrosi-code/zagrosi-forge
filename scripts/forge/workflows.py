@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 
 from . import actions as _actions
 from . import artifacts as _artifacts
@@ -17,6 +18,28 @@ from . import sections as _sections
 from . import state as _state
 from . import storage as _storage
 from . import traceability as _traceability
+
+# No host's model ID holds these, but unfilled placeholders do: `<model>`, `{model}`, `${MODEL}`, `%MODEL%`.
+_UNFILLED_MODEL = re.compile(r"[<>{}$%]")
+
+
+def _check_models(args: argparse.Namespace, *names: str, recorded: bool = True) -> int | None:
+    """Refuse, before anything is written, a model a route cannot record or one left blank or unfilled; trim the
+    rest. A record names the model that ran."""
+    given = [name for name in names if getattr(args, name, None) is not None]
+    flags = " and ".join("--" + name.replace("_", "-") for name in given)
+    if given and not recorded:
+        return _output.print_json({"success": False, "error_code": "model-not-recorded", "error": (
+            f"{flags}: only ordinary plans record models; state-first and detached records keep their own formats.")}, 1)
+    if unfilled := [name for name in given if not (value := getattr(args, name).strip()) or _UNFILLED_MODEL.search(value)]:
+        flags = " and ".join("--" + name.replace("_", "-") for name in unfilled)
+        return _output.print_json({"success": False, "error_code": "invalid-model", "error": (
+            f"{flags} {'need' if len(unfilled) > 1 else 'needs'} the model that ran, as the host reports it, "
+            "or host default.")}, 1)
+    for name in given:
+        setattr(args, name, getattr(args, name).strip())
+    return None
+
 
 def deep_project_setup(args: argparse.Namespace) -> int:
     project_input, error = _projects.resolve_project_input(args)
@@ -146,7 +169,10 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
     planning_dir = spec_file.parent
     from . import state_first
 
-    if getattr(args, "state_first", False) or state_first.active(planning_dir):
+    state_first_plan = getattr(args, "state_first", False) or state_first.active(planning_dir)
+    if (error := _check_models(args, "model", recorded=not state_first_plan)) is not None:
+        return error
+    if state_first_plan:
         return state_first.plan_setup(args, spec_file)
     config_path = planning_dir / "zagrosi_plan_config.json"
     legacy_config_path = planning_dir / "deep_plan_config.json"
@@ -165,6 +191,9 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
             "workflow": "zagrosi-plan",
             "created_at": _storage.now_iso(),
         }
+        # Written only with a new plan: receipts digest this config, so a resumed setup never rewrites it.
+        if getattr(args, "model", None):
+            config["model"] = args.model
     scaffold = create_plan_scaffold(spec_file, config.get("depth_mode", args.depth),
                                     detached=getattr(args, "for_detached", False))
     if mode == "new":
@@ -361,7 +390,10 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
 
 
 def deep_implement_record_section(args: argparse.Namespace) -> int:
-    if getattr(args, "implementation_root", None):
+    detached = bool(getattr(args, "implementation_root", None))
+    if (error := _check_models(args, "model", "review_model", recorded=not detached)) is not None:
+        return error
+    if detached:
         from . import detached_record as _detached_record
 
         args.profile = args.profile or "solo"
@@ -442,6 +474,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
             files=_markdown.normalize_repeated(args.files_changed + args.test_files),
         ),
     }
+    section_record.update({key: getattr(args, key) for key in ("model", "review_model") if getattr(args, key, None)})
     from . import journeys
 
     if cases := journeys.completion(planning_dir, target_dir, args.section):

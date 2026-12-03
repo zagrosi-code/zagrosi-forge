@@ -1,5 +1,13 @@
 # Releases
 
+## 0.7.9 — model tiers per role
+
+- [Providers](../skills/zagrosi-forge/references/providers.md#model-tiers) map each delegated role to a model tier: Fast for locating code and bounded research, Mid for section review, and the most capable model for the whole-change review and its re-review, the section review of a one-section plan, which replaces it, Debug's `model` escalation and a fix attempt after a failed one. A model the user names for a tier, in the request or in `CLAUDE.md` or `AGENTS.md`, replaces the default.
+- Forge never swaps models silently: an unavailable or refused tier stops that step until the user decides, and a host that cannot choose a subagent's model runs its default, asking first when the user named one for that tier.
+- Records name the models that ran: the ID the host reports, else the model passed, else `host default`. `plan-setup --model` saves a new plan's planner; `implement-record-section --model` and `--review-model` save a section's writer and reviewer. A blank or unfilled value such as `<model>`, `{model}` or `${MODEL}` is refused as `invalid-model` before anything is written, with every bad flag named. State-first plans and detached implementation records keep their fixed formats and refuse the flags as `model-not-recorded`. Records and configs without the flags keep their old shape.
+
+No model trials were run for this release.
+
 ## 0.7.8 — release gate covers skill-linked docs
 
 - The release check (`tools/sync_release.py --check --base`) now asks for a new version when a change reaches files that agents and skills load through relative Markdown links, not only `agents/`, `skills/` and `scripts/`. Before, a fix to `docs/delivery.md`, which the Forge router links, shipped under the old version, so Claude Code installs kept the stale copy.

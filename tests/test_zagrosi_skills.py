@@ -95,6 +95,45 @@ def test_skill_files_are_codex_native() -> None:
     # exercised by host/workflow tests; prose wording is not an executable API.
 
 
+def test_delegated_agents_pick_models_by_role() -> None:
+    providers = " ".join(PROVIDERS.read_text().split())
+    tiers = providers[providers.index("## Model tiers"):]
+    tiers = tiers[:tiers.index(" ## ", 1)]
+    for rule in ("| Locating code and bounded research questions | Fast |",
+                 "| Section review, unless the plan has one section | Mid |",
+                 ("| The whole-change review and its re-review; the section review of a one-section plan, which "
+                  "replaces it; Debug's `model` escalation; a fix attempt after a failed one | Most capable |"),
+                 "The session doing the work keeps the model the user chose, and so do roles the table does not name.",
+                 "to a fresh subagent on the most capable tier, unless this session already runs on it.",
+                 "`provider-review --model` takes only an exact model ID, never an alias.", "replaces the default",
+                 # The brief: an unavailable tier fails visibly, and no step falls back to another model unasked.
+                 ("Never swap models silently. If a tier's model is unavailable or refused, keep the error, tell the "
+                  "user which tier failed, and ask before running that step on another model."),
+                 "run on its default, but ask first if the user named a model for that tier.",
+                 # Claude Code's Agent result names no model, so the model passed is the next best record.
+                 "Record the model that ran: the ID the host reports, else the model you passed, else `host default`.",
+                 "`plan-setup --model` for a new plan's planner", "`implement-record-section --model`",
+                 "naming each if several wrote it", "`--review-model`", "the whole-change findings and rulings",
+                 "`--escalation` for Debug's `model` route",
+                 "State-first plans and detached implementation records keep fixed formats and refuse the model flags."):
+        assert rule in tiers, rule
+    assert "Pick its model by [tier](#model-tiers)." in providers
+    # Each role reaches its tier from where it runs: research, the rulings, a failed Debug fix and its
+    # escalation, and any fix the router starts.
+    link = "references/providers.md#model-tiers)"
+    for path, phrase in (("skills/zagrosi-plan/references/research.md", "Run them on the Fast [model tier](../../zagrosi-forge/"),
+                         ("skills/zagrosi-implement/references/finish-review.md",
+                          "with the reviewer's model as [model tiers](../../zagrosi-forge/"),
+                         ("skills/zagrosi-debug/SKILL.md",
+                          "Record `--failed` when a fix fails or breaks other checks; retry on the [most capable tier](../zagrosi-forge/"),
+                         ("skills/zagrosi-debug/SKILL.md", "`model`: give the record to a fresh subagent on the [most capable model](../zagrosi-forge/"),
+                         ("skills/zagrosi-forge/SKILL.md",
+                          "Run delegated agents, and any fix attempt after a failed one, on the [model tier](")):
+        assert phrase + link in " ".join((ROOT / path).read_text().split()), path
+    plan = (ROOT / "skills/zagrosi-plan/SKILL.md").read_text()
+    assert '--depth "{depth}" --model "{model}"' in plan and "`{model}` is your own model ID, as the host reports it, or `host default`." in plan
+
+
 def test_skills_describe_state_first() -> None:
     reference = (ROOT / "skills/zagrosi-implement/references/state-first.md").read_text()
     for command in ("plan-setup", "--state-first", "--stage done", "--stage baseline", "implement-verify", "status --path"):
@@ -280,7 +319,9 @@ def test_finish_reviews_whole_change_once() -> None:
                  "postflight rejects a stale one", "never fixed"):
         assert rule in fix, rule
     assert "one ruling: fixed, disputed with evidence, or deferred with a reason" in review
-    for record in ("deferrals that section records' notes keep, and name fixed files no section owns", "host default",
+    # The reviewer's model follows the one record rule in providers.md, which test_delegated_agents_pick_models_by_role pins.
+    for record in ("deferrals that section records' notes keep, and name fixed files no section owns",
+                   "with the reviewer's model as [model tiers](../../zagrosi-forge/references/providers.md#model-tiers) records it",
                    "--stage review --notes 'Whole-change rulings: {model}: {rulings}'", "`No findings.`",
                    "`Not reviewed: {reason}`", "Either way, add the deferrals that section records' notes keep."):
         assert record in review, record

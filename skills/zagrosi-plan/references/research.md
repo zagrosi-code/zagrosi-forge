@@ -7,5 +7,6 @@ files only for independent reuse/audit.
 
 Delegate bounded questions; merge findings once. In Claude Code, run
 [delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
+Run them on the Fast [model tier](../../zagrosi-forge/references/providers.md#model-tiers).
 Stop researching when remaining unknowns cannot change implementation. Ask only
 for unresolved material choices.
