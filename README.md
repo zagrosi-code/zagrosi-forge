@@ -50,23 +50,8 @@ codex plugin add nicodeen@zagrosi
 
 ### Coming from Forge?
 
-`zagrosi-forge@zagrosi` is now `nicodeen@zagrosi`. Claude Code, user scope
-(`doctor` and `update-check` print other scopes' commands):
-
-```bash
-claude plugin marketplace update zagrosi
-claude plugin uninstall zagrosi-forge@zagrosi
-claude plugin install nicodeen@zagrosi
-```
-
-Codex:
-
-```bash
-codex plugin marketplace upgrade zagrosi
-codex plugin remove zagrosi-forge@zagrosi
-codex plugin add nicodeen@zagrosi
-```
-
+`zagrosi-forge@zagrosi` is now `nicodeen@zagrosi`. [Upgrading](docs/upgrading.md)
+has a prompt to paste into Claude Code or Codex, and the commands it runs.
 Forge-era `.forge/`, `FORGE_META` and `forge-progress.json` still load; new runs
 write `.nicodeen/`, `NICODEEN_META` and `nicodeen-progress.json`.
 [`team migrate`](docs/collaboration.md) moves a team board one way after every

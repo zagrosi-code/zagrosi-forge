@@ -130,7 +130,7 @@ TEST_MANIFEST = {
     "test_release_bump.py": "a00ef4639d1998c715fd8f40d80cb36b70e8c2131226506881bc1549bb93e7ac",
     "test_release_example.py": "2e0b6c76b99e7e15e77ad7f967503c3a9c827c7f2bcb08f71a6d5c4455d964df",
     "test_release_handoff.py": "55e94f2fba503e0b19313f5b78b40457a17293c64d236390675c0b96b468bb4b",
-    "test_release_identity.py": "366e305e5647ee51d1e9ea7296cc2dd678a8a4fce8e8b924025b4cf09fbb4297",
+    "test_release_identity.py": "017f29b5e5675721e06e5f97cac7915157d80f9e3d768ce31814f8239a0f0110",
     "test_repository_paths.py": "3d8e63aa6ab85c4a5b7db1c0de6c3409a81f3f5ab831122333ebceeb2deece68",
     "test_required_delivery.py": "7a38db0eb7d4031e2686ca73d8f9e40900943c3618df73fad6ebc45028e45789",
     "test_resume_context.py": "8b170248ccb2f798e67c925b68a44b00540bc370d763c07f0c585f3163f042db",

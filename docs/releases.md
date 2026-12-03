@@ -1,5 +1,9 @@
 # Releases
 
+## 0.8.1 — upgrading from forge
+
+- [Upgrading](upgrading.md) has a prompt to paste into Claude Code or Codex that moves a Forge install to nicodeen, asking before it edits any file, plus the commands it runs. The commands now remove and re-add the `zagrosi` marketplace: one pinned to a Forge tag kept serving `zagrosi-forge` after `marketplace update` or `upgrade`, so the 0.8.0 steps then failed with "Plugin "nicodeen" not found".
+
 ## 0.8.0 — forge is now nicodeen
 
 - Forge is now nicodeen, always lowercase: the plugin is `nicodeen@zagrosi` from [zagrosi-code/nicodeen](https://github.com/zagrosi-code/nicodeen), and GitHub redirects `zagrosi-code/zagrosi-forge` links. To replace a Claude Code install at user scope:

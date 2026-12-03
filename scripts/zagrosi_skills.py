@@ -242,7 +242,7 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "f236e0929ae1da8ebbca485e4298dc25595b51d97ebdf261ca69611fa6d72959",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "c919becdeed9a49011c3c766533386b1ceeb412f78cb3759caf2e0aa6f979ecd",
+    "forge/sources.py": "1ed8be35486fa6a0a04fa162781a690c3793a86fb71d839bb82dc9f6dbb5a984",
     "forge/state.py": "9a02ec056cc998e37421756822f1c35ea38d19442c728720d8115cd285dd924f",
     "forge/state_first.py": "d7e85856ae4c7b3fd0bd3c0b763ad5781931df3414e9338175a9990542cea61f",
     "forge/status.py": "1ff111a95fd9a36c6a839ff953990f4d73ecd2452fe7ced344c36507a7906bdb",

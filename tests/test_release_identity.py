@@ -105,6 +105,8 @@ BRAND_ALLOWED = [
     (".github/workflows/validate.yml", r"test_benchmark_forge\.py", "DEC-002: tools/benchmark_forge.py's test"),
     ("README.md", r"Coming from Forge\?", "migration note: replacing a Forge-era install"),
     ("README.md", r"zagrosi-forge@zagrosi", "migration note: the old plugin id"),
+    ("docs/upgrading.md", r"(?i)(?<![a-z])forge(?![a-z])|zagrosi-(forge|project|plan|implement|cleanup|usertest|debug)\b",
+     "migration note: the upgrade guide maps every Forge-era name to its new one"),
     ("docs/collaboration.md", r"A board Forge created|Forge clients halt", "migration note: moving a Forge-era board"),
     (".claude-plugin/marketplace.json", r'"zagrosi-forge": "nicodeen"', "migration note: the marketplace renames the old plugin"),
 ]

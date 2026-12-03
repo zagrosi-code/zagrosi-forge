@@ -25,6 +25,7 @@
   "docs/releases.md",
   "docs/required-checks.md",
   "docs/section-groups.md",
+  "docs/upgrading.md",
   "examples/deep-review/README.md",
   "examples/deep-review/zero-downtime-migration/requirements.md",
   "examples/evals/README.md",
