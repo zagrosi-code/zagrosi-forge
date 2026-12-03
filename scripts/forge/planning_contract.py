@@ -11,10 +11,9 @@ from . import storage as _storage
 SCAFFOLD_MARKER = "<!-- FORGE_SCAFFOLD -->"
 
 
-def visible_source(text: str) -> tuple[list[str], dict[str, set[int]]]:
-    """Keep source line positions; fenced examples cannot declare requirements."""
-    lines = _markdown.visible_markdown(text).splitlines()
-    requirements: dict[str, set[int]] = {}
+def _unfenced(lines: list[str]) -> list[int]:
+    """Line numbers outside fenced blocks, fence lines excluded."""
+    numbers: list[int] = []
     fence = None
     for number, line in enumerate(lines, 1):
         if fence:
@@ -25,8 +24,17 @@ def visible_source(text: str) -> tuple[list[str], dict[str, set[int]]]:
         if opening:
             fence = opening[:2]
         else:
-            for req_id in _markdown.requirement_ids(line):
-                requirements.setdefault(req_id, set()).add(number)
+            numbers.append(number)
+    return numbers
+
+
+def visible_source(text: str) -> tuple[list[str], dict[str, set[int]]]:
+    """Keep source line positions; fenced examples cannot declare requirements."""
+    lines = _markdown.visible_markdown(text).splitlines()
+    requirements: dict[str, set[int]] = {}
+    for number in _unfenced(lines):
+        for req_id in _markdown.requirement_ids(lines[number - 1]):
+            requirements.setdefault(req_id, set()).add(number)
     return lines, requirements
 
 
@@ -85,13 +93,49 @@ def requirements(planning_dir: Path) -> tuple[list[str], list[str]]:
     from . import artifacts
 
     source = artifacts.requirement_source_spec(planning_dir)
-    plan = artifacts.implementation_plan_path(planning_dir)
     if not source:
+        plan = artifacts.implementation_plan_path(planning_dir)
         return (sorted(visible_source(_storage.read_text(plan))[1]) if plan else []), []
     _, ids = visible_source(_storage.read_text(source))
-    compact = artifacts.compact_plan_descriptor(planning_dir)
-    contract = analyze_contract(source, _storage.read_text(plan), planning_dir) if compact and plan else None
+    contract = _source_contract(planning_dir, source)
     return (contract["ids"], contract["errors"]) if contract else (sorted(ids), [])
+
+
+def _source_contract(planning_dir: Path, source: Path) -> dict | None:
+    """A compact plan's Contract, analyzed against its source spec."""
+    from . import artifacts
+
+    plan = artifacts.implementation_plan_path(planning_dir)
+    compact = artifacts.compact_plan_descriptor(planning_dir)
+    return analyze_contract(source, _storage.read_text(plan), planning_dir) if compact and plan else None
+
+
+def spec_delta_requirements(planning_dir: Path) -> set[str]:
+    """Requirements a line under the spec's `## Spec deltas` changes: the first ID on the line, or, for a spec whose
+    contract assigns the IDs, a Source link that reaches it. The block counts only as the spec's last section."""
+    from . import artifacts
+
+    source = artifacts.requirement_source_spec(planning_dir)
+    if not source:
+        return set()
+    lines, ids = visible_source(_storage.read_text(source))
+    # Headings inside fenced examples neither open nor close the block.
+    headings = [number for number in _unfenced(lines) if re.match(r"#{1,2}\s", lines[number - 1])]
+    start = next((number for number in headings
+                  if re.fullmatch(r"##\s+Spec deltas\s*", lines[number - 1].strip(), re.IGNORECASE)), None)
+    if start is None:
+        return set()
+    if any(number > start for number in headings):
+        return set()  # Deltas are appended, so a top-level section after the block voids it.
+    block = set(range(start + 1, len(lines) + 1))
+    # A line names the requirement it changes first; later IDs on it are references.
+    found = {match[0] for number in sorted(block & set(_unfenced(lines)))
+             if (match := _policy.REQ_ID_RE.search(lines[number - 1]))}
+    if ids:
+        return found  # A spec that names its requirements needs no contract span to find them.
+    contract = _source_contract(planning_dir, source)
+    spans = contract["source_spans"] if contract else {}
+    return {req_id for req_id, (first, last) in spans.items() if block & set(range(first, last + 1))}
 
 
 def compatibility_errors(planning_dir: Path) -> list[tuple[str, str, Path]]:

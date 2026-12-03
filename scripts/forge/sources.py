@@ -49,7 +49,7 @@ TEST_MANIFEST = {
     "test_context_usability.py": "9c58ff5e03b58c7a305060e2db00289755208bbe3e117c2d227c575bc791f1e0",
     "test_controlled_trials.py": "36ce0c3fa1ff57e6d119c6309e58be9ae475d019588fcc0155999595e50ed9eb",
     "test_cross_host_resume.py": "ffa9cb24c590a90be1a53bb221f4549ea4cf662b3d559af52407ce6c47209e3d",
-    "test_debug_record.py": "fc30ce9bf5e48e7a9b76796515e55d3fd22e19eb9b371bff0edb6f1dc786cb4d",
+    "test_debug_record.py": "428a572c5d3dc5873f94c489805521640e1b8aa9666de524b980476475ba6214",
     "test_delivery.py": "99f42fd0f835506fa62161d3f39bddc70c7ca0454a51ebcdc36415227a4248b3",
     "test_delivery_artifacts.py": "193ccbf32609eba538f2c71015749420be187b59249402837ac79c12a4370994",
     "test_delivery_workflow.py": "60cfc74daca7546ee5914d5a78334a1d5c28b0b86664f1fb57ed9af553a6d77a",

@@ -191,6 +191,7 @@
   "skills/zagrosi-cleanup/references/differential.md",
   "skills/zagrosi-debug/SKILL.md",
   "skills/zagrosi-debug/agents/openai.yaml",
+  "skills/zagrosi-debug/references/fix-to-spec.md",
   "skills/zagrosi-forge/SKILL.md",
   "skills/zagrosi-forge/agents/openai.yaml",
   "skills/zagrosi-forge/references/collaboration.md",
