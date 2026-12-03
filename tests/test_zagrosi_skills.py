@@ -450,7 +450,7 @@ def test_delegated_work_returns_before_use() -> None:
 
 def test_detached_plans_complete_by_their_own_protocol() -> None:
     # Standalone postflight reads only planning-local state, which detached execution never writes.
-    text = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text().split())
+    text = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text(encoding="utf-8").split())
     assert "Detached runs follow it through completion; receipt commands and postflight below serve only ordinary runs." in text
 
 

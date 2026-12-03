@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, declare_test_command
+from forge_test_helpers import ROOT, declare_test_command, write_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -95,7 +95,8 @@ def test_integration_receipt_runs_declared_test_command(workspace, capsys):
     code, result = invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))
     assert code == 0 and forge.verification.integration_report(planning, target)["success"], result
     path = Path(result["receipt_path"])
-    path.write_text(json.dumps({**json.loads(path.read_text()), "command": [sys.executable, "-c", "print('subset')"]}))
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")),
+                                "command": [sys.executable, "-c", "print('subset')"]}), encoding="utf-8")
     report = forge.verification.integration_report(planning, target)
     assert not report["success"] and "declared test_command" in report["error"]
 
@@ -103,9 +104,7 @@ def test_integration_receipt_runs_declared_test_command(workspace, capsys):
 def test_shell_syntax_in_test_command_cannot_bind(workspace, capsys):
     # Its literal words would run only the first program, which passes without running the suite.
     forge, planning, target = workspace
-    index = planning / "sections/index.md"
-    passing = shlex.join([sys.executable, "-c", "pass"])
-    index.write_text(index.read_text().replace(f"test_command: {passing}", f"test_command: {passing} && npm run test"))
+    write_test_command(planning, f"{shlex.join([sys.executable, '-c', 'pass'])} && npm run test")
     code, refused = invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass", "&&", "npm", "run", "test"))
     assert code == 1 and "shell syntax '&&'" in refused["error"], refused
     # A started plan learns what changing test_command costs.

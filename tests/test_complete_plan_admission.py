@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, declare_test_command, run_cmd, run_raw
+from forge_test_helpers import ROOT, declare_test_command, run_cmd, run_raw, write_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -145,8 +145,7 @@ def test_portable_implementation_flight_uses_one_plan_batch(tmp_path, monkeypatc
 def test_plan_postflight_refuses_unbindable_test_command(tmp_path, capsys):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
     planning = make_plan(tmp_path / "plan")
-    index = planning / "sections/index.md"
-    index.write_text(index.read_text().replace("uv run pytest tests/test_labels.py", "cd web && uv run pytest"))
+    write_test_command(planning, "cd web && uv run pytest")
     postflight = ["postflight", "--phase", "plan", "--planning-dir", str(planning), "--depth", "lean", "--strict"]
     assert forge.entrypoint.main(postflight) == 1
     payload = json.loads(capsys.readouterr().out)
@@ -155,11 +154,12 @@ def test_plan_postflight_refuses_unbindable_test_command(tmp_path, capsys):
     assert "shell syntax '&&'" in gate["payload"]["error"]
     # Admission, which every implementation step reruns, leaves a started plan going.
     assert forge.flights.plan_admission_report(planning, depth="lean")["success"]
-    index.write_text(index.read_text().replace("cd web && uv run pytest", "uv run pytest"))
+    write_test_command(planning, "uv run pytest")
     assert forge.entrypoint.main(postflight) == 0
     capsys.readouterr()
     # An unreadable index is for the index lint to report, not a missing test_command.
-    index.write_text(index.read_text().replace("END_MANIFEST", f"{SECTION}\nEND_MANIFEST"))
+    index = planning / "sections/index.md"
+    index.write_text(index.read_text(encoding="utf-8").replace("END_MANIFEST", f"{SECTION}\nEND_MANIFEST"), encoding="utf-8")
     assert forge.entrypoint.main(postflight) == 1
     assert "integration-command" not in [gate["name"] for gate in json.loads(capsys.readouterr().out)["gates"]]
 

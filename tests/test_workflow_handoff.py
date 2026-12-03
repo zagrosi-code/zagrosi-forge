@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, declare_test_command
+from forge_test_helpers import ROOT, declare_test_command, write_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -220,8 +220,7 @@ def test_missing_or_invalid_receipt_requests_verification(tmp_path, receipt):
 def test_integration_command_names_host_shell_assignments(tmp_path):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
     planning = make_plan(tmp_path / "plan")
-    index = planning / "sections/index.md"
-    index.write_text(index.read_text().replace("uv run pytest tests/test_labels.py", "PYTHONPATH=src python3 -m unittest"))
+    write_test_command(planning, "PYTHONPATH=src python3 -m unittest")
     target = tmp_path / "repo"
     target.mkdir()
     result = forge.actions.implementation_commands(planning, target_dir=target)
@@ -233,8 +232,7 @@ def test_integration_command_names_host_shell_assignments(tmp_path):
 def test_unbindable_test_command_keeps_integration_placeholders(tmp_path, declared):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
     planning = make_plan(tmp_path / "plan")
-    index = planning / "sections/index.md"
-    index.write_text(index.read_text().replace("uv run pytest tests/test_labels.py", declared))
+    write_test_command(planning, declared)
     target = tmp_path / "repo"
     target.mkdir()
     result = forge.actions.implementation_commands(planning, target_dir=target)

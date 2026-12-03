@@ -368,7 +368,7 @@ def test_final_implement_postflight_requires_every_section_recorded(tmp_path: Pa
         # unrecorded-section findings block only under --flight strict.
         state = planning / "implementation" / "zagrosi_implement_state.json"
         state.parent.mkdir(exist_ok=True)
-        state.write_text(json.dumps({"completed_sections": {"section-09-removed": {}}}))
+        state.write_text(json.dumps({"completed_sections": {"section-09-removed": {}}}), encoding="utf-8")
     # The default flight, as Implement's Finish runs it.
     postflight = ("postflight", "--phase", "implement", "--planning-dir", str(planning), "--sections-dir",
                   str(planning / "sections"), "--target-dir", str(tmp_path), "--depth", "fast")
