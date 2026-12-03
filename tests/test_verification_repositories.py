@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import declare_test_command
+from forge_test_helpers import declare_test_command, without_user_excludes
 from test_verification_receipts import invoke, verify_args, workspace
 from test_verification_symlinks import symlink, verify
 
@@ -19,9 +19,7 @@ def git(path, *args, input=None):
 def ignoring_nothing(target):
     """A repository with no .gitignore, template excludes or user excludes file."""
     git(target, "init", "-q", "--template=")
-    excludes = target / ".git" / "no-excludes"
-    excludes.write_bytes(b"")  # Not the null device, which Windows Git refuses as an excludes file.
-    git(target, "config", "core.excludesFile", excludes.as_posix())
+    without_user_excludes(target)
 
 
 def another_commit(nested):

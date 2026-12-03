@@ -22,6 +22,12 @@ def cache_artifact(name: str) -> bool:
     return name.endswith(BYTECODE_SUFFIXES) or not CACHE_DIRECTORIES.isdisjoint(PurePosixPath(name).parts)
 
 
+def cached_bytecode(name: str) -> bool:
+    """Bytecode in a `__pycache__` folder, by its relative POSIX path. Python loads it only for the source beside
+    that folder, so, unlike a sourceless `.pyc` elsewhere, it never stands in for a missing module."""
+    return PurePosixPath(name).parent.name == "__pycache__" and name.endswith(BYTECODE_SUFFIXES)
+
+
 def _link_mode(path: Path) -> int:
     """A link target's mode, or 0 when it is missing or unresolvable: Windows reports a link it cannot
     resolve with errors such as WinError 123 or EINVAL, not FileNotFoundError."""

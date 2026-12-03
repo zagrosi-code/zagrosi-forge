@@ -8,12 +8,14 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import subprocess
+import sys
 
 import pytest
 
 from attestation_support import (LATER, PLAN, STATEMENT, check, commit, finish, finished_repository, forge, git,
                                  new_repository, record_section, run)
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, without_user_excludes
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
 
@@ -103,6 +105,44 @@ def test_build_refuses_until_the_run_is_finished(runtime, tmp_path):
     assert code == 1 and result["error_code"] == "dirty-worktree" and result["paths"] == ["source.py"], result
     commit(repo)
     refused(runtime, repo, "stale-integration", "implement-verify without --section")
+
+
+CACHED = f"__pycache__/source.{sys.implementation.cache_tag}.pyc"
+
+
+def test_bytecode_a_test_run_caches_is_no_change(runtime, tmp_path, monkeypatch):
+    """A clean checkout lacks it, but Python never loads bytecode from `__pycache__` in place of a source."""
+    repo = finished_repository(runtime, tmp_path / "repo")
+    without_user_excludes(repo)  # Nor does the repository ignore __pycache__/.
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
+    subprocess.run([sys.executable, "-c", "import source"], cwd=repo, check=True, timeout=60)
+    assert git(repo, "status", "--porcelain", "--untracked-files=all") == f"?? {CACHED}"
+    code, built = build(runtime, repo)
+    assert code == 0, built
+    code, result = verify(runtime, repo)
+    assert code == 0 and result["statements"][0]["errors"] == [], result
+
+
+@pytest.mark.parametrize(("name", "index"), [
+    ("foo.pyc", None),  # Python imports this sourceless file as `foo`.
+    (CACHED, "tracked"),
+    (CACHED, "assume-unchanged"),
+    (CACHED, "skip-worktree"),
+])
+def test_loadable_or_tracked_bytecode_stays_dirty(runtime, copy, name, index):
+    without_user_excludes(copy)
+    path = copy / name
+    path.parent.mkdir(exist_ok=True)
+    if index:
+        path.write_bytes(b"\0tracked")
+        commit(copy, "track bytecode")
+        if index != "tracked":
+            git(copy, "update-index", f"--{index}", "--", name)
+    path.write_bytes(b"\0changed")
+    code, result = build(runtime, copy)
+    assert code == 1 and result["error_code"] == "dirty-worktree" and result["paths"] == [name], result
+    assert f"dirty-worktree: {name}" in verify(runtime, copy)[1]["statements"][0]["errors"]
 
 
 def naive_red_time(repo: Path) -> None:

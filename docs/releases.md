@@ -2,7 +2,7 @@
 
 ## 0.7.26 — sturdier verification inputs
 
-- In a Git target, untracked bytecode and test-runner caches (`__pycache__/`, `*.pyc`, `*.pyo`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`) are no longer verification inputs, as outside Git. Before, a Python `test_command` in a target whose ignore rules miss `__pycache__/` wrote bytecode, and `implement-verify` refused its own passing capture with `changed_components: ["source"]`. Bytecode that Git tracks, and every other untracked file, still counts.
+- In a Git target, untracked bytecode and test-runner caches (`__pycache__/`, `*.pyc`, `*.pyo`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`) are no longer verification inputs, as outside Git. Before, a Python `test_command` in a target whose ignore rules miss `__pycache__/` wrote bytecode, and `implement-verify` refused its own passing capture with `changed_components: ["source"]`. Bytecode that Git tracks, and every other untracked file, still counts. `attest-build` and `attest-verify` skip only untracked bytecode in `__pycache__/`.
 - A link whose target cannot be resolved, which Windows reports with errors such as `WinError 123` or `EINVAL` rather than as a missing file, now binds like a link to a missing target. Before, verification snapshots failed with a traceback.
 - When the declared `test_command` cannot bind, `status`, in full and compact output, gives the reason as `test_command_error`, the same text the `implement-verify` refusal and plan postflight give. Before, it showed only the `<command> <argument>` placeholders.
 
