@@ -26,7 +26,7 @@ sealed tests, integration capture and mutation gate before saving the rulings.
 Where the host supports fresh-context subagents, use
 [same-host review](../../zagrosi-forge/references/providers.md#same-host-review);
 otherwise use its fallback. If the host lets you choose the subagent's model,
-choose its most capable one. Wait for
+choose its most capable one ([model tiers](../../zagrosi-forge/references/providers.md#model-tiers)). Wait for
 [delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 A packet-only review inlines the diff and new files; above the 256 KiB packet
 cap, split it by responsibility, and all parts together are the one review. If
@@ -135,7 +135,7 @@ reason. Include deferrals that section records' notes keep, and name fixed files
 no section owns.
 
 After the fix wave's last capture, if any, save the rulings once under the last
-section, with the reviewer's model (the one you selected, or the host default):
+section, with the reviewer's model as [model tiers](../../zagrosi-forge/references/providers.md#model-tiers) records it:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage review --notes 'Whole-change rulings: {model}: {rulings}'
@@ -190,3 +190,28 @@ Retire each entry whose `retire_when` holds, and merge overlapping entries
 before adding: keep the file to 30 entries and 12,000 bytes. The final
 postflight's `lessons` gate fails on a missing field or an exceeded cap.
 Report what you added and retired with the Finish summary.
+
+## Review map
+
+After Learn, build the [review map](review-map.md) once from the last
+integration capture; never capture again for it. Build it again after a later
+capture, and a resumed session builds it again before postflight: it is cheap,
+and mutation results may have arrived since. When you write a PR body under
+existing authorization, add the map's PR snippet. The map reports proof; it
+never gates completion.
+
+## Attest
+
+Compact plans only. Once the final postflight succeeds and the user has
+authorized commits, commit the change, then build and verify its
+[attestation](../../../docs/attestations.md) and commit the statement it writes:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir "{planning_dir}" --target-dir "{target_dir}"
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --target-dir "{target_dir}" --statement "{statement_path}"
+```
+
+Report build refusals by `error_code`; each names its next step. Never edit
+records or statements to pass. After a base merge, capture integration again
+without `--section`, commit changed records, then rebuild, verify and commit
+the statement.

@@ -9,6 +9,55 @@
 
 No model trials were run for this release.
 
+## 0.7.23 — proof-carrying pull requests
+
+- `attest-build` writes an [in-toto Statement v1](attestations.md) for a finished compact plan to `.forge/evidence/<planning path>.intoto.json`. Its subject is the Git tree without statements, so committing the statement keeps it valid. Its predicate, `https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1` ([schema](../scripts/forge/schemas/forge-evidence-v1.schema.json)), lists:
+  - the requirements and the sections covering each
+  - each section's red runs before its green run, late red runs before integration, green run, review, notes and compatibility mode
+  - the integration run and the Finish rulings with the reviewer's model
+  - the SHA-256 of every planning file and receipt it was lifted from
+
+  Build refuses, each with an error code and the next step, a dirty tree, unfinished sections, a failed or stale integration run, a capture that failed after it, missing rulings, partly committed records, records Git converts on checkout, runs that finish before they start, statement paths Git ignores, planning paths that signing would split, and plans another checkout could not resolve. It warns when a recorded string names the checkout or home folder.
+- `attest-verify` rechecks statements offline: the tree as the only subject, a clean checkout, the schema, real dates and runs that finish after they start, every section built and every requirement covered with none unknown, passing runs, and red runs that failed in order; a capture that never ran (exit 126 or 127) is not red. Where the planning folder is present it rehashes every record and, under the Forge release that built the statement, recollects the predicate. It reads statements as data, refuses repeated keys, `NaN`, out-of-range numbers, nesting past 64 levels and files over 16 MiB, and never runs a recorded command. `--changed-since`, `--predicate-output` and `--require-records` serve CI; `--pretty` lists each statement with its problems, and refusals with their dirty paths or remaining sections.
+- [Attestations](attestations.md) gives a GitHub Actions recipe: pull requests and pushes run the same strict checks, one changed statement each, and print the report on failure; pushes to the default branch sign keylessly with `actions/attest@v4`; consumers check with `gh attestation verify` pinned to the signing workflow and `refs/heads/main`. This repository does not sign its own statements yet.
+- Implement's [Finish](../skills/zagrosi-implement/references/finish-review.md) ends with an attest step when commits are authorized: build, verify and commit the statement after the final postflight.
+- Receipts ignore statements under `.forge/evidence/`, so a statement committed after the integration capture keeps them current.
+
+No model trials were run for this release.
+
+## 0.7.22 — lean route card and gated references
+
+- A one-page [lean route](../skills/zagrosi-forge/references/lean-route.md) gives a one-section `lean` run its command sequence, a section skeleton that passes the strict lean plan gates, and when to read each longer reference. Its one review runs on the [most capable tier](../skills/zagrosi-forge/references/providers.md#model-tiers), and its commands record the models that planned, wrote and reviewed. At `lean`, Forge's router sends a feature or a fix with a known cause there first; the card turns away state-first, Direct, detached and sealed runs. Plan and Implement send one lean section there instead of the plan and section formats and, when its fresh review saw the final diff and the integrity scan flags nothing, the whole-change review; a lean run builds the [review map](../skills/zagrosi-implement/references/review-map.md) only for a PR body. Cleanup's route now excludes any request with a new feature, bug fix or intended behavior change.
+- For a Git target, every skill follows [team coordination](../skills/zagrosi-forge/references/collaboration.md) unless `team status` reports `unconfigured`; any other status, an error included, still follows it. An unconfigured status now says: `No team is configured; skip team coordination and work solo.`
+- The [engineering standard](../skills/zagrosi-implement/references/engineering.md) keeps only its core rules, now 1,946 characters. Performance guidance and dependency versions, with the npm probe, sit beside the [worked lookup example](../skills/zagrosi-implement/references/lookup-example.md), read when a change affects cost or a dependency. The resource, call and boundary probes and full-compatibility rules moved to [compatibility checks](../skills/zagrosi-implement/references/compatibility.md), read for a refactor or a change to existing behavior, and the simplification examples to [Cleanup](../skills/zagrosi-cleanup/SKILL.md). The reviewer reads those linked parts for the same kinds of change.
+- Tests cap the card at 4,000 characters and the engineering core at 2,000, and run the card's commands end to end on a fresh repository. A one-section lean run without a compatibility pair, review findings or scan flags now reads the Forge, Plan and Implement skills, the card, research, review and the engineering core: 28,816 characters, down from 66,523 when it also read team coordination, the plan and section formats, compatibility checks, the whole-change review and the full engineering standard.
+
+No model trials were run for this release.
+
+## 0.7.21 — model tiers per role
+
+- [Providers](../skills/zagrosi-forge/references/providers.md#model-tiers) map each delegated role to a model tier: Fast for locating code and bounded research, Mid for section review, and the most capable model for the whole-change review and its re-review, the section review of a one-section plan, which replaces it, Debug's `model` escalation, a Debug fix attempt after a failed one and the sealed acceptance-test author. A model the user names for a tier, in the request or in agent instructions such as `CLAUDE.md` or `AGENTS.md`, replaces the default.
+- Forge never swaps models silently: an unavailable or refused tier stops that step until the user decides, and a host that cannot choose a subagent's model runs its default, asking first when the user named one for that tier.
+- Records name the models that ran: the ID the host reports, else the model passed, else `host default`. `plan-setup --model` saves a new plan's planner; `implement-record-section --model` and `--review-model` save a section's writer and reviewer; `sealed-tests seal --author` names the test author's model. Each flag repeats when several models ran, and the record lists them all. A blank or unfilled value such as `<model>`, `{model}` or `${MODEL}` is refused as `invalid-model` before anything is written, with every bad flag named. State-first plans and detached implementation records keep their fixed formats: `plan-setup --state-first` and a detached `implement-record-section` refuse the flags as `model-not-recorded`. Records and configs without the flags keep their old shape.
+
+No model trials were run for this release.
+
+## 0.7.20 — proof-weighted review map
+
+- New `review-map` helper command. For each changed code line it reports one status:
+  - **proven:** a green test runs the line and every mutant there is detected, by the normal suite or by sealed acceptance tests.
+  - **weak:** tests run the line, but a mutant there survives, errored, was skipped or is stale, or no current mutation results cover it.
+  - **unproven:** no green test runs the line.
+
+  The [review map](../skills/zagrosi-implement/references/review-map.md) lists line ranges per file with the tests that prove them, shows each surviving mutant once as a diff that passes every test, and ranks "look here first" hotspots, unproven before weak, by gap, decision points and sensitive code (auth, money, migrations, concurrency). A Python line takes the status of the statement coverage.py reports it on; in other languages, a line no report measures takes the status of the nearest measured line. It saves Markdown, compact JSON and a PR-body snippet under `implementation/code_review/`, which receipts ignore.
+- The map binds to the current passing integration receipt by digest and run. Coverage comes from coverage.py JSON, Istanbul JSON or lcov, detected by content. A report that the integration capture wrote, into a file or folder its command names, is labelled `integration`, so the suite runs once when `test_command` carries the coverage options; any other report is `supplied` and earns no whole-file mutation credit. Otherwise `review-map` can run the argv given after `--`, and nothing else, with `{coverage_dir}` and `COVERAGE_FILE` pointing into the records folder, and charges the verification allowance. That run must exit 0 and leave sources unchanged.
+- PROJECT_CONFIG may declare `coverage_command` as a JSON array. Plan text never runs: `review-map` builds the map without coverage and returns the command as an explicit `next_command` to check and run.
+- Mutation results use a versioned `forge-mutation-results` file. A mutant whose original text no longer matches is stale, and results bound to other sources are stale as a whole. A covered line with no mutant counts as proven only when results bound to the receipt's sources mutated its whole file.
+- `review_map.attestation_summary()` returns a digest-bound summary for evidence attestations, or nothing once the integration receipt, its sources or the mutation results read change. A map whose sources change while it is built, or whose save fails, is not kept.
+- Finish builds the map once after the whole-change rulings and Learn, in a new [review map step](../skills/zagrosi-implement/references/finish-review.md#review-map), and a resumed session rebuilds it before postflight. It reports proof and never gates completion.
+
+No model trials were run for this release.
+
 ## 0.7.19 — completion needs every section, the declared suite and returned reviews
 
 - Final `postflight --phase implement` now fails `implementation-progress` until every section is recorded complete, and its error names the sections that remain, also in `--pretty`. Before, it passed while sections were still unbuilt: the gate only deferred state lint, and a stale record, such as one left by a renamed section, sent it through state lint, which blocks unrecorded sections only under `--flight strict`. A section record's own flight still defers that lint. Detached runs finish through their pinned protocol; this postflight is for ordinary plans.

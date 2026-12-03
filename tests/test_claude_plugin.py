@@ -170,7 +170,8 @@ def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, dep
     verified = run(helper(package, "implement-verify", "--planning-dir", planning, "--target-dir", target,
                           "--section", SECTION, "--integration", "--", *test_argv), target)
     assert verified["outcome"] == "passed"
-    values = {"<review-status>": "pass", "<verification>": test_command, "<changed-file>": "src/labels.py"}
+    values = {"<review-status>": "pass", "<verification>": test_command, "<changed-file>": "src/labels.py",
+              "<model>": "claude-opus-5-5", "<review-model>": "host default"}
     record_command = [values.get(value, value) for value in entry["commands"]["record"]]
     record = follow(record_command)
     assert record["recorded"] is True

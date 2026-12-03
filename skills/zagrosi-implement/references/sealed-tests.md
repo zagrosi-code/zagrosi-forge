@@ -24,7 +24,8 @@ After the contract review and before plan postflight:
    context, allowing 10 minutes (a 600-second shell timeout):
    `codex exec --sandbox workspace-write --cd "{staging}" --skip-git-repo-check --ephemeral -o "{author_dir}/report.md" - < "{author_dir}/brief.md" > /dev/null 2>&1`.
    Otherwise give the brief to the `zagrosi-forge:forge-test-author` agent, or a
-   fresh subagent following `{plugin_root}/agents/forge-test-author.md`. Wait for
+   fresh subagent following `{plugin_root}/agents/forge-test-author.md`, on the
+   most capable [model tier](../../zagrosi-forge/references/providers.md#model-tiers). Wait for
    [delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents)
    before recording or editing what they inspect. Read only its counts, never the tests.
 3. The author writes every file under a new folder whose name contains `sealed`,
