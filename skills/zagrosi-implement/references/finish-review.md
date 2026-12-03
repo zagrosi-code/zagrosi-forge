@@ -1,6 +1,7 @@
 # Whole-change review
 
 Ordinary plans only; state-first and detached runs keep their own rules.
+[Direct](direct.md) follows this review but saves the diff and rulings with its own stages.
 Section reviews cannot see how sections interact. Once the integration receipt
 is current, and before the final postflight, review the whole change once.
 Skip it for a plan with one section whose fresh-context review saw the final
