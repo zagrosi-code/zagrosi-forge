@@ -322,7 +322,7 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     excluded.update(planning_dir / "implementation" / name for name in (
         "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",
         "deep_implement_state.json", *policy.PROGRESS_FILES, *(f"{name}.lock" for name in policy.PROGRESS_FILES),
-        ".mutable-state.lock",
+        ".mutable-state.lock", "debug.json", "debug.json.lock",
     ))
     excluded.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
     excluded.update(planning_dir / name for name in (

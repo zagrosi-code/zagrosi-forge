@@ -7,10 +7,11 @@ from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Checkouts from before policy.py owned these names, including trial snapshots without a runtime.
+# Checkouts from before policy.py owned these names (the last is 0.7.5), including trial snapshots without a runtime.
 FORGE_ERA = {"PLUGIN": "zagrosi-forge", "MARKETPLACE": "zagrosi",
              "SKILLS": {"entry": "zagrosi-forge", "project": "zagrosi-project", "plan": "zagrosi-plan",
-                        "implement": "zagrosi-implement", "cleanup": "zagrosi-cleanup", "usertest": "zagrosi-usertest"}}
+                        "implement": "zagrosi-implement", "cleanup": "zagrosi-cleanup", "usertest": "zagrosi-usertest",
+                        "debug": "zagrosi-debug"}}
 FORGE_ERA_ID = f"{FORGE_ERA['PLUGIN']}@{FORGE_ERA['MARKETPLACE']}"
 
 
