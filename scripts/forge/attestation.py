@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import json
 import math
@@ -299,6 +300,11 @@ def _time_errors(predicate: dict) -> list[str]:
                       for where, run in _runs(predicate) if finishes_before_start(run)]
 
 
+def _repeated(names: list[str]) -> list[str]:
+    """Each name listed more than once, in order of first appearance."""
+    return [name for name, count in Counter(names).items() if count > 1]
+
+
 def statement_errors(statement) -> list[str]:
     """Check a statement on its own: envelope, schema and the evidence chain it claims."""
     if not isinstance(statement, dict) or statement.get("_type") != STATEMENT_TYPE:
@@ -316,8 +322,14 @@ def statement_errors(statement) -> list[str]:
                 and subjects[0].get("digest") == {"gitTree": predicate["source"]["tree"]})
     errors = [] if one_tree else ["subject-mismatch: need one subject whose only digest is gitTree, equal to source.tree"]
     plan, entries = predicate["plan"], predicate["sections"]
+    # Repeats would multiply the work of anything that pairs requirements with sections, such as a certificate.
+    errors += [f"duplicate-requirement: {requirement}" for requirement in _repeated(plan["requirements"])]
+    errors += [f"duplicate-section: {name}" for name in _repeated(plan["sections"])]
+    errors += [f"duplicate-requirement: {requirement} in {name}" for name, entry in entries.items()
+               for requirement in _repeated(entry["requirements"])]
+    listed = set(plan["sections"])
     errors += [f"unbuilt-section: {name}" for name in plan["sections"] if name not in entries]
-    errors += [f"unknown-section: {name}" for name in entries if name not in plan["sections"]]
+    errors += [f"unknown-section: {name}" for name in entries if name not in listed]
     covered = {requirement for entry in entries.values() for requirement in entry["requirements"]}
     errors += [f"uncovered-requirement: {requirement}" for requirement in plan["requirements"] if requirement not in covered]
     errors += [f"unknown-requirement: {requirement}" for requirement in sorted(covered - set(plan["requirements"]))]

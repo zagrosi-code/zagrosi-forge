@@ -6,6 +6,7 @@
 - The statement rides along as inert JSON, with `<`, `>`, `&`, U+2028 and U+2029 escaped; the page has no executable script. Recorded strings are escaped as text, invisible and bidirectional characters show as `[U+XXXX]`, and home-folder paths show as `~/…/NAME`; build repeats attest-build's `private-path` warnings.
 - `certificate verify CERTIFICATE` rechecks the embedded statement, or the one `--statement` names, against the checkout with its records required, renders it again and compares bytes; any edit is reported with the first differing line. Refusals and errors carry codes: `unverified-statement`, `non-canonical-statement`, `uncommitted-statement`, `invalid-certificate`, `renderer-mismatch`, `certificate-mismatch` and more.
 - `attest-build` now writes statements with LF line endings on every platform, so their SHA-256 matches the certificate's.
+- Statement checks refuse a requirement or section listed twice (`duplicate-requirement`, `duplicate-section`), and `certificate verify` renders only a statement that passed every check, so a hostile statement cannot make either command work quadratically.
 - Finish's attest step names the certificate for client deliveries.
 
 No model trials were run for this release.

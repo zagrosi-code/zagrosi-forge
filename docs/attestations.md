@@ -71,7 +71,8 @@ Verify reports each problem with a code. On the statement itself: `invalid-state
 a regular file, over 16 MiB, nested deeper than 64 levels, repeated keys, `NaN` or out-of-range
 numbers, or a wrong envelope), `schema`, `subject-mismatch` (anything but one subject whose only
 digest is the `gitTree` in `source.tree`), `invalid-time` (a date the calendar lacks, or a run that
-finishes before it starts), `unbuilt-section`, `unknown-section`, `uncovered-requirement`,
+finishes before it starts), `duplicate-requirement` and `duplicate-section` (a name listed twice),
+`unbuilt-section`, `unknown-section`, `uncovered-requirement`,
 `unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a red run that passed or
 never ran), `red-after-green` and `late-red-out-of-order`. Against the
 checkout: `tree-mismatch` when HEAD's tree without statements differs from the subject,
@@ -220,8 +221,8 @@ folders (`/Users/NAME`, `/home/NAME`, `/root`, `C:\Users\NAME`) show as `~/…/N
 statement keeps them whole: build warns, as attest-build does, so capture with relative argv.
 
 Verify reads the certificate (64 MiB at most), takes the embedded statement or the one
-`--statement` names, runs the statement checks against the checkout with records required,
-renders it again and compares bytes. Beside the statement's codes it reports
+`--statement` names, runs the statement checks against the checkout with records required and,
+only once they all pass, renders it again and compares bytes. Beside the statement's codes it reports
 `invalid-certificate` (missing, not a regular file, too large, or not exactly one embedded
 statement), `non-canonical-statement`, `invalid-evidence-path`, `renderer-mismatch` (another Forge
 release rendered it: verify with that release) and `certificate-mismatch` (any other edit,

@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import time
 
 import pytest
 
@@ -153,10 +154,11 @@ def test_verify_detects_any_edit(runtime, copy, edit, expected):
     code, result = verify(runtime, copy)
     [report] = result["statements"]
     assert code == 1 and any(error.startswith(expected) for error in report["errors"]), result
-    line = result["first_difference"]["line"]
-    if edit == "embedded-value":  # The edited statement renders other visible text, too.
-        assert any(error.startswith("certificate-mismatch: line") for error in report["errors"]), result
+    if edit == "embedded-value":  # A statement that fails its checks is never rendered, so no line is compared.
+        assert "first_difference" not in result and not any("certificate-mismatch" in error
+                                                               for error in report["errors"]), result
         return
+    line = result["first_difference"]["line"]
     before, after = page.splitlines(keepends=True), edited.splitlines(keepends=True)
     assert before[:line - 1] == after[:line - 1] and before[line - 1:line] != after[line - 1:line]
     if edit == "line-endings":
@@ -370,3 +372,23 @@ def test_documented_certificate_commands_parse(runtime):
     assert {"unverified-statement", "certificate-mismatch", "renderer-mismatch", "invalid-certificate"} <= codes, codes
     assert [code for code in sorted(codes) if f"`{code}`" not in doc] == []
     assert "certificate build" in finish_review
+
+
+
+def test_repeated_names_are_refused_quickly(runtime, copy, tmp_path):
+    """Repeated names would multiply rendering work; both verify commands refuse them before any rendering."""
+    data = statement(copy)
+    plan = data["predicate"]["plan"]
+    plan.update(requirements=plan["requirements"] * 20_000, sections=plan["sections"] * 20_000)
+    repeated = tmp_path / "repeated.intoto.json"
+    repeated.write_bytes(canonical(data))
+    expected = ["duplicate-requirement: REQ-001", f"duplicate-section: {SECTION}"]
+    code, result = run(runtime, "attest-verify", "--target-dir", str(copy), "--statement", str(repeated))
+    assert code == 1 and result["statements"][0]["errors"] == expected, result
+    page = tmp_path / "repeated.html"
+    page.write_bytes(OPENING + canonical(data) + b"</script>\n")
+    started = time.monotonic()
+    code, result = verify(runtime, copy, page)
+    assert code == 1 and result["statements"][0]["errors"] == expected and "first_difference" not in result, result
+    # Rendering these took minutes; refusing them takes well under a second, so the bound only catches a regression.
+    assert time.monotonic() - started < 30

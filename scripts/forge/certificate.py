@@ -160,8 +160,10 @@ def render(statement: dict) -> bytes:
                   else f"{PRODUCT}; the version was not recorded")
     path = f"{EVIDENCE_DIR}/{source['planning_path']}.intoto.json"
     digest = hashlib.sha256(attestation.statement_bytes(statement)).hexdigest()
-    covering = {requirement: [name for name in plan["sections"] if requirement in entries[name]["requirements"]]
-                for requirement in plan["requirements"]}
+    covering = {requirement: [] for requirement in plan["requirements"]}
+    for name in plan["sections"]:
+        for requirement in entries[name]["requirements"]:
+            covering[requirement].append(name)
     lines = [
         "<!DOCTYPE html>",
         '<html lang="en">',
@@ -359,6 +361,8 @@ def _verify(certificate: Path, named: Path | None, target: Path) -> tuple[dict, 
     if not attestation.STATEMENT_NAME.fullmatch(planning_path := statement["predicate"]["source"]["planning_path"]):
         errors.append(f"invalid-evidence-path: {attestation.NAME_RULE}, as do the certificate's commands: "
                       f"{planning_path!r}")
+    if errors:  # Only a statement that passed every check is rendered, so a hostile one costs no more than they do.
+        return report, None
     rendered = render(statement)
     if difference := first_difference(rendered, page):
         errors.append(_mismatch(rendered, page, difference))
