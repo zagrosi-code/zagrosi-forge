@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -196,6 +197,27 @@ def test_stop_gate_blocks_unrecorded_work_once_with_the_postflight_command(forge
     assert run_hook(forge, capsys, monkeypatch, "stop", {**stop, "stop_hook_active": True}, planning)[:2] == (0, None)
 
 
+def test_stop_gate_blocks_a_completion_status_no_longer_counts(forge, project, capsys, monkeypatch):
+    root, planning = project
+    cli(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"), "--target-dir",
+        str(root), "--section", SECTION, "--review-status", "pass", "--verification-outcome", "passed",
+        "--verification-source", "attestation", "--verification", "uv run pytest tests/test_labels.py",
+        "--flight", "off")
+    # An attested completion leaves no receipt and no progress event: only the saved record shows the work.
+    assert not (planning / "implementation/verification").exists()
+    assert not (planning / "implementation/forge-progress.json").exists()
+    assert forge.state.implementation_recording_status(planning, target_dir=root)["recorded_sections"] == [SECTION]
+    # Revising the section's contract invalidates the completion, so status lists the section as remaining again.
+    contract = planning / "sections" / f"{SECTION}.md"
+    contract.write_text(contract.read_text(encoding="utf-8").replace(
+        "without case changes", "without case changes or new imports"), encoding="utf-8")
+    recording = forge.state.implementation_recording_status(planning, target_dir=root)
+    assert recording["invalid_completed_sections"] == recording["remaining_sections"] == [SECTION]
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, planning)
+    assert code == 0 and answer is not None and answer["decision"] == "block"
+    assert f"unrecorded sections: {SECTION}" in answer["reason"]
+
+
 def install(forge, capsys, root, planning, host, *extra):
     code, out, _ = cli(forge, capsys, "hooks", "install", "--host", host, "--target-dir", str(root),
                        "--planning-dir", str(planning), *extra)
@@ -243,7 +265,8 @@ def test_codex_install_writes_project_hooks_json_with_regex_matchers(forge, proj
     assert "Stop" not in hooks and not (root / ".claude").exists()
 
 
-def test_install_refuses_user_config_links_and_unreadable_files(forge, project, capsys, tmp_path, monkeypatch):
+def test_install_refuses_user_config_missing_projects_and_unreadable_files(forge, project, capsys, tmp_path,
+                                                                           monkeypatch):
     root, planning = project
     configured = tmp_path / "configured"
     configured.mkdir()
@@ -259,14 +282,38 @@ def test_install_refuses_user_config_links_and_unreadable_files(forge, project, 
     (root / ".claude/settings.json").write_text("{\n  // comment\n}\n", encoding="utf-8")
     code, payload = install(forge, capsys, root, planning, "claude")
     assert code == 1 and (root / ".claude/settings.json").read_text(encoding="utf-8") == "{\n  // comment\n}\n"
-    elsewhere = tmp_path / "dotfiles"
-    elsewhere.mkdir()
+
+
+@pytest.mark.parametrize("host, linked", [("claude", ".claude"), ("codex", ".codex"), ("claude", "target"),
+                                          ("codex", "ancestor")])
+def test_install_refuses_a_symbolic_link_anywhere_on_the_settings_path(forge, project, capsys, tmp_path, host, linked):
+    root, planning = project
+    real = tmp_path / "real"
+    (real / "repo").mkdir(parents=True)
+    link, target = {".claude": (root / ".claude", root), ".codex": (root / ".codex", root),
+                    "target": (tmp_path / "linked-repo", tmp_path / "linked-repo"),
+                    "ancestor": (tmp_path / "linked-parent", tmp_path / "linked-parent" / "repo")}[linked]
     try:
-        (root / ".codex").symlink_to(elsewhere, target_is_directory=True)
-    except OSError:  # Windows without symbolic-link rights has no link to refuse.
-        return
-    code, payload = install(forge, capsys, root, planning, "codex")
-    assert code == 1 and "symbolic link" in payload["error"] and not any(elsewhere.iterdir())
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlinks unavailable")
+    before = sorted(real.rglob("*"))
+    code, payload = install(forge, capsys, target, planning, host)
+    assert code == 1 and "symbolic link" in payload["error"] and sorted(real.rglob("*")) == before
+
+
+def test_install_and_self_test_refuse_a_folder_that_holds_no_forge_run(forge, project, capsys, tmp_path):
+    root, planning = project
+    empty = tmp_path / "not-a-run"
+    empty.mkdir()
+    code, payload = install(forge, capsys, root, empty, "claude")
+    assert code == 1 and payload["error_code"] == "no-forge-run" and "--planning-dir" in payload["next_action"]
+    assert not (root / ".claude").exists()
+    assert install(forge, capsys, root, planning, "claude")[0] == 0
+    shutil.rmtree(planning)  # A moved or deleted run leaves hooks that only ever stay silent.
+    code, out, _ = cli(forge, capsys, "hooks", "self-test", "--host", "claude", "--target-dir", str(root))
+    payload = json.loads(out)
+    assert code == 1 and payload["error_code"] == "no-forge-run" and "hooks install" in payload["next_action"]
 
 
 @pytest.mark.parametrize("host", ["claude", "codex"])

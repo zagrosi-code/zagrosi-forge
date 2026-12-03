@@ -22,12 +22,12 @@ run's records, never from a model. Install them only when the user asks.
   can't add context on either host, so the brief uses `SessionStart(compact)`.
 - **Scope line.** Each prompt gets `Forge scope: <section> owns <files> (run <planning_dir>).`
   It's omitted when no section is active.
-- **Stop gate.** This hook is off unless installed with `--stop-gate`. It blocks a stop when
-  saved progress, a receipt or a pending record names a section that isn't recorded, when a
-  receipt is stale, or when every section is recorded but the final integration receipt is
-  missing. The reason ends with the exact postflight command. It doesn't block again while the
-  host reports `stop_hook_active`, and it stays silent for state-first, Direct and detached
-  runs.
+- **Stop gate.** This hook is off unless installed with `--stop-gate`. It blocks a stop when a
+  pending record, a completion `status` no longer counts, saved progress or a receipt names a
+  section that isn't recorded, when a receipt is stale, or when every section is recorded but the
+  final integration receipt is missing. The reason ends with the exact postflight command. It
+  doesn't block again while the host reports `stop_hook_active`, and it stays silent for
+  state-first, Direct and detached runs.
 
 Only the Stop gate blocks. Without a Forge run, every hook prints nothing. On a read error, a
 hook exits 1, which both hosts report and move past; no hook exits 2.
@@ -47,12 +47,13 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
 - Add `--stop-gate` to include the Stop gate.
 - `hooks uninstall --host <host> --target-dir "{target_dir}"` removes only Forge's entries.
 - Install refuses user configuration (`~/.claude`, `$CLAUDE_CONFIG_DIR`, `~/.codex`,
-  `$CODEX_HOME`), symbolic links, and files that aren't a JSON object of hook lists.
+  `$CODEX_HOME`), a symbolic link or junction anywhere on the settings path, a planning directory
+  without a Forge run (`no-forge-run`), and files that aren't a JSON object of hook lists.
 - These are project hooks, not plugin hooks. Plugin hooks would run in every session, and on
   Codex they would bar directory listing.
 - `hooks self-test` runs each installed entry with sample events and compares its output with
-  the answer Forge computes from the same records. It fails when an entry differs from a fresh
-  install or a core hook is missing.
+  the answer Forge computes from the same records. It refuses entries whose run is gone
+  (`no-forge-run`), and fails when an entry differs from a fresh install or a core hook is missing.
 
 ## Trust and updates
 

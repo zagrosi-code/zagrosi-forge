@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,13 @@ ENTRY = re.compile(r"zagrosi_skills\.py[\"']? hooks run (permission|compact|scop
 BRIEF_LIMIT = 4000  # About 1k tokens; both hosts cap injected context at 10,000 characters.
 COMMAND_LIMIT = 4096
 INPUT_LIMIT = 4 * 1024 * 1024
+JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module names it only on Windows.
+
+
+class HookError(ValueError):
+    def __init__(self, code: str, message: str, **details):
+        super().__init__(message)
+        self.code, self.details = code, details
 
 
 def add_commands(sub, invoke_command) -> None:
@@ -69,6 +77,8 @@ def run(args: argparse.Namespace) -> int:
         return _answer_event(args)
     try:
         return {"install": install, "uninstall": uninstall, "self-test": self_test}[args.hooks_action](args)
+    except HookError as exc:
+        return _output.print_json({"success": False, "error_code": exc.code, "error": str(exc), **exc.details}, 1)
     except (OSError, ValueError) as exc:
         return _output.print_json({"success": False, "error_code": "hooks-failed", "error": str(exc)}, 1)
 
@@ -234,8 +244,9 @@ def stop_reason(planning: Path) -> str | None:
             or state_first.active(planning) or not state.implementation_state_path(planning).is_file()):
         return None
     target = mutable_inputs.target_directory(planning)
-    saved = state.load_implementation_state(planning)
-    worked = set(saved.get("pending_sections", {}))
+    recording = state.implementation_recording_status(planning, target_dir=target)
+    # Pending records, completions status no longer counts, progress events and receipts all show work.
+    worked = {*recording["pending_sections"], *recording["invalid_completed_sections"]}
     progress = planning / "implementation" / "forge-progress.json"
     if progress.is_file():
         events = state.validate_implementation_progress(_storage.load_json(progress), progress).get("events", [])
@@ -243,10 +254,8 @@ def stop_reason(planning: Path) -> str | None:
     receipts = planning / "implementation" / "verification"
     if receipts.is_dir():
         worked.update(path.stem for path in receipts.glob("*.json"))
-    recording = state.implementation_recording_status(planning, saved, target_dir=target)
-    # Receipt folders also hold integration and mutation results; only the plan's sections count.
-    known = set(recording["section_progress"].get("sections") or [])
-    unrecorded = sorted((worked & known) - set(recording["recorded_sections"]))
+    # Status's remaining sections are the plan's unrecorded ones, so integration or mutation receipts never match.
+    unrecorded = sorted(worked.intersection(recording["remaining_sections"]))
     stale = []
     for section in unrecorded:
         path = verification.receipt_path(planning, section)
@@ -308,12 +317,32 @@ def _answer_event(args: argparse.Namespace) -> int:
 
 # Project settings.
 
+def _linked(path: Path) -> bool:
+    """A symbolic link, or a Windows junction; either would send the write outside the named tree."""
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == JUNCTION
+
+
 def _settings_path(args: argparse.Namespace) -> Path:
+    """The host's project settings file, checked for links on every component before anything reads it."""
     folder, name = SETTINGS[args.host]
     target = _storage.absolute_path_no_follow(args.target_dir)
+    path = target / folder / name
+    if link := next((part for part in (path, *path.parents) if _linked(part)), None):
+        raise ValueError(f"{path} passes through {link}, a symbolic link or junction; pass the real project "
+                         "directory, or edit the file by hand.")
     if not target.is_dir():
         raise ValueError(f"No project directory at {target}.")
-    return target / folder / name
+    return path
+
+
+def _require_run(planning: Path, next_action: str) -> None:
+    if run_view(planning) is None:
+        raise HookError("no-forge-run", f"No Forge run at {planning}, so the context hooks would stay silent.",
+                        next_action=next_action)
 
 
 def _user_config_dirs(host: str) -> set[Path]:
@@ -330,11 +359,9 @@ def _user_config_dirs(host: str) -> set[Path]:
 
 
 def _load(path: Path, host: str) -> tuple[dict[str, Any], str | None]:
-    """The project file and its text; refuses user config, links and anything but a JSON object of hook lists."""
+    """The project file and its text; refuses user config and anything but a JSON object of hook lists."""
     if path.parent.resolve() in _user_config_dirs(host):
         raise ValueError(f"{path} is your user {host} configuration; Forge hooks go only in project files.")
-    if path.parent.is_symlink() or path.is_symlink():
-        raise ValueError(f"{path} is or sits in a symbolic link; edit it by hand.")
     if not path.exists():
         return {}, None
     text = path.read_text(encoding="utf-8-sig")
@@ -412,8 +439,7 @@ def _publish(args: argparse.Namespace, path: Path, original: str | None, documen
 def install(args: argparse.Namespace) -> int:
     path = _settings_path(args)
     planning = _storage.absolute_path_no_follow(args.planning_dir)
-    if not planning.is_dir():
-        raise ValueError(f"No planning directory at {planning}.")
+    _require_run(planning, "pass --planning-dir the run's planning directory, the one status reads, then install again")
     document, original = _load(path, args.host)
     hooks = [hook for hook in HOOKS if hook != "stop" or args.stop_gate]
     merged = _without_forge(document)
@@ -488,6 +514,9 @@ def self_test(args: argparse.Namespace) -> int:
     path = _settings_path(args)
     document, _ = _load(path, args.host)
     entries = _forge_entries(document)
+    for planning in sorted({plan for entry in entries if (plan := _installed_plan(entry[2]))}):
+        _require_run(planning, "run hooks install with --planning-dir set to the run's planning directory, "
+                               "then hooks self-test again")
     reports = [_probe(args, path.parents[1], entry) for entry in entries]
     missing = sorted({"permission", "compact", "scope"} - {entry[3] for entry in entries})
     success = bool(entries) and not missing and all(report["passed"] for report in reports)
