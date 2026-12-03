@@ -30,62 +30,74 @@ agent wrote; a signature proves only which workflow published the statement from
 
 ## Build and verify locally
 
-Build after Finish, once the integration receipt is current, the rulings are saved and every change
-is committed. Compact plans only; state-first plans keep their own evidence.
+Before the run, stop Git from converting the bytes that get hashed: commit `/.forge/evidence/** -text`
+and, for committed planning folders, a line such as `/planning/** -text` in `.gitattributes`. Adding
+it later changes the tree, so integration must be captured again. Use Python 3.11 or later.
+
+Build after Finish, once the integration receipt is current, the rulings are saved as a
+`Whole-change rulings:` note and every change is committed. Build in the checkout where the run
+happened: records bind its paths, so a clone reports `incomplete-sections`. Compact plans only;
+state-first plans keep their own evidence.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir planning/feature --target-dir .
 ```
 
 It writes `.forge/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
-with an `error_code`: `not-git`, `dirty-worktree`, `unsupported-plan`, `external-plan-file`,
-`invalid-evidence-path` (a link on the way, or a planning path with characters other than letters,
-digits, `.`, `_`, `-` and `/`), `incomplete-sections`, `stale-integration`, `missing-finish-review`,
-`invalid-record`, `invalid-schema` (the schema file differs from its pinned digest),
-`invalid-predicate`, `untracked-record` (some records committed, others not) or `converted-record`
-(Git converts a committed record, such as its line endings, on checkout). Commit the statement with
-the change. Building signs nothing and uses no network.
+with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupported-plan`,
+`external-plan-file`, `invalid-evidence-path` (a link on the way, or a planning path with characters
+other than letters, digits, `.`, `_`, `-` and `/`), `incomplete-sections`, `failed-integration`,
+`stale-integration`, `missing-finish-review`, `invalid-record`, `invalid-schema` (the schema file
+differs from its pinned digest), `invalid-predicate`, `untracked-record` (some records committed,
+others not) or `converted-record` (Git converts a committed record, such as its line endings, on
+checkout). Commit the statement on its own, after the change. Building signs nothing and uses no
+network.
 
-Statements are meant to be published. They hold commands, notes and rulings, never captured output;
-a `private-path` warning names any string that contains this checkout's or your home folder's
-path, such as an absolute interpreter in a recorded argv. Prefer relative argv like
-`python3 -m pytest`.
+Statements are meant to be published. They hold commands, notes and rulings, never captured output.
+A `private-path` warning gives the JSON pointer of each predicate string that contains this
+checkout's or your home folder's path, such as an absolute interpreter in a recorded argv, so
+capture with relative argv like `python3 -m pytest` from the first run. Receipts in a committed
+planning folder also hold this checkout's absolute path.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .forge/evidence/planning/feature.intoto.json
 ```
 
-Verify reports each problem with a code. On the statement itself: `invalid-statement` (not a
-regular file, repeated keys, `NaN` or a wrong envelope), `schema`, `invalid-time`, `unbuilt-section`,
-`uncovered-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a red run that
-passed), `red-after-green` and `late-red-out-of-order`. Against the checkout: `tree-mismatch` when
-HEAD's tree without statements differs from the subject, and `dirty-worktree` for changed files,
-including skip-worktree and assume-unchanged ones. When the statement's planning folder is in the
-checkout, verify rehashes every listed record (`missing-record`, `record-digest-mismatch`) and
-recollects the predicate from them (`recollect-mismatch`); `records_checked` is true once it has.
-Recollection needs the Forge release that built the statement; another release checks the digests
-and warns `recollect-skipped`. A section without red runs warns `no-red-run`; a checkout without
-the planning folder warns `records-not-checked`. `--require-records` turns `records-not-checked`
-and `recollect-skipped` into errors. Verify only reads data: it never runs a recorded command.
+Verify reports each problem with a code. On the statement itself: `invalid-statement` (missing, not
+a regular file, repeated keys, `NaN` or a wrong envelope), `schema`, `invalid-time`,
+`unbuilt-section`, `uncovered-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a
+red run that passed), `red-after-green` and `late-red-out-of-order`. Against the checkout:
+`tree-mismatch` when HEAD's tree without statements differs from the subject, and `dirty-worktree`
+for changed files, including skip-worktree and assume-unchanged ones. When the statement's planning
+folder is in the checkout, verify rehashes every listed record (`missing-record`,
+`record-digest-mismatch`; on every record, usually converted line endings) and recollects the
+predicate from them (`recollect-mismatch` names the differing entry, such as `sections/NAME`);
+`records_checked` says it did, and the errors say whether they matched. Recollection needs the
+Forge release that built the statement; another release checks the digests and warns
+`recollect-skipped`. A section without red runs warns `no-red-run`; a checkout without the planning
+folder warns `records-not-checked`. `--require-records` turns `records-not-checked` and
+`recollect-skipped` into errors. Verify only reads data: it never runs a recorded command.
 
 `--changed-since REV` verifies every statement added or changed since the merge base with `REV`;
-none is success. It refuses with `invalid-revision` when there is no merge base, and with
-`invalid-statement-path` for a name outside the characters build allows, because signing splits
-and expands such names. `--predicate-output FILE` writes the predicate of the single verified
-statement for signing. Other refusals: `not-git`, `invalid-schema` and `predicate-output`.
+none is success. It refuses with `invalid-revision` when there is no merge base, such as in a
+shallow clone, and with `invalid-statement-path` for a name outside the characters build allows,
+because signing splits and expands such names. `--predicate-output FILE` writes the predicate of
+the single verified statement for signing. Other refusals: `not-git`, `invalid-schema` and
+`predicate-output`. `--pretty` prints a readable report.
 
-Rebuild after any later commit, including merging the base branch: the tree, and usually the
-integration receipt, change with it. Commit the whole planning folder, or none of it, if CI should
-recheck records.
+After any later commit, including a merge of the base branch, rebuild in the same checkout: the
+tree, and with it the integration receipt, change. Capture integration again with
+`implement-verify` without `--section`, commit the changed records, then build and commit the
+statement. The saved rulings carry over. Commit the whole planning folder, or none of it, if CI
+should recheck records.
 
 ## Sign in GitHub Actions
 
 Pull requests verify only, with read access. Pushes to the default branch verify, then sign. The
-repository and Forge are checked out side by side, so the checked-out tree stays clean; pin Forge to
-a commit you trust. Neither job runs code from the statement. `ubuntu-latest` has Python 3.11+.
-Statements and records are hashed byte for byte, so stop Git from converting them: add
-`/.forge/evidence/** -text` and, for committed planning folders, a line such as `/planning/** -text`
-to `.gitattributes`.
+repository and Forge are checked out side by side, so the checked-out tree stays clean. Pin
+`FORGE_COMMIT_SHA` to the commit of the Forge release your team builds with: statements name it as
+`builder.version`, so move the pin in the pull request that moves the team. Neither job runs code
+from the statement.
 
 ```yaml
 # .github/workflows/forge-evidence.yml
@@ -105,7 +117,7 @@ jobs:
         with: {path: repo, fetch-depth: 0, persist-credentials: false}
       - uses: actions/checkout@v7
         with: {repository: zagrosi-code/zagrosi-forge, ref: FORGE_COMMIT_SHA, path: forge, persist-credentials: false}
-      - run: python3 forge/scripts/zagrosi_skills.py attest-verify --target-dir repo --changed-since "origin/$BASE_REF"
+      - run: python3 forge/scripts/zagrosi_skills.py attest-verify --target-dir repo --require-records --changed-since "origin/$BASE_REF" --predicate-output "$RUNNER_TEMP/predicate.json"
         env: {BASE_REF: "${{ github.base_ref }}"}
   sign:
     if: github.event_name == 'push'
@@ -122,7 +134,7 @@ jobs:
       - id: verify
         env: {BEFORE: "${{ github.event.before }}"}
         run: |
-          python3 forge/scripts/zagrosi_skills.py attest-verify --target-dir repo --changed-since "$BEFORE" --predicate-output "$RUNNER_TEMP/predicate.json" > "$RUNNER_TEMP/report.json"
+          python3 forge/scripts/zagrosi_skills.py attest-verify --target-dir repo --require-records --changed-since "$BEFORE" --predicate-output "$RUNNER_TEMP/predicate.json" > "$RUNNER_TEMP/report.json" || { cat "$RUNNER_TEMP/report.json"; exit 1; }
           echo "statement=$(jq -r '.statements[0].statement // empty' "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
       - if: steps.verify.outputs.statement != ''
         uses: actions/attest@v4
@@ -132,15 +144,23 @@ jobs:
           predicate-path: ${{ runner.temp }}/predicate.json
 ```
 
-Add `--require-records` to both commands if your planning folders are committed. No secrets are
-needed: `id-token: write` lets the signing job obtain a short-lived Sigstore certificate for its own
-workflow identity, and `attestations: write` stores the attestation. The subject is the statement
-file's SHA-256, because GitHub signs file digests only; the signed predicate is the statement's own.
-Sign one statement per push; a push carrying several fails, so merge them one at a time.
+Both jobs run the same checks. `--require-records` makes CI recollect every predicate: without it, a
+statement that names another Forge release is checked only against record digests. Drop it only if
+planning folders are not committed. `--predicate-output` allows one changed statement, so a pull
+request carrying several fails before it merges. Make the pull-request job a required check and
+require branches to be up to date: a branch merged behind its base, or batched by a merge queue,
+has a tree no statement binds. When the sign job fails, nothing is signed and its log shows the
+report; rebuild on the new base in the checkout where the run happened and merge the statement in
+a new pull request.
+
+No secrets are needed: `id-token: write` lets the signing job obtain a short-lived Sigstore
+certificate for its own workflow identity, and `attestations: write` stores the attestation. GitHub
+signs file digests only, so the signed attestation's subject is the statement file's SHA-256; its
+predicate is the statement's own, whose `source.tree` names the Git tree.
 
 ## Check a signed statement
 
-At the commit that added the statement:
+At the commit that last changed the statement (`git log -1 --format=%H -- STATEMENT`):
 
 ```bash
 gh attestation verify .forge/evidence/planning/feature.intoto.json --repo OWNER/REPO \
@@ -157,10 +177,10 @@ on GitHub-hosted runners.
 
 - Private repositories need GitHub Enterprise Cloud for artifact attestations; public repositories
   work on every plan. Local build and verify need neither.
-- A branch must be current with its base when it merges, or the merged tree differs from the
-  subject and verification fails.
 - A pull request without a changed statement passes `--changed-since`; require statements with a
   separate check if every change must carry one.
+- The push that creates the default branch has no earlier commit, so its sign job fails with
+  `invalid-revision` and signs nothing.
 - Records are rechecked only where the planning folder is committed; otherwise verify checks the
   statement's internal consistency and its tree. Signed statements are public in public repositories.
 - Verify cannot recheck that the integration run saw the attested tree: receipts hash

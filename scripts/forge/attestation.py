@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import shlex
 import subprocess
 
 from . import mutable_inputs, output, storage
@@ -24,6 +25,7 @@ EVIDENCE = mutable_inputs.EVIDENCE_DIR
 STATEMENT_NAME = re.compile(r"[A-Za-z0-9._/-]+")
 NAME_RULE = "Signing needs statement names of letters, digits, '.', '_', '-' and '/'"
 TIMES = {"built_at", "recorded_at", "started_at", "finished_at", "completed_at"}
+RECAPTURE = "capture integration with implement-verify without --section, commit changed records, then build again."
 
 
 def _git(target: Path, *args: str, data: bytes | None = None) -> bytes:
@@ -36,7 +38,8 @@ def _git(target: Path, *args: str, data: bytes | None = None) -> bytes:
     except (OSError, subprocess.SubprocessError) as exc:
         raise EvidenceError("not-git", f"Cannot run git: {exc}") from exc
     if result.returncode:
-        raise EvidenceError("not-git", f"git {args[0]} failed: {result.stderr.decode(errors='replace').strip()}")
+        detail = result.stderr.decode(errors="replace").strip() or f"exit code {result.returncode}"
+        raise EvidenceError("not-git", f"git {args[0]} failed: {detail}")
     return result.stdout
 
 
@@ -47,11 +50,14 @@ def _toplevel(folder: Path) -> Path:
 def _repository(target: Path) -> None:
     try:
         root = _toplevel(target)
-        _git(target, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
     except EvidenceError as exc:
-        raise EvidenceError("not-git", f"Target must be a Git work tree with a commit: {exc}") from exc
+        raise EvidenceError("not-git", f"Target must be a Git work tree: {exc}") from exc
     if root != target.resolve():
         raise EvidenceError("not-git", f"Target must be the work tree root: {root}")
+    try:
+        _git(target, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    except EvidenceError as exc:
+        raise EvidenceError("not-git", f"Target has no commit yet: {target}") from exc
 
 
 def _without_statements(target: Path, tree: str, prefix: str = "") -> str | None:
@@ -161,14 +167,21 @@ def build(args) -> int:
             return _refuse("invalid-evidence-path", f"Write statements to real folders, never through links: {destination}")
         status = state.implementation_recording_status(planning, target_dir=target)
         if not status["sections_recorded_complete"]:
-            return _refuse("incomplete-sections", "Every manifest section needs a current record.",
+            return _refuse("incomplete-sections", "Every manifest section needs a current record. Record and build "
+                                                  "in the checkout where the sections ran: records bind its paths.",
                            remaining=status["remaining_sections"], pending=status["pending_sections"])
         integration = verification.integration_report(planning, target)
+        if (outcome := integration["outcome"]) in ("failed", "timed_out"):
+            return _refuse("failed-integration", f"The integration run {outcome.replace('_', ' ')}: fix it, then {RECAPTURE}")
         if not integration["success"]:
-            return _refuse("stale-integration", integration["error"] or "Capture integration again.")
+            reason = "No integration run is recorded." if outcome == "missing" else integration["error"]
+            return _refuse("stale-integration", f"{reason} To bind the current tree, {RECAPTURE}")
         collected = collect(planning, target)
         if collected["finish_review"] is None:
-            return _refuse("missing-finish-review", "Save the Finish rulings with implement-progress first.")
+            return _refuse("missing-finish-review", "Save the Finish rulings under the last section first: "
+                                                    f"implement-progress --planning-dir {shlex.quote(str(planning))} "
+                                                    f"--section {collected['plan']['sections'][-1]} --stage review "
+                                                    "--notes 'Whole-change rulings: {model}: {rulings}'")
         tree = source_tree(target)
         predicate = {"builder": {"id": BUILDER_ID, "version": _forge_version()}, "built_at": storage.now_iso(),
                      "source": {"tree": tree, "planning_path": planning_path}, **collected}
@@ -275,12 +288,25 @@ def _recollect_errors(predicate: dict, target: Path, planning: Path) -> list[str
     except (EvidenceError, OSError, ValueError) as exc:
         return [f"recollect-failed: {exc}"]
     # Fields Forge does not collect, such as extensions, are ignored; every collected field must match.
-    return [f"recollect-mismatch: {key}" for key, value in recollected.items() if predicate.get(key) != value]
+    errors = []
+    for key, value in recollected.items():
+        claimed = predicate.get(key)
+        if claimed == value:
+            continue
+        if isinstance(claimed, dict) and isinstance(value, dict):
+            # Name the differing entry, such as one section or record, rather than the whole field.
+            errors += [f"recollect-mismatch: {key}/{name}" for name in sorted(claimed.keys() | value.keys())
+                       if name not in claimed or name not in value or claimed[name] != value[name]]
+        else:
+            errors.append(f"recollect-mismatch: {key}")
+    return errors
 
 
 def verify_statement(path: Path, target: Path, *, require_records: bool = False) -> tuple[dict, dict | None]:
     report = {"statement": str(path), "errors": [], "warnings": [], "records_checked": False}
     try:
+        if not os.path.lexists(path):
+            raise ValueError("no such file")
         if is_link(path) or not path.is_file():
             raise ValueError("not a regular file")
         with path.open("rb") as handle:
@@ -299,7 +325,8 @@ def verify_statement(path: Path, target: Path, *, require_records: bool = False)
     predicate = statement["predicate"]
     warnings += [f"no-red-run: {name}" for name, entry in predicate["sections"].items() if not entry["red"]]
     if (tree := source_tree(target)) != predicate["source"]["tree"]:
-        errors.append(f"tree-mismatch: statement binds {predicate['source']['tree']}, HEAD has {tree}")
+        errors.append(f"tree-mismatch: statement binds {predicate['source']['tree']}, HEAD has {tree}: verify at the "
+                      "commit that last changed the statement, or rebuild it for this one")
     errors += [f"dirty-worktree: {name}" for name in dirty_paths(target)]
     strict = errors if require_records else warnings
     planning = target / predicate["source"]["planning_path"]
@@ -323,7 +350,8 @@ def _changed_statements(target: Path, revision: str) -> list[Path]:
     try:
         base = _git(target, "merge-base", revision, "HEAD").decode().strip()
     except EvidenceError as exc:
-        raise EvidenceError("invalid-revision", f"No merge base with {revision}: {exc}") from exc
+        raise EvidenceError("invalid-revision", f"No merge base with {revision}: {exc}; fetch the full history, such "
+                                                "as fetch-depth: 0 in actions/checkout") from exc
     names = _git(target, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--diff-filter=d", base, "HEAD",
                  "--", EVIDENCE).split(b"\0")
     paths = [os.fsdecode(name) for name in names if mutable_inputs.is_statement(os.fsdecode(name))]

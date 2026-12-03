@@ -11,8 +11,8 @@ import shutil
 
 import pytest
 
-from attestation_support import (PLAN, STATEMENT, commit, finish, finished_repository, forge, git, new_repository,
-                                 record_section, run)
+from attestation_support import (PLAN, STATEMENT, check, commit, finish, finished_repository, forge, git,
+                                 new_repository, record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
@@ -80,20 +80,26 @@ def test_build_writes_statement_bound_to_tree(runtime, tmp_path):
     assert runtime.attestation._private_paths({"a": ["/home/u/x", "rel"], "b": "/homeless"}, ("/home/u",)) == ["/a/0"]
 
 
+def refused(runtime, repo: Path, code: str, words: str) -> None:
+    """Build refuses with `code`, and its message names the next step."""
+    status, result = build(runtime, repo)
+    assert status == 1 and result["error_code"] == code and words in result["error"], result
+
+
 def test_build_refuses_until_the_run_is_finished(runtime, tmp_path):
     repo = new_repository(tmp_path / "repo")
-    assert build(runtime, repo)[1]["error_code"] == "incomplete-sections"
+    refused(runtime, repo, "incomplete-sections", "in the checkout where the sections ran")
     record_section(runtime, repo)
     commit(repo)
-    assert build(runtime, repo)[1]["error_code"] == "stale-integration"
+    refused(runtime, repo, "stale-integration", "implement-verify without --section")
     finish(runtime, repo, rulings="Progress only.")
     commit(repo)
-    assert build(runtime, repo)[1]["error_code"] == "missing-finish-review"
+    refused(runtime, repo, "missing-finish-review", "--stage review --notes 'Whole-change rulings: ")
     (repo / "source.py").write_text("value = 2\n")
     code, result = build(runtime, repo)
     assert code == 1 and result["error_code"] == "dirty-worktree" and result["paths"] == ["source.py"], result
     commit(repo)
-    assert build(runtime, repo)[1]["error_code"] == "stale-integration"
+    refused(runtime, repo, "stale-integration", "implement-verify without --section")
 
 
 def naive_red_time(repo: Path) -> None:
@@ -104,15 +110,30 @@ def naive_red_time(repo: Path) -> None:
     progress.write_text(json.dumps(data))
 
 
-@pytest.mark.parametrize(("case", "code"), [
-    ("not-git", "not-git"), ("unsupported-plan", "unsupported-plan"), ("external-plan-file", "external-plan-file"),
-    ("untracked-record", "untracked-record"), ("linked-evidence", "invalid-evidence-path"),
-    ("comma-in-plan-name", "invalid-evidence-path"), ("naive-red-time", "invalid-record"),
+@pytest.mark.parametrize(("case", "code", "words"), [
+    ("not-git", "not-git", "must be a Git work tree"), ("no-commit", "not-git", "has no commit"),
+    ("missing-plan", "unsupported-plan", "No planning folder at "),
+    ("unsupported-plan", "unsupported-plan", f"{PLAN} needs a compact plan"),
+    ("external-plan-file", "external-plan-file", ""),
+    ("failed-integration", "failed-integration", "implement-verify without --section"),
+    ("untracked-record", "untracked-record", ""), ("linked-evidence", "invalid-evidence-path", ""),
+    ("comma-in-plan-name", "invalid-evidence-path", ""), ("naive-red-time", "invalid-record", ""),
 ])
-def test_build_refuses_with_code(runtime, tmp_path, case, code):
+def test_build_refuses_with_code(runtime, tmp_path, case, code, words):
     repo, plan = tmp_path / "repo", PLAN
     if case == "not-git":
         repo.mkdir()
+    elif case == "no-commit":
+        repo.mkdir()
+        git(repo, "init", "-q")
+    elif case == "missing-plan":
+        new_repository(repo)
+        plan = "planning/absent"
+    elif case == "failed-integration":
+        new_repository(repo)
+        record_section(runtime, repo)
+        check(runtime, repo, 1)
+        commit(repo)
     elif case == "untracked-record":
         finished_repository(runtime, repo, ignore=f"{PLAN}/implementation/\n")
     elif case == "linked-evidence":
@@ -142,7 +163,7 @@ def test_build_refuses_with_code(runtime, tmp_path, case, code):
             index.write_text(index.read_text().replace('"source": "spec.md"', '"source": "../../../brief.md"'))
         commit(repo)
     result = build(runtime, repo, plan)
-    assert result[0] == 1 and result[1]["error_code"] == code, result
+    assert result[0] == 1 and result[1]["error_code"] == code and words in result[1]["error"], result
 
 
 def test_build_refuses_records_that_checkouts_convert(runtime, tmp_path):
@@ -189,11 +210,33 @@ def test_verify_changed_since_and_predicate_output(runtime, copy, tmp_path):
     assert code == 0 and result["statements"] == []
     assert verify(runtime, copy, "--changed-since=--all")[1]["error_code"] == "invalid-revision"
     assert verify(runtime, copy, "--changed-since", "no-such-branch")[1]["error_code"] == "invalid-revision"
+    unrelated = git(copy, "commit-tree", git(copy, "write-tree"), "-m", "unrelated history")
+    code, result = verify(runtime, copy, "--changed-since", unrelated)
+    assert code == 1 and result["error_code"] == "invalid-revision", result
+    assert "exit code 1" in result["error"] and "full history" in result["error"], result
     shutil.copy(copy / STATEMENT, copy / ".forge/evidence/copy.intoto.json")
     commit(copy, "second statement")
     two = tmp_path / "two.json"
     code, result = verify(runtime, copy, "--changed-since", base, "--predicate-output", str(two))
     assert code == 1 and result["error_code"] == "predicate-output" and not two.exists(), result
+
+
+def test_pretty_reports_name_each_statement(runtime, copy, capsys):
+    code = runtime.entrypoint.main(["attest-verify", "--pretty", "--target-dir", str(copy),
+                                    "--statement", str(copy / STATEMENT)])
+    text = capsys.readouterr().out
+    assert code == 0 and "Status: PASS" in text and "feature.intoto.json (records rechecked)" in text, text
+    report = {"statement": "a.intoto.json", "errors": ["tree-mismatch: x"], "warnings": ["no-red-run: s"],
+              "records_checked": False}
+    assert runtime.output.format_pretty({"success": False, "statements": [report]}).splitlines() == [
+        "ZAGROSI FORGE ATTESTATION", "Status: FAIL", "Statements: 1", "  [FAIL] a.intoto.json (records not rechecked)",
+        "    error: tree-mismatch: x", "    warning: no-red-run: s"]
+    assert runtime.output.format_pretty({"success": True, "statements": []}).splitlines()[2] == "Statements: none"
+    built = {"success": True, "statement_path": "s.intoto.json", "tree": "abc", "sections": ["one"],
+             "warnings": ["private-path: /a"]}
+    assert runtime.output.format_pretty(built).splitlines() == [
+        "ZAGROSI FORGE ATTESTATION", "Status: PASS", "Statement: s.intoto.json", "Tree: abc", "Sections: one",
+        "Warning: private-path: /a"]
 
 
 def test_verify_refuses_statement_names_that_signing_would_split(runtime, copy):
@@ -267,6 +310,9 @@ def link_statement(repo: Path) -> None:
     symlink(repo / STATEMENT, os.devnull, directory=False)
 
 
+STATEMENT_EDITS = {"linked-statement": link_statement, "deleted-statement": lambda repo: (repo / STATEMENT).unlink()}
+
+
 def entry(predicate: dict) -> dict:
     return predicate["sections"][SECTION]
 
@@ -294,13 +340,13 @@ SOURCE_EDITS = {
 
 
 @pytest.mark.parametrize(("change", "expected"), [
-    ("committed-source", "tree-mismatch"),
+    ("committed-source", "tree-mismatch: .* verify at the commit that last changed the statement"),
     ("uncommitted-source", "dirty-worktree: source.py"),
     ("status-hidden-source", "dirty-worktree: source.py"),
     ("renamed-source", "dirty-worktree: source.py"),
     ("deleted-red-archive", "missing-record"),
-    ("dropped-red-entry", "recollect-mismatch: sections"),
-    ("dropped-late-red", "recollect-mismatch: sections"),
+    ("dropped-red-entry", f"recollect-mismatch: sections/{SECTION}$"),
+    ("dropped-late-red", f"recollect-mismatch: sections/{SECTION}$"),
     ("late-red-after-integration", f"late-red-out-of-order: {SECTION}"),
     ("passing-red", f"invalid-red: {SECTION}"),
     ("edited-receipt", "record-digest-mismatch"),
@@ -308,6 +354,7 @@ SOURCE_EDITS = {
     ("added-requirement", "record-digest-mismatch"),
     ("removed-section", f"unbuilt-section: {SECTION}"),
     ("linked-statement", "invalid-statement: not a regular file"),
+    ("deleted-statement", "invalid-statement: no such file"),
     ("impossible-time", "invalid-time: /built_at"),
     ("non-finite-number", "invalid-statement"),
     ("duplicate-key", "invalid-statement"),
@@ -321,16 +368,16 @@ def test_tamper_fails_with_named_error(runtime, copy, change, expected):
     elif change in FILE_EDITS:
         FILE_EDITS[change](copy)
         commit(copy)
-    elif change == "linked-statement":
-        link_statement(copy)
+    elif change in STATEMENT_EDITS:
+        STATEMENT_EDITS[change](copy)
     else:
         rewrite(copy, PREDICATE_EDITS[change])
     code, result = verify(runtime, copy)
     assert code == 1 and result["success"] is False
-    assert any(error.startswith(expected) for error in result["statements"][0]["errors"]), result
+    assert any(re.match(expected, error) for error in result["statements"][0]["errors"]), result
 
 
-def test_documented_attestation_commands_parse(runtime):
+def test_documented_attestation_commands_parse(runtime, capsys):
     doc = (ROOT / "docs/attestations.md").read_text()
     commands = [match[1].split(" > ")[0] for line in doc.splitlines()
                 if (match := re.search(r'zagrosi_skills\.py"? (attest-.*)', line))]
@@ -340,6 +387,18 @@ def test_documented_attestation_commands_parse(runtime):
         parser.parse_args(shlex.split(command))
     with pytest.raises(SystemExit):  # Records are rechecked only at the statement's own planning path.
         parser.parse_args(["attest-verify", "--statement", "s.intoto.json", "--planning-dir", "planning/other"])
+    capsys.readouterr()
+    for command in ("attest-build", "attest-verify"):
+        with pytest.raises(SystemExit):
+            parser.parse_args([command, "--help"])
+    usage = " ".join(capsys.readouterr().out.split())
+    for text in ("finished compact plan", "configured target", "relative to the current directory"):
+        assert text in usage, text
+    # The sign job signs one statement and must see every failure in the log; pull requests meet the same checks.
+    recipe = [command for command in commands if "--changed-since" in command]
+    assert len(recipe) == 2 and all("--require-records" in command and "--predicate-output" in command
+                                    for command in recipe), recipe
+    assert '|| { cat "$RUNNER_TEMP/report.json"; exit 1; }' in doc
     for text in (runtime.attestation_records.PREDICATE_TYPE, "actions/attest@v4", "gh attestation verify",
                  "--signer-workflow", "--source-ref", "id-token: write", "attestations: write", "fetch-depth: 0",
                  "persist-credentials: false", "--require-records", "-text"):

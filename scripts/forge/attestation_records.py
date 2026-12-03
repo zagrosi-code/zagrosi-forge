@@ -122,6 +122,8 @@ def plan_files(planning: Path, target: Path) -> tuple[list[str], list[Path]]:
     root, folder = target.resolve(), planning.resolve()
     if folder == root or not folder.is_relative_to(root):
         raise EvidenceError("external-plan-file", f"The planning folder must lie below the target root: {planning}")
+    if not planning.is_dir():
+        raise EvidenceError("unsupported-plan", f"No planning folder at {planning}")
     if unsafe := _unsafe_links(planning, root):
         raise EvidenceError("external-plan-file", "Planning folders may hold only file links that stay in the "
                                                   f"repository: {', '.join(unsafe)}")
@@ -130,7 +132,7 @@ def plan_files(planning: Path, target: Path) -> tuple[list[str], list[Path]]:
     compact = artifacts.compact_plan_descriptor(planning)
     progress = sections.check_section_progress(planning)
     if not compact or compact["errors"] or progress.get("state") != "complete":
-        raise EvidenceError("unsupported-plan", "Attestation needs a compact plan with a complete section index.")
+        raise EvidenceError("unsupported-plan", f"{planning} needs a compact plan with a complete section index.")
     names = progress["sections"]
     files = [compact["source"], compact["path"], planning / "sections" / "index.md",
              *(planning / "sections" / f"{name}.md" for name in names)]
