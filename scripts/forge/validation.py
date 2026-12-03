@@ -7,6 +7,7 @@ from typing import Any
 import argparse
 
 from . import artifacts as _artifacts
+from . import decisions as _decisions
 from . import markdown as _markdown
 from . import models as _models
 from . import ownership as _ownership
@@ -95,6 +96,11 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
                 )
             )
 
+    # Decision logs cite requirements, so an ID that only the source spec's logs name is unknown.
+    logged = _decisions.logged_only_requirements(_storage.read_text(spec_path)) if spec_path else set()
+    records = _decision_records(planning_dir, _artifacts.configured_source_spec(planning_dir), spec_path, plan_path)
+    findings.extend(_decisions.decision_findings(records, set(spec_ids) - logged if spec_ids else None))
+
     if not tdd_path:
         tdd_words = 0
     else:
@@ -160,6 +166,13 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
             "reviews": review_word_counts,
         },
     }
+
+
+def _decision_records(planning_dir: Path, *paths: Path | None) -> list[tuple[Path, str]]:
+    """Each record that may own decisions, once: the given specs and plan, then the sections."""
+    sections = (planning_dir / "sections" / f"{name}.md" for name in _sections.check_section_progress(planning_dir).get("sections", []))
+    records = {path.resolve(): path for path in (*paths, *sections) if path and path.is_file()}
+    return [(path, _storage.read_text(path)) for path in records.values()]
 
 
 def lint_sections(args: argparse.Namespace) -> int:
