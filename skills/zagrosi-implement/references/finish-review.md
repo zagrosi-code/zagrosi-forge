@@ -26,7 +26,7 @@ sealed tests, integration capture and mutation gate before saving the rulings.
 Where the host supports fresh-context subagents, use
 [same-host review](../../zagrosi-forge/references/providers.md#same-host-review);
 otherwise use its fallback. If the host lets you choose the subagent's model,
-choose its most capable one. Wait for
+choose its most capable one ([model tiers](../../zagrosi-forge/references/providers.md#model-tiers)). Wait for
 [delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 A packet-only review inlines the diff and new files; above the 256 KiB packet
 cap, split it by responsibility, and all parts together are the one review. If
@@ -135,7 +135,7 @@ reason. Include deferrals that section records' notes keep, and name fixed files
 no section owns.
 
 After the fix wave's last capture, if any, save the rulings once under the last
-section, with the reviewer's model (the one you selected, or the host default):
+section, with the reviewer's model as [model tiers](../../zagrosi-forge/references/providers.md#model-tiers) records it:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage review --notes 'Whole-change rulings: {model}: {rulings}'
