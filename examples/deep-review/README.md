@@ -1,8 +1,8 @@
 # Deep Review Example Track
 
-This track contains starter material for exercising Forge in `deep` mode. It is
+This track contains starter material for exercising nicodeen in `deep` mode. It is
 not included in `eval-suite` rows because it is an input scenario rather than a
-completed planning fixture. Use it when comparing Forge against other planning
+completed planning fixture. Use it when comparing nicodeen against other planning
 systems on a problem that needs migration strategy, rollback design, data
 integrity review, implementation feasibility review, and context-resume
 discipline.

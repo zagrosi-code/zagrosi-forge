@@ -4,4 +4,4 @@
 |-----|-------|
 | REQ-001 | Maybe |
 
-This fixture intentionally omits the canonical Forge traceability columns.
+This fixture intentionally omits the canonical nicodeen traceability columns.

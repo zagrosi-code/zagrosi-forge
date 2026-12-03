@@ -1,6 +1,6 @@
-<!-- FORGE_META
+<!-- NICODEEN_META
 {"artifact_type":"compact_plan","depth_mode":"lean","source":"spec.md"}
-END_FORGE_META -->
+END_NICODEEN_META -->
 # Invoice migration
 
 ## Owned files

@@ -13,7 +13,7 @@ remain `examples/saas` and `examples/typescript-app`.
 | `data-migration` | data migration |
 | `ai-agent-app` | AI products, auth |
 
-Pass a scenario's `requirements.md` to `zagrosi-forge` using the
+Pass a scenario's `requirements.md` to `nicodeen` using the
 [command for your host](../../README.md#use). The same starters work in Codex
-and Claude Code. Forge selects the appropriate workflow; use `zagrosi-project`
+and Claude Code. nicodeen selects the appropriate workflow; use `project`
 for decomposition alone. Request `standard` or `deep` when the scope needs more scrutiny.

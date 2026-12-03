@@ -1,4 +1,4 @@
-"""Run the Forge handoff example with Python and Git. All changes stay in the demo directory."""
+"""Run the nicodeen handoff example with Python and Git. All changes stay in the demo directory."""
 import argparse
 import json
 import os
@@ -30,7 +30,7 @@ def git(repo, *args):
     return invoke(repo, "git", *args).strip()
 
 
-def forge(repo, *args, expected=0):
+def nicodeen(repo, *args, expected=0):
     result = json.loads(invoke(repo, sys.executable, "-X", "utf8", LAUNCHER, *args, expected=expected))
     if result.get("error"):
         raise RuntimeError(result["error"])
@@ -46,7 +46,7 @@ def prepare_stack(directory):
     repo = directory / "author"
     repo.mkdir()
     git(repo, "init", "-b", "main")
-    for name, value in [("user.name", "Forge example"), ("user.email", "example@example.invalid"),
+    for name, value in [("user.name", "nicodeen example"), ("user.email", "example@example.invalid"),
                         ("commit.gpgsign", "false"), ("core.hooksPath", str(directory / "empty-hooks"))]:
         git(repo, "config", name, value)
     shutil.copytree(HERE / "fixture" / "plan", repo / "plan")
@@ -61,27 +61,27 @@ def prepare_stack(directory):
         shutil.copyfile(HERE / "fixture" / name, repo / name)
     git(repo, "add", "migration.sql", "check.py")
     git(repo, "commit", "-m", "Add the approval column")
-    forge(repo, "delivery", "track", "--pr", "41", "--head-ref", "refs/heads/invoice-schema",
+    nicodeen(repo, "delivery", "track", "--pr", "41", "--head-ref", "refs/heads/invoice-schema",
           "--base-ref", "refs/heads/main")
-    forge(repo, "delivery", "track", "--pr", PR, "--head-ref", "refs/heads/approval-migration",
+    nicodeen(repo, "delivery", "track", "--pr", PR, "--head-ref", "refs/heads/approval-migration",
           "--base-ref", "refs/heads/invoice-schema", "--parent", "41")
-    forge(repo, "delivery", "require", "--pr", PR, "--stage", "ci", "--name", "schema", "--name", "migration")
+    nicodeen(repo, "delivery", "require", "--pr", PR, "--stage", "ci", "--name", "schema", "--name", "migration")
     receiver = directory / "reviewer"
     git(repo, "worktree", "add", "--detach", str(receiver), "approval-migration")
     return repo, receiver
 
 
 def verify_check(author, reviewer, directory, name, filename):
-    identity = forge(author, "section-group", "create", "--planning-dir", author / "plan",
+    identity = nicodeen(author, "section-group", "create", "--planning-dir", author / "plan",
                      "--sections", CHECK_SECTIONS[name], "--pr", PR)
     handoff = save(directory / "handoff.json", identity)
-    report = forge(author, "section-group", "verify", "--handoff", handoff, "--omit-output",
+    report = nicodeen(author, "section-group", "verify", "--handoff", handoff, "--omit-output",
                    "--", sys.executable, "check.py", name)
     receipt = save(directory / filename, report)
     source = "local-run/" + report["verification"]["run_id"]
-    forge(reviewer, "delivery", "test", "--pr", PR, "--group-report", receipt,
+    nicodeen(reviewer, "delivery", "test", "--pr", PR, "--group-report", receipt,
           "--source", source, "--actor", "example-reviewer")
-    forge(reviewer, "delivery", "observe", "--pr", PR, "--stage", "ci", "--name", name, "--outcome", "passed",
+    nicodeen(reviewer, "delivery", "observe", "--pr", PR, "--stage", "ci", "--name", name, "--outcome", "passed",
           "--sha", identity["handoff"]["commit_sha"], "--ref", "refs/heads/approval-migration",
           "--base-sha", git(author, "rev-parse", "invoice-schema"), "--source", source, "--actor", "example-reviewer")
     return identity["handoff"]["commit_sha"]
@@ -92,7 +92,7 @@ def verify_package(author, reviewer, directory, head):
     package = directory / "invoice-migration.zip"
     with ZipFile(package, "w") as archive:
         archive.writestr(ZipInfo("migration.sql"), (author / "migration.sql").read_bytes())
-    record = forge(author, "delivery", "artifact", "record", "--pr", PR, "--sha", head, "--stage", "build",
+    record = nicodeen(author, "delivery", "artifact", "record", "--pr", PR, "--sha", head, "--stage", "build",
                    "--environment", "review", "--name", package.name, "--file", package,
                    "--actor", "example-builder", "--source", "demo/package")
     receipt = save(directory / "artifact.json", record)
@@ -100,13 +100,13 @@ def verify_package(author, reviewer, directory, head):
     received = directory / "received" / package.name
     received.parent.mkdir()
     shutil.copyfile(package, received)
-    if not forge(reviewer, *check, received)["matched"]:
+    if not nicodeen(reviewer, *check, received)["matched"]:
         raise RuntimeError("The original ZIP did not verify.")
     altered = directory / "altered" / package.name
     altered.parent.mkdir()
     with ZipFile(altered, "w") as archive:
         archive.writestr(ZipInfo("migration.sql"), b"SELECT 1;\n")
-    if forge(reviewer, *check, altered, expected=1).get("matched") is not False:
+    if nicodeen(reviewer, *check, altered, expected=1).get("matched") is not False:
         raise RuntimeError("The verifier did not report a mismatch for the altered ZIP.")
     print("Original ZIP verified. Altered ZIP rejected.")
 
@@ -151,7 +151,7 @@ def main():
         demonstrate(directory)
         print(f"Review files saved in {directory}")
     else:
-        with tempfile.TemporaryDirectory(prefix="forge-handoff-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="nicodeen-handoff-") as tmp:
             demonstrate(Path(tmp).resolve())
 
 

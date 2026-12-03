@@ -1,6 +1,6 @@
-<!-- FORGE_META
-{"artifact_type":"split_spec","workflow":"zagrosi-project","depth_mode":"lean","requirement_ids":["REQ-003"]}
-END_FORGE_META -->
+<!-- NICODEEN_META
+{"artifact_type":"split_spec","workflow":"nicodeen:project","depth_mode":"lean","requirement_ids":["REQ-003"]}
+END_NICODEEN_META -->
 
 # Dashboard Spec
 

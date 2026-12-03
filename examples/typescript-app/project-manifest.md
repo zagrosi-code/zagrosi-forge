@@ -1,11 +1,11 @@
-<!-- FORGE_META
+<!-- NICODEEN_META
 {
   "artifact_type": "project_manifest",
-  "workflow": "zagrosi-project",
+  "workflow": "nicodeen:project",
   "depth_mode": "lean",
   "source": "requirements.md"
 }
-END_FORGE_META -->
+END_NICODEEN_META -->
 
 <!-- SPLIT_MANIFEST
 01-auth
@@ -17,7 +17,7 @@ One split: `01-auth`. Preference writes consume the session lookup created by au
 
 | Split | REQ | Depends on | Owns boundary | Next command |
 |---|---|---|---|---|
-| 01-auth | REQ-001, REQ-002 | - | `01-auth/spec.md`, `src/auth`, `src/settings` | `$zagrosi-plan @examples/typescript-app/01-auth/spec.md` |
+| 01-auth | REQ-001, REQ-002 | - | `01-auth/spec.md`, `src/auth`, `src/settings` | `/nicodeen:plan @examples/typescript-app/01-auth/spec.md` |
 
 ## Execution order
 
