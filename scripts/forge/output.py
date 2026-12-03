@@ -601,10 +601,12 @@ def failure_summary(payload: dict[str, Any], *, pretty: bool = False) -> dict[st
         if gate.get("success") is not False or not isinstance(gate.get("payload"), dict):
             return gate
         body = gate["payload"]
-        # Keep actions and operative scope inline; derived metrics remain in the report.
+        # Keep actions and operative scope inline, such as the sealed files to restore or the surviving mutants to
+        # kill; derived metrics remain in the report.
         keep = {"error", "error_code", "errors", "message", "recommendation", "path", "files", "owned_paths",
                 "content", "next_action", "next_command", "commands", "pending_sections", "unknown_predecessors",
-                "incomplete_predecessors", "score", "forge_score", "finding_count", "finding_refs", "output"}
+                "incomplete_predecessors", "score", "forge_score", "finding_count", "finding_refs", "output",
+                "edited", "extra", "copies", "survivors", "threshold", "unmutated"}
         summary = {key: value for key, value in body.items() if key in keep}
         pending, refs = [body], []
         while pending:

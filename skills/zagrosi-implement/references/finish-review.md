@@ -17,6 +17,12 @@ rulings, finish their fix wave, including its one re-review of the fixes; never
 review the whole change again. A current receipt already covers the fixes made
 before it.
 
+A sealed plan (plan config `sealed_tests.commitment`) follows the
+[sealed tests Finish order](sealed-tests.md#finish-order) first, even when this
+review is skipped: reveal and run the sealed tests before the integration capture
+this review uses, never edit them in the fix wave, and after any fix rerun the
+sealed tests, integration capture and mutation gate before saving the rulings.
+
 Where the host supports fresh-context subagents, use
 [same-host review](../../zagrosi-forge/references/providers.md#same-host-review);
 otherwise use its fallback. If the host lets you choose the subagent's model,

@@ -83,6 +83,11 @@ def test_release_check_validates_both_claude_files(package):
 def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, depth):
     target = tmp_path / "separate target with spaces"
     target.mkdir()
+    # Standard and deep plans in Git seal acceptance tests by default; lean plans never do.
+    sealing = depth != "lean"
+    if sealing:
+        (target / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+        assert run_process(["git", "init", "-q"], cwd=target).returncode == 0
     project = target / "project planning"
     setup = run(helper(package, "project-setup", "--brief", "REQ-001: Trim label edges; preserve internal whitespace and case.",
                        "--planning-dir", project, "--depth", depth), target)
@@ -96,6 +101,7 @@ def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, dep
     plan = run(helper(package, "plan-setup", "--file", spec, "--plugin-root", package,
                       "--target-dir", target, "--depth", depth), target)
     assert plan["depth_mode"] == depth and plan["scaffold"]["created"]
+    assert plan["sealed_tests"]["policy"] == ("required" if sealing else "off")
 
     # Supply a reviewed contract in place of the generated unfinished draft.
     shutil.rmtree(planning / "sections")
@@ -130,6 +136,25 @@ def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, dep
     def follow(command):
         return run(returned(package, command), target)
 
+    def forge(command, *args):
+        return run(helper(package, *command.split(), "--planning-dir", planning, "--target-dir", target, *args), target)
+
+    test_argv = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
+    if sealing:
+        # Commit the starting code so the seal's base is a real commit.
+        identity = ["-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+        for command in (["add", "-A"], [*identity, "commit", "-qm", "base"]):
+            assert run_process(["git", *command], cwd=target).returncode == 0
+        stage = tmp_path / "author stage"
+        (stage / "tests/sealed").mkdir(parents=True)
+        (stage / "tests/sealed/test_labels_sealed.py").write_text(
+            "import unittest\nfrom src.labels import normalize\n\n"
+            "class SealedLabels(unittest.TestCase):\n"
+            "    def test_edges_and_case(self):  # forge-req: REQ-001\n"
+            "        self.assertEqual(normalize('  aDA  b '), 'aDA  b')\n", encoding="utf-8")
+        sealed_argv = [sys.executable, "-m", "unittest", "discover", "-s", "tests/sealed"]
+        seal = forge("sealed-tests seal", "--from", stage, "--author", "fixture:author", "--", *sealed_argv)
+        assert seal["counts"] == {"REQ-001": 1} and not stage.exists()
     follow(plan["commands"]["verify_plan"])
     entry = follow(plan["commands"]["implement_after_pass"])
     assert entry["next_section"] == SECTION
@@ -137,7 +162,6 @@ def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, dep
     baseline_command = entry["commands"]["verify_baseline"]
     baseline = follow([*baseline_command[:baseline_command.index("--") + 1], *compatibility_argv])
     assert baseline["outcome"] == "passed"
-    test_argv = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
     assert run_process(test_argv, cwd=target).returncode != 0
     source.write_text("def normalize(value):\n    return value.strip()\n", encoding="utf-8")
     candidate = run(helper(package, "implement-verify", "--planning-dir", planning, "--target-dir", target,
@@ -155,7 +179,16 @@ def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, dep
     assert pair["baseline"]["checks"] == pair["candidate"]["checks"]
     assert pair["baseline"]["command"] == pair["candidate"]["command"] == compatibility_argv
     assert pair["baseline"]["protected_source"] != pair["candidate"]["protected_source"]
-    follow(record["commands"]["postflight"])
+    if sealing:
+        # Finish order: reveal, sealed run, integration capture, then the mutation gate.
+        assert forge("sealed-tests reveal")["files"] == ["tests/sealed/test_labels_sealed.py"]
+        assert forge("sealed-tests run")["outcome"] == "passed"
+        assert forge("implement-verify", "--", *test_argv)["outcome"] == "passed"
+        mutation = forge("mutation-gate", "--", *test_argv)
+        assert mutation["outcome"] == "unscored" and set(mutation["counts"]) == {"killed"}
+    final = follow(record["commands"]["postflight"])
+    gates = {gate["name"] for gate in final["gates"] if gate["success"]}
+    assert {"sealed-tests", "mutation-score"} <= gates if sealing else not {"sealed-tests", "mutation-score"} & gates
     resumed = run(helper(package, "status", "--path", planning), target)
     assert resumed["remaining_sections"] == []
     assert spec.read_bytes() == original_spec
