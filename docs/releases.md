@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.6 — skill trigger evals
+## 0.7.7 — skill trigger evals
 
 - Every skill description now says when to use the skill and what it is not for, so a host picks Forge for features, fixes and plans and leaves typo fixes, one-line edits and questions alone. Implement shortens four sentences, keeping their rules, to stay under its 1,000-word budget.
 - [`evals/`](../evals) holds trigger cases for `claude plugin eval`: a new multi-file service should start the router, a pasted stack trace should start Debug, and a typo fix should start no Forge skill. Run them with `--tag triggers`, as [the eval guide](../examples/evals/README.md#trigger-evals) shows.
@@ -8,6 +8,13 @@
 - Routing still rests on descriptions alone: no SessionStart hook routes requests.
 
 No model trials were run for this release: eval runs could not authenticate from the release session.
+
+## 0.7.6 — exact Git paths and handoff routing
+
+- `patch-scope` and `implementation-drift` read Git's changed-file lists with `-z`, so non-ASCII, spaced and quoted names reach ownership checks exactly as Git stores them. Each byte of invalid UTF-8 or of a control character, such as a newline or a terminal escape, comes back as `\xNN` text and a backslash as `\\`, so names never print raw and two names never read alike. Before, an owned `src/café.py` came back C-quoted as `"src/caf\303\251.py"`: out of scope, with the owned path reported missing. `--diff-file` also decodes Git's quoting and reads spaced names whole from `diff --git`, `+++` and `rename to`/`copy to` header lines.
+- Only an argv that selects `implement-evidence-handoff` must match the handoff's exact shape. Before, any argument equal to that name, such as `status --path implement-evidence-handoff`, exited 2 with no output. Global options and `--` still select the handoff, so those forms stay refused.
+
+No model trials were run for this release.
 
 ## 0.7.5 — debug route
 
