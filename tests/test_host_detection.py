@@ -38,7 +38,7 @@ def write_registry(config: Path, value) -> Path:
 
 
 def install(version, scope="user", **extra):
-    return {"scope": scope, "version": version, "installPath": f"/cache/zagrosi/zagrosi-forge/{version}",
+    return {"scope": scope, "version": version, "installPath": f"/cache/zagrosi/nicodeen/{version}",
             "installedAt": "2026-10-20T11:22:28.554Z", **extra}
 
 
@@ -49,7 +49,7 @@ def test_claude_plugin_status_reads_registry_rows(hosts, tmp_path, monkeypatch):
     monkeypatch.chdir(project / "src")
     registry = write_registry(tmp_path, {"version": 2, "plugins": {
         "other@market": [install("9.9.9")],
-        "zagrosi-forge@zagrosi": [install("0.4.0"), install("1.2.3", "project", projectPath=str(project)),
+        "nicodeen@zagrosi": [install("0.4.0"), install("1.2.3", "project", projectPath=str(project)),
                                   install("0.3.0", "local", projectPath=str(tmp_path / "elsewhere"))],
     }})
 
@@ -58,27 +58,27 @@ def test_claude_plugin_status_reads_registry_rows(hosts, tmp_path, monkeypatch):
     assert status["registry_path"] == str(registry)
     assert status["installed"] is True and status["current"] is False
     assert status["installs"] == [
-        {"scope": "user", "version": "0.4.0", "install_path": "/cache/zagrosi/zagrosi-forge/0.4.0"},
-        {"scope": "project", "version": "1.2.3", "install_path": "/cache/zagrosi/zagrosi-forge/1.2.3",
+        {"scope": "user", "version": "0.4.0", "install_path": "/cache/zagrosi/nicodeen/0.4.0"},
+        {"scope": "project", "version": "1.2.3", "install_path": "/cache/zagrosi/nicodeen/1.2.3",
          "project_path": str(project)},
     ]
     assert [row["version"] for row in status["other_installs"]] == ["0.3.0"]
     steps = hosts.claude_plugin_steps(status)
     assert len(steps) == 1 and steps[0].startswith("Claude Code: installed 0.4.0 (user) differs from source 1.2.3;")
-    assert steps[0].index("claude plugin marketplace update zagrosi") < steps[0].index("claude plugin update zagrosi-forge@zagrosi")
+    assert steps[0].index("claude plugin marketplace update zagrosi") < steps[0].index("claude plugin update nicodeen@zagrosi")
     assert "restart Claude Code" in steps[0] and "0.3.0" not in steps[0] and "(project)" not in steps[0]
 
 
 def test_other_projects_do_not_make_an_install_stale(hosts, tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    write_registry(tmp_path, {"version": 2, "plugins": {"zagrosi-forge@zagrosi": [
+    write_registry(tmp_path, {"version": 2, "plugins": {"nicodeen@zagrosi": [
         install("1.2.3"), install("0.3.0", "local", projectPath=str(tmp_path.parent / "other-project"))]}})
     status = hosts.claude_plugin_status("1.2.3")
     assert status["installed"] is True and status["current"] is True
     assert hosts.claude_plugin_steps(status) == []
 
-    write_registry(tmp_path / "elsewhere-only", {"version": 2, "plugins": {"zagrosi-forge@zagrosi": [
+    write_registry(tmp_path / "elsewhere-only", {"version": 2, "plugins": {"nicodeen@zagrosi": [
         install("0.3.0", "project", projectPath=str(tmp_path.parent / "other-project"))]}})
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "elsewhere-only"))
     elsewhere = hosts.claude_plugin_status("1.2.3")
@@ -91,7 +91,7 @@ def test_plugins_root_override_moves_the_registry(hosts, tmp_path, monkeypatch):
     root = tmp_path / "plugins-root"
     root.mkdir()
     (root / "installed_plugins.json").write_text(json.dumps(
-        {"version": 2, "plugins": {"zagrosi-forge@zagrosi": [install("0.4.0")]}}))
+        {"version": 2, "plugins": {"nicodeen@zagrosi": [install("0.4.0")]}}))
     status = hosts.claude_plugin_status("1.2.3")
     assert status["registry_path"] == str(root / "installed_plugins.json") and status["current"] is False
 
@@ -115,11 +115,11 @@ def test_claude_config_paths_default_to_home(hosts, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("registry", [
-    "{", "[]", {"version": 2, "plugins": []}, {"version": 2, "plugins": {"zagrosi-forge@zagrosi": {}}},
-    {"version": 2, "plugins": {"zagrosi-forge@zagrosi": ["0.4.0"]}},
-    {"version": 2, "plugins": {"zagrosi-forge@zagrosi": [{"scope": "user", "installPath": "/cache"}]}},
-    {"version": 2, "plugins": {"zagrosi-forge@zagrosi": [install("0.4.0", "local", projectPath="bad\0path")]}},
-    {"version": 2, "plugins": {"zagrosi-forge@zagrosi": [install("0.4.0", "local", projectPath=["/work"])]}},
+    "{", "[]", {"version": 2, "plugins": []}, {"version": 2, "plugins": {"nicodeen@zagrosi": {}}},
+    {"version": 2, "plugins": {"nicodeen@zagrosi": ["0.4.0"]}},
+    {"version": 2, "plugins": {"nicodeen@zagrosi": [{"scope": "user", "installPath": "/cache"}]}},
+    {"version": 2, "plugins": {"nicodeen@zagrosi": [install("0.4.0", "local", projectPath="bad\0path")]}},
+    {"version": 2, "plugins": {"nicodeen@zagrosi": [install("0.4.0", "local", projectPath=["/work"])]}},
 ], ids=["invalid-json", "list", "plugins-list", "rows-object", "row-string", "row-without-version",
         "project-path-nul", "project-path-list"])
 def test_unrecognized_claude_registry_reports_error(hosts, tmp_path, monkeypatch, registry):

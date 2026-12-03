@@ -1,0 +1,126 @@
+# Whole-change review
+
+Ordinary plans only; state-first and detached runs keep their own rules.
+[Direct](direct.md) follows this review but saves the diff and rulings with its own stages.
+Section reviews cannot see how sections interact. Once the integration receipt
+is current, and before the final postflight, review the whole change once.
+Skip it for a plan with one section whose fresh-context review saw the final
+diff, and save `Not reviewed: one section, reviewed fresh` and that section's
+deferrals as its rulings.
+
+`status` reports `whole_change_review.state` from saved events: `due` before
+any, `fixing` once findings are saved, `done` once rulings are saved;
+`whole_change_review.notes` holds them. Saved rulings end the review for the
+plan, even if a capture ran after them: capture again only when the receipt is
+stale, then run postflight. With findings but no rulings, finish their fix wave,
+including its one re-review of the fixes; never review the whole change again.
+A current receipt already covers the fixes made before it.
+
+Where the host supports fresh-context subagents, use
+[same-host review](../../nicodeen/references/providers.md#same-host-review);
+otherwise use its fallback. If the host lets you choose the subagent's model,
+choose its most capable one. In Claude Code, run
+[delegated agents](../../nicodeen/references/providers.md#delegated-agents) in the foreground when offered.
+A packet-only review inlines the diff and new files; above the 256 KiB packet
+cap, split it by responsibility, and all parts together are the one review. If
+the user asked for two providers, run
+[two reviewers](../../nicodeen/references/providers.md#two-reviewers) once
+on the whole change and merge both results before fixing; the rulings name both
+models, and the host's model re-reviews the fixes.
+
+Save the whole change as `{planning_dir}/implementation/code_review/whole-change.diff`:
+the working tree within the target directory, staged new files included, from
+`whole_change_review.start.commit`, which implement setup saved. A null commit
+means the repository had none: diff from the empty tree. Without a saved start,
+diff from the commit the work started on. If the start commit already contains
+plan commits, such as sections another checkout committed, diff from the parent
+of the earliest one and say so. `start.dirty` holds the `git status --porcelain`
+lines from then, with paths from the repository root: leave out the paths
+holding no file a section owns, and tell the reviewer which others held edits
+before the work.
+
+The target branch is the one the work will merge into, as fetched from its
+remote, such as `origin/main`, never a feature branch's own remote copy; if
+fetching fails, use its remote-tracking branch as last fetched, or the local
+branch when it has no remote, and say so. If you merged, pulled or
+rebased it in since setup and the start commit is an ancestor of its merge base
+with `HEAD`, diff from that merge base instead, unless plan commits already
+landed on the target. Otherwise keep the start commit and name the upstream
+commits the diff includes. List new untracked files, which the diff omits; the
+reviewer reads them whole. Without Git, give the reviewer the changed files whole.
+Keep every review file, such as a packet or provider output, in that folder:
+receipts ignore it, and a file saved elsewhere in the target stales them.
+
+Give the reviewer:
+
+- the original request
+- the plan contract with its `REQ-*` list
+- material deviations recorded with sections
+- the saved diff, the new-file list and any edits left out
+- the checks run, with results
+- a review focus you write: the section interactions and input classes no test exercises, named concretely
+
+Withhold your own claims that the change is correct or complete.
+
+## Fix once
+
+Write `--result` and `--notes` values in your own words, free of quotation
+marks, apostrophes, `$` and backticks.
+
+1. Verify each finding against source and contracts, as in section review.
+   Ordinary plans save every finding, marked confirmed or disputed with
+   evidence, under the last section before fixing anything (with none, go to
+   the rulings):
+
+   ```bash
+   python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage review --notes 'Whole-change findings: {model}: {findings}'
+   ```
+
+2. Fix confirmed defects in one wave, never editing plan or section files:
+   that stales their records and can fail admission. Under
+   [team coordination](../../nicodeen/references/collaboration.md), expand
+   your reservation before editing a file no section owns. If a verification
+   allowance cannot cover one more full capture, fix nothing and defer them
+   with that reason, unless the user extends it. For each behavioral defect,
+   first add a check to the suite and record its failure under the section
+   that owns the file, or the last section for a file no section owns:
+
+   ```bash
+   python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage red --command "{test command}" --result "{observed failure}"
+   ```
+
+   Then fix the defect and rerun that check.
+3. If anything changed, capture integration again. That receipt is the green
+   evidence for every fix; postflight rejects a stale one. Meanwhile, give one
+   fresh reviewer on the same model:
+   - the original request and the contract
+   - the findings
+   - the diff of the fixes, naming fixed files no section owns
+   - the rerun results
+4. If the re-review or the capture shows that a fix broke something, wait for
+   any running capture to end, then revert that fix and its check, rule its
+   finding deferred, and capture integration again. If a verification allowance
+   cannot cover that capture, ask the user to extend it.
+
+Start no further round. Other re-review findings are disputed or deferred,
+never fixed.
+
+## Rulings
+
+Give each finding one ruling: fixed, disputed with evidence, or deferred with a
+reason. Include deferrals that section records' notes keep, and name fixed files
+no section owns.
+
+After the last capture, save the rulings once under the last section, with the
+reviewer's model (the one you selected, or the host default):
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage review --notes 'Whole-change rulings: {model}: {rulings}'
+```
+
+- With no findings, the rulings are `No findings.`
+- If the review did not run, write `Not reviewed: {reason}` in place of the model and rulings.
+- Either way, add the deferrals that section records' notes keep.
+
+Findings and rulings become `review` events in
+`implementation/nicodeen-progress.json` (Forge-era plans: `forge-progress.json`). Report the rulings with the Finish summary.

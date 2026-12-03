@@ -280,7 +280,7 @@ no candidate is acceptable.
 ### Direct arm
 
 `compare --direct` adds a `direct` arm: Forge opted into the
-[Direct route](../../../skills/zagrosi-implement/references/direct.md), beside
+[Direct route](../../../skills/implement/references/direct.md), beside
 current `lean` and the plain agent. It runs at `lean` only and defaults to
 `summary` and `retry-queue`, a feature and a bug fix small enough for Direct's
 entry criteria. Each block rotates the three arms; `--previous-root` adds a

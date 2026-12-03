@@ -1,7 +1,7 @@
 # Zagrosi Forge
 
 [![Release](https://img.shields.io/github/v/release/zagrosi-code/zagrosi-forge)](docs/releases.md)
-[![Validate](https://github.com/zagrosi-code/zagrosi-forge/actions/workflows/validate.yml/badge.svg)](https://github.com/zagrosi-code/zagrosi-forge/actions/workflows/validate.yml)
+[![Validate](https://github.com/zagrosi-code/nicodeen/actions/workflows/validate.yml/badge.svg)](https://github.com/zagrosi-code/nicodeen/actions/workflows/validate.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 <p>
@@ -76,30 +76,30 @@ python3 scripts/zagrosi_skills.py self-update --pretty
 ## Use
 
 Describe the task; optionally request `standard`, `deep` or, for small changes,
-[Direct](skills/zagrosi-implement/references/direct.md).
+[Direct](skills/implement/references/direct.md).
 Try the [first task](examples/first-task/README.md).
 
 **Claude Code**
 
 ```text
-/zagrosi-forge:zagrosi-forge Add this feature and finish verification.
-/zagrosi-forge:zagrosi-cleanup Simplify this subsystem while preserving behavior.
-/zagrosi-forge:zagrosi-usertest User-test this app.
-/zagrosi-forge:zagrosi-debug Debug this failing test.
+/nicodeen:nicodeen Add this feature and finish verification.
+/nicodeen:cleanup Simplify this subsystem while preserving behavior.
+/nicodeen:usertest User-test this app.
+/nicodeen:debug Debug this failing test.
 ```
 
 **Codex**
 
 ```text
-Use $zagrosi-forge:zagrosi-forge to add this feature and finish verification.
-Use $zagrosi-forge:zagrosi-cleanup to simplify this subsystem while preserving behavior.
-Use $zagrosi-forge:zagrosi-usertest to user-test this app.
-Use $zagrosi-forge:zagrosi-debug to debug this failing test.
+Use $nicodeen:nicodeen to add this feature and finish verification.
+Use $nicodeen:cleanup to simplify this subsystem while preserving behavior.
+Use $nicodeen:usertest to user-test this app.
+Use $nicodeen:debug to debug this failing test.
 ```
 
 The router picks the phases (`zagrosi-project`, `zagrosi-plan`, `zagrosi-implement`);
 planning-only requests stop at the plan. Optional
-[verification allowances](skills/zagrosi-implement/references/verification.md) cap check time.
+[verification allowances](skills/implement/references/verification.md) cap check time.
 
 ## Multiple models
 
@@ -110,7 +110,7 @@ Implement this feature with independent Codex and Claude reviews. Keep one write
 ```
 
 Forge uses each CLI's login and default model, or one you name; missing
-access is reported, never silently replaced. See [provider setup](skills/zagrosi-forge/references/providers.md).
+access is reported, never silently replaced. See [provider setup](skills/nicodeen/references/providers.md).
 Check CLIs (`{plugin_root}` holds `scripts/zagrosi_skills.py`; `--check-auth` adds login status):
 
 ```bash
@@ -150,8 +150,8 @@ stacked PRs, checks and deployment ([example](examples/release-handoff/README.md
 | `deep` | High-risk or architecture-heavy work |
 
 Depth changes research and review, never acceptance or verification. See
-[plan format](skills/zagrosi-plan/references/plan-format.md),
-[depth standards](skills/zagrosi-plan/references/depth-standards.md) and
+[plan format](skills/plan/references/plan-format.md),
+[depth standards](skills/plan/references/depth-standards.md) and
 [example briefs](examples/gallery/README.md).
 
 ### Resume and compatibility
@@ -166,18 +166,18 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" next-section --planning-dir "/
 ```
 
 Older Forge artifacts and aliases still load.
-[Detached execution](skills/zagrosi-implement/references/detached-frozen.md) needs
+[Detached execution](skills/implement/references/detached-frozen.md) needs
 Darwin/arm64 and APFS for privileged handoff.
 
 ## Engineering
 
-The [engineering standard](skills/zagrosi-implement/references/engineering.md)
+The [engineering standard](skills/implement/references/engineering.md)
 follows [Ponytail](https://github.com/DietrichGebert/ponytail): trace callers, reuse
-code, prefer direct flow. [Preservation checks](skills/zagrosi-implement/references/compatibility.md)
+code, prefer direct flow. [Preservation checks](skills/implement/references/compatibility.md)
 gate completion but cannot prove coverage. Runtime sources are
 hash-checked; writes are locked and atomic.
 
-[Historical results](https://github.com/zagrosi-code/zagrosi-forge/blob/557c5be148189b659e6f146095a9328ed50e8728/examples/evals/coding/behavior-contract-results-2026-10-02.md)
+[Historical results](https://github.com/zagrosi-code/nicodeen/blob/557c5be148189b659e6f146095a9328ed50e8728/examples/evals/coding/behavior-contract-results-2026-10-02.md)
 keep failures.
 
 ## Privacy and data
@@ -199,7 +199,7 @@ Python script on your machine.
 - **Install:** the Codex installer writes under `CODEX_HOME` (default `~/.codex`);
   `release-check --run-tests` may download pytest through `uv`.
 
-Support: [GitHub issues](https://github.com/zagrosi-code/zagrosi-forge/issues).
+Support: [GitHub issues](https://github.com/zagrosi-code/nicodeen/issues).
 
 ## Contribute
 

@@ -36,7 +36,7 @@ def test_install_codex_updates_config(tmp_path: Path) -> None:
     assert "[marketplaces.zagrosi]" not in config.read_text()
     assert dry_run["cache"]["changed"] is True
     assert not Path(dry_run["cache"]["path"]).exists()
-    skills = [f"zagrosi-forge:zagrosi-{name}" for name in ("forge", "project", "plan", "implement", "cleanup", "usertest", "debug")]
+    skills = [f"nicodeen:{name}" for name in ("nicodeen", "project", "plan", "implement", "cleanup", "usertest", "debug")]
     assert dry_run["verification"]["required_skills"] == skills
     assert all(f"${skill}" in " ".join(dry_run["next_steps"]) for skill in skills)
 
@@ -55,11 +55,11 @@ def test_install_codex_updates_config(tmp_path: Path) -> None:
     updated = config.read_text()
     assert "[marketplaces.zagrosi]" in updated
     assert tomllib.loads(updated)["marketplaces"]["zagrosi"]["source"] == str(ROOT)
-    assert '[plugins."zagrosi-forge@zagrosi"]' in updated
+    assert '[plugins."nicodeen@zagrosi"]' in updated
     assert "enabled = true" in updated
     assert Path(installed["backup_path"]).exists()
     cache_path = Path(installed["cache"]["path"])
-    assert cache_path == tmp_path / "plugins" / "cache" / "zagrosi" / "zagrosi-forge" / PLUGIN_VERSION
+    assert cache_path == tmp_path / "plugins" / "cache" / "zagrosi" / "nicodeen" / PLUGIN_VERSION
     assert (cache_path / ".codex-plugin" / "plugin.json").exists()
     assert installed["verification"]["required_skills"] == skills
     for skill in skills:
@@ -92,7 +92,7 @@ def test_update_check_reports_cache_and_config_status(tmp_path: Path) -> None:
     assert status["cache"]["current"] is False
     assert status["cache"]["exists"] is False
     assert status["cache"]["changed"] is True
-    assert Path(status["cache"]["path"]) == tmp_path / "codex" / "plugins" / "cache" / "zagrosi" / "zagrosi-forge" / PLUGIN_VERSION
+    assert Path(status["cache"]["path"]) == tmp_path / "codex" / "plugins" / "cache" / "zagrosi" / "nicodeen" / PLUGIN_VERSION
     assert status["config"]["current"] is False
     assert status["restart_required"] is True
     assert any("self-update" in item for item in status["next_steps"])
@@ -135,7 +135,7 @@ def test_update_check_invalid_package_returns_json_without_mutation(tmp_path, ma
         manifest.write_text(manifest_text)
 
     codex_dir = tmp_path / "codex"
-    cache = codex_dir / "plugins/cache/zagrosi/zagrosi-forge" / PLUGIN_VERSION
+    cache = codex_dir / "plugins/cache/zagrosi/nicodeen" / PLUGIN_VERSION
     config = codex_dir / "config.toml"
     if existing_setup:
         cache.mkdir(parents=True)
@@ -169,7 +169,7 @@ def test_self_update_materializes_cache_and_update_check_passes(tmp_path: Path) 
     assert updated["operation"] == "self-update"
     assert updated["changed"] is True
     cache_path = Path(updated["cache"]["path"])
-    assert cache_path == tmp_path / "codex" / "plugins" / "cache" / "zagrosi" / "zagrosi-forge" / PLUGIN_VERSION
+    assert cache_path == tmp_path / "codex" / "plugins" / "cache" / "zagrosi" / "nicodeen" / PLUGIN_VERSION
     assert not (cache_path / "planning").exists()
     assert config.exists()
 
@@ -192,9 +192,9 @@ def test_install_codex_verifies_prompt_input_with_cached_plugin(tmp_path: Path) 
     fake_codex.write_text(
         "#!/bin/sh\n"
         "if [ \"$1\" = \"debug\" ] && [ \"$2\" = \"prompt-input\" ]; then\n"
-        "  printf '%s\\n' 'zagrosi-forge:zagrosi-forge' 'zagrosi-forge:zagrosi-project' "
-        "'zagrosi-forge:zagrosi-plan' 'zagrosi-forge:zagrosi-implement' 'zagrosi-forge:zagrosi-cleanup' "
-        "'zagrosi-forge:zagrosi-usertest' 'zagrosi-forge:zagrosi-debug'\n"
+        "  printf '%s\\n' 'nicodeen:nicodeen' 'nicodeen:project' "
+        "'nicodeen:plan' 'nicodeen:implement' 'nicodeen:cleanup' "
+        "'nicodeen:usertest' 'nicodeen:debug'\n"
         "  exit 0\n"
         "fi\n"
         "exit 2\n",

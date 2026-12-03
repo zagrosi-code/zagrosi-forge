@@ -5,7 +5,7 @@
   },
   "plugins": [
     {
-      "name": "zagrosi-forge",
+      "name": "nicodeen",
       "source": {
         "source": "local",
         "path": "./"

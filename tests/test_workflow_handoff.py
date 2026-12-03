@@ -86,7 +86,7 @@ def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch)
     notes = actions.implementation_commands(planning, SECTION, target_dir=target)["record_options"]["--notes"]
     assert notes.startswith("One string holding every justified review deferral")
     # finish-review.md saves exactly the markers the helper reads.
-    guide = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    guide = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
     for marker, values in ((actions.WHOLE_CHANGE_FINDINGS, "{findings}"), (actions.WHOLE_CHANGE_RULINGS, "{rulings}")):
         assert f"--stage review --notes '{marker} {{model}}: {values}'" in guide
 

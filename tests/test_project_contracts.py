@@ -20,7 +20,9 @@ def test_compact_project_manifest_rejects_duplicate_requirement_ownership(tmp_pa
     assert "duplicate-requirement-owner" in project_manifest_codes(planning)
 
 
-@pytest.mark.parametrize("invocation,accepted", [("$zagrosi-plan", True), ("current", True), ("/deep-plan", False)])
+@pytest.mark.parametrize("invocation,accepted", [("/nicodeen:plan", True), ("$nicodeen:plan", True), ("current", True),
+                                                 ("$zagrosi-plan", True), ("/zagrosi-forge:zagrosi-plan", True),
+                                                 ("/deep-plan", False)])
 def test_compact_project_manifest_rows_name_this_plugins_plan_skill(tmp_path: Path, invocation: str, accepted: bool) -> None:
     """A split row names the plan skill, current or Forge-era; another plugin's planner is not its next command."""
     if invocation == "current":

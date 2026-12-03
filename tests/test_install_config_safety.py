@@ -30,7 +30,7 @@ def test_equivalent_headers_preserve_unrelated_bytes(installer, tmp_path, header
 
 
 def test_current_inline_config_remains_byte_identical(installer, tmp_path):
-    existing = f'marketplaces = {{zagrosi = {{source_type = "local", source = {json.dumps(str(tmp_path))}}}}}\nplugins = {{"zagrosi-forge@zagrosi" = {{enabled = true}}}}\n'
+    existing = f'marketplaces = {{zagrosi = {{source_type = "local", source = {json.dumps(str(tmp_path))}}}}}\nplugins = {{"nicodeen@zagrosi" = {{enabled = true}}}}\n'
     assert installer.expected_codex_config(existing, tmp_path) == (existing, [])
 
 
@@ -61,15 +61,15 @@ def test_dry_run_exposes_only_managed_values(tmp_path):
     assert "SYNTHETIC_CONFIG_CANARY" not in result.stdout + result.stderr
     preview = tomllib.loads(json.loads(result.stdout)["config_preview"])
     assert set(preview) == {"marketplaces", "plugins"}
-    assert set(preview["plugins"]) == {"zagrosi-forge@zagrosi"}
+    assert set(preview["plugins"]) == {"nicodeen@zagrosi"}
     assert config.read_bytes() == before
 
 
 @pytest.mark.parametrize("enabled", ["1", "false"])
 def test_owned_boolean_requires_exact_type(installer, tmp_path, enabled):
-    existing = f'[plugins."zagrosi-forge@zagrosi"]\nenabled={enabled}\n'
+    existing = f'[plugins."nicodeen@zagrosi"]\nenabled={enabled}\n'
     updated, _ = installer.expected_codex_config(existing, tmp_path)
-    assert tomllib.loads(updated)["plugins"]["zagrosi-forge@zagrosi"]["enabled"] is True
+    assert tomllib.loads(updated)["plugins"]["nicodeen@zagrosi"]["enabled"] is True
 
 
 def test_unrelated_nan_and_multiline_text_survive(installer, tmp_path):
@@ -164,7 +164,7 @@ with runtime.storage.file_lock(config):
     assert "SYNTHETIC_CONFIG_CANARY" not in killed.stdout + killed.stderr
     result = run_raw("install", "--plugin-root", str(ROOT), "--config", str(config), "--no-verify-codex")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert tomllib.loads(config.read_text())["plugins"]["zagrosi-forge@zagrosi"]["enabled"] is True
+    assert tomllib.loads(config.read_text())["plugins"]["nicodeen@zagrosi"]["enabled"] is True
 
 
 def test_concurrent_installs_keep_unrelated_config_bytes(tmp_path):
@@ -179,7 +179,7 @@ def test_concurrent_installs_keep_unrelated_config_bytes(tmp_path):
     payloads = [json.loads(stdout) for stdout, _ in results]
     assert sorted(payload["config_changed"] for payload in payloads) == [False, True]
     assert config.read_text().startswith(prefix)
-    assert tomllib.loads(config.read_text())["plugins"]["zagrosi-forge@zagrosi"]["enabled"] is True
+    assert tomllib.loads(config.read_text())["plugins"]["nicodeen@zagrosi"]["enabled"] is True
     assert len(list(tmp_path.glob("config.toml.bak-*"))) == 1
     assert all("SYNTHETIC_CONFIG_CANARY" not in stdout + stderr for stdout, stderr in results)
 

@@ -11,7 +11,7 @@ from test_team_collaboration import join_pair, repositories, team
 
 STALE = "0.0.1"
 UPDATE = "claude plugin marketplace update zagrosi"
-PLUGIN_UPDATE = "claude plugin update zagrosi-forge@zagrosi"
+PLUGIN_UPDATE = "claude plugin update nicodeen@zagrosi"
 
 
 def claude_config(tmp_path: Path, *versions: str, registry: str | None = None) -> Path:
@@ -20,7 +20,7 @@ def claude_config(tmp_path: Path, *versions: str, registry: str | None = None) -
     path.parent.mkdir(parents=True)
     rows = [{"scope": "user", "version": version, "installPath": str(config / "plugins/cache" / version)}
             for version in versions]
-    path.write_text(registry or json.dumps({"version": 2, "plugins": {"zagrosi-forge@zagrosi": rows}}))
+    path.write_text(registry or json.dumps({"version": 2, "plugins": {"nicodeen@zagrosi": rows}}))
     return config
 
 
@@ -137,7 +137,7 @@ def test_install_codex_under_claude_points_to_claude_install(tmp_path):
         return run_cmd("install", "--plugin-root", str(ROOT), "--config", str(tmp_path / "config.toml"),
                        "--dry-run", "--no-verify-codex", env=host_env(tmp_path / "no-claude", host))
 
-    pointer = "claude plugin install zagrosi-forge@zagrosi"
+    pointer = "claude plugin install nicodeen@zagrosi"
     assert any(pointer in step and "Codex only" in step for step in install("claude")["next_steps"])
     assert not any(pointer in step for step in install(None)["next_steps"])
 
@@ -192,7 +192,7 @@ def claude_settings(tmp_path: Path) -> Path:
     config = tmp_path / "claude-settings"
     config.mkdir()
     (config / "settings.json").write_text(json.dumps({
-        "enabledPlugins": {"zagrosi-forge@zagrosi": True, "other@market": False},
+        "enabledPlugins": {"other@market": False, "nicodeen@zagrosi": True},  # Unsorted, so the order proves sorting.
         "env": {"API_TOKEN": "SECRET-SETTINGS"}}))
     (config / ".claude.json").write_text(json.dumps({
         "oauthAccount": {"emailAddress": "SECRET-ACCOUNT"},
@@ -217,8 +217,8 @@ def test_capability_inventory_summarizes_claude_settings(tmp_path):
     assert "SECRET-" not in json.dumps(payload)
     claude = payload["claude"]
     assert claude["warnings"] == []
-    assert claude["plugins"]["configured"] == [{"id": "other@market", "enabled": False},
-                                               {"id": "zagrosi-forge@zagrosi", "enabled": True}]
+    assert claude["plugins"]["configured"] == [{"id": "nicodeen@zagrosi", "enabled": True},
+                                               {"id": "other@market", "enabled": False}]
     servers = {row["name"]: row for row in claude["mcp_servers"]["configured"]}
     assert servers["context7"]["transport"] == "http"
     assert servers["context7"]["has_http_headers"] and servers["context7"]["has_auth"]

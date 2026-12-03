@@ -16,7 +16,7 @@ from test_compact_plan import SECTION, make_plan
 
 
 def documented_detached_plan(path: Path, depth: str) -> Path:
-    reference = ROOT / "skills/zagrosi-plan/references/detached-plan-format.md"
+    reference = ROOT / "skills/plan/references/detached-plan-format.md"
     artifacts = re.findall(r"^### `([^`]+)`\n\n```markdown\n(.*?)^```", reference.read_text(), re.M | re.S)
     assert {name for name, _ in artifacts} == {
         "spec.md", "codex-plan.md", "reviews/codex.md", "sections/index.md", "sections/section-01-normalize.md",
@@ -124,7 +124,7 @@ def test_section_prompts_keep_investigation_depth_and_short_guidance(tmp_path, d
     prompt = Path(payload["prompt_files"][0])
     text = prompt.read_text(encoding="utf-8")
     assert f"Apply `{depth}` investigation/review depth:" in text
-    assert str(ROOT / "skills/zagrosi-plan/references/depth-standards.md") in expanded_section_prompt(prompt)
+    assert str(ROOT / "skills/plan/references/depth-standards.md") in expanded_section_prompt(prompt)
     assert len(text.split()) <= 300
 
 

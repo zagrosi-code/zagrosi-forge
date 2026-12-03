@@ -88,7 +88,7 @@ def test_plugin_under_test_cannot_replace_evaluator_or_fixture(tmp_path, has_rou
     (plugin / "scripts/forge/old.py").write_text("OLD = True")
     (plugin / "tools").mkdir()
     (plugin / "tools/coding_trials.py").write_text("raise RuntimeError('foreign evaluator')")
-    router = plugin / "skills/zagrosi-forge/SKILL.md"
+    router = plugin / "skills/zagrosi-forge/SKILL.md"  # A policy without literal names reads as Forge-era.
     if has_router:
         router.parent.mkdir(parents=True)
         router.write_text("Use the selected Forge workflow.")

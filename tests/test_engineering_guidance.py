@@ -13,9 +13,9 @@ from forge_test_helpers import ROOT, run_cmd
 
 
 def test_worked_example_is_reachable_by_writer_and_reviewer(tmp_path):
-    guide = ROOT / "skills/zagrosi-implement/references/engineering.md"
-    instructions = (ROOT / "skills/zagrosi-plan/SKILL.md", ROOT / "skills/zagrosi-implement/SKILL.md",
-                    ROOT / "agents/forge-reviewer.md")
+    guide = ROOT / "skills/implement/references/engineering.md"
+    instructions = (ROOT / "skills/plan/SKILL.md", ROOT / "skills/implement/SKILL.md",
+                    ROOT / "agents/reviewer.md")
     for path in instructions:
         links = re.findall(r"\]\(([^)]+engineering\.md)\)", path.read_text(encoding="utf-8"))
         assert any((path.parent / link).resolve() == guide for link in links), path
@@ -57,7 +57,7 @@ def test_dependency_example_distinguishes_declared_locked_and_installed(tmp_path
     lock = {"lockfileVersion": 3, "packages": {"node_modules/" + package: {"version": "2.9.1"}}}
     (tmp_path / "package-lock.json").write_text(json.dumps(lock))
 
-    guide = ROOT / "skills/zagrosi-implement/references/engineering.md"
+    guide = ROOT / "skills/implement/references/engineering.md"
     section = guide.read_text(encoding="utf-8").split("## Dependency versions\n", 1)[1].split("\n## ", 1)[0]
     probe, = re.findall(r"^```javascript\n(.*?)\n```$", section, re.M | re.S)
     output = subprocess.run(["node", "-e", probe], cwd=tmp_path, capture_output=True,

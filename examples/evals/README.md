@@ -14,7 +14,7 @@ frozen repository snapshots.
 Both tracks retain the supported physical layout: source spec, `codex-plan.md`,
 `reviews/codex.md`, section index, and bounded section files. These filenames
 also work in Claude Code. They preserve compatibility coverage; new plans can use
-the [compact format](../../skills/zagrosi-plan/references/plan-format.md) at any
+the [compact format](../../skills/plan/references/plan-format.md) at any
 depth, with evidence and review embedded in the canonical artifact.
 
 ## Deep Review Track

@@ -206,11 +206,12 @@ def test_behavior_oracle_preserves_required_keyword_capable_argument(workspace, 
 
 
 def test_native_cli_overrides_preserve_literal_plugin_identity():
-    install = {"marketplace_name": "fixture", "plugin": "zagrosi-forge", "marketplace": "/a path", "codex_plugin": "/plugin",
+    install = {"marketplace_name": "fixture", "plugin": "nicodeen", "marketplace": "/a path", "codex_plugin": "/plugin",
                "claude_plugin": "/plugin"}
     command = sessions.native_command("codex", "pinned-model", "medium", install)
-    assert "plugins.zagrosi-forge@fixture.enabled=true" in command
-    assert "plugins.zagrosi-forge@zagrosi.enabled=false" in command
+    assert "plugins.nicodeen@fixture.enabled=true" in command
+    # The user's own installs, current and Forge-era, stay off.
+    assert {"plugins.nicodeen@zagrosi.enabled=false", "plugins.zagrosi-forge@zagrosi.enabled=false"} <= set(command)
     assert command[-1] == "-" and "--ignore-user-config" not in command
 
 
@@ -335,7 +336,7 @@ def test_later_cross_host_resume_restores_exact_checkpoint_and_retains_previous_
     def continue_model(*args, **kwargs):
         assert kwargs["host"] == "claude"
         (workspace / "labels.py").write_text("fresh continuation")
-        return {"success": True, "registered_skills": sorted(sessions.plugin_layout.skill_ids(ROOT))}
+        return {"success": True, "registered_skills": sorted(sessions.plugin_layout.skill_ids(Path(record["plugin_root"])))}
 
     monkeypatch.setattr(trials, "interrupted", restored)
     monkeypatch.setattr(trials, "run_session", continue_model)

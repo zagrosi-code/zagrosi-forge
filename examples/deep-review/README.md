@@ -11,7 +11,7 @@ Deep mode has no word-count floor. Depth comes from evidence and resolved
 decisions; every artifact stays bounded to information needed to implement and
 verify the change. Expected output should include:
 
-- a [canonical compact plan](../../skills/zagrosi-plan/references/plan-format.md)
+- a [canonical compact plan](../../skills/plan/references/plan-format.md)
   covering migration order, contracts, failure modes, data integrity, rollout,
   and rollback: one section for bounded work, a shared plan for multiple sections
 - test design beside its requirements, with separate artifacts only for

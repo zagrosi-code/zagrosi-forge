@@ -76,7 +76,7 @@ REF_NAMESPACES = ("refs/nicodeen/", "refs/forge/")
 PRODUCT = "nicodeen"
 
 
-PLUGIN = "zagrosi-forge"
+PLUGIN = "nicodeen"
 
 
 MARKETPLACE = "zagrosi"
@@ -85,15 +85,14 @@ MARKETPLACE = "zagrosi"
 PLUGIN_ID = f"{PLUGIN}@{MARKETPLACE}"
 
 
-REPOSITORY = "zagrosi-code/zagrosi-forge"
+REPOSITORY = "zagrosi-code/nicodeen"
 
 
 REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 
 
-SKILLS = {"entry": "zagrosi-forge", "project": "zagrosi-project", "plan": "zagrosi-plan",
-          "implement": "zagrosi-implement", "cleanup": "zagrosi-cleanup", "usertest": "zagrosi-usertest",
-          "debug": "zagrosi-debug"}
+SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement": "implement",
+          "cleanup": "cleanup", "usertest": "usertest", "debug": "debug"}
 
 
 def skill_ref(role: str) -> str:

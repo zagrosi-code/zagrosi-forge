@@ -12,7 +12,7 @@ from test_team_plans import commit_plan
 
 
 SKILLS = sorted(path.parent.name for path in (ROOT / 'skills').glob('*/SKILL.md'))
-REFERENCE = ROOT / 'skills/zagrosi-forge/references/collaboration.md'
+REFERENCE = ROOT / 'skills/nicodeen/references/collaboration.md'
 GUIDE = ROOT / 'docs/collaboration.md'
 
 
@@ -25,6 +25,13 @@ def test_each_workflow_routes_to_the_shared_collaboration_contract(name):
     skill = ROOT / 'skills' / name / 'SKILL.md'
     targets = {(skill.parent / value).resolve() for value in links(skill) if not value.startswith(('https:', '#'))}
     assert REFERENCE in targets
+
+
+def test_reference_names_the_current_discovery_file_and_its_forge_era_fallback():
+    text = REFERENCE.read_text(encoding="utf-8")
+    current, forge_era = load_zagrosi_module().policy.STATE_DIRS
+    assert f'`{current}/team.json`' in text and f'Forge-era: `{forge_era}/team.json`' in text
+    assert f'`{current}/plans/' in text
 
 
 @pytest.mark.parametrize('path', [GUIDE, REFERENCE])

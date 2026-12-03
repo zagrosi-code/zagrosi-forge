@@ -1,14 +1,14 @@
 {
-  "name": "zagrosi-forge",
-  "displayName": "Zagrosi Forge",
+  "name": "nicodeen",
+  "displayName": "nicodeen",
   "version": "0.7.9",
-  "description": "Test-first planning, implementation and behavior-preserving cleanup for Claude Code and Codex, with optional cross-model review.",
+  "description": "Habit-forming project decomposition, planning and test-first implementation.",
   "author": {
     "name": "Zagrosi",
     "url": "https://github.com/zagrosi-code"
   },
-  "homepage": "https://github.com/zagrosi-code/zagrosi-forge",
-  "repository": "https://github.com/zagrosi-code/zagrosi-forge",
+  "homepage": "https://github.com/zagrosi-code/nicodeen",
+  "repository": "https://github.com/zagrosi-code/nicodeen",
   "license": "MIT",
   "keywords": [
     "claude-code",

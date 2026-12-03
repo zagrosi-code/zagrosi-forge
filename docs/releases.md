@@ -2,17 +2,17 @@
 
 ## 0.7.9 — opt-in Direct route
 
-- [Direct](../skills/zagrosi-implement/references/direct.md) runs a small change as one record: `status.json` with mode `direct` beside `notes.md`, with no plan contract, `sections/index.md` or per-section postflight. `direct --stage start` refuses, naming each reason, unless the target is a Git work tree with one owner and the request names no risk trigger (such as auth, payments, migration or a public interface), `risk:` tag, REQ ID, schema or public contract, camelCase names included.
+- [Direct](../skills/implement/references/direct.md) runs a small change as one record: `status.json` with mode `direct` beside `notes.md`, with no plan contract, `sections/index.md` or per-section postflight. `direct --stage start` refuses, naming each reason, unless the target is a Git work tree with one owner and the request names no risk trigger (such as auth, payments, migration or a public interface), `risk:` tag, REQ ID, schema or public contract, camelCase names included.
 - Its stages leave red-to-green proof:
   - `red` must fail, and a command that cannot run (exit 126 or 127) does not count.
   - `baseline` covers a behavior-preserving change.
   - `green` reruns a red, or the baseline, on a tree changed since that red ran. Every red needs a passing green that reran it.
   - `integration` follows a passing green for every red, or for the baseline, on a change since start. It runs the full suite and saves the whole change, new files included, as `implementation/code_review/whole-change.diff`.
-  - `review` saves one [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s rulings, or `Not reviewed` with the reason, against a current integration run.
+  - `review` saves one [whole-change review](../skills/implement/references/finish-review.md)'s rulings, or `Not reviewed` with the reason, against a current integration run.
 
   Each capture binds the tree it ran on.
 - Every stage measures scope since start: at most 100 changed lines, no changed path that names a risk word (camelCase names included) and no binary change, which Git cannot count or show to the review. Edits made before start never count, and Git never reads Direct's own files.
-- Past that, `direct --stage convert` turns the folder into a [state-first](../skills/zagrosi-implement/references/state-first.md) plan in place. The work becomes `section-01-direct` with its red, baseline and green. The section is done only if green passed on the current tree, and a risk-word path adds a `risk:` tag. `implementation/direct-record.json` keeps the Direct record.
+- Past that, `direct --stage convert` turns the folder into a [state-first](../skills/implement/references/state-first.md) plan in place. The work becomes `section-01-direct` with its red, baseline and green. The section is done only if green passed on the current tree, and a risk-word path adds a `risk:` tag. `implementation/direct-record.json` keeps the Direct record.
 - `status` and `next-section` resume from the record and name the next command; `status` also shows any open debug case. `postflight` grades the record. Other setup, progress and verify commands refuse it by name with `direct-route`. Commands now route by the record's `mode` key.
 - The router names Direct's criteria in one line when a change meets them, and keeps the default route unless the user opts in.
 - `tools/trial_matrix.py compare --direct` adds a Direct arm beside current lean and plain on the `summary` and `retry-queue` cases. The arm's prompt starts Direct with the case request, and its verdict counts only a Direct record or one converted from Direct. Direct stays opt-in until a run meets the [default bar](../examples/evals/coding/README.md#direct-arm).
@@ -30,7 +30,7 @@ No model trials were run for this release.
 
 ## 0.7.7 — sturdier whole-change review
 
-- The helpers read the [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s saved progress. `status` reports `whole_change_review.state`, with the saved findings and rulings as `whole_change_review.notes`:
+- The helpers read the [whole-change review](../skills/implement/references/finish-review.md)'s saved progress. `status` reports `whole_change_review.state`, with the saved findings and rulings as `whole_change_review.notes`:
   - `due` before anything is saved
   - `fixing` once the findings are saved, each marked confirmed or disputed, which now happens before any fix
   - `done` once the rulings are saved
@@ -51,7 +51,7 @@ No model trials were run for this release.
 
 ## 0.7.5 — debug route
 
-- New [`zagrosi-debug`](../skills/zagrosi-debug/SKILL.md) skill. Forge routes a bug, failing test, crash or regression whose cause is unknown to it: no fix without a proven root cause. A known cause still goes to Plan.
+- New [`zagrosi-debug`](../skills/debug/SKILL.md) skill. Forge routes a bug, failing test, crash or regression whose cause is unknown to it: no fix without a proven root cause. A known cause still goes to Plan.
 - New `debug-record` command keeps `implementation/debug.json` beside the plan records, so a case survives session breaks:
   - a symptom with a captured failing reproduction; it can be corrected while it is the case's only entry, and after that only following an escalation routed to the user
   - ranked hypotheses, each with a falsifier
@@ -68,7 +68,7 @@ No model trials were run for this release.
 
 ## 0.7.4 — whole-change review at Finish
 
-- For ordinary plans, Implement's Finish runs one [whole-change review](../skills/zagrosi-implement/references/finish-review.md) once the integration receipt is current, before the final postflight. A fresh-context reviewer, on the most capable model the host lets you choose, receives:
+- For ordinary plans, Implement's Finish runs one [whole-change review](../skills/implement/references/finish-review.md) once the integration receipt is current, before the final postflight. A fresh-context reviewer, on the most capable model the host lets you choose, receives:
   - the request
   - the plan contract
   - recorded deviations
@@ -105,7 +105,7 @@ Runtime code is unchanged apart from regenerated manifests. No model trials were
 
 ## 0.7.1 — renamed privileged handoff paths
 
-- The detached privileged APFS evidence handoff now uses `/var/db/unit12/dec075` as its evidence root, `/usr/local/share/unit12-prereqs/` for its receipts, `/usr/local/libexec/unit12-prereqs/` for the pinned Python and Git, and `/usr/local/libexec/unit12-gates/` for the S26 and S28 gate runners. The frozen root and verifier command digests, the [detached protocol](../skills/zagrosi-implement/references/detached-protocol.md) and the contract that pins it change with these paths.
+- The detached privileged APFS evidence handoff now uses `/var/db/unit12/dec075` as its evidence root, `/usr/local/share/unit12-prereqs/` for its receipts, `/usr/local/libexec/unit12-prereqs/` for the pinned Python and Git, and `/usr/local/libexec/unit12-gates/` for the S26 and S28 gate runners. The frozen root and verifier command digests, the [detached protocol](../skills/implement/references/detached-protocol.md) and the contract that pins it change with these paths.
 - Hosts provisioned for these handoffs need the following with the upgrade: prerequisites and gate runners installed at the new paths, sudo rules naming the new Python and runner paths, and re-issued receipts wherever a receipt records an old path. Each installed runner must still match its protected source byte for byte, so runner sources that reference the old paths need the same change.
 - The frozen S26 and S28 gate command digests are unchanged. If a runner's gate command includes a renamed path, its digest no longer matches and the handoff fails closed until Forge freezes the new value.
 - Handoff evidence recorded before the upgrade echoes the old command digests and is rejected. Rerun S26 and S28 handoffs in a fresh detached root.
@@ -115,10 +115,10 @@ No model trials were run for this release.
 
 ## 0.7.0 — user tests
 
-- [User tests](../skills/zagrosi-usertest/SKILL.md) (`zagrosi-forge:zagrosi-usertest`) exercise a running project the way its users would. Personas attempt goal-based tasks through the product's interface, CLI, HTTP API or simulator, built from the tree under test, in scratch directories and signed-out browser profiles. Findings are reproduced as untrusted reports and triaged; when implementation is authorized, each confirmed in-scope bug gets a failing user-visible check before its fix. `report.md` and redacted evidence stay outside the repository and record task outcomes (`passed`, `friction`, `failed`, `blocked`), findings and limits.
+- [User tests](../skills/usertest/SKILL.md) (`zagrosi-forge:zagrosi-usertest`) exercise a running project the way its users would. Personas attempt goal-based tasks through the product's interface, CLI, HTTP API or simulator, built from the tree under test, in scratch directories and signed-out browser profiles. Findings are reproduced as untrusted reports and triaged; when implementation is authorized, each confirmed in-scope bug gets a failing user-visible check before its fix. `report.md` and redacted evidence stay outside the repository and record task outcomes (`passed`, `friction`, `failed`, `blocked`), findings and limits.
 - The packaged `forge-user-tester` agent runs each persona black-box from user-facing material only. In Claude Code it has no file-editing, nested-agent, skill or Claude in Chrome tools and starts without the project's `CLAUDE.md`; the shell and other browser and simulator tools remain, so its black-box and safety rules, including creating files only in its scratch and evidence directories, rest on instructions. Other hosts give a fresh subagent its instructions; without subagents the writer follows them itself and labels the report `self-run`.
 - Forge routes user-test requests to the new skill. Implement runs one user test before its final review and verification when asked, or at `standard` and `deep` for runnable user-facing changes, and reports user-facing changes no user test exercised. An agent user test never counts as delivery `acceptance` or verification evidence.
-- Doctor, Codex install verification and native trials expect six skills. Receipt history moved from Implement to the [verification reference](../skills/zagrosi-implement/references/verification.md#receipt-history).
+- Doctor, Codex install verification and native trials expect six skills. Receipt history moved from Implement to the [verification reference](../skills/implement/references/verification.md#receipt-history).
 
 Runtime changes are limited to the doctor's skill list and regenerated manifests. No model trials were run for this release.
 
@@ -142,21 +142,21 @@ No model trials were run for this release.
 
 - [Section groups](section-groups.md) let a team reserve multiple sections of one plan, run a check in a clean checkout of a specific commit, and give another worktree the selection, Git identities and prior results.
 - [Delivery tracking](delivery.md) records PR dependencies, tested commits, approvals, merge revisions and outcomes for each environment. A parent change shows which checks need repeating. A group verification report can supply the tested revision and command.
-- A section can declare [acceptance journeys](../skills/zagrosi-plan/references/section-format.md#acceptance-journeys). Each names an actor, starting state, action, expected result and distinct check. Section recording requires current captured results for all declared journeys.
+- A section can declare [acceptance journeys](../skills/plan/references/section-format.md#acceptance-journeys). Each names an actor, starting state, action, expected result and distinct check. Section recording requires current captured results for all declared journeys.
 - [Build measurements](build-measurements.md) report check attempts, repeated commands and elapsed time. Explicit session and review observations add usage and review counts where available.
-- [Planned source moves](../skills/zagrosi-implement/references/compatibility.md) bind the original file at baseline and its replacement at candidate verification. The same caller checks run on each side.
-- Compact plans can declare [shared Markdown documents](../skills/zagrosi-plan/references/plan-format.md) elsewhere in the repository. Referenced content enters verification, and shared-plan preparation captures its committed version.
+- [Planned source moves](../skills/implement/references/compatibility.md) bind the original file at baseline and its replacement at candidate verification. The same caller checks run on each side.
+- Compact plans can declare [shared Markdown documents](../skills/plan/references/plan-format.md) elsewhere in the repository. Referenced content enters verification, and shared-plan preparation captures its committed version.
 
 - [Named requirements](required-checks.md) show each required CI job and environment sign-off independently. [Artifact receipts](delivery-artifacts.md) identify local packages by bytes and published images by digest.
 - The [runnable reviewer handoff](../examples/release-handoff/README.md) demonstrates Markdown summaries, importable receipts without command output, a modified ZIP and recovery after a parent PR changes.
-- Forge's [engineering guidance](../skills/zagrosi-implement/references/engineering.md) now follows a caller through code changes, checks behavior before sharing implementations and pairs performance claims with workload evidence. A [worked example](../skills/zagrosi-implement/references/lookup-example.md) demonstrates a measured reduction in reads.
+- Forge's [engineering guidance](../skills/implement/references/engineering.md) now follows a caller through code changes, checks behavior before sharing implementations and pairs performance claims with workload evidence. A [worked example](../skills/implement/references/lookup-example.md) demonstrates a measured reduction in reads.
 - When choosing a dependency, Forge checks the latest stable release and the version the project actually resolves. An older selection needs a specific compatibility reason. The latest-runtimes CI job exercises current stable Python and Node alongside the fixed compatibility jobs.
 - Native plugin installation and upgrade checks run with Codex CLI 0.172.0 and Claude Code 2.1.332.
 
 ## 0.5.5 — foreground delegated agents when Claude Code offers the choice
 
 - Wherever Claude Code's `Agent` offers `run_in_background`, Forge now runs every delegated agent (same-host review, check derivation or research) in the foreground: it passes `false` and uses the result in the same turn. Headless `claude -p` offers the choice and by default stops background agents still running 10 minutes after the last turn. In the partial Claude session-break run, three Forge `lean` sessions ended their turn while a background agent was still deriving characterization tests, and each agent was stopped.
-- [Delegated agents](../skills/zagrosi-forge/references/providers.md#delegated-agents) states the rule once; compatibility checks, Implement, Cleanup, state-first and research link to it. Where `Agent` offers no such parameter, the host still decides how agents run.
+- [Delegated agents](../skills/nicodeen/references/providers.md#delegated-agents) states the rule once; compatibility checks, Implement, Cleanup, state-first and research link to it. Where `Agent` offers no such parameter, the host still decides how agents run.
 - Codex behavior is unchanged: the new wording applies only in Claude Code, and without delegation the writer still derives the checks.
 
 Runtime code is unchanged apart from regenerated manifests. No model trials were run for this release.
@@ -203,7 +203,7 @@ Runtime code is unchanged apart from regenerated manifests.
 - Section risk estimates match whole words and their forms outside compatibility metadata, so `author` and `metadata` no longer count as `auth` and `data`, while `authorized`, `OAuth`, `passwords` and `migrate` do.
 - Plan readers, team preparation, eval discovery and trial tools accept the host-neutral `plan.md` after `codex-plan.md` and `claude-plan.md`; a `plan.md` counts as a standard plan only with Forge metadata, so scratch files change nothing.
 
-Default workflows are unchanged; the mode is described in [state-first](../skills/zagrosi-implement/references/state-first.md). No model trials were run for this release.
+Default workflows are unchanged; the mode is described in [state-first](../skills/implement/references/state-first.md). No model trials were run for this release.
 
 ## 0.4.6 — Claude-only trial arms and a session-break protocol
 

@@ -35,12 +35,12 @@ PLUGIN_VERSION = json.loads((ROOT / ".codex-plugin" / "plugin.json").read_text()
 
 IMPLEMENTATION_SOURCE_RELATIVE_PATHS = {
     "tool": Path("scripts/zagrosi_skills.py"),
-    "skill": Path("skills/zagrosi-implement/SKILL.md"),
+    "skill": Path("skills/implement/SKILL.md"),
     "test": Path("tests/test_zagrosi_skills.py"),
 }
 
 
-DETACHED_CONTRACT_RELATIVE_PATH = Path("skills/zagrosi-implement/references/detached-frozen.md")
+DETACHED_CONTRACT_RELATIVE_PATH = Path("skills/implement/references/detached-frozen.md")
 
 # The runtime reads this private global-lock anchor; conftest sets one per test.
 DETACHED_LOCK_ANCHOR_ENV = "ZAGROSI_TEST_DETACHED_LOCK_ANCHOR"
@@ -129,7 +129,7 @@ def write_required_plan_artifacts(planning_dir: Path) -> None:
     write_missing(
         "codex-research.md",
         "# Research\n\nVerified current state with `rg` and `uv run pytest`. Existing files include `scripts/zagrosi_skills.py`, "
-        "`tests/test_zagrosi_skills.py`, and `skills/zagrosi-implement/SKILL.md`.\n",
+        "`tests/test_zagrosi_skills.py`, and `skills/implement/SKILL.md`.\n",
     )
     write_missing(
         "codex-evidence.md",

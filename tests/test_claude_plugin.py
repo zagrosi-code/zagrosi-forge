@@ -55,7 +55,7 @@ def test_doctor_reports_missing_or_invalid_claude_metadata(package, name, conten
     ("plugin", {"skills": "./other-skills/"}, "claude-skill-root"),
     ("marketplace", {"name": "other"}, "claude-marketplace-name"),
     ("marketplace", {"plugins": []}, "claude-marketplace-plugin"),
-    ("marketplace", {"plugins": [{"name": "zagrosi-forge", "source": "./other"}]}, "claude-marketplace-source"),
+    ("marketplace", {"plugins": [{"name": "nicodeen", "source": "./other"}]}, "claude-marketplace-source"),
 ])
 def test_doctor_rejects_claude_metadata_that_cannot_load_shared_skills(package, name, change, code):
     path = package / ".claude-plugin" / f"{name}.json"

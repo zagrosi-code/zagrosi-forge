@@ -44,7 +44,7 @@ def test_project_setup_and_create_dirs(tmp_path: Path) -> None:
 
 
 def test_project_setup_from_chat_brief_materializes_requirements(tmp_path: Path) -> None:
-    brief = "Improve Zagrosi Forge so project decomposition can start from a chat idea and interview."
+    brief = "Improve nicodeen so project decomposition can start from a chat idea and interview."
 
     setup = run_cmd("project-setup", "--brief", brief, "--planning-dir", str(tmp_path))
 
@@ -321,7 +321,7 @@ def test_codebase_evidence_includes_forge_surface_without_cache_noise(tmp_path: 
     planning.mkdir()
     target = tmp_path / "target"
     included = (
-        "scripts/zagrosi_skills.py", "skills/zagrosi-plan/SKILL.md",
+        "scripts/zagrosi_skills.py", "skills/plan/SKILL.md",
         ".codex-plugin/plugin.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
         ".github/workflows/validate.yml", "examples/evals/suite.json",
     )
@@ -338,7 +338,7 @@ def test_codebase_evidence_includes_forge_surface_without_cache_noise(tmp_path: 
 
     assert evidence["source_files"] == ["scripts/zagrosi_skills.py"]
     assert evidence["truncated"]["source_files"] == 0
-    assert "skills/zagrosi-plan/SKILL.md" in evidence["skill_files"]
+    assert "skills/plan/SKILL.md" in evidence["skill_files"]
     assert ".codex-plugin/plugin.json" in evidence["plugin_metadata"]
     assert ".claude-plugin/plugin.json" in evidence["plugin_metadata"]
     assert ".claude-plugin/marketplace.json" in evidence["plugin_metadata"]

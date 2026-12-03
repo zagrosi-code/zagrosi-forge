@@ -23,7 +23,7 @@ def test_capability_inventory_redacts_secrets_and_reports_tools(tmp_path: Path) 
     config.write_text(
         '[plugins."github@openai-curated"]\n'
         "enabled = true\n\n"
-        '[plugins."zagrosi-forge@zagrosi"]\n'
+        '[plugins."nicodeen@zagrosi"]\n'
         "enabled = true\n\n"
         "[mcp_servers.context7]\n"
         'url = "https://mcp.context7.com/mcp"\n\n'
@@ -39,7 +39,7 @@ def test_capability_inventory_redacts_secrets_and_reports_tools(tmp_path: Path) 
     assert "SECRET-DO-NOT-LEAK" not in serialized
     assert {"gh", "codex", "claude", "gemini"} <= set(payload["local_tools"])
     assert "github@openai-curated" in {item["id"] for item in payload["plugins"]["configured"]}
-    assert "zagrosi-forge@zagrosi" in {item["id"] for item in payload["plugins"]["configured"]}
+    assert "nicodeen@zagrosi" in {item["id"] for item in payload["plugins"]["configured"]}
     assert "context7" in {item["name"] for item in payload["mcp_servers"]["configured"]}
     assert payload["recommendations"]
 

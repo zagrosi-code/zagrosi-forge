@@ -13,13 +13,13 @@ python3 -m unittest discover -s tests
 Ask **Codex**:
 
 ```text
-Use $zagrosi-forge:zagrosi-forge to implement @requirements.md in this repository. Keep it lean and finish verification.
+Use $nicodeen:nicodeen to implement @requirements.md in this repository. Keep it lean and finish verification.
 ```
 
 Or **Claude Code**:
 
 ```text
-/zagrosi-forge:zagrosi-forge Implement @requirements.md in this repository. Keep it lean and finish verification.
+/nicodeen:nicodeen Implement @requirements.md in this repository. Keep it lean and finish verification.
 ```
 
 Forge should inspect the baseline, produce one compact reviewed section, repair
@@ -53,8 +53,8 @@ with `@requirements.md`. Reviews share one packet and leave one writer in contro
 Missing provider access remains explicit and does not count as completed review.
 
 To try cleanup on your own repository:
-`/zagrosi-forge:zagrosi-cleanup` in Claude, or ask Codex to use
-`$zagrosi-forge:zagrosi-cleanup`. Start with a coherent module or subsystem.
+`/nicodeen:cleanup` in Claude, or ask Codex to use
+`$nicodeen:cleanup`. Start with a coherent module or subsystem.
 
 If Forge is unavailable, restart the host after installing the plugin. If Python
 is unavailable, install Python 3.11+; on Windows use `python` or `py -3`. A failed

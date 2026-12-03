@@ -176,7 +176,7 @@ def test_malformed_saved_depth_cannot_bypass_final_admission(tmp_path, config):
 
     planning = documented_detached_plan(tmp_path / "plan", "standard")
     plan = planning / "codex-plan.md"
-    plan.write_text(plan.read_text().split("END_FORGE_META -->", 1)[1])
+    plan.write_text(plan.read_text().split("END_NICODEEN_META -->", 1)[1])
     saved = planning / "implementation/zagrosi_implement_config.json"
     saved.parent.mkdir()
     saved.write_text(config)

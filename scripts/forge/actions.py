@@ -8,7 +8,7 @@ from pathlib import Path
 from . import artifacts, mutable_inputs, sections, state, storage
 from .command_args import command
 
-# Finish's whole-change review (skills/zagrosi-implement/references/finish-review.md) saves
+# Finish's whole-change review (skills/implement/references/finish-review.md) saves
 # review progress events with these note prefixes; whether they exist, not when, decides what is left.
 WHOLE_CHANGE_FINDINGS = "Whole-change findings:"
 WHOLE_CHANGE_RULINGS = "Whole-change rulings:"

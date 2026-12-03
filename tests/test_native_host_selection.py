@@ -10,7 +10,7 @@ from forge_test_helpers import ROOT
 from test_native_workflow_trials import native, trials
 
 MANIFEST = ".codex-plugin/package-files.json"
-SKILLS = ("zagrosi-cleanup", "zagrosi-debug", "zagrosi-forge", "zagrosi-implement", "zagrosi-plan", "zagrosi-project", "zagrosi-usertest")
+SKILLS = ("cleanup", "debug", "implement", "nicodeen", "plan", "project", "usertest")
 FAKE_CLAUDE = r'''
 import json, os, shutil, sys
 from pathlib import Path
@@ -78,8 +78,9 @@ else:
 
 def package(root):
     content = {MANIFEST: "", "README.md": "package bytes\n", ".codex-plugin/plugin.json": "{}\n",
-               ".claude-plugin/plugin.json": json.dumps({"name": "zagrosi-forge", "version": "9.9.9"}),
-               "scripts/zagrosi_skills.py": "# launcher\n", **{f"skills/{name}/SKILL.md": f"# {name}\n" for name in SKILLS}}
+               ".claude-plugin/plugin.json": json.dumps({"name": "nicodeen", "version": "9.9.9"}),
+               "scripts/zagrosi_skills.py": "# launcher\n",
+               "scripts/forge/policy.py": (ROOT / "scripts/forge/policy.py").read_text(), **{f"skills/{name}/SKILL.md": f"# {name}\n" for name in SKILLS}}
     for name, text in content.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -127,10 +128,9 @@ def test_claude_only_staging_installs_natively_without_codex(tmp_path, fake_cli)
 
 def test_staging_and_session_flags_name_the_package_under_test(tmp_path, fake_cli):
     source = package(tmp_path / "source")
-    (source / "scripts/forge").mkdir()
-    (source / "scripts/forge/policy.py").write_text('PLUGIN = "renamed"\n')
-    members = json.loads((source / MANIFEST).read_text())
-    (source / MANIFEST).write_text(json.dumps(sorted([*members, "scripts/forge/policy.py"])))
+    policy = (ROOT / "scripts/forge/policy.py").read_text()
+    assert policy.count('PLUGIN = "nicodeen"') == 1
+    (source / "scripts/forge/policy.py").write_text(policy.replace('PLUGIN = "nicodeen"', 'PLUGIN = "renamed"'))
     result = native.prepare_live(source, tmp_path / "staging", hosts=("claude",))
     namespace = result["marketplace_name"]
     assert result["plugin"] == "renamed" and ["claude", "plugin", "install", f"renamed@{namespace}"] in fake_cli()
@@ -228,9 +228,9 @@ def test_failed_discovery_removes_the_codex_namespace(tmp_path, fake_cli, monkey
 
     monkeypatch.setattr(trials, "prepare_live", stage)
     monkeypatch.setattr(trials, "codex_skills", lambda *args, **kwargs: [
-        {"name": "zagrosi-forge:" + name, "path": str(Path(staged["codex_plugin"], "skills", name, "SKILL.md")), "enabled": True}
+        {"name": "nicodeen:" + name, "path": str(Path(staged["codex_plugin"], "skills", name, "SKILL.md")), "enabled": True}
         for name in SKILLS])
-    with pytest.raises(ValueError, match=r"Native Claude discovery .* missing \['zagrosi-forge:zagrosi-cleanup'\], unexpected \[\]"):
+    with pytest.raises(ValueError, match=r"Native Claude discovery .* missing \['nicodeen:cleanup'\], unexpected \[\]"):
         trials.prepare(tmp_path / "matrix", package(tmp_path / "plugin"), {"codex": "pinned", "claude": "pinned"},
                        {"codex": "medium", "claude": "medium"})
     cache = Path(staged["temporary_cache"])
