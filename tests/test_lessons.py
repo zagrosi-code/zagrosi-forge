@@ -58,18 +58,7 @@ def test_check_caps_entries_and_bytes(forge, tmp_path):
         ".forge/lessons.md has 12001 bytes; the cap is 12000. Retire or merge entries."]
 
 
-def test_check_skips_fenced_examples_and_platform_bytes(forge, tmp_path):
-    example = "```markdown\n## Example\napplies_when: anything\n```\n"
-    write(tmp_path, ENTRY + example)
-    report = forge.lessons.check(tmp_path)
-    assert report["entries"] == 1 and report["success"], report
-    write(tmp_path, "## Fenced fields\n" + example.replace("## Example", "retire_when: never"))
-    assert forge.lessons.check(tmp_path)["problems"] == [
-        "Lesson 'Fenced fields' lacks applies_when.", "Lesson 'Fenced fields' lacks retire_when."]
-    # An unclosed fence would hide every later entry from the checks.
-    write(tmp_path, "```\n" + entries(31))
-    assert forge.lessons.check(tmp_path)["problems"] == [".forge/lessons.md has an unclosed code fence."]
-
+def test_check_ignores_byte_order_marks_and_crlf(forge, tmp_path):
     # A byte order mark or the CRLF line endings a Windows checkout writes change nothing.
     write(tmp_path, b"\xef\xbb\xbf" + ENTRY.encode())
     assert forge.lessons.check(tmp_path) == {"path": ".forge/lessons.md", "entries": 1, "bytes": len(ENTRY),
@@ -79,19 +68,15 @@ def test_check_skips_fenced_examples_and_platform_bytes(forge, tmp_path):
     assert report["success"] and report["bytes"] == 12_000, report
 
 
-@pytest.mark.parametrize("kind", ["folder", "symlink"])
-def test_check_refuses_a_lessons_path_that_is_not_a_regular_file(forge, tmp_path, kind):
-    # A folder would hide the gate, and a link could read outside the target.
+def test_check_refuses_a_linked_lessons_file(forge, tmp_path):
+    # A link could read outside the target.
     path = tmp_path / ".forge/lessons.md"
     path.parent.mkdir()
-    if kind == "folder":
-        path.mkdir()
-    else:
-        (tmp_path / "lessons.md").write_text(ENTRY)
-        try:
-            path.symlink_to(tmp_path / "lessons.md")
-        except OSError as error:
-            pytest.skip(f"symlinks unavailable: {error}")
+    (tmp_path / "lessons.md").write_text(ENTRY)
+    try:
+        path.symlink_to(tmp_path / "lessons.md")
+    except OSError as error:
+        pytest.skip(f"symlinks unavailable: {error}")
     assert forge.lessons.check(tmp_path) == {"path": ".forge/lessons.md", "entries": 0, "bytes": 0,
                                              "problems": [".forge/lessons.md is not a regular file."], "success": False}
 

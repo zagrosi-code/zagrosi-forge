@@ -155,5 +155,5 @@ your reservation to each file Learn edits, the lessons file included.
 
 Retire each entry whose `retire_when` holds, and merge overlapping entries
 before adding: keep the file to 30 entries and 12,000 bytes. The final
-postflight's `lessons` gate fails on a missing field, an unclosed code fence or
-an exceeded cap. Report what you added and retired with the Finish summary.
+postflight's `lessons` gate fails on a missing field or an exceeded cap.
+Report what you added and retired with the Finish summary.

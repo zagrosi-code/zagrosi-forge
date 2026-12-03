@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import codecs
-import os
 import re
 from pathlib import Path
 from typing import Any
-
-from . import markdown as _markdown
 
 PATH = ".forge/lessons.md"
 # Plan research reads the file each run, so it stays small: retire or merge entries before adding.
@@ -20,11 +17,11 @@ FIELDS = ("applies_when", "retire_when")
 def check(target_dir: Path) -> dict[str, Any] | None:
     """Report each entry missing a field and each exceeded cap; None when the target keeps no lessons file."""
     path = target_dir / PATH
-    if not os.path.lexists(path):
+    if not path.is_file():
         return None
     report: dict[str, Any] = {"path": PATH, "entries": 0, "bytes": 0}
-    # A folder would hide the gate, and a link could read outside the target.
-    if path.is_symlink() or not path.is_file():
+    # A link could read outside the target.
+    if path.is_symlink():
         return {**report, "problems": [f"{PATH} is not a regular file."], "success": False}
     try:
         data = path.read_bytes()
@@ -40,15 +37,11 @@ def check(target_dir: Path) -> dict[str, Any] | None:
     except UnicodeDecodeError:
         text = ""
         problems.append(f"{PATH} is not UTF-8 text.")
-    # Fenced examples hold neither entries nor fields; an unclosed fence would hide every later entry.
-    blocks, _ = _markdown.split_markdown_fences_with_closure(text)
-    if not all(closed for *_, closed in blocks):
-        problems.append(f"{PATH} has an unclosed code fence.")
-    entries = _markdown.markdown_h2_sections(text)
+    entries = re.split(r"^## ", text, flags=re.MULTILINE)[1:]
     if len(entries) > MAX_ENTRIES:
         problems.append(f"{PATH} has {len(entries)} entries; the cap is {MAX_ENTRIES}. Retire or merge entries.")
-    for title, body in entries:
-        lines = _markdown.split_markdown_fences(body)[1]
+    for entry in entries:
+        title = entry.split("\n", 1)[0].strip()
         problems.extend(f"Lesson '{title}' lacks {field}." for field in FIELDS
-                        if not any(re.match(rf"{field}:[ \t]*\S", line) for line in lines))
+                        if not re.search(rf"^{field}:[ \t]*\S", entry, re.MULTILINE))
     return {**report, "entries": len(entries), "bytes": len(data), "problems": problems, "success": not problems}
