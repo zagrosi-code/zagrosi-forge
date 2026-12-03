@@ -216,8 +216,9 @@ def test_failure_summary_deduplicates_without_losing_findings_or_evidence(capsys
         assert compact["gates"][1]["payload"]["finding_refs"] == list(range(23))
         assert compact["gates"][0]["payload"]["owned_paths"] == ["src/auth.py"]
         assert compact["gates"][0]["payload"]["content"] == "contract" * 500
-        assert json.loads(report.read_text()) == payload
-        assert json.loads(report.read_text())["gates"][0]["payload"]["findings"] == findings
+        saved = json.loads(report.read_text(encoding="utf-8"))
+        assert saved == payload
+        assert saved["gates"][0]["payload"]["findings"] == findings
         if os.name == "posix":
             assert report.stat().st_mode & 0o777 == 0o600
         pretty = forge.output.format_pretty(compact)

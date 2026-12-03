@@ -288,5 +288,5 @@ def test_advanced_operational_commands_and_snapshots(tmp_path: Path) -> None:
     assert release["success"] is True
     assert "doctor" not in release["checks"]
     assert "install-dry-run" in release["checks"]
-    assert any(".agents/plugins/marketplace.json" in row["command"] for row in release["results"])
+    assert any(str(Path(".agents/plugins/marketplace.json")) in row["command"] for row in release["results"])
     assert any("eval-suite" in row["command"] and "--check-snapshots" in row["command"] for row in release["results"])
