@@ -88,6 +88,8 @@ Wait for [delegated agents](../zagrosi-forge/references/providers.md#delegated-a
 Use [another provider](../zagrosi-forge/references/providers.md) when requested or
 useful for a concrete risk. Resolve findings rather than counting approvals.
 Run the integration suite once after the final changes and capture its receipt.
+Where public results can be probed, declare [differential probes](references/differential.md)
+before that capture and run `differential-check` after it; final postflight gates them.
 If any later fix changes checked inputs, refresh the affected evidence.
 
 Report what became simpler, preserved behavior and measured checks, pre-existing

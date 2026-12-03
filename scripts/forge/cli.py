@@ -480,6 +480,15 @@ def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
                    help="Pass this variable to the copy although its name looks secret; repeat for more (recorded by name).")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Test command, or the mutation tool's with --report, after --.")
     p.set_defaults(func=invoke_command, handler=("mutation", "run"))
+    p = sub.add_parser("differential-check", help="Run the declared probes on the base and the change in copies; record divergences.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir")
+    p.add_argument("--base", help="Ref to compare with, through its merge base with HEAD; default the remote default branch.")
+    p.add_argument("--timeout", type=float, default=120, help="Seconds per probe run unless the probe sets its own.")
+    p.add_argument("--keep-env", action="append", default=[], metavar="NAME",
+                   help="Pass this variable to the copies although its name looks secret; repeat for more (recorded by name).")
+    p.add_argument("--approve", metavar="SHA256", help="Digest of the probes checked in the listing; nothing runs without it.")
+    p.set_defaults(func=invoke_command, handler=("differential", "run"))
 
 
 def add_utility_commands(sub: argparse._SubParsersAction) -> None:
