@@ -17,8 +17,9 @@ Start refuses, naming each reason, unless every criterion holds:
   count word by word.
 
 Every later stage measures scope again: at most 100 changed lines, counting
-insertions plus deletions since start, and no changed path that names a risk word,
-such as `src/auth.py` or `src/AuthService.ts`. Start before editing: edits made
+insertions plus deletions since start; no changed path that names a risk word,
+such as `src/auth.py` or `src/AuthService.ts`; and no binary change, whose lines Git
+cannot count or show to the review. Start before editing: edits made
 before start, like Direct's own files, stay outside its scope, diff and review.
 
 ## Record

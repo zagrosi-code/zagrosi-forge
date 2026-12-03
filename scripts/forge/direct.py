@@ -38,7 +38,7 @@ CRITERIA = [
     "one owner: no team coordination is configured",
     ("the request names no risk term, schema, public contract or interface, risk: tag or REQ ID; camelCase names "
      "count word by word"),
-    f"at most {LINE_LIMIT} changed lines and no risk-term path, checked at every stage",
+    f"at most {LINE_LIMIT} changed lines, no risk-term path and no binary change, checked at every stage",
 ]
 
 
@@ -137,22 +137,30 @@ def _diff(planning_dir: Path, target: Path, base: str, current: str, *options: s
 
 
 def scope(planning_dir: Path, target: Path, base: str) -> dict[str, Any]:
-    """Lines and paths changed since start; edits that predate Direct and its own record never count."""
+    """Lines and paths changed since start; edits that predate Direct and its own record never count.
+
+    Git counts no lines in a binary change and the saved diff cannot show one to the review, so it outgrows Direct.
+    """
     current = tree(planning_dir, target)
-    files, lines = [], 0
+    files, binary, lines = [], [], 0
     for row in filter(None, _diff(planning_dir, target, base, current, "--numstat", "-z").split("\0")):
         added, deleted, path = row.split("\t", 2)
         files.append(path)
-        lines += sum(int(value) for value in (added, deleted) if value.isdigit())
+        if "-" in (added, deleted):  # numstat's mark for a binary change
+            binary.append(path)
+        else:
+            lines += int(added) + int(deleted)
     risky = [path for path in files if _path_risks(path)]
-    return {"lines": lines, "limit": LINE_LIMIT, "files": files, "risky_paths": risky,
-            "within": lines <= LINE_LIMIT and not risky, "tree": current}
+    return {"lines": lines, "limit": LINE_LIMIT, "files": files, "risky_paths": risky, "binary_paths": binary,
+            "within": lines <= LINE_LIMIT and not risky and not binary, "tree": current}
 
 
 def _scope_problem(measured: dict[str, Any]) -> str:
     reasons = [f"{measured['lines']} changed lines exceed {LINE_LIMIT}"] if measured["lines"] > LINE_LIMIT else []
     if measured["risky_paths"]:
         reasons.append(f"risk-term paths: {', '.join(measured['risky_paths'])}")
+    if measured["binary_paths"]:
+        reasons.append(f"binary paths, whose lines Git cannot count or show: {', '.join(measured['binary_paths'])}")
     return (f"The change outgrew Direct ({'; '.join(reasons)}). Convert in place with --stage convert; "
             f"{SECTION} of the new state-first plan keeps this work.")
 
@@ -248,7 +256,7 @@ def postflight_report(planning_dir: Path, phase: str) -> dict[str, Any]:
         return gates.flight_payload(phase=phase, stage="postflight", mode="strict", gates=checks, extras=extras)
     checks = [gates.direct_gate("direct-record", True, {"request": record["request"]}),
               gates.direct_gate("direct-scope", measured["within"], {
-                  **{key: measured[key] for key in ("lines", "limit", "files", "risky_paths")},
+                  **{key: measured[key] for key in ("lines", "limit", "files", "risky_paths", "binary_paths")},
                   "message": "Convert in place with direct --stage convert."})]
     if phase == "implement":
         proof = _proven(record, measured["files"])
@@ -336,7 +344,8 @@ def _start(args: argparse.Namespace, planning_dir: Path) -> int:
             record = {"version": 1, "mode": MODE, "request": request,
                       "target_dir": state_first.stored_target(planning_dir, target),
                       "base_tree": tree(planning_dir, target), "created_at": storage.now_iso(), "reds": [],
-                      "scope": {"lines": 0, "limit": LINE_LIMIT, "files": [], "risky_paths": [], "within": True}}
+                      "scope": {"lines": 0, "limit": LINE_LIMIT, "files": [], "risky_paths": [], "binary_paths": [],
+                                "within": True}}
             current = state_first.observe_tree(planning_dir, target)
             state_first.write_status(planning_dir, record, current)
             state_first.append_note(planning_dir, MODE, "start", request)

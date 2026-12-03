@@ -11,7 +11,7 @@
   - `review` saves one [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s rulings, or `Not reviewed` with the reason, against a current integration run.
 
   Each capture binds the tree it ran on.
-- Every stage measures scope since start: at most 100 changed lines and no changed path that names a risk word, camelCase names included. Edits made before start never count, and Git never reads Direct's own files.
+- Every stage measures scope since start: at most 100 changed lines, no changed path that names a risk word (camelCase names included) and no binary change, which Git cannot count or show to the review. Edits made before start never count, and Git never reads Direct's own files.
 - Past that, `direct --stage convert` turns the folder into a [state-first](../skills/zagrosi-implement/references/state-first.md) plan in place. The work becomes `section-01-direct` with its red, baseline and green. The section is done only if green passed on the current tree, and a risk-word path adds a `risk:` tag. `implementation/direct-record.json` keeps the Direct record.
 - `status` and `next-section` resume from the record and name the next command; `status` also shows any open debug case. `postflight` grades the record. Other setup, progress and verify commands refuse it by name with `direct-route`. Commands now route by the record's `mode` key.
 - The router names Direct's criteria in one line when a change meets them, and keeps the default route unless the user opts in.

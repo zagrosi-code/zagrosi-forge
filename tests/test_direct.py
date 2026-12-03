@@ -257,6 +257,15 @@ def test_scope_ignores_earlier_edits_and_blocks_risky_paths(run, workspace):
     assert "src/labels.py" in diff and "README.md" not in diff
 
 
+def test_a_binary_change_outgrows_direct(run, workspace):
+    planning = started(run, workspace)
+    (workspace / "src/logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\0" * 4096)  # Git counts no lines in it.
+    code, payload = step(run, planning, "red", *CHECK)
+    assert code == 1 and payload["error_code"] == "direct-scope" and "binary" in payload["error"]
+    assert payload["scope"]["binary_paths"] == ["src/logo.png"] and not payload["scope"]["within"]
+    assert payload["commands"]["next"][-2:] == ["--stage", "convert"]
+
+
 def test_convert_before_work_drafts_a_plan_without_sections(run, workspace):
     planning = started(run, workspace)
     (planning / "plan.md").write_text("scratch\n")
