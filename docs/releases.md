@@ -1,5 +1,16 @@
 # Releases
 
+## 0.7.11 — completion needs every section, the declared suite and returned reviews
+
+- Final `postflight --phase implement` now fails `implementation-progress` until every section is recorded complete, and its error names the sections that remain, also in `--pretty`. Before, it passed while sections were still unbuilt: the gate only deferred state lint, and a stale record, such as one left by a renamed section, sent it through state lint, which blocks unrecorded sections only under `--flight strict`. A section record's own flight still defers that lint. Detached runs finish through their pinned protocol; this postflight is for ordinary plans.
+- A captured integration receipt must run the declared `test_command` as literal argv. Only the program's directory, Windows suffix or Python version may differ, and leading `NAME=value` words belong to the host shell. `implement-verify` refuses other argv before running it, and postflight rejects a receipt with another command. Before, any passing command, even `true`, could stand in for the suite.
+  - Shell syntax such as `&&`, `|` or `>` cannot bind, since its literal words would run only the first program: declare one program, such as `sh -c "..."`. Standalone plan postflight now fails such a `test_command` while changing it is cheap. Admission skips that check, so a started plan keeps going, and an unreadable index is left to `lint-sections`.
+  - The binding covers argv, not environment variables or which executable a name resolves to.
+- [Delegated agents](../skills/zagrosi-forge/references/providers.md#delegated-agents) is host-neutral: wait for every delegated agent and every background check or capture before editing what it inspects, recording its result or finishing. Never record review `pass` while that review is pending; an agent that fails, times out or is stopped returned no result. Claude Code's foreground option stays as advice where `Agent` offers it.
+  - Implement, Finish, state-first, Direct, Cleanup, research, user tests and Debug escalation link to it. Compatibility waits for derived checks before the baseline, and Finish's fix wave waits for its re-review before reverting a fix.
+
+No model trials were run for this release.
+
 ## 0.7.10 — weakened-test integrity scan
 
 - New `integrity-scan` command lists what a change does to its own checks since the commit implementation started on:
