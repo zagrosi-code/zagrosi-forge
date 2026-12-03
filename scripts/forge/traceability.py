@@ -48,7 +48,7 @@ def traceability_analysis(planning_dir: Path) -> tuple[list[_models.Finding], di
             "covered": bool(req_id in plan_ids and in_tdd and sections),
         }
 
-    from . import journeys
+    from . import example_rounds, journeys
 
     journey_findings = []
     for filename, section_text in section_text_by_file.items():
@@ -66,6 +66,8 @@ def traceability_analysis(planning_dir: Path) -> tuple[list[_models.Finding], di
         _quality.finding("high", "traceability-gap", f"{req_id} is not fully covered.", spec_path or planning_dir)
         for req_id in uncovered
     ]
+    findings += [_quality.finding("high", code, message, path)
+                 for code, message, path in example_rounds.ruling_findings(planning_dir, coverage)]
     if not req_ids:
         findings.append(_quality.finding("medium", "no-requirement-ids", "No visible source requirements or source-linked canonical contract found.", spec_path or planning_dir))
 
