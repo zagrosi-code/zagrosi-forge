@@ -19,18 +19,19 @@ completion.
 
 A detected mutant also shows that its first line ran. Blank lines, comments and
 Python docstrings, `global` lines and bare local annotations are not measured.
-In Python, a line takes the status of the statement coverage.py reports it on:
-a continuation line that of its statement's first line, and an `else`, `try` or
+In Python, a line takes the status of the statement coverage.py reports it on: a
+continuation line that of its statement's first line, and an `else`, `try` or
 `finally` line that of its block's first statement; a statement no report
-measures, such as dead code, is unproven. In other languages, a changed line no
-report measures, such as an import, a declaration or a closing brace, is left
-out and counted as unmeasured. Not scored: tests, prose, lockfiles, metadata,
-binaries and other non-text files, deletions, removal-only edits, pure renames,
-empty files, mode changes, comment-only edits, and files that neither a report
-nor the mutation results cover, unless their suffix marks code: such a code
-file, such as a shell script, is scored as unproven. Each surviving mutant is
-shown once as a diff that passes every test, or by its description when the
-tool gave no replacement text.
+measures, such as dead code, is unproven. In other languages, a line no report
+measures takes the coverage of the nearest measured line above it, as a
+continuation line does; an `else`, `finally`, `try` or `do` line takes the one
+below it. Not scored: tests, prose, lockfiles, metadata, binaries and other
+non-text files, deletions, removal-only edits, pure renames, empty files, mode
+changes, comment-only edits, and files that neither a report nor the mutation
+results cover, unless their suffix marks code: such a code file, such as a shell
+script, is scored as unproven. Each surviving mutant is shown once as a diff
+that passes every test, or by its description when the tool gave no replacement
+text.
 
 Hotspots list unproven ranges first, then weak ones, each ranked by gap ×
 complexity × sensitivity: gap is the line count (halved when weak), complexity
@@ -61,9 +62,9 @@ source:
    is `supplied`, and a supplied report earns no whole-file mutation credit. To
    list proving tests per line, add `--cov-context=test` and set coverage.py's
    `[json]` `show_contexts = true` before the capture: a later config edit
-   stales the receipt. Contexts grow the report with every test that runs a line, and the
-   map reads reports up to 256 MiB, so on a large suite measure only the
-   changed packages or leave contexts out.
+   stales the receipt. Contexts grow the report with every test that runs a
+   line, and the map reads reports up to 256 MiB, so on a large suite measure
+   only the changed packages or leave contexts out.
 2. **Captured**: `review-map` runs the argv after `--`, a second suite run.
    Pass `{coverage_dir}` literally: it becomes the coverage folder, which is
    emptied first and is the only folder read. `COVERAGE_FILE` and
@@ -98,8 +99,7 @@ Pass `--mutations FILE`; otherwise
 `{planning_dir}/implementation/verification/mutation.json` is read when present.
 The file has `version: 1`, `kind: forge-mutation-results` and a `mutants` list.
 Each mutant names its `path`, `line`, optional `end_line`, the `original` text
-of those lines, the `mutated` text or, when the tool gives none, a
-`description`, and a `status`:
+of those lines, the `mutated` text or a `description`, and a `status`:
 
 - `killed` or `timeout`: detected
 - `survived` or `no_coverage`: survives
@@ -109,9 +109,9 @@ A mutant whose `original` text no longer matches its lines is stale. Results
 whose `snapshot.source_digest`, a SHA-256 hex digest, differs from the
 receipt's are stale as a whole, and only results with a matching digest credit
 lines that have no mutant. If no changed code file appears in the results, the
-map says so. `paths` lists the files mutated in full. Without it, every file with a mutant
-counts as mutated in full, so a run limited to some lines must give `paths`,
-even `[]`.
+map says so. `paths` lists the files mutated in full. Without it, every file
+with a mutant counts as mutated in full, so a run limited to some lines must
+give `paths`, even `[]`.
 
 ## Run
 
@@ -119,12 +119,10 @@ even `[]`.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" review-map --planning-dir "{planning_dir}" --target-dir "{target_dir}" --base origin/main --coverage "{report}"
 ```
 
-`--base` names the commit the change starts from: the saved
-`whole_change_review.start.commit` when there is one, else the branch the change
-targets. The map compares its merge base with the working tree, untracked files
-included, and leaves out the planning folder. The command needs a current
-passing integration receipt. It saves `review-map.json`, `review-map.md` and
-`review-map-pr.md` under
+`--base` names the branch the change targets; the map compares its merge base
+with the working tree, untracked files included, and leaves out the planning
+folder. The command needs a current passing integration receipt. It saves
+`review-map.json`, `review-map.md` and `review-map-pr.md` under
 `{planning_dir}/implementation/code_review/`, which receipts ignore. When you
 write a PR body under existing authorization, add `review-map-pr.md` to it.
 Report the score and top hotspot with the Finish summary. If the command fails,

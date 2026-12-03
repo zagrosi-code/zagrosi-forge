@@ -300,8 +300,6 @@ def _mutant(item, index: int) -> dict:
     for key in ("mutated", "description"):  # some tools describe an edit without giving its text
         if not isinstance(item.get(key), (str, type(None))):
             raise ValueError(f"{where}.{key} must be a string or null.")
-    if item.get("mutated") is None and not item.get("description"):
-        raise ValueError(f"{where} needs mutated text or a description.")
     path = PurePosixPath(item["path"])
     if path.is_absolute() or ".." in path.parts or "\\" in item["path"] or not path.parts:
         raise ValueError(f"{where}.path must be a target-relative POSIX path.")

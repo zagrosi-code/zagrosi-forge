@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from bisect import bisect_left
 from collections.abc import Callable
 from datetime import datetime, timezone
 import hashlib
@@ -28,6 +29,7 @@ COVERAGE_SOURCES = ("integration", "captured", "supplied", "none")
 PYTHON_SUFFIXES = {".py", ".pyi"}
 # A line holding only one of these and a colon has no statement of its own: it runs when its block's first one does.
 BLOCK_KEYWORDS = {"else", "try", "finally"}
+BLOCK_OPENER = re.compile(r"\s*(?:\}\s*)?(?:else|finally|try|do)\b[^;]*[:{]\s*$")
 LAYOUT_TOKENS = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING,
                  tokenize.ENDMARKER}
 
@@ -190,7 +192,7 @@ def _python_layout(lines: list[str]) -> tuple[set[int], dict[int, int]] | None:
 
 def _layout(path: str, lines: list[str]) -> tuple[set[int], dict[int, int], bool]:
     """Lines nothing measures, the line each other line is measured on, and whether that mapping is exact: Python's
-    is; elsewhere a line no report measures has no known status."""
+    is; elsewhere a line no report measures takes the status of its nearest measured neighbor."""
     if PurePosixPath(path).suffix.lower() in PYTHON_SUFFIXES and (python := _python_layout(lines)) is not None:
         return (*python, True)
     return _comment_lines(path, lines), {}, False
@@ -217,6 +219,24 @@ def _comment_lines(path: str, lines: list[str]) -> set[int]:
         if not code:
             skipped.add(number)
     return skipped
+
+
+def _coverage_lookup(entry: dict | None, lines: list[str]) -> Callable[[int], bool]:
+    if entry is None:
+        return lambda _: False
+    executed = entry["executed"]
+    instrumented = sorted(executed | entry["missing"])
+
+    def covered(number: int) -> bool:
+        if number in executed or number in entry["missing"]:
+            return number in executed
+        index = bisect_left(instrumented, number)
+        if BLOCK_OPENER.match(lines[number - 1]):
+            # An else, finally, try or do line runs when the block it opens runs.
+            return index < len(instrumented) and instrumented[index] in executed
+        # Continuation lines of a multi-line statement take the status of the statement's first line.
+        return index > 0 and instrumented[index - 1] in executed
+    return covered
 
 
 def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], changed: dict[str, set[int]],
@@ -291,21 +311,18 @@ def _survivor(item: dict) -> dict:
 def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, unproven: str):
     path, tainted = item["path"], evidence["tainted"]
     noncode, anchors, exact = _layout(path, lines)
-    executed, missing = (entry["executed"], entry["missing"]) if entry else (set(), set())
+    executed = entry["executed"] if entry else set()
+    nearest = _coverage_lookup(entry, lines)
     groups: list[dict[str, Any]] = []
-    skipped = set(noncode)
     for number in sorted(set(item["added"])):
         if number > len(lines) or number in noncode:
             continue
         here = evidence["by_line"].get((path, number), [])
-        anchor = anchors.get(number, number)
-        if entry is not None and not exact and not here and anchor not in executed and anchor not in missing:
-            skipped.add(number)  # outside Python, no report says whether a line it never measures runs
-            continue
-        status = _classify(number, anchor in executed, here, (path, number) in tainted, path in evidence["credited"])
-        # One range spans blank, comment and unmeasured lines, never an unchanged code line.
+        covered = anchors.get(number, number) in executed if exact else nearest(number)
+        status = _classify(number, covered, here, (path, number) in tainted, path in evidence["credited"])
+        # One range spans blank and comment lines, never an unchanged code line.
         if (not groups or groups[-1]["status"] != status
-                or any(line not in skipped for line in range(groups[-1]["end"] + 1, number))):
+                or any(line not in noncode for line in range(groups[-1]["end"] + 1, number))):
             groups.append({"start": number, "end": number, "status": status, "numbers": [], "detected": {},
                            "survived": {}, "tainted": False})
         last = groups[-1]
@@ -337,9 +354,8 @@ def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, 
     counts = {status: sum(item["lines"] for item in ranges if item["status"] == status) for status in STATUSES}
     detected = {mutant_id for group in groups for mutant_id in group["detected"]}
     survived = {mutant_id for group in groups for mutant_id in group["survived"]}
-    unmeasured = len(skipped - noncode)
-    return ({"path": path, "kind": item["kind"], **counts, "unmeasured": unmeasured, "removed": item["removed"],
-             "ranges": ranges}, hotspots, len(detected), len(survived))
+    return ({"path": path, "kind": item["kind"], **counts, "removed": item["removed"], "ranges": ranges},
+            hotspots, len(detected), len(survived))
 
 
 def build(base: str, files: list[dict], read: Callable[[str], list[str] | None], coverage: dict | None,
@@ -374,8 +390,8 @@ def build(base: str, files: list[dict], read: Callable[[str], list[str] | None],
         if file_map["ranges"]:
             mapped.append(file_map)
         else:  # only lines that carry no status changed
-            unscored.append({"path": item["path"], "kind": "unmeasured" if file_map["unmeasured"] else "comments",
-                             "added": len(item["added"]), "removed": item["removed"]})
+            unscored.append({"path": item["path"], "kind": "comments", "added": len(item["added"]),
+                             "removed": item["removed"]})
         hotspots.extend(spots)
         detected, survived = detected + found, survived + lived
     # Any line no test runs outranks lines tests run, however long or complex.
@@ -469,9 +485,6 @@ def render_markdown(result: dict) -> str:
     if result["mutation"]["loaded"] and result["files"] and not result["mutation"]["matched_files"]:
         out += ["", "> No changed code file appears in the mutation results: check that mutant paths are relative "
                     "to the target directory."]
-    if unmeasured := sum(entry["unmeasured"] for entry in result["files"]):
-        out += ["", f"Left out: {_plural(unmeasured, 'changed line')} no coverage report measures, such as "
-                    "declarations or closing braces."]
     if result["hotspots"]:
         out += ["", "## Look here first", "", "| # | Lines | Status | Why |", "|---|---|---|---|"]
         out += [f"| {rank} | {_cell(_code(_place(spot)))} | {spot['status']} | {_cell(_why(spot))} |"
@@ -480,7 +493,6 @@ def render_markdown(result: dict) -> str:
         out += ["", "## Files"]
     for entry in result["files"]:
         counts = [f"{entry[status]} {status}" for status in STATUSES if entry[status]]
-        counts += [f"{entry['unmeasured']} unmeasured"] if entry["unmeasured"] else []
         counts += [f"{entry['removed']} removed"] if entry["removed"] else []
         out += ["", f"### {_code(entry['path'])} · {' · '.join(counts)}", "", "| Lines | Status | Evidence |",
                 "|---|---|---|"]

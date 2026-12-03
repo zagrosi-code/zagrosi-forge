@@ -189,7 +189,7 @@ def test_comment_detection_follows_block_comments(forge):
     coverage = {"src/wallet.rs": {"executed": {4, 5}, "missing": set(), "contexts": {}}}
     result = build(forge, changes=[change(path, range(1, len(lines) + 1)) for path, lines in texts.items()],
                    texts=texts, coverage=coverage, mutations=None)
-    assert ranges(result, "src/wallet.rs") == [(4, 5, "weak", 2)]  # no report measures the closing brace
+    assert ranges(result, "src/wallet.rs") == [(4, 6, "weak", 3)]
     assert ranges(result, "db/report.sql") == [(1, 3, "unproven", 3)]
 
 
@@ -411,20 +411,6 @@ def test_python_layout_survives_marks_and_deep_nesting(forge):
                    coverage={**covered("src/bom.py", executed=(2,)), **covered("src/deep.py")}, mutations=None)
     assert ranges(result, "src/bom.py") == [(2, 2, "weak", 1)]
     assert ranges(result, "src/deep.py") == [(1, 1, "weak", 1)]
-
-
-def test_other_languages_leave_out_lines_no_report_measures(forge):
-    """Istanbul and lcov measure statements only: imports, declarations and braces carry no status."""
-    texts = {"src/refund.ts": ["import { pay } from './pay';", "", "export interface Options {", "  amount: number;",
-                               "}", "", "export function refund(r: Options) {", "  return pay(r.amount);", "}"],
-             "src/types.ts": ["export type Cents = number;"]}
-    coverage = {**covered("src/refund.ts", executed=(8,)), **covered("src/types.ts", executed=())}
-    result = build(forge, changes=[change(path, range(1, len(lines) + 1)) for path, lines in texts.items()],
-                   texts=texts, coverage=coverage, mutations=None)
-    assert ranges(result, "src/refund.ts") == [(8, 8, "weak", 1)]
-    assert result["files"][0]["unmeasured"] == 6
-    assert {item["path"]: item["kind"] for item in result["unscored"]} == {"src/types.ts": "unmeasured"}
-    assert "### `src/refund.ts` · 1 weak · 6 unmeasured" in forge.review_map.render_markdown(result)
 
 
 def test_supplied_reports_earn_no_whole_file_credit(forge):

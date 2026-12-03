@@ -167,7 +167,6 @@ def test_mutation_results_validate(inputs, tmp_path):
     (lambda data: data["mutants"][1].update(id="M1"), r"mutants\[1\]\.id 'M1' repeats"),
     (lambda data: (data["mutants"][0].update(id="M2"), data["mutants"][1].pop("id")),  # fallback id M2 is taken
      r"mutants\[1\]\.id 'M2' repeats"),
-    (lambda data: data["mutants"][3].update(description=None), r"mutants\[3\] needs mutated text or a description"),
     (lambda data: data.update(kind="other"), "forge-mutation-results"),
     (lambda data: data.update(paths="src/app.py"), "paths"),
     (lambda data: data.update(mutants={}), "mutants"),
