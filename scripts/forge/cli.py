@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, NoReturn
 from importlib import import_module
 
-from . import exact_handoff_cli_shape
+from . import exact_handoff_cli_shape, selects_handoff
 from .delivery_cli import add_delivery_commands
 from .team_cli import add_team_commands
 import argparse
@@ -360,6 +360,32 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=invoke_command, handler=('scheduling', 'implement_progress'))
 
 
+def add_debug_commands(sub: argparse._SubParsersAction) -> None:
+    p = sub.add_parser("debug-record", help=command_help("debug-record"))
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir", help="Where captured commands run; defaults to the saved target or the working directory.")
+    p.add_argument("--timeout", type=float, default=540, help="Seconds before a captured command stops.")
+    entry = p.add_mutually_exclusive_group(required=True)
+    for kind, text in (("symptom", "Expected against observed behavior; its failing command follows --."),
+                       ("hypothesis", "A possible cause; needs --falsifier."),
+                       ("evidence", "What you changed or observed; optionally --about and --verdict, and a command after --."),
+                       ("cause", "The root cause and how it produces the symptom; needs --cites."),
+                       ("fix", "A fix attempt; its check follows --, or --failed."),
+                       ("escalation", "The decision after failed fixes; needs --route."),
+                       ("lesson", "What would have caught this earlier; needs --applies-when.")):
+        entry.add_argument(f"--{kind}", metavar="TEXT", help=text)
+    p.add_argument("--falsifier", help="Hypothesis: an observation that would rule it out.")
+    p.add_argument("--rank", type=int, help="Hypothesis: 1 is the most likely; defaults after the case's last.")
+    p.add_argument("--about", help="Evidence: the hypothesis it tests, such as H1.")
+    p.add_argument("--verdict", choices=["supports", "refutes"], help="Evidence: what it shows about --about.")
+    p.add_argument("--cites", action="append", default=[], help="Cause: evidence that shows it, such as E2; repeatable.")
+    p.add_argument("--failed", action="store_true", help="Fix: a failure seen without a capture, such as a broken check.")
+    p.add_argument("--route", choices=["design", "model", "user"], help="Escalation: what happens next.")
+    p.add_argument("--applies-when", help="Lesson: the code or situation it applies to.")
+    p.add_argument("command_argv", nargs=argparse.REMAINDER, help="The command Forge runs for --symptom, --evidence or --fix.")
+    p.set_defaults(func=invoke_command, handler=('debugging', 'debug_record'))
+
+
 def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("provider-status", help="Show optional reviewer availability without making model requests.")
     p.add_argument("--check-cli", action="store_true", help="Check native CLI version and review flags using bounded offline help probes.")
@@ -596,6 +622,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_project_commands(sub)
     add_plan_commands(sub)
     add_implement_commands(sub)
+    add_debug_commands(sub)
     add_utility_commands(sub)
     from .section_groups import add_commands as add_section_groups
     add_delivery_commands(sub, invoke_command)
@@ -608,7 +635,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
-    if "implement-evidence-handoff" in raw_args and not exact_handoff_cli_shape(raw_args):
+    if selects_handoff(raw_args) and not exact_handoff_cli_shape(raw_args):
         return 2
     boundary = raw_args.index("--") if "--" in raw_args else len(raw_args)
     pretty = "--pretty" in raw_args[:boundary]

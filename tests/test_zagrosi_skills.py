@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from forge_test_helpers import (
     ROOT,
+    load_zagrosi_module,
     run_cmd,
 )
 
@@ -134,6 +136,7 @@ def test_every_skill_resolves_plugin_root() -> None:
 REVIEWER = ROOT / "agents" / "forge-reviewer.md"
 USER_TESTER = ROOT / "agents" / "forge-user-tester.md"
 USER_TEST_SKILL = ROOT / "skills" / "zagrosi-usertest" / "SKILL.md"
+DEBUG_SKILL = ROOT / "skills" / "zagrosi-debug" / "SKILL.md"
 
 
 def agent_fields(path: Path) -> tuple[dict[str, str], str]:
@@ -225,32 +228,64 @@ def test_finish_reviews_whole_change_once() -> None:
     link = "[whole-change review](references/finish-review.md)"
     # The reviewer needs current integration results, and its fixes must reach the final postflight.
     assert finish.index("`implement-verify`") < finish.index(link) < finish.index("Run one final postflight")
+    # Section records keep the deferrals the whole-change rulings report.
+    assert "`--commit` and `--notes` with all deferrals" in " ".join(body.split())
     review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
     assert "Ordinary plans only" in review  # state-first and detached keep their own writers
     assert "review the whole change once" in review
     assert "../../zagrosi-forge/references/providers.md#same-host-review" in review and "most capable" in review
     # A single section's fresh review already saw the whole change.
-    assert "Skip it for a plan with one section whose fresh-context review saw the final diff" in review
+    assert ("Skip it for a plan with one section whose fresh-context review saw the final diff, and save "
+            "`Not reviewed: one section, reviewed fresh` and that section's deferrals as its rulings.") in review
+    # Saved events, not capture times, decide where a resumed session continues.
+    for resume in ("`whole_change_review.state`", "`whole_change_review.notes` holds them",
+                   "Saved rulings end the review for the plan, even if a capture ran after them",
+                   ("With findings but no rulings, finish their fix wave, including its one re-review of the fixes; "
+                    "never review the whole change again."), "A current receipt already covers the fixes made before it."):
+        assert resume in review, resume
+    # A packet-only or two-provider review is still the one review.
+    for channel in ("above the 256 KiB packet cap", "all parts together are the one review",
+                    "../../zagrosi-forge/references/providers.md#two-reviewers", "merge both results before fixing",
+                    "the rulings name both models, and the host's model re-reviews the fixes"):
+        assert channel in review, channel
     # Receipts ignore only implementation/code_review.
     for given in ("original request", "`REQ-*`", "deviations", "`{planning_dir}/implementation/code_review/whole-change.diff`",
-                  "untracked", "Keep every review file",
+                  "the working tree within the target directory", "`whole_change_review.start.commit`",
+                  "A null commit means the repository had none: diff from the empty tree.",
+                  ("If the start commit already contains plan commits, such as sections another checkout committed, "
+                   "diff from the parent of the earliest one and say so."),
+                  "`git status --porcelain` lines from then, with paths from the repository root",
+                  "leave out the paths holding no file a section owns, and tell the reviewer which others held edits",
+                  "The target branch is the one the work will merge into", "never a feature branch's own remote copy",
+                  ("if fetching fails, use its remote-tracking branch as last fetched, or the local branch when it has "
+                   "no remote, and say so"),
+                  "the start commit is an ancestor of its merge base with `HEAD`",
+                  "unless plan commits already landed on the target", "name the upstream commits the diff includes",
+                  "Without Git, give the reviewer the changed files whole.", "untracked", "Keep every review file",
                   "a file saved elsewhere in the target stales them", "checks run", "review focus",
                   "Withhold your own claims"):
         assert given in review, given
     fix = review.split("## Fix once", 1)[1].split("## Rulings", 1)[0]
-    steps = ("Verify each finding", "Fix confirmed defects in one wave", "--stage red", "capture integration again",
-             "one fresh reviewer on the same model", "revert that fix and its check", "Start no further round.")
+    steps = ("Verify each finding", "'Whole-change findings: {model}: {findings}'", "Fix confirmed defects in one wave",
+             "--stage red", "capture integration again", "one fresh reviewer on the same model",
+             "wait for any running capture to end", "revert that fix and its check", "Start no further round.")
     assert [fix.index(step) for step in steps] == sorted(fix.index(step) for step in steps)
-    for rule in ("free of quotation marks, apostrophes", "a file no section owns", "postflight rejects a stale one",
-                 "never fixed"):
+    for rule in ("free of quotation marks, apostrophes", "never editing plan or section files",
+                 # Direct saves no findings, so only ordinary plans reach implement-progress here.
+                 "Ordinary plans save every finding, marked confirmed or disputed with evidence, under the last section",
+                 ("Under [team coordination](../../zagrosi-forge/references/collaboration.md), expand your "
+                  "reservation before editing a file no section owns."),
+                 "the last section for a file no section owns", "naming fixed files no section owns",
+                 "cannot cover one more full capture", "cannot cover that capture, ask the user to extend it",
+                 "postflight rejects a stale one", "never fixed"):
         assert rule in fix, rule
     assert "one ruling: fixed, disputed with evidence, or deferred with a reason" in review
-    for record in ("deferrals that section records' notes keep", "host default",
+    for record in ("deferrals that section records' notes keep, and name fixed files no section owns", "host default",
                    "--stage review --notes 'Whole-change rulings: {model}: {rulings}'", "`No findings.`",
-                   "`Not reviewed: {reason}`"):
+                   "`Not reviewed: {reason}`", "Either way, add the deferrals that section records' notes keep."):
         assert record in review, record
-    # Helpers name the same condition (tests/test_workflow_handoff.py), so a resumed session reads one rule.
-    assert "Rulings newer than the integration receipt" in review and "`completed_at`" in review
+    # Helpers read the same markers (tests/test_workflow_handoff.py), so a resumed session follows one rule.
+    assert "Findings and rulings become `review` events" in review and "Rulings newer than" not in review
     providers = " ".join(PROVIDERS.read_text().split())
     assert "No vote counting, automatic model substitution, or repeated review loops." in providers
     assert ("[whole-change review](../../zagrosi-implement/references/finish-review.md) re-reviews only its own "
@@ -269,7 +304,7 @@ def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
         assert phrase in rule, phrase
     for path in ("zagrosi-implement/SKILL.md", "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md",
                  "zagrosi-implement/references/state-first.md", "zagrosi-implement/references/finish-review.md",
-                 "zagrosi-usertest/SKILL.md"):
+                 "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
         text, link = delegation_text(path)
         assert f"In Claude Code, run {link} in the foreground when offered." in text, path
     text, link = delegation_text("zagrosi-implement/references/compatibility.md")
@@ -315,3 +350,38 @@ def test_skills_preapprove_only_safe_helper_commands() -> None:
         rules = re.findall(r"^  - (.+)$", frontmatter.split("allowed-tools:", 1)[1], re.MULTILINE)
         assert rules == expected, skill
         assert 'python3 "{plugin_root}/scripts/zagrosi_skills.py"' in body, skill
+
+
+def test_debug_skill_records_each_step_with_the_real_parser() -> None:
+    parser = load_zagrosi_module().cli.build_parser()
+    _, body = skill_parts(DEBUG_SKILL)
+    kinds = ("symptom", "hypothesis", "evidence", "cause", "fix", "escalation", "lesson")
+    recorded = set()
+    for line in (line for line in body.splitlines() if " debug-record " in line):
+        argv = shlex.split(line)
+        assert argv[:2] == ["python3", "{plugin_root}/scripts/zagrosi_skills.py"], line
+        args = parser.parse_args(argv[2:])
+        assert args.handler == ("debugging", "debug_record") and args.planning_dir == "{planning_dir}", line
+        assert bool(args.command_argv) == (args.target_dir == "{target_dir}"), line  # captures need the target
+        recorded.update(kind for kind in kinds if getattr(args, kind) is not None)
+    assert recorded == set(kinds)
+    text = " ".join(body.split())
+    # Reproduce, bisect, prove the cause, then fix through Implement's receipts and whole-change review.
+    steps = ("`--symptom`", "`implement-progress --stage red`", "git worktree", "git bisect run", "Record `--cause`",
+             "`implement-verify`", "[whole-change review](../zagrosi-implement/references/finish-review.md)")
+    assert [text.index(step) for step in steps] == sorted(text.index(step) for step in steps)
+    for target in re.findall(r"\]\(([^)#]+)", body):
+        assert target.startswith("https:") or (DEBUG_SKILL.parent / target).exists(), target
+
+
+def test_forge_routes_unknown_causes_to_debug() -> None:
+    _, router = skill_parts(ROOT / "skills/zagrosi-forge/SKILL.md")
+    rows = [line for line in router.splitlines() if line.startswith("| ")]
+    debug = next(row for row in rows if "[Debug](../zagrosi-debug/SKILL.md)" in row)
+    plan = next(row for row in rows if "then Implement" in row)
+    # Debug comes first and keeps an unresolved case after its cause is known, so its fix is still recorded.
+    assert rows.index(debug) < rows.index(plan)
+    assert "unknown" in debug and "unresolved `debug` case" in debug
+    assert re.search(r"(?<!un)known cause", plan) and "unknown" not in plan
+    triage = " ".join(USER_TEST_SKILL.read_text().split()).split("## Triage and fix", 1)[1]
+    assert "diagnosing with [Debug](../zagrosi-debug/SKILL.md)" in triage.split("## Report", 1)[0]
