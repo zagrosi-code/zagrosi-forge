@@ -243,14 +243,15 @@ def format_workflow_details(payload: dict[str, Any]) -> list[str]:
 
 
 def format_debug(payload: dict[str, Any]) -> list[str]:
-    """The entry just recorded, the case's symptom and state or why its record is unreadable, and its next action
-    unless the payload already leads with it."""
+    """The entry just recorded with what its run leaves unproven, the case's symptom and state or why its record is
+    unreadable, and its next action unless the payload already leads with it."""
     debug, entry = payload["debug"], payload.get("entry")
     lines = []
     if isinstance(entry, dict) and "id" in entry and "success" not in entry:
         lines.append(f"Recorded: {entry['id']}" + (f" ({entry['outcome']})" if "outcome" in entry else ""))
         if isinstance(run := entry.get("run"), dict):
             lines.append(f"Run: {run.get('outcome')}, exit {run.get('exit_code')}")
+        lines.extend(f"Warning: {warning}" for warning in payload.get("warnings") or [])
     symptom = debug.get("symptom") or {}
     lines.append(f"Debug case: {symptom['id']} ({debug['state']}): {symptom['text']}" if symptom
                  else f"Debug case: {debug['state']}")

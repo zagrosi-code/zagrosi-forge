@@ -7,8 +7,9 @@ Thorough work or unlimited time does not imply a cap. Per-command timeouts still
 
 Pass `--allowance-seconds TOTAL` to `implement-verify` with command argv. TOTAL
 is finite, nonnegative seconds for the plan and target, shared across ordinary,
-integration and compatibility captures in Codex and Claude Code. Accounting starts
-when enabled; earlier runs are uncharged. Zero prevents another capture.
+integration and compatibility captures and `debug-record` runs in Codex and
+Claude Code. Accounting starts when enabled; earlier runs are uncharged. Zero
+prevents another capture.
 
 Later calls inherit the saved allowance when the flag is omitted. Repeating the
 total never resets spending. Only an explicitly user-authorized higher total

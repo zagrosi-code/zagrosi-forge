@@ -178,18 +178,28 @@ def target_dir(planning_dir: Path, status: dict[str, Any]) -> Path:
     return (planning_dir / status["target_dir"]).resolve()
 
 
+def brief(planning_dir: Path) -> Path | None:
+    """The brief a state-first plan was set up from, under any name; None for any other plan or a damaged status."""
+    if not active(planning_dir):
+        return None
+    try:
+        return planning_dir / load_status(planning_dir)["spec"]
+    except (OSError, ValueError):
+        return None
+
+
 def stored_target(planning_dir: Path, target: Path) -> str:
     """Relative when the plan lives inside the target, so a moved checkout still resolves."""
     return Path(os.path.relpath(target, planning_dir)).as_posix() if planning_dir.is_relative_to(target) else str(target)
 
 
-def observe_tree(planning_dir: Path, target: Path) -> dict[str, str]:
-    """Digest each source entry except this plan's bookkeeping, whose edits never stale a receipt.
+def observe_tree(planning_dir: Path, target: Path, skip: tuple[Path, ...] = ()) -> dict[str, str]:
+    """Digest each source entry except this plan's bookkeeping, whose edits never stale a receipt, and `skip`.
 
     The plan and the brief stay observed: a receipt certifies the tree against the requirements it was run for.
     """
     paths = mutable_inputs.source_paths(target)
-    own = [planning_dir / name for name in BOOKKEEPING]
+    own = [*(planning_dir / name for name in BOOKKEEPING), *skip]
     observed = [path.relative_to(target).as_posix() for path in paths
                 if not any(path == item or path.is_relative_to(item) for item in own)]
     return {name: mutable_inputs.digest(identity)

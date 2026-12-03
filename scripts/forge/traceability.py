@@ -138,8 +138,9 @@ def _debug_links(planning_dir: Path, coverage: dict[str, Any], spec_path: Path |
         if deltas and req_id not in changed:
             findings.append(_quality.finding(
                 "high", "missing-spec-delta",
-                f"Debug fix {', '.join(deltas)} changed {req_id}, but the spec has no Spec deltas line for it.",
-                spec_path or planning_dir, recommendation=f"Restore the {req_id} line under ## Spec deltas."))
+                f"Debug fix {', '.join(deltas)} changed {req_id}, but no bullet under ## Spec deltas changes it.",
+                spec_path or planning_dir,
+                recommendation=f"Restore the {req_id} bullet under ## Spec deltas, or make a plain line there one."))
     return findings
 
 
@@ -216,8 +217,10 @@ def traceability_matrix_content(planning_dir: Path) -> str | None:
     fixed = [(req_id, item) for req_id, item in coverage.items() if item.get("fixes")]
     if fixed:
         lines.extend(["", "Debug fixes:"])
-        lines.extend(f"- {req_id}: " + "; ".join(f"{fix['fix']} {fix['outcome']} for {fix['case']}" for fix in item["fixes"])
-                     + ("; spec delta" if item.get("spec_delta") else "") for req_id, item in fixed)
+        lines.extend(f"- {req_id}: " + "; ".join(
+            f"{fix['fix']} {fix['outcome']} for {fix['case']}"
+            + (f" (unchanged tree, seen passing in {fix['seen_passing']})" if fix.get("seen_passing") else "")
+            for fix in item["fixes"]) + ("; spec delta" if item.get("spec_delta") else "") for req_id, item in fixed)
     if findings:
         lines.extend(["", "Open traceability findings:"])
         lines.extend(f"- {item.severity}: {item.code} - {item.message}" for item in findings)

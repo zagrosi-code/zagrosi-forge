@@ -8,6 +8,9 @@ from . import markdown as _markdown
 from . import policy as _policy
 from . import storage as _storage
 
+DELTA_BULLET_RE = re.compile(r"( {0,3})(?:[-*+]|\d{1,9}[.)]) +(?=\S)")
+THEMATIC_BREAK_RE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
+
 
 def _unfenced(lines: list[str]) -> list[int]:
     """Line numbers outside fenced blocks, fence lines excluded."""
@@ -87,16 +90,20 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
 
 
 def requirements(planning_dir: Path) -> tuple[list[str], list[str]]:
-    # Local import avoids an artifacts/contract dependency cycle.
-    from . import artifacts
+    """The plan's requirement IDs and the contract errors hiding them; a state-first plan.md may list more."""
+    # Local imports avoid artifacts/contract and state-first dependency cycles.
+    from . import artifacts, state_first
 
     source = artifacts.requirement_source_spec(planning_dir)
-    if not source:
-        plan = artifacts.implementation_plan_path(planning_dir)
-        return (sorted(visible_source(_storage.read_text(plan))[1]) if plan else []), []
-    _, ids = visible_source(_storage.read_text(source))
-    contract = _source_contract(planning_dir, source)
-    return (contract["ids"], contract["errors"]) if contract else (sorted(ids), [])
+    contract = _source_contract(planning_dir, source) if source else None
+    if contract:
+        ids, errors = contract["ids"], contract["errors"]
+    else:
+        listed = source or artifacts.implementation_plan_path(planning_dir)
+        ids, errors = (sorted(visible_source(_storage.read_text(listed))[1]) if listed else []), []
+    if state_first.active(planning_dir):
+        ids = sorted({*ids, *state_first.parse_plan(planning_dir)["req_ids"]})
+    return ids, errors
 
 
 def _source_contract(planning_dir: Path, source: Path) -> dict | None:
@@ -109,7 +116,7 @@ def _source_contract(planning_dir: Path, source: Path) -> dict | None:
 
 
 def spec_delta_requirements(planning_dir: Path) -> set[str]:
-    """Requirements a line under the spec's `## Spec deltas` changes: the first ID on the line, or, for a spec whose
+    """Requirements a bullet under the spec's `## Spec deltas` changes: the first ID on its line, or, for a spec whose
     contract assigns the IDs, a Source link that reaches it. The block counts only as the spec's last section."""
     from . import artifacts
 
@@ -117,23 +124,35 @@ def spec_delta_requirements(planning_dir: Path) -> set[str]:
     if not source:
         return set()
     lines, ids = visible_source(_storage.read_text(source))
+    unfenced = _unfenced(lines)
     # Headings inside fenced examples neither open nor close the block.
-    headings = [number for number in _unfenced(lines) if re.match(r"#{1,2}\s", lines[number - 1])]
-    start = next((number for number in headings
-                  if re.fullmatch(r"##\s+Spec deltas\s*", lines[number - 1].strip(), re.IGNORECASE)), None)
+    headings = [number for number in unfenced if re.match(r"#{1,2}\s", lines[number - 1])]
+    start = max((number for number in headings
+                 if re.fullmatch(r"##\s+Spec deltas\s*", lines[number - 1].strip(), re.IGNORECASE)), default=None)
     if start is None:
         return set()
     if any(number > start for number in headings):
         return set()  # Deltas are appended, so a top-level section after the block voids it.
-    block = set(range(start + 1, len(lines) + 1))
-    # A line names the requirement it changes first; later IDs on it are references.
-    found = {match[0] for number in sorted(block & set(_unfenced(lines)))
-             if (match := _policy.REQ_ID_RE.search(lines[number - 1]))}
+    # Each delta starts a top-level bullet; its wrapped lines, nested bullets, later IDs and lines outside any bullet
+    # are references.
+    bullets: set[int] = set()
+    column, blank = None, False  # Where the open delta's text starts: a bullet indented that far nests in it.
+    for number in (number for number in unfenced if number > start):
+        line = lines[number - 1].expandtabs(4)
+        indent = len(line) - len(line.lstrip(" "))
+        bullet = None if THEMATIC_BREAK_RE.fullmatch(line) else DELTA_BULLET_RE.match(line)
+        if bullet and (column is None or indent < column):
+            bullets.add(number)
+            column = bullet.end()
+        elif not bullet and line.strip() and blank and column is not None and indent < column:
+            column = None  # A paragraph after a blank line closes the list.
+        blank = not line.strip()
     if ids:
-        return found  # A spec that names its requirements needs no contract span to find them.
+        # A spec that names its requirements needs no contract span to find them.
+        return {match[0] for number in bullets if (match := _policy.REQ_ID_RE.search(lines[number - 1]))}
     contract = _source_contract(planning_dir, source)
     spans = contract["source_spans"] if contract else {}
-    return {req_id for req_id, (first, last) in spans.items() if block & set(range(first, last + 1))}
+    return {req_id for req_id, (first, last) in spans.items() if bullets & set(range(first, last + 1))}
 
 
 def compatibility_errors(planning_dir: Path) -> list[tuple[str, str, Path]]:

@@ -23,7 +23,6 @@ from . import markdown as _markdown
 from . import mutable_inputs as _mutable_inputs
 from . import output as _output
 from . import ownership as _ownership
-from . import policy as _policy
 from . import sections as _sections
 from . import state as _state
 from . import storage as _storage
@@ -354,14 +353,9 @@ def _record_texts(planning_dir: Path, names: list[str]) -> list[tuple[str, str]]
 
 
 def _planning_records(planning_dir: Path, names: list[str], root: Path) -> list[str]:
-    """Repository paths of the plan's records, source brief, generated state files (`.nicodeen`, or
-    Forge-era `.forge`) and section files, which are never code."""
-    records = _mutable_inputs.planning_records(planning_dir, names)
-    records.update(planning_dir / state for state in _policy.STATE_DIRS)
-    records.update((planning_dir / "sections").glob("*.md"))
-    if spec := _artifacts.requirement_source_spec(planning_dir):
-        records.add(spec)
-    return sorted(item for path in records if (item := relative(str(path), root, root)))
+    """Repository paths of the plan's own files, which are never code."""
+    return sorted(item for path in _mutable_inputs.plan_files(planning_dir, names)
+                  if (item := relative(str(path), root, root)))
 
 
 def evidence_digest(record: dict[str, Any]) -> str | None:

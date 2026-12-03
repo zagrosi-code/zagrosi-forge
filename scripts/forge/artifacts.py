@@ -215,6 +215,14 @@ def requirement_source_spec(planning_dir: Path) -> Path | None:
     compact = compact_plan_descriptor(planning_dir)
     if compact and compact["source"] and not compact["errors"]:
         return compact["source"]
+    from . import state_first  # Local import: state_first reaches this module through mutable_inputs.
+
+    # A state-first plan names its brief in status.json, such as a converted Direct record's request.md, and that
+    # brief outranks any spec artifact left beside it.
+    if brief := state_first.brief(planning_dir):
+        _session.observe_path(brief)
+        if brief.is_file():
+            return brief.resolve()
     return artifact(planning_dir, ["codex-spec.md", "claude-spec.md"]) or configured_source_spec(planning_dir)
 
 
