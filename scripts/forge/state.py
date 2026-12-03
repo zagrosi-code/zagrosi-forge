@@ -96,8 +96,9 @@ def unproven_sections(planning_dir: Path, sections) -> dict[str, dict[str, Any]]
     """Sections whose latest progress event ends them blocked or disputed, with its reason and evidence.
 
     Only an explicit --stage started or a new outcome follows such an event, so the outcome stands until reopened.
-    Callers pass only sections without a completion record. Unreadable progress reads as none here: other progress
-    readers send that file for repair, and an unrecorded section never counts complete either way."""
+    A completion record outranks an outcome, so status callers pass only unrecorded sections. Unreadable progress
+    reads as none here: other progress readers send that file for repair, and an unrecorded section never counts
+    complete either way."""
     path = planning_dir / "implementation" / "forge-progress.json"
     try:
         events = validate_implementation_progress(_storage.load_json(path), path).get("events", []) if path.exists() else []

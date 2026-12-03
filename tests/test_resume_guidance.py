@@ -17,7 +17,7 @@ from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, expanded_section_promp
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_workflows import workspace
-from test_integrity import add_skip, repo
+from test_integrity import add_skip, git
 from test_state_first import cli, ready, write_workspace
 
 
@@ -316,9 +316,13 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     assert saved["unproven_sections"] == {} and saved["next_section"] == dependent
 
 
-def test_unproven_stop_still_faces_the_test_integrity_scan(tmp_path, capsys, repo):
+def test_unproven_stop_still_faces_the_test_integrity_scan(tmp_path, capsys):
     run = cli(load_runtime(ROOT / "scripts/zagrosi_skills.py"), capsys)
-    planning = make_plan(tmp_path / "plan")
+    planning, repo = make_plan(tmp_path / "plan"), tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests/test_labels.py").write_text("def test_trim_edges():\n    assert ' Ada '.strip() == 'Ada'\n")
+    for argv in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "initial")):
+        git(repo, *argv)
     assert run("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(repo), "--flight", "off")[0] == 0
     add_skip(repo)
     assert run("implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "disputed",
