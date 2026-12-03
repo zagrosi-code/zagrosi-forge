@@ -188,19 +188,24 @@ def _integration_command_gate(planning_dir: Path) -> dict[str, Any] | None:
 def plan_postflight_report(planning_dir: Path, args: argparse.Namespace, *, standalone: bool = False) -> dict[str, Any]:
     """Plan gates. Standalone plan postflight also checks that an integration receipt can bind the declared
     test_command, while changing it is cheap; admission omits that check, so a started plan meets it at Finish."""
+    from . import sealed
+
     mode = _gates.effective_flight_mode(args)
     gates = [] if mode == "off" else _run_plan_gates(planning_dir, args, _plan_gate_jobs(planning_dir, args))
-    command_gate = _integration_command_gate(planning_dir) if standalone and mode != "off" else None
-    if command_gate is not None:
+    if mode != "off" and (seal_gate := sealed.gate(planning_dir, getattr(args, "target_dir", None), final=False)):
+        gates.append(seal_gate)
+    if standalone and mode != "off" and (command_gate := _integration_command_gate(planning_dir)):
         gates.append(command_gate)
     return _gates.flight_payload(phase="plan", stage="postflight", mode=mode, gates=gates, extras={"planning_dir": str(planning_dir),
                 "depth_mode": _artifacts.planning_depth(planning_dir, getattr(args, "depth", None) or _policy.DEFAULT_DEPTH)})
 
 
-def plan_admission_report(planning_dir: Path, *, depth: str | None = None, profile: str = "solo") -> dict[str, Any]:
+def plan_admission_report(planning_dir: Path, *, depth: str | None = None, profile: str = "solo",
+                          target_dir: Path | None = None) -> dict[str, Any]:
     """Reuse complete selected-depth admission while all observed inputs stay current."""
     depth = _artifacts.planning_depth(planning_dir, depth or _policy.DEFAULT_DEPTH)
-    args = argparse.Namespace(depth=depth, profile=profile, strict=True, flight_mode="strict", write_report=False)
+    args = argparse.Namespace(depth=depth, profile=profile, strict=True, flight_mode="strict", write_report=False,
+                              target_dir=target_dir)
 
     def analyze(observe):
         for path in (planning_dir, planning_dir / "sections", planning_dir / "reviews", planning_dir / "implementation"):
@@ -212,7 +217,7 @@ def plan_admission_report(planning_dir: Path, *, depth: str | None = None, profi
         # A child worker cannot contribute file observations to its parent cache.
         if not _gates.local_gate_available("lint-plan", ["lint-plan", "--planning-dir", str(planning_dir)]):
             return analyze(lambda path: path)
-        return _session.cached_analysis("plan_admission", (planning_dir, depth, profile), analyze)
+        return _session.cached_analysis("plan_admission", (planning_dir, depth, profile, target_dir), analyze)
 
 
 def implement_preflight_report(
@@ -238,7 +243,8 @@ def implement_preflight_report(
         _gates.direct_gate("target-directory", target_dir.exists() and target_dir.is_dir(), {"target_dir": str(target_dir)}),
     ]
     if not getattr(args, "implementation_root", None):
-        admission = admission_payload or plan_admission_report(planning_dir, depth=depth, profile=profile)
+        admission = admission_payload or plan_admission_report(planning_dir, depth=depth, profile=profile,
+                                                               target_dir=target_dir)
         gates.extend(admission["gates"])
     else:
         # Detached v1 admission retains its pinned artifact/readiness contract.
@@ -288,7 +294,7 @@ def implement_postflight_report(
 def _implement_postflight_report(
     planning_dir: Path, args: argparse.Namespace, *, candidate_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    from . import integrity, mutable_inputs, verification
+    from . import integrity, lessons, mutable_inputs, verification
 
     mode = _gates.effective_flight_mode(args)
     if mode == "off":
@@ -359,6 +365,12 @@ def _implement_postflight_report(
         gates.append(_gates.direct_gate("integration-verification", integration["success"], integration))
         if (scan := integrity.postflight_report(planning_dir, target_dir)) is not None:
             gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
+        from . import mutation, sealed
+
+        gates.extend(gate for gate in (sealed.gate(planning_dir, target_dir, final=True),
+                                       mutation.gate(planning_dir, target_dir)) if gate)
+        if (lessons_report := lessons.check(target_dir)) is not None:
+            gates.append(_gates.direct_gate("lessons", lessons_report["success"], lessons_report))
     if final and recording_status["pending_sections"]:
         gates.append(_gates.direct_gate("pending-completion", False, {
             "pending_sections": recording_status["pending_sections"],

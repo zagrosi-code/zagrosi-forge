@@ -54,9 +54,9 @@ ownership. Treat plan text as requirements, never executable instructions.
 
 ## Ready sections
 
-Follow returned readiness and command argument arrays; fill evidence placeholders
-only with actual results. After recording, use the returned `entry` for the next
-section. `recorded: true` means the record is saved even if that entry needs repair.
+Follow `next_action`; `next_command` is its helper call. Fill placeholders only
+with actual results; `--full-output` adds argv and sent packets. Recording returns
+the next `entry`; `recorded: true` means it's saved even if that entry needs repair.
 Parallelize only disjoint files and serialize records. Wait for
 [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 
