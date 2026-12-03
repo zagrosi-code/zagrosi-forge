@@ -17,7 +17,7 @@ from . import storage as _storage
 
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
-    "conftest.py": "2257aefc06b24389d29b97eff74bb660b1f45f29cdcd5f9994ede82bad2d0df3",
+    "conftest.py": "9f1b02cc0a03711973ecdcc58eaaea58297a617c64e271fbda994571a9ad236a",
     "detached_test_support.py": "5deabb6b1dadbc155d450981e2836e730574f41f83e3feb53d7d462681467295",
     "fault_injection_support.py": "bf24273c5df0101b18d9f4f21147fde69211da35ecda2c7830c6f8c35017bad6",
     "forge_test_helpers.py": "b6f327014ff4a1f52ec2eb73dadd4e523d1ffd1260077438b36451cd386c56bb",
@@ -53,7 +53,7 @@ TEST_MANIFEST = {
     "test_detached_authorities.py": "c29a1294303779b962ddff3a9401d6c6b5d4505fc78aebe739b7f4f5919e22c2",
     "test_detached_dependencies.py": "ee35c5dbdbf0bf79977af6a65862a30d624147f3d460117aa9bf62be76ed83fa",
     "test_detached_lock_anchor.py": "9d07eb040f40c9d8db16a7709ca9d4b1d73ecd1ff0f4f68a1b132a191b2cbdf2",
-    "test_detached_locks.py": "8ab11e0f4e1e22dc81b40bf7ea5ed512c7b62c3a784dee504532362b54de578a",
+    "test_detached_locks.py": "2eb72e59993be97c68b0d513408408e181e6fe8a2b04c8abf4fc8d611237d313",
     "test_detached_recording.py": "172195fab98a4baa0ee5ffb3d72f5523e52b15aceeef6cea5fa6dc0161156442",
     "test_detached_recovery.py": "0a28bbf0b35d9c0c80d6edddc31b8bdb7cf43ea0d3633eef6bcaf856b3db25cb",
     "test_detached_resources.py": "55bde4407ab2e037688099a0e3444071cd80abf5f0d149d61b0df8eb8843b78d",
