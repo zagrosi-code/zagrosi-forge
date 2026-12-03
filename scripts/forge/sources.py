@@ -82,7 +82,7 @@ TEST_MANIFEST = {
     "test_handoff_wire.py": "4c2fb34168a5dae808b37dfd9d75840da93dc9ee93bc73200db80b90c7e27b72",
     "test_heldout_contracts.py": "fcca3c9af0a5cb85ce741015477c8d9a6555b47de45a2f061819a12002a850ab",
     "test_helper_termination.py": "7cf8d3a668242d6c896c1e4b607407add0920fa853b58878b30ea36abe3cb55d",
-    "test_hooks.py": "9f5d77cb82b0f6f18c4b587fe76ea6e2d6f03ea74466346253644e1a7fd7db68",
+    "test_hooks.py": "105510ff28a53d61254cd18b0b41ff00152f6590e00073cb2a7703268d4d596c",
     "test_host_aware_commands.py": "30bdeb69c05424197c81f6177a74d9f7cb0206542ec28d8df82022db61904926",
     "test_host_detection.py": "dd1769d4158960ca795f6507df0b149afd386475f11691062a33125b7653687a",
     "test_implementation_drift.py": "12f4cb0977c8557718015851ff1ae1a8bd7d305957d8b8e205942e453ba1fe7a",

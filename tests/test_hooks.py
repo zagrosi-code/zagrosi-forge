@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from test_compact_plan import SECTION, make_plan
+from test_workflow_admission import two_sections
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -259,6 +260,35 @@ def test_stop_gate_blocks_a_completion_status_no_longer_counts(forge, project, c
     code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, planning)
     assert code == 0 and answer is not None and answer["decision"] == "block"
     assert f"unrecorded sections: {SECTION}" in answer["reason"]
+
+
+def test_stop_gate_waits_for_whole_change_rulings_on_deferred_reviews(forge, tmp_path, capsys, monkeypatch):
+    root = tmp_path / "repo"
+    planning, second = two_sections(root / ".planning"), "section-02-consumer"
+    stop = {"hook_event_name": "Stop"}
+    code, out, _ = cli(forge, capsys, "implement-setup", "--sections-dir", str(planning / "sections"),
+                       "--target-dir", str(root), "--flight", "off")
+    assert code == 0, out
+    for section in (SECTION, second):
+        code, out, _ = cli(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
+                           "--target-dir", str(root), "--section", section, "--review-status", "deferred",
+                           "--verification-outcome", "passed", "--verification-source", "attestation",
+                           "--verification", "pytest -q", "--flight", "off")
+        assert code == 0, out
+        if section == SECTION:  # Mid-run, the whole-change review is not due yet.
+            assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, None)
+    code, out, _ = cli(forge, capsys, "implement-verify", "--planning-dir", str(planning), "--target-dir", str(root),
+                       "--source", "attestation", "--outcome", "passed", "--evidence", "Suite passed")
+    assert code == 0, out
+    # Every section is recorded and the integration receipt passes, but no section review saw the deferred ones.
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", stop, planning)
+    assert code == 0 and answer is not None and answer["decision"] == "block"
+    assert f"(whole-change rulings must declare Reviewed: {SECTION}, {second})" in answer["reason"]
+    code, out, _ = cli(forge, capsys, "implement-progress", "--planning-dir", str(planning), "--section", second,
+                       "--stage", "review", "--notes",
+                       f"Whole-change rulings: claude-opus-5-5: Reviewed: {SECTION}, {second}. No findings.")
+    assert code == 0, out
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, None)
 
 
 def install(forge, capsys, root, planning, host, *extra):

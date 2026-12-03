@@ -27,7 +27,8 @@ run's records, never from a model. Install them only when the user asks.
 - **Stop gate.** This hook is off unless installed with `--stop-gate`. It blocks a stop when a
   pending record, a completion `status` no longer counts, saved progress or a receipt names a
   section that isn't recorded, when a receipt is stale, or when every section is recorded but the
-  final integration receipt is missing. The reason ends with the exact postflight command. It
+  final integration receipt is missing or the whole-change rulings don't yet declare each section
+  recorded with a deferred review. The reason ends with the exact postflight command. It
   doesn't block again while the host reports `stop_hook_active`, and it stays silent for
   state-first, Direct and detached runs.
 - Blocked and disputed sections are recorded outcomes waiting for the user's ruling, so the Stop

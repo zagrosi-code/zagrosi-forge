@@ -241,9 +241,9 @@ def scope_line(view: dict[str, Any]) -> str | None:
 
 
 def stop_check(planning: Path) -> tuple[str | None, str | None]:
-    """Why the run cannot stop yet (sections worked on but unrecorded, or stale receipts), and a note naming
-    unproven sections. Blocked and disputed sections are recorded outcomes waiting for the user's ruling, not
-    unrecorded work, so they never block."""
+    """Why the run cannot stop yet (sections worked on but unrecorded, stale or missing receipts, or deferred
+    reviews no whole-change rulings declare), and a note naming unproven sections. Blocked and disputed sections
+    are recorded outcomes waiting for the user's ruling, not unrecorded work, so they never block."""
     from . import actions, direct, mutable_inputs, state, state_first, status, verification
 
     if (not planning.is_dir() or status.detached(str(planning)) or direct.active(planning)
@@ -276,11 +276,16 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     if not unproven and verification.receipt_path(planning).is_file() and not integration["success"]:
         stale.append("integration")
     missing = recording["sections_recorded_complete"] and integration["outcome"] == "missing"
-    if not (unrecorded or stale or missing):
+    # As postflight's whole-change-review gate: once every section is recorded, deferred section reviews wait for
+    # whole-change rulings that declare each section.
+    uncovered = (actions.whole_change_review(planning).get("uncovered_sections") or []
+                 if recording["sections_recorded_complete"] else [])
+    if not (unrecorded or stale or missing or uncovered):
         return None, note
     found = [*([f"unrecorded sections: {', '.join(unrecorded)}"] if unrecorded else []),
              *([f"stale receipts: {', '.join(stale)}"] if stale else []),
-             *(["no final integration receipt"] if missing else [])]
+             *(["no final integration receipt"] if missing else []),
+             *([f"whole-change rulings must declare Reviewed: {', '.join(uncovered)}"] if uncovered else [])]
     postflight = actions.implementation_commands(planning, target_dir=target)["commands"]["postflight"]
     return (f"Forge run {planning} is not finished ({'; '.join(found)}). Record each finished section, refresh "
             f"stale receipts, then run postflight: {_output.shell_command(postflight)}"), note
