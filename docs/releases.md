@@ -1,5 +1,13 @@
 # Releases
 
+## 0.7.2 — directory listings and skill-only installs
+
+- Skill-only installs, such as `npx skills add`, copy each skill without `scripts/zagrosi_skills.py`. Every skill now stops when the helper is missing and points to the [plugin install steps](../README.md#install).
+- The README opens with what Forge does and adds [Privacy and data](../README.md#privacy-and-data): no telemetry or accounts, opt-in team sync and provider reviews, the helper commands skills pre-approve, and what the Codex installer writes.
+- Listing metadata meets directory limits: a Codex short description within 30 characters, the `Developer Tools` category in both Codex manifests, a logo, privacy and license URLs, a Claude Code `displayName`, one shared description and wider keywords. A test guards these limits.
+
+Runtime code is unchanged apart from regenerated manifests. No model trials were run for this release.
+
 ## 0.6.1 — faster CI and child exit detection
 
 - Bounded commands notice a finished child as soon as its output pipes close. Forge joins the pipe readers in 10 ms slices instead of sleeping 10 ms between polls, which saves 6–9 ms per command for children running 0–200 ms on macOS. Cancellation, signal handlers and Ctrl-C still interrupt within 10 ms.

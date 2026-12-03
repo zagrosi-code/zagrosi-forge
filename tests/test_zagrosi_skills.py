@@ -52,6 +52,29 @@ def test_readme_documents_the_concise_lean_contract() -> None:
     assert len(readme.split()) < 900
 
 
+# OpenAI's plugin directory limits (checked 2026-12-02); the README section is the privacy policy.
+DIRECTORY_CATEGORIES = {"Productivity", "Creativity", "Developer Tools", "Business & Operations", "Data & Analytics",
+                        "Communication", "Education & Research", "Security", "Finance", "Healthcare", "Travel",
+                        "Entertainment", "Other"}
+
+
+def test_listing_metadata_meets_directory_limits() -> None:
+    codex, claude, claude_market, codex_market = (json.loads((ROOT / path).read_text()) for path in (
+        ".codex-plugin/plugin.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+        ".agents/plugins/marketplace.json"))
+    interface = codex["interface"]
+    assert len(interface["displayName"]) <= 30 and len(interface["shortDescription"]) <= 30
+    assert interface["category"] in DIRECTORY_CATEGORIES
+    assert codex_market["plugins"][0]["category"] == interface["category"]
+    for key in ("logo", "composerIcon"):
+        view_box = re.search(r'viewBox="0 0 (\d+) (\d+)"', (ROOT / interface[key]).read_text())
+        assert view_box and view_box[1] == view_box[2] and int(view_box[1]) >= 48, key
+    assert interface["privacyPolicyURL"] == codex["homepage"] + "#privacy-and-data"
+    assert "\n## Privacy and data\n" in (ROOT / "README.md").read_text()
+    assert interface["termsOfServiceURL"] == codex["homepage"] + "/blob/main/LICENSE" and (ROOT / "LICENSE").is_file()
+    assert codex["description"] == claude["description"] == claude_market["plugins"][0]["description"]
+
+
 def test_validate_workflow_mentions_snapshot_eval() -> None:
     workflow = (ROOT / ".github" / "workflows" / "validate.yml").read_text()
     assert "eval-suite --examples-dir examples --check-snapshots" in workflow
@@ -93,10 +116,17 @@ def skill_parts(path: Path) -> tuple[str, str]:
     return frontmatter, body
 
 
+# Bare skill installs (such as `npx skills add`) copy only the skill folder, never the helper.
+BARE_INSTALL_STOP = ("Without `scripts/zagrosi_skills.py` there, stop; ask the user to install Forge: "
+                     "https://github.com/zagrosi-code/zagrosi-forge#install.")
+
+
 def test_every_skill_resolves_plugin_root() -> None:
+    assert "\n## Install\n" in (ROOT / "README.md").read_text()
     for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
         _, body = skill_parts(skill)
         assert "scripts/zagrosi_skills.py" in body and "${CLAUDE_PLUGIN_ROOT}" in body, skill
+        assert BARE_INSTALL_STOP in " ".join(body.split()), skill
     _, router = skill_parts(ROOT / "skills/zagrosi-forge/SKILL.md")
     assert "zagrosi-forge:zagrosi-plan" in router
 
