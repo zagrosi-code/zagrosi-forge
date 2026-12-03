@@ -1,0 +1,72 @@
+# Lean route
+
+The default for a feature or a fix with a known cause: `lean` depth, one compact
+section, one fresh review; not for state-first, Direct, detached or sealed runs.
+This card replaces the plan, section and whole-change review formats.
+
+## Commands
+
+Prefix each with `python3 "{plugin_root}/scripts/zagrosi_skills.py"`; follow what it returns.
+
+1. `team status --target-dir "{target_dir}"`; skip team coordination on `unconfigured`.
+   Save a chat brief unchanged as `spec.md` in the planning directory, then
+   `plan-setup --file "{spec_file}" --plugin-root "{plugin_root}" --target-dir "{target_dir}" --depth lean`.
+2. In both scaffold files, delete the `FORGE_SCAFFOLD` line. In `sections/index.md`,
+   set `runtime` and `test_command`, the whole suite as literal argv; write `sections/section-01-contract.md`
+   as below. A refactor or change to existing behavior declares `required`
+   [compatibility checks](../../zagrosi-implement/references/compatibility.md) instead. Then
+   `postflight --phase plan --planning-dir "{planning_dir}" --target-dir "{target_dir}" --depth lean --strict`.
+3. `implement-setup --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth lean`.
+   For `required`, capture the baseline now.
+4. Write the failing test and save it:
+   `implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage red --command "{test command}" --result "{observed failure}"`.
+5. Change the code; for `required`, rerun its checks with `--stage candidate`. Capture the whole `test_command` once:
+   `implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" --section "{section}" --integration -- {test_command argv}`.
+6. Review in a fresh context and wait for it: `zagrosi-forge:forge-reviewer`, else a
+   subagent given `{plugin_root}/agents/forge-reviewer.md`. Fix confirmed findings; capture again.
+7. `implement-record-section --sections-dir "{sections_dir}" --section "{section}" --review-status pass --verification-receipt "{receipt}" --depth lean --flight off --file "{file}" --test-file "{test file}"`,
+   with `fixed` after fixes and `--notes` for deferrals.
+8. For the returned whole-change review, run
+   `integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"`. With no flag
+   and a review that saw the final diff, save the rulings:
+   `implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage review --notes 'Whole-change rulings: Not reviewed: one section, reviewed fresh. Deferred: {deferrals}'`;
+   otherwise follow the [whole-change review](../../zagrosi-implement/references/finish-review.md).
+   [Learn](../../zagrosi-implement/references/finish-review.md#learn) from any confirmed finding, debug lesson or surprise, then
+   `postflight --phase implement --planning-dir "{planning_dir}" --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth lean`.
+
+## Section skeleton
+
+`Source:` covers every brief line; `Expected:` names the test and its failure today.
+
+````markdown
+# section-01-contract
+
+## Contract
+### REQ-001
+Source: spec.md#L1-L2
+Behavior: new trim_label strips edge whitespace; case and inner spaces stay.
+Expected: test_trim_label maps " Ada  Lovelace " to "Ada  Lovelace"; it fails today.
+Command: python -m pytest -q tests/test_labels.py
+
+## Owned files
+- src/labels.py
+- tests/test_labels.py
+
+## Compatibility
+```json
+{"version": 1, "mode": "not_required", "reason": "New function; no existing contract or caller."}
+```
+
+## Evidence
+Read src/labels.py; nothing calls trim_label yet. Risk: a caller needing edge spaces. Rollback: revert both files.
+
+## Review
+Verdict: pass
+Reviewed: REQ-001, edge cases, ownership and rollback; no findings.
+````
+
+## Read only when
+
+- [Plan](../../zagrosi-plan/references/plan-format.md) and [section](../../zagrosi-plan/references/section-format.md)
+  formats: several sections, inspection-only checks or acceptance journeys.
+- [Elicitation](elicitation.md): an open choice is costly to reverse.

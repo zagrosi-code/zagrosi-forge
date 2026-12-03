@@ -15,10 +15,9 @@ allowed-tools:
 
 # Forge Cleanup
 
-For a Git target, check `team status --target-dir "{target_dir}"` with Forge’s
-helper before work or resume.
-Follow [team coordination](../zagrosi-forge/references/collaboration.md) when configured or unavailable;
-reuse the same task across phases and delegated agents.
+For a Git target, run Forge’s `team status --target-dir "{target_dir}"` before
+work or resume and, unless it reports `unconfigured`, follow [team coordination](../zagrosi-forge/references/collaboration.md),
+reusing one task across phases and delegated agents.
 
 Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
 folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code
@@ -64,10 +63,22 @@ admitted plan when applicable; update its ownership and acceptance before edits.
 Group by cohesive responsibility and dependencies, with one primary writer per
 overlapping file. Tiny, low-risk cleanup within active work stays in its section.
 
-Prefer deletion, direct functions, and existing boundaries. Split a godfile by
-responsibility while retaining a small compatible entrypoint. Do not replace it
-with arbitrary fragments, forwarding wrappers, a new framework, or compressed
-one-liners. Separate intentional behavior changes from behavior-preserving work.
+Prefer deletion, direct functions, and existing boundaries:
+- **Earn a helper.** Replace an internal `_label(prefix, name)` used once only to
+  return `f"{prefix}: {name}"` with that expression. Extract repeated amount
+  parsing into `parse_amount` when it owns a shared validation rule. Preserve
+  public entrypoints, conversion/error order, and single-use iterators.
+- **Split responsibilities.** For an import godfile that parses CSV, validates
+  amounts, calculates totals, and writes reports, keep the public entrypoint as
+  a short composition of parsing, calculation, and output. Reuse existing module
+  boundaries; move cohesive behavior with its tests. Arbitrary fragments,
+  forwarding wrappers, a new framework, compressed one-liners or a renamed
+  300-line method do not simplify it.
+- **Keep dependencies direct.** Remove a calculation's reverse dependency on its
+  workflow instead of hiding the cycle with delayed imports.
+
+Separate intentional behavior changes from behavior-preserving work. Cache
+removal is housekeeping, not code cleanup.
 
 Run targeted regression checks before and after each meaningful change. Review
 the actual structural gain and regressions. Where the host supports fresh-context
