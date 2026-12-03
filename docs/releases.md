@@ -1,5 +1,19 @@
 # Releases
 
+## 0.7.29 — opt-in project hooks
+
+- New `hooks install --host claude|codex --planning-dir <run> [--stop-gate] [--dry-run]` writes Forge's [project hooks](../skills/zagrosi-forge/references/hooks.md) into `.claude/settings.json` or `.codex/hooks.json`. Other settings and hooks stay as they were, a reinstall replaces only Forge's entries, and `--dry-run` prints the exact file without writing it. `hooks uninstall` removes only Forge's entries. Install refuses user configuration, a symbolic link anywhere on the settings path, a folder without a Forge run and unreadable files. The plugins still ship no hooks.
+- Each hook runs the helper, which answers from the run's records:
+  - **Permission** (`PermissionRequest`): allows exactly `python3 "<plugin_root>/scripts/zagrosi_skills.py"` followed by `status`, `next-section`, `team status` or `resume`, matched word for word. Any metacharacter, expansion, chaining, redirection or other subcommand gets no decision.
+  - **Compaction brief** (`SessionStart` after compaction): section, stage, next action, owned files and open rulings, unproven sections included, in at most 4,000 characters. The new read-only `resume --planning-dir` command prints the same brief.
+  - **Scope line** (`UserPromptSubmit`): the active section and its owned files, and whether it is unproven until the user rules.
+  - **Stop gate** (opt-in): blocks a stop once while a section is unrecorded, a receipt is stale, the final integration receipt is missing or the whole-change rulings don't yet declare each deferred section, and names the exact postflight command. Blocked and disputed sections wait for the user's ruling, so they never block; a one-line warning names them.
+- Only the Stop gate blocks. Without a run, hooks print nothing. On errors they exit 1, which both hosts report without blocking, including when Forge has moved and the helper is gone.
+- `hooks self-test` runs every installed entry with sample events and compares its answers with what Forge computes from the same records. It refuses entries whose run is gone.
+- Shorter `commands` summaries keep the catalog under its size cap; `hooks` and `resume` are listed in `--help`.
+
+No model trials were run for this release.
+
 ## 0.7.28 — one fresh review per lean run
 
 - At `lean`, a plan with several sections records each section with review status `deferred` instead of starting a fresh-context section review; the [whole-change review](../skills/zagrosi-implement/references/finish-review.md) at Finish replaces those reviews, never skips, and also receives the deferred sections' contracts. An N-section lean run now starts one fresh reviewer instead of N + 1. A one-section lean run keeps the [lean route](../skills/zagrosi-forge/references/lean-route.md)'s single fresh review, and `standard` and `deep` keep their section reviews.

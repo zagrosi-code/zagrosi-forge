@@ -73,14 +73,33 @@ def _with_debug(payload: dict[str, Any], planning_dir: Path, has_plan: bool) -> 
     return payload
 
 
-def _status(args: argparse.Namespace) -> int:
-    raw_path = _storage.absolute_path_no_follow(args.path)
+def _locate(path_text: str) -> tuple[Path, Path, Path | None]:
+    raw_path = _storage.absolute_path_no_follow(path_text)
     candidate = raw_path.parent if raw_path.name in {"zagrosi_implement_config.json", "zagrosi_implement_state.json", "forge-progress.json"} else raw_path
     mutable_root = candidate.parent if candidate.name == "implementation" and (candidate.parent / "sections/index.md").is_file() else None
+    return raw_path, candidate, mutable_root
+
+
+def _detached(candidate: Path, mutable_root: Path | None) -> bool:
     detached_config = candidate / "zagrosi_implement_config.json"
-    if mutable_root is None and (detached_config.exists() or detached_config.is_symlink()):
+    return mutable_root is None and (detached_config.exists() or detached_config.is_symlink())
+
+
+def detached(path_text: str) -> bool:
+    return _detached(*_locate(path_text)[1:])
+
+
+def _status(args: argparse.Namespace) -> int:
+    raw_path, candidate, mutable_root = _locate(args.path)
+    if _detached(candidate, mutable_root):
         return detached_status(raw_path, candidate)
-    path = _storage.resolve_path(args.path)
+    return _output.print_json(status_payload(args.path))
+
+
+def status_payload(path_text: str) -> dict[str, Any]:
+    """The mutable, state-first or Direct status of a planning path; the caller rules out detached roots."""
+    mutable_root = _locate(path_text)[2]
+    path = _storage.resolve_path(path_text)
     if mutable_root is not None:
         planning_dir = _storage.resolve_path(str(mutable_root))
     elif path.is_file():
@@ -93,9 +112,9 @@ def _status(args: argparse.Namespace) -> int:
     from . import direct, state_first
 
     if direct.active(planning_dir):
-        return _output.print_json(_with_debug(direct.status_payload(planning_dir), planning_dir, True))
+        return _with_debug(direct.status_payload(planning_dir), planning_dir, True)
     if state_first.active(planning_dir):
-        return _output.print_json(_with_debug(state_first.status_payload(planning_dir), planning_dir, True))
+        return _with_debug(state_first.status_payload(planning_dir), planning_dir, True)
     project_state = planning_dir / ".zagrosi-project" / "session.json"
     legacy_project_state = planning_dir / ".deep-project" / "session.json"
     if not project_state.exists() and legacy_project_state.exists():
@@ -161,4 +180,4 @@ def _status(args: argparse.Namespace) -> int:
     }
     if plan_artifacts is not None:
         payload["plan_artifacts"] = _artifacts.plan_artifact_payload(plan_artifacts)
-    return _output.print_json(_with_debug(payload, planning_dir, has_plan))
+    return _with_debug(payload, planning_dir, has_plan)

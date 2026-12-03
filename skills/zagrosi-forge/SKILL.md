@@ -28,6 +28,7 @@ https://github.com/zagrosi-code/zagrosi-forge#install.
 Run every helper command, including returned argv arrays, with the exact prefix
 `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+; `python` or
 `py -3` on Windows); host pre-approvals match that text.
+Install optional [project hooks](references/hooks.md) only when the user asks.
 
 Choose the shortest route that completes the user's request. Inspect repository
 instructions, the working tree, relevant callers/tests, and any existing Forge
