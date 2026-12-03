@@ -176,12 +176,10 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
     if mode == "new":
         if scaffold["created"]:
             config["compatibility_policy"] = "declared"
+        if scaffold["created"] or choice in {"on", "off"}:  # Detached and written plans take explicit choices only.
             target = _storage.resolve_path(args.target_dir or os.getcwd())
             if policy := sealed.default_policy(choice or "auto", config["depth_mode"], target):
                 config["sealed_tests"] = {"policy": policy}
-        elif choice == "on":
-            warnings.append("Sealed tests stay off: plan-setup turns them on only for a plan it drafts, "
-                            "not a detached or already written one.")
         _storage.write_json(config_path, config)
     elif choice in {"on", "off"}:
         warnings.extend(sealed.change_policy(config_path, config, choice, planning_dir))

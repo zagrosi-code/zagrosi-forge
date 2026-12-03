@@ -56,8 +56,12 @@ and the mutation gate, in that order; the review is not repeated.
 3. Capture integration verification and review the whole change; the one fix
    wave fixes code and never edits sealed tests.
 4. `mutation-gate --planning-dir "{planning_dir}" --target-dir "{target_dir}" -- {full test command}`
-   mutates changed lines outside tests and generated files in a copy of the
-   target, counting from the seal's base or the newest upstream merge since.
+   mutates changed lines outside tests in a copy of the target. It counts from
+   the seal's base plus work from the remote default branch (`origin/HEAD`, else
+   `origin/main` or `origin/master`) merged or rebased in since. Files with a
+   generator header (`@generated`, `Code generated ... DO NOT EDIT`) are listed
+   as `generated`, not mutated; an edited file counts only if its base version
+   had the header.
    `--estimate` projects the time; run it in the background or with a longer
    shell timeout. Leave source-byte checks, such as hash or manifest tests, out
    of the command. The copy holds no virtual environment, so run Python through
@@ -85,7 +89,8 @@ file access can read Git objects. The commitment catches an edited archive or
 plan record, and `implement-setup` pins the seal so a dropped record fails too;
 the canary, sealed folder and history checks catch copies before the first
 reveal (later reveals skip review and verification records, which quote the
-tests); reveal waits until every section is recorded; the gates catch edited or
+tests, so a planted reveal record hides copies there); reveal waits until every
+section is recorded; the gates catch edited or
 added sealed tests, test-runner caches aside, and a missing, failed or stale run. The guard refuses common selection options; step 2
 covers configuration that skips tests. The mutation gate checks which mutants
 ran on the current change; their statuses are local evidence, like other receipts.

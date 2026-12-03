@@ -311,7 +311,7 @@ def test_reveal_waits_for_every_section_to_be_recorded(forge, capsys, project):
     assert not (project.target / SEALED).exists()
 
 
-def test_a_planted_reveal_record_skips_no_check(forge, capsys, project):
+def test_a_planted_reveal_record_skips_neither_timing_nor_notes_checks(forge, capsys, project):
     assert seal(forge, capsys, project)[0] == 0
     planted = project.planning / "implementation/verification/sealed-reveal.json"
     planted.parent.mkdir(parents=True)
@@ -482,7 +482,7 @@ def test_final_gate_requires_a_fresh_passing_sealed_run(forge, capsys, project):
 @pytest.mark.parametrize("depth,choice,policy,detached", [
     ("lean", None, None, False), ("standard", None, "required", False), ("deep", None, "required", False),
     ("standard", "off", "off", False), ("lean", "on", "required", False),
-    ("standard", None, None, True), ("standard", "on", None, True),
+    ("standard", None, None, True), ("standard", "on", "required", True),
 ])
 def test_plan_setup_saves_the_seal_policy_and_shows_its_cost(forge, capsys, tmp_path, depth, choice, policy, detached):
     spec = tmp_path / "plan/spec.md"
@@ -496,7 +496,6 @@ def test_plan_setup_saves_the_seal_policy_and_shows_its_cost(forge, capsys, tmp_
     assert saved.get("sealed_tests", {}).get("policy") == policy
     assert setup["sealed_tests"]["policy"] == (policy or "off")
     assert {"tokens", "time"} <= setup["sealed_tests"]["cost"].keys()
-    assert any("Sealed tests stay off" in warning for warning in setup["warnings"]) == (detached and choice == "on")
 
 
 def test_state_first_plans_say_sealed_tests_stay_off(forge, capsys, tmp_path):
