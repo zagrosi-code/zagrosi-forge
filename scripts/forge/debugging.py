@@ -16,6 +16,7 @@ OPTIONS = {"falsifier": "hypothesis", "rank": "hypothesis", "about": "evidence",
            "applies_when": "lesson"}
 ESCALATE_AFTER = 3
 RUN_KEYS = {"command", "exit_code", "outcome"}
+RUN_OUTCOMES = ("passed", "failed", "timed_out")  # What verification._capture reports.
 UNRUNNABLE = {126, 127}  # The shell could not run the command, so its failure says nothing about the code.
 
 
@@ -116,7 +117,7 @@ def _well_formed(entry: dict[str, Any]) -> bool:
     return (isinstance(entry.get("text"), str) and isinstance(kind, str) and kind in PREFIX and isinstance(ident, str) and ident[:1] == PREFIX[kind]
             and ident[1:].isascii() and ident[1:].isdigit()
             and ("run" not in entry or isinstance(run, dict) and RUN_KEYS <= run.keys()
-                 and isinstance(run["outcome"], str)
+                 and type(run["exit_code"]) is int and run["outcome"] in RUN_OUTCOMES
                  and all(isinstance(run.get(key, ""), str) for key in ("target", "tree", "tree_after"))
                  and isinstance(run["command"], list) and bool(run["command"])
                  and all(isinstance(part, str) for part in run["command"]))
@@ -239,12 +240,14 @@ def _reproduced(case: list[dict[str, Any]], check: dict[str, Any]) -> dict[str, 
     return after[-1]
 
 
-def _append(record: dict[str, Any], entry: dict[str, Any], path: Path, case_id: str | None) -> None:
-    entries = _entries(record, path)
+def _append(record: dict[str, Any], entry: dict[str, Any], planning: Path, case_id: str | None) -> None:
+    entries = _entries(record, record_path(planning))
     case = _case(entries)
     if (case[0]["id"] if case else None) != case_id:
         raise ValueError("Another debug-record call changed the case while this one ran; nothing was recorded. "
                          "Check status, then record again.")
+    # The check may have edited the plan while it ran, so its requirement is read again here.
+    _known_requirement(planning, entry, "run" in entry)
     _admit(entries, entry, entry.get("run"))
     if entry["kind"] == "fix":
         # Decided under the lock, from the latest reproduction run of the case the fix lands in.
@@ -433,8 +436,8 @@ def _known_requirement(planning: Path, entry: dict[str, Any], checked: bool) -> 
                          "the missing one under ## Spec deltas there, mapped in the plan's contract when it has one.")
     if entry.get("spec_delta") and entry["req"] not in planning_contract.spec_delta_requirements(planning):
         spec = artifacts.requirement_source_spec(planning) or planning
-        raise ValueError(f"--spec-delta needs the corrected {entry['req']} under ## Spec deltas in {spec}, "
-                         "linked from the contract when it assigns the IDs.")
+        raise ValueError(f"--spec-delta needs the corrected {entry['req']} under ## Spec deltas, the last section of "
+                         f"{spec}, linked from the contract when it assigns the IDs.")
 
 
 def view(planning_dir: Path) -> dict[str, Any] | None:
@@ -466,7 +469,7 @@ def debug_record(args) -> int:
                 return output.print_json({"success": False, "record_path": str(path), "run": _brief(entry)["run"],
                                           **spent, "error": refusal}, 1)
         record = storage.update_json_locked(path, lambda: {"version": 1, "entries": []},
-                                            lambda saved: _append(saved, entry, path, case[0]["id"] if case else None))
+                                            lambda saved: _append(saved, entry, planning, case[0]["id"] if case else None))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return output.print_json({"success": False, "record_path": str(path), "error": str(exc)}, 1)
     return output.print_json({"success": True, "record_path": str(path), "entry": entry,

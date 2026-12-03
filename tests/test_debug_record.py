@@ -422,7 +422,9 @@ def test_a_run_that_never_finishes_is_neither_a_symptom_nor_a_fix(debug):
     (2, "kind", []), (1, "id", "H²"), (0, "run", {"command": [], "exit_code": 3, "outcome": "failed"}),
     (0, "run", {"command": [1], "exit_code": 3, "outcome": "failed"}),
     (0, "run", {"command": FAIL, "target": 1, "exit_code": 3, "outcome": "failed"}),
-    (0, "run", {"command": FAIL, "exit_code": 3, "outcome": ["failed"]}), (2, "req", ["REQ-001"]),
+    (0, "run", {"command": FAIL, "exit_code": 3, "outcome": ["failed"]}),
+    (0, "run", {"command": FAIL, "exit_code": [], "outcome": "failed"}),
+    (0, "run", {"command": FAIL, "exit_code": 3, "outcome": "crashed"}), (2, "req", ["REQ-001"]),
     (2, "spec_delta", "yes"), (1, "text", [])])
 def test_a_rehashed_entry_with_unusable_fields_is_damaged(debug, index, field, value):
     investigated(debug)
@@ -584,7 +586,7 @@ def test_a_fix_restores_a_requirement_through_a_check_seen_red(debug):
     spec = debug.planning / "spec.md"
     assert f"REQ-009 is not a requirement of {spec}" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-009",
                                                                 argv=FAIL)
-    assert f"Spec deltas in {spec}" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", "--spec-delta",
+    assert f"Spec deltas, the last section of {spec}" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", "--spec-delta",
                                                argv=FAIL)
     assert "requirement ID" in refused(debug, "--fix", "Apply the coupon once", "--req", "coupon", argv=FAIL)
     assert "--req" in refused(debug, "--fix", "Apply the coupon once", "--spec-delta", "--failed")
@@ -694,6 +696,30 @@ def test_only_a_passing_fix_needs_its_spec_delta(debug):
     assert "missing-spec-delta" not in codes and "spec_delta" not in coverage["REQ-001"]
 
 
+DELTA = "\n## Spec deltas\n\n- REQ-001 changed: strip edges once per label. Debug S1.\n"
+
+
+@pytest.mark.parametrize(("delta", "edit", "error"), [
+    ((), lambda spec: "REQ-002: Keep label case.\n", "REQ-001 is not a requirement"),
+    (("--spec-delta",), lambda spec: spec.removesuffix(DELTA), "Spec deltas")])
+def test_a_fix_is_checked_against_the_plan_it_is_saved_on(debug, monkeypatch, delta, edit, error):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "REQ-001 itself asked for the wrong edge rule", "--cites", "E1")
+    spec = debug.planning / "spec.md"
+    spec.write_text(spec.read_text() + DELTA)
+    (debug.target / "fixed").touch()
+    capture = debug.forge.debugging._capture
+
+    def editing(*args):
+        # The check itself, or another session, edits the plan while the check runs.
+        spec.write_text(edit(spec.read_text()))
+        return capture(*args)
+
+    monkeypatch.setattr(debug.forge.debugging, "_capture", editing)
+    assert error in refused(debug, "--fix", "Strip edges once", "--req", "REQ-001", *delta, argv=FAIL)
+
+
 def test_a_superseded_spec_delta_fix_needs_no_delta(debug):
     make_plan(debug.planning)
     investigated(debug)
@@ -755,8 +781,13 @@ def test_a_contract_links_an_added_requirement_into_spec_deltas(debug):
     ("REQ-001: Strip edges.\n\n```markdown\n## Spec deltas\n- REQ-002 added: an example.\n```\n\nREQ-002: Keep case.\n", set()),
     # Nor does it hide the real block below it, or a fenced comment end the real block early.
     (("REQ-001: Strip edges.\n\n```markdown\n## Spec deltas\n```\n\n## Spec deltas\n\n```sh\n# rerun\n```\n"
-      "- REQ-001 changed: strip once.\n"), {"REQ-001"})])
-def test_spec_deltas_ignore_fenced_examples(debug, spec, changed):
+      "- REQ-001 changed: strip once.\n"), {"REQ-001"}),
+    # The block stays last, so a top-level section after it voids it, while a fenced or deeper heading does not.
+    ("REQ-001: Strip edges.\n\n## Spec deltas\n\n- REQ-001 changed: strip once.\n\n## Notes\nLater.\n", set()),
+    ("REQ-001: Strip edges.\n\n## Spec deltas\n\n- REQ-001 changed: strip once.\n\n# Appendix\n", set()),
+    (("REQ-001: Strip edges.\n\n## Spec deltas\n\n- REQ-001 changed: strip once.\n\n### Why\n\n"
+      "```markdown\n## Example\n```\n"), {"REQ-001"})])
+def test_spec_deltas_are_the_last_unfenced_section(debug, spec, changed):
     make_plan(debug.planning)
     (debug.planning / "spec.md").write_text(spec)
     assert debug.forge.planning_contract.spec_delta_requirements(debug.planning) == changed

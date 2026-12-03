@@ -112,7 +112,7 @@ def _source_contract(planning_dir: Path, source: Path) -> dict | None:
 
 def spec_delta_requirements(planning_dir: Path) -> set[str]:
     """Requirements a line under the spec's `## Spec deltas` changes: the first ID on the line, or, for a spec whose
-    contract assigns the IDs, a Source link that reaches it."""
+    contract assigns the IDs, a Source link that reaches it. The block counts only as the spec's last section."""
     from . import artifacts
 
     source = artifacts.requirement_source_spec(planning_dir)
@@ -125,8 +125,9 @@ def spec_delta_requirements(planning_dir: Path) -> set[str]:
                   if re.fullmatch(r"##\s+Spec deltas\s*", lines[number - 1].strip(), re.IGNORECASE)), None)
     if start is None:
         return set()
-    end = next((number for number in headings if number > start), len(lines) + 1)
-    block = set(range(start + 1, end))
+    if any(number > start for number in headings):
+        return set()  # Deltas are appended, so a top-level section after the block voids it.
+    block = set(range(start + 1, len(lines) + 1))
     # A line names the requirement it changes first; later IDs on it are references.
     found = {match[0] for number in sorted(block & set(_unfenced(lines)))
              if (match := _policy.REQ_ID_RE.search(lines[number - 1]))}
