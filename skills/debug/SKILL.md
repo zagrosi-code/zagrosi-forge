@@ -15,10 +15,9 @@ allowed-tools:
 
 # nicodeen debug
 
-For a Git target, check `team status --target-dir "{target_dir}"` with nicodeen’s
-helper before work or resume.
-Follow [team coordination](../nicodeen/references/collaboration.md) when configured or unavailable;
-reuse the same task across phases and delegated agents.
+For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before
+work or resume and, unless it reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md),
+reusing one task across phases and delegated agents.
 
 Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
 folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code

@@ -51,8 +51,9 @@ If an input is missing, review what you can and name the gap under Limits.
   look for a test of the API the change uses. Identify missing release evidence
   under Limits.
 
-Use the [engineering standard](../skills/implement/references/engineering.md)
-for concrete examples of shared ownership and measurement.
+Apply the [engineering standard](../skills/implement/references/engineering.md);
+for a refactor, a change to existing behavior, performance or a dependency, read
+the guidance it links.
 
 Ground each finding in a concrete input, call sequence, failure path or likely
 maintenance change. Cite the affected code and explain the consequence.

@@ -26,6 +26,8 @@ def test_worked_example_is_reachable_by_writer_and_reviewer(tmp_path):
     assert f"]({example.name})" in guide.read_text(encoding="utf-8")
     result = doctest.testfile(str(example), module_relative=False, encoding="utf-8")
     assert result.attempted > 0 and result.failed == 0
+    # The core stays small: dependency versions, with the npm probe tested below, share the example's file.
+    assert f"]({example.name}#dependency-versions)" in guide.read_text(encoding="utf-8")
 
 
 def test_tool_free_reviewer_receives_engineering_guidance_in_its_packet(tmp_path):
@@ -57,7 +59,7 @@ def test_dependency_example_distinguishes_declared_locked_and_installed(tmp_path
     lock = {"lockfileVersion": 3, "packages": {"node_modules/" + package: {"version": "2.9.1"}}}
     (tmp_path / "package-lock.json").write_text(json.dumps(lock))
 
-    guide = ROOT / "skills/implement/references/engineering.md"
+    guide = ROOT / "skills/implement/references/lookup-example.md"
     section = guide.read_text(encoding="utf-8").split("## Dependency versions\n", 1)[1].split("\n## ", 1)[0]
     probe, = re.findall(r"^```javascript\n(.*?)\n```$", section, re.M | re.S)
     output = subprocess.run(["node", "-e", probe], cwd=tmp_path, capture_output=True,

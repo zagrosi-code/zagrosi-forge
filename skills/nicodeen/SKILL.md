@@ -15,10 +15,9 @@ allowed-tools:
 
 # nicodeen
 
-For a Git target, check `team status --target-dir "{target_dir}"` with nicodeen’s
-helper before work or resume.
-Follow [team coordination](references/collaboration.md) when configured or unavailable;
-reuse the same task across phases and delegated agents.
+For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before
+work or resume and, unless it reports `unconfigured`, follow [team coordination](references/collaboration.md),
+reusing one task across phases and delegated agents.
 
 Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
 folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code
@@ -40,11 +39,11 @@ artifacts before creating new ones. Preserve unrelated work.
 |---|---|
 | Several independent products or planning units | [Project](../project/SKILL.md), then each ready unit |
 | Bug, failing test, crash or regression whose cause is unknown, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement |
-| Feature, bug with a known cause, or coherent change without an admitted plan | [Plan](../plan/SKILL.md), then Implement |
+| Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place if it outgrows Direct |
-| Simplify a repository or remove accumulated bad code | [Cleanup](../cleanup/SKILL.md) |
+| Simplify a repository or remove accumulated bad code, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
 | Test a running project or a change as its users would | [User test](../usertest/SKILL.md) |
 
 Load a phase by invoking its skill, such as `nicodeen:plan`, where the
