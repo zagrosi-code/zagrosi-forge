@@ -1,0 +1,182 @@
+# Human review packet
+
+One page for the person who approves a nicodeen change: what the run checked, what it could not,
+and where to look first. `review-packet` composes it from records the run already saved, with no
+model call and no network, so the same records give the same bytes. Compact section plans only, as
+for [attestations](attestations.md); state-first runs keep their checks in `status.json`. Commands
+below run the helper in `{plugin_root}`, the installed plugin folder that holds
+`scripts/zagrosi_skills.py`, and read relative paths from the current folder. A plan folder that holds
+neither `sections/index.md` nor `status.json`, such as a mistyped one, is refused as `missing-plan`
+before anything is written.
+
+## Build it
+
+Finish builds it after the review map and before the commit that holds both, so the attestation
+statement built after that commit covers it:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" review-packet --planning-dir planning/feature --target-dir .
+```
+
+It writes `review-packet.md` beside `review-map.md` in `planning/feature/implementation/code_review/`.
+It needs a current integration run and refuses with an `error_code`: `no-integration` (also for a
+receipt it cannot read, named in the error), `failed-integration`, `stale-integration` (capture
+integration again), `state-first`, `unsupported-plan` or `external-plan-file` (a plan that is not a
+compact plan below the target root), or `invalid-record` (a record it cannot read, named in the
+error).
+
+The packet has five parts:
+
+- **Needs human eyes**, most doubtful first: the unproven, then weak, lines of the review map's top
+  five hotspots, and a note when the map measured no coverage; a review map that is not built, stale
+  or malformed; findings that are unsupported, or confirmed (with the check that confirmed them and
+  the last line it printed), reviews that changed since their check, and a note when no review was
+  checked; an integrity scan that did not run or failed, and its flags with their justification;
+  runs that passed on manual evidence; sections not recorded, whose record no longer holds, or with
+  no captured failing run before their passing run (a capture that exited 0, 125, 126, 127 or 130
+  shows no check failing); runtime exhibits to view, missing or changed; and the whole-change
+  rulings recorded at Finish, cut at 600 characters.
+- **Machines verified**, from captured runs and records that still hold: the integration run and its
+  source digest, sections passing on a captured run, sections with a captured failing run first,
+  acceptance journeys, the review map score with its coverage source and, when loaded, mutants, the
+  integrity scan when it ran, and how many findings had each status when their review was checked.
+- **Requirements**: one row per requirement with its sections, the files each section recorded (or
+  else declared) with proven, weak and unproven line counts once a map is built, the passing run,
+  failing runs before and after it, and journeys.
+- **Runtime exhibits (non-verifying)**, when any are recorded, with whether each was scanned for
+  secrets and where its file is.
+- **Evidence links**, as paths in the repository: the review map; the attestation statement's path
+  and the command that checks it offline; `certificate build` for the delivery certificate; and
+  [`why REQ-ID`](intent-blame.md) for a requirement's history.
+
+Paths under the checkout appear as `.` and paths under your home folder as `~` (written with
+either slash, and on Windows in any case), and secrets the captured-output filter knows are
+redacted, line by line, so the packet can be committed or shared. Free text from
+records, such as finding summaries and rulings, appears as code, so no link, image or HTML in it
+renders, and commands appear quoted as a shell takes them; long ones are cut short. A command recorded with another absolute path appears as recorded: capture with relative
+argv. Machine-verified lines restate receipts: they show which recorded commands exited how on which
+sources, not that the tests are good ([what a statement proves](attestations.md#what-a-statement-proves)).
+
+## Findings that carry evidence
+
+The [reviewer](../agents/reviewer.md) numbers each finding, cites `path:line` or `path:start-end`
+in the code (in a code span, a path may hold brackets, parentheses and spaces), and backs it with a
+`- Quote:` copied from the cited file (at least 8 non-space characters; a fenced block right after
+`- Quote:` quotes several lines) or a `- Receipt:` naming a captured run under
+`implementation/verification/`, as a path from the checkout root. Quote the file as it now reads:
+a quote copied from a diff with every line marked `+` also matches without the markers, and
+removed code is backed by the nearest line that remains. A bullet that says `none` or `n/a`, even
+with a note such as `none (quote only)`, cites nothing. Save each review verbatim in `planning/feature/implementation/code_review/` (a saved
+provider-review JSON works as is), then check it:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings check --report planning/feature/implementation/code_review/whole-change-review.md --planning-dir planning/feature --target-dir .
+```
+
+It writes `whole-change-review.findings.json` beside the report. A finding is `supported` when its
+location is a text file in the checkout, not one of the plan's own files (only its records when the
+plan sits at the checkout root), with those lines, every quote
+occurs in that file on consecutive lines (whitespace runs folded; the match nearest the cited line
+is kept), and every receipt is a captured run of this plan. Otherwise it is `unsupported`, with
+reasons in this order: `no-location`, `outside-target`, `plan-file`, `missing-file`, `not-text`,
+`line-out-of-range`, `no-evidence`, `quote-too-short`, `quote-not-found`, `invalid-receipt`. The
+severity is a tag that leads the text before or after the location, never a word in the prose,
+and each summary keeps the reviewer's words after the location, without that tag. `Reviewed:` or
+`Limits:` before the first finding is skipped; after it, they close the list. Numbered items after
+them, and top-level bullets citing a location, are never read as findings, and the result counts
+them in `unread_items`; such a bullet or a heading ends the finding above it, so a quote under it
+is never that finding's.
+
+Check refuses `unparsed-report` for a review with no numbered findings that does not say only
+`No findings.`, such as bullets under severity headings, or with a code fence never closed;
+`report-outside-records` for one saved elsewhere; `missing-report`; and `invalid-report` for a
+link, a findings record, text that is not UTF-8 or exceeds 4 MiB, or a provider review that did
+not succeed. Rule the findings disputed as unsupported when check refuses `unparsed-report` or a
+provider review that did not succeed; after other refusals, save the review where and as the
+error says and check it again.
+
+Only findings in `fix_loop` are verified and fixed. Rule an unsupported finding disputed as
+unsupported and never fix it, unless one fresh check confirms it:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report planning/feature/implementation/code_review/whole-change-review.md --planning-dir planning/feature --target-dir . --finding F2 -- python3 -m pytest -q tests/test_labels.py
+```
+
+It runs the check after `--` once in the target, without a shell, under `--timeout` (default 540
+seconds) and any [verification allowance](../skills/implement/references/verification.md). Only the
+check's own nonzero exit code or a timeout confirms. Exit 0, 125 (a pass whose child processes
+escaped cleanup), 126 (a shell could not run the command), 127 (the command never started) and
+130 (cancelled) do not, nor does a timeout
+the allowance cut short or a check that edits source files, which the error names. The check must
+fail for the reason the finding names: read the result's `output_tail`, and rule an unrelated
+failure, such as a usage or import error or a missing tool, disputed. Each run is kept in the record with its exit
+code, timeout and redacted output tails; a run that confirms nothing exits 1 as `not-confirmed`.
+The latest run for a finding decides, so a later run that confirms nothing withdraws an earlier
+confirmation: run the right check to replace a wrong one. Checking an unchanged report again keeps
+the runs. Confirm refuses `missing-command` (also a check given without `--`), `invalid-timeout`,
+`unchecked-report`, `invalid-record` (check the report again), `unknown-finding`, and
+`changed-report` until a changed report is checked again. A check script saved in the repository
+changes its sources, so the packet then needs integration captured again: keep it outside the
+repository, or give the check inline.
+
+Rule findings in the whole-change rulings that Finish saves with `implement-progress --stage review`;
+the packet shows them as recorded.
+
+A supported finding only quotes text that exists, maybe far from the cited line. Verify it before
+fixing it.
+
+## Runtime exhibits
+
+A [user test](../skills/usertest/SKILL.md) may leave screenshots, transcripts, clips and saved
+responses. Keep them outside the repository and record each one, bound to the requirements it shows
+and the commit the test ran on:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" usertest-exhibit --planning-dir planning/feature --target-dir . --evidence-dir ~/nicodeen-evidence/feature --file home.png --req REQ-001
+```
+
+Repeat `--req` for more requirements; `--commit` names a commit other than `HEAD`, such as the one a
+test ran on before later fixes. The entry in `implementation/code_review/exhibits.json` holds an ID
+(`E1`, `E2`, …), the file name, kind, size, SHA-256, requirements, commit, the evidence folder (under
+`~` when it is in your home folder) and the time. For `HEAD` it also notes whether the work tree had
+uncommitted source edits (the plan's own records, lessons and attestation statements aside) and the
+sources' digest, which the packet compares with the integration run's (`not compared` when
+integration passed on manual evidence). Recording the same file again replaces its entry and keeps
+its ID. A record that is malformed, such as a name that leaves its folder or a requirement that
+is not a REQ ID, is refused by every reader; an exhibit whose folder was saved on
+another system, such as `D:\evidence` read on macOS, is shown as missing.
+
+Kinds follow the suffix: screenshots (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`), clips (`.mp4`,
+`.webm`, `.mov`), transcripts (`.txt`, `.md`, `.log`) and responses (`.json`, `.html`, `.xml`).
+Recording refuses `not-a-folder`, `evidence-inside-target` (a folder inside the repository that
+holds the target), `not-a-file` (links, hard links, pipes, folders and names that leave the folder),
+`unsupported-exhibit`, `exhibit-too-large` (over 64 MiB), `unknown-requirement` and
+`unknown-commit`. Transcripts and responses must be UTF-8 (`not-utf8`) and are scanned with the
+filter that redacts captured output: `exhibit-secret` names up to five lines that look like secrets,
+never the secrets; replace each secret with `[REDACTED]` and record the file again.
+
+Exhibits verify nothing. No receipt, section record, journey, attestation or certificate reads
+them; never record one as delivery acceptance or as verification evidence.
+
+## Share exhibits with a reviewer
+
+Exhibits stay where they are, so a clone or CI job sees only their names and digests. To give a
+reviewer copies, bundle them with the packet into a new or empty folder outside the repository:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" review-packet --planning-dir planning/feature --target-dir . --bundle ~/review-bundles/feature
+```
+
+A bundle folder inside the repository, not empty, a link or left blank is refused as
+`invalid-bundle`, as is a bundle it cannot write. Exhibits that are missing or changed since they
+were recorded are left out, listed in `exhibits_not_here` and marked in the packet. It copies each
+other exhibit to `exhibits/`, named by its ID and its file name with characters other than letters,
+digits, `.`, `_` and `-` replaced, after checking the bytes against the recorded digest
+(`exhibit-changed` when a file changes while it is bundled) and scanning transcripts and responses
+again. It writes the copies and a packet that links them into a hidden folder beside the bundle, then
+moves it into place, so a refusal or failure leaves no bundle and no folder it made; the packet in
+the repository is written first. Like the packet's records, the folder and
+its files are readable only by you. Screenshots and clips are never
+scanned: the result lists them as `unscanned`, and the packet marks them `not scanned`, so look at
+each one for tokens, personal data and other secrets before you share the folder. Nothing is
+uploaded; how you share it is up to you.

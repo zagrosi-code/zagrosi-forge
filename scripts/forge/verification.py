@@ -15,6 +15,12 @@ import uuid
 
 from . import markdown, mutable_inputs, output, sections, storage, verification_allowance
 
+PLACEHOLDERS = frozenset({"", "none", "n/a", "tbd", "todo", "pending"})  # evidence text that says nothing
+# Exit codes of a capture that are no verdict of the check itself: child_process reports 125 for a pass whose
+# descendants escaped cleanup, 127 for a command that never started and 130 for a cancelled run.
+NO_VERDICT = {0: "the check passed", 125: "the check passed, but child processes it started outlived it",
+              127: "the command never started", 130: "the check was cancelled"}
+
 
 def receipt_path(planning_dir: Path, section: str | None = None) -> Path:
     return planning_dir / "implementation" / "verification" / f"{section or 'integration'}.json"
@@ -79,7 +85,7 @@ def result_error(result) -> str | None:
             return "Captured verification requires a command and exit code zero."
     elif source in ("attestation", "inspection"):
         evidence = result.get("evidence")
-        if not isinstance(evidence, list) or not any(isinstance(value, str) and value.strip().lower() not in {"", "none", "n/a", "tbd", "todo", "pending"} for value in evidence):
+        if not isinstance(evidence, list) or not any(isinstance(value, str) and value.strip().lower() not in PLACEHOLDERS for value in evidence):
             return "Attestation and inspection require substantive evidence."
     else:
         return "Unknown verification evidence source."
@@ -136,9 +142,7 @@ def _failure_error(result) -> str | None:
         # _capture stores 124 and the elapsed seconds for a run it stopped at its timeout.
         if exit_code != 124 or type(seconds) not in (int, float) or not (math.isfinite(seconds) and seconds > 0):
             return "A timed-out capture needs exit code 124 and its elapsed seconds; capture it again."
-    # child_process reports 125 for a pass whose descendants escaped cleanup, 127 for a command that never
-    # started and 130 for a cancelled run: none is the check's own verdict.
-    elif exit_code in (0, 125, 127, 130):
+    elif exit_code in NO_VERDICT:
         return "A failed capture needs the check's own nonzero exit code; capture it again."
     return None
 

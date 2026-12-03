@@ -359,6 +359,39 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Coverage command after --; {coverage_dir} names its report folder.")
     p.set_defaults(func=invoke_command, handler=('review_map', 'run'))
 
+    PLAN_FOLDER_HELP = "Plan folder holding sections/index.md, such as planning/feature."
+    p = sub.add_parser("review-findings", help="Check that each review finding cites a location and matching evidence.")
+    actions = p.add_subparsers(dest="findings_action", required=True)
+    for action, text in (("check", "Mark findings whose location, quotes or receipts do not match the files unsupported."),
+                         ("confirm", "Run one fresh check for a finding; its own nonzero exit or a timeout confirms it.")):
+        p = actions.add_parser(action, help=text)
+        p.add_argument("--report", required=True, help="Saved review under the plan's implementation/code_review folder.")
+        p.add_argument("--planning-dir", required=True, help=PLAN_FOLDER_HELP)
+        if action == "check":
+            p.add_argument("--target-dir", help="Repository the findings cite; default: the plan's target.")
+        if action == "confirm":
+            p.add_argument("--target-dir", required=True, help="Repository the check runs in, as for check.")
+            p.add_argument("--finding", required=True, help="Finding ID from check, such as F2.")
+            p.add_argument("--timeout", type=float, default=540, help="Seconds before the check stops.")
+            p.add_argument("--allowance-seconds", type=float, help=ALLOWANCE_HELP)
+            p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Check argv after --; never read from a report.")
+        p.set_defaults(func=invoke_command, handler=("review_findings", action))
+
+    p = sub.add_parser("usertest-exhibit", help="Record a user-test screenshot, clip, transcript or response as a non-verifying exhibit.")
+    p.add_argument("--planning-dir", required=True, help=PLAN_FOLDER_HELP)
+    p.add_argument("--target-dir", help="Repository the test ran on; default: the plan's target.")
+    p.add_argument("--evidence-dir", required=True, help="Evidence folder outside the repository; the file stays there.")
+    p.add_argument("--file", required=True, help="Exhibit file, relative to --evidence-dir.")
+    p.add_argument("--req", action="append", required=True, help="Requirement the exhibit shows, such as REQ-001; repeat for more.")
+    p.add_argument("--commit", default="HEAD", help="Commit the test ran on; default HEAD.")
+    p.set_defaults(func=invoke_command, handler=("exhibits", "record"))
+
+    p = sub.add_parser("review-packet", help="Write the one-page human review packet from the plan's saved records.")
+    p.add_argument("--planning-dir", required=True, help=PLAN_FOLDER_HELP)
+    p.add_argument("--target-dir", help="Repository the plan built; default: the plan's target.")
+    p.add_argument("--bundle", help="New or empty folder outside the repository for a shareable copy with its exhibits; nothing is uploaded.")
+    p.set_defaults(func=invoke_command, handler=("review_packet", "build"))
+
     p = sub.add_parser("next-section", help=command_help("next-section"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")

@@ -35,7 +35,11 @@ REVIEW_INSTRUCTION = (
     "or the gap. Distinguish observed results from predicted failures; proposed probes are "
     "unexecuted. Do not invent missing requirements or infer a bug solely from missing coverage. "
     "If evidence is insufficient or there are no material findings, say so. "
-    "Return a concise review, not a rewritten implementation.\n\n"
+    "Return a concise review, not a rewritten implementation: number each finding as "
+    "`N. severity path:line: summary` at a supplied location, with a `- Quote:` bullet holding the cited line "
+    "copied exactly in backticks as the file now reads, without diff markers, so the writer can check it; for removed "
+    "code, cite and quote the nearest line that remains. Put findings before any summary; with none, write "
+    "`No findings.`\n\n"
 )
 
 
