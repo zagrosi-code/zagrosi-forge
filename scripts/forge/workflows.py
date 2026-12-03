@@ -302,8 +302,20 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         "profile": args.profile,
         "depth_mode": admission["depth_mode"],
     }
+    # The first setup fixes the commit Finish's integrity scan compares against; resumed runs keep it.
+    resumed = config_path.exists()
+    if resumed:
+        base = _state.load_implementation_config(planning_dir).get("base_commit")
+    else:
+        from . import integrity
+
+        base = integrity.head_commit(target_dir)
+    if base:
+        config["base_commit"] = base
     repo = _storage.git_info(target_dir)
     warnings: list[str] = []
+    if repo.get("available") and not base and not resumed:
+        warnings.append("No commit to record as base_commit; Finish's integrity scan will need --base.")
     if repo.get("is_protected_branch"):
         warnings.append(f"Current git branch is protected-looking: {repo.get('branch')}")
     if repo.get("available") and not repo.get("working_tree_clean"):

@@ -21,6 +21,18 @@ omits; the reviewer reads them whole. Keep every review file, such as a packet
 or provider output, in that folder: receipts ignore it, and a file saved
 elsewhere in the target stales them.
 
+Then scan the same change for weakened checks, even when the review is skipped:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"
+```
+
+It flags skipped, focused, deleted or emptied tests, lost or loosened
+assertions, new suppressions, and lowered coverage or raised timeout limits
+since the commit the first `implement-setup` recorded. On `integrity-no-base`,
+or once the branch has merged newer upstream work, rerun with `--base` and the
+branch's merge base with that upstream; the scan saves it.
+
 Give the reviewer:
 
 - the original request
@@ -28,16 +40,18 @@ Give the reviewer:
 - material deviations recorded with sections
 - the saved diff, the new-file list and any edits left out
 - the checks run, with results
+- the integrity scan's flags
 - a review focus you write: the section interactions and input classes no test exercises, named concretely
 
 Withhold your own claims that the change is correct or complete.
 
 ## Fix once
 
-Write `--result` and `--notes` values in your own words, free of quotation
-marks, apostrophes, `$` and backticks.
+Write `--result`, `--notes` and `--justify` values in your own words, free of
+quotation marks, apostrophes, `$` and backticks.
 
 1. Verify each finding against source and contracts, as in section review.
+   A flagged loosening the reviewer rejects is a finding.
 2. Fix confirmed defects in one wave. A fix in a file no section owns first adds
    it to the owned files of the section it fits, or the last section, which is
    then recorded again. For each behavioral defect, first add a check to the
@@ -75,6 +89,15 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-
 
 - With no findings, the rulings are `No findings.`
 - If the review did not run, write `Not reviewed: {reason}` in place of the model and rulings.
+
+Give each blocking flag you keep a reason before the final postflight:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}" --justify "{id}" '{reason}'
+```
+
+The postflight's `test-integrity` gate fails while a blocking flag lacks one;
+a reverted flag needs none.
 
 The rulings become a `review` event in `implementation/forge-progress.json`.
 Rulings newer than the integration receipt, whose `completed_at` is in
