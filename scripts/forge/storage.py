@@ -84,9 +84,18 @@ def load_json(path: Path) -> dict[str, Any]:
 
 
 def planning_state_dir(planning_dir: Path) -> Path:
-    """DEC-003: `.nicodeen`, unless the planning directory already holds Forge-era `.forge` state."""
+    """DEC-003: the state directory holding this plan's outputs, else an existing one, else `.nicodeen`.
+
+    `team migrate` adds `.nicodeen/team.json` beside a root plan's Forge-era outputs; those outputs keep
+    `.forge`, and outputs already in both directories fail closed rather than split further.
+    """
     names = _policy.STATE_DIRS
-    return planning_dir / next((name for name in names if os.path.lexists(planning_dir / name)), names[0])
+    holding = [name for name in names
+               if any(os.path.lexists(planning_dir / name / entry) for entry in _policy.PLAN_OUTPUTS)]
+    if len(holding) > 1:
+        raise _models.AmbiguousStateError(planning_dir, holding)
+    existing = holding or [name for name in names if os.path.lexists(planning_dir / name)]
+    return planning_dir / (existing[0] if existing else names[0])
 
 
 def progress_name(where: Path | str, present) -> str:

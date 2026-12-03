@@ -749,5 +749,7 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except _models.PlanningDepthError as exc:
         return _output.print_json({"success": False, "error": str(exc), "error_code": "invalid-planning-depth"}, 1)
+    except _models.AmbiguousStateError as exc:
+        return _output.print_json({"success": False, **_output.error_fields(exc)}, 1)
     finally:
         _session._CLI_CONTEXT.reset(token)

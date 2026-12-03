@@ -53,6 +53,16 @@ class AmbiguousProgressError(ValueError):
                          "and move the other aside.")
 
 
+class AmbiguousStateError(ValueError):
+    """Both state directory names hold a plan's outputs; writing to either would split them further."""
+
+    code = "ambiguous-state"
+
+    def __init__(self, planning_dir: Path | str, names: list[str]) -> None:
+        super().__init__(f"{planning_dir} holds plan outputs in both {' and '.join(names)}; move them into one "
+                         "and remove the other.")
+
+
 class DetachedImplementationError(ValueError):
     def __init__(self, code: str, message: str, **details: Any) -> None:
         super().__init__(message)

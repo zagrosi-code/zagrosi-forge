@@ -147,6 +147,30 @@ def test_nicodeen_writes_follow_an_existing_forge_state_directory(tmp_path):
     assert not (planning / ".nicodeen").exists()
 
 
+def test_forge_era_outputs_keep_their_directory_beside_a_migrated_team_marker(tmp_path):
+    planning = make_plan(tmp_path / "planning")
+    history = planning / ".forge/scores/history.jsonl"
+    history.parent.mkdir(parents=True)
+    history.write_text("")
+    (planning / ".nicodeen").mkdir()
+    (planning / ".nicodeen/team.json").write_text("{}\n")  # what team migrate adds to a plan at a repository root
+    packet = run_cmd("implementation-packet", "--planning-dir", str(planning), "--section", SECTION)["output"]
+    assert _same(Path(packet).parent, planning / ".forge/packets")
+    assert _same(run_cmd("forge-score", "--planning-dir", str(planning), "--write-history")["history_path"], history)
+    assert history.read_text().strip()
+    assert [path.name for path in (planning / ".nicodeen").iterdir()] == ["team.json"]
+
+
+def test_plan_outputs_in_both_state_directories_fail_closed(tmp_path):
+    planning = make_plan(tmp_path / "planning")
+    for state in (".nicodeen", ".forge"):
+        (planning / state / "packets").mkdir(parents=True)
+    code, payload = _failure("implementation-packet", "--planning-dir", str(planning), "--section", SECTION)
+    assert (code, payload["error_code"]) == (1, "ambiguous-state")
+    assert ".nicodeen and .forge" in payload["error"]
+    assert not any(any((planning / state / "packets").iterdir()) for state in (".nicodeen", ".forge"))
+
+
 def test_nicodeen_progress_for_new_mutable_runs_and_ambiguity(tmp_path):
     planning = make_plan(tmp_path / "planning")
     run_cmd("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(tmp_path), "--flight", "off")

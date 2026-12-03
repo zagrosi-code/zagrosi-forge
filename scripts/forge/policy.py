@@ -63,6 +63,11 @@ SCAFFOLD_MARKERS = ("<!-- NICODEEN_SCAFFOLD -->", "<!-- FORGE_SCAFFOLD -->")
 STATE_DIRS = (".nicodeen", ".forge")
 
 
+# What plan commands write under a state directory. A plan at a repository root shares its state directories
+# with repository markers such as team.json, so only these decide which name holds the plan's outputs.
+PLAN_OUTPUTS = ("packets", "tdd-skeletons", "scores", "report.html", "trials")
+
+
 PROGRESS_FILES = ("nicodeen-progress.json", "forge-progress.json")
 
 

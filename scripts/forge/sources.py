@@ -105,7 +105,7 @@ TEST_MANIFEST = {
     "test_patch_scope.py": "3e8e0e9086ecb757f920bcb6a466e31fc7cf016200ae69e6b68707957e6bbf5c",
     "test_pinner_reads.py": "0cff8d5a22643e517d26c84dde1b9d5b7efdad6e100c530f8205d76896ad9498",
     "test_plan_modes.py": "4640b7d2af1ee79398a27a41e117f23c6bf12cc0acdcc3eae3e92d7450b8c1ce",
-    "test_plan_names.py": "36613e8de7ecbcb27394db8de9ea42dab7dcebf485a9d015ec292b3e016b0b73",
+    "test_plan_names.py": "178410e11839ff8cb8ac15111bfdecdcaa7213c9948bc1e07a881f27d7208487",
     "test_planning_contract.py": "a538b7e7435b97a800412ecb7e229dc0d5610c42f6852bf8d334cf2a1fefe80d",
     "test_portable_gate_batch.py": "a6846a59a8fd19bbf0b3de1f31b44193a7a75e84bc9f9a6eb266087587fd753d",
     "test_pretty_workflows.py": "d895138a93f83068a1b143388cd6d04ae9ec75e629c32b8940d0d0d89bbd92f3",
