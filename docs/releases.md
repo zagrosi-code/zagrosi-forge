@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.19 — sealed acceptance tests and a mutation gate
+## 0.7.18 — sealed acceptance tests and a mutation gate
 
 - New standard and deep plans in Git default to [sealed acceptance tests](../skills/zagrosi-implement/references/sealed-tests.md); `plan-setup --sealed-tests auto|on|off` chooses, and setup output shows the cost in tokens and time. Lean plans, targets outside Git and existing plans are unchanged.
 - At Plan, another provider (`codex exec`) or the new `forge-test-author` agent writes acceptance tests from a brief of at most 300 words. `sealed-tests seal` stores them as a Git blob under `refs/forge/sealed/`, which `git log --all` skips; the plan records only a SHA-256 commitment and counts per requirement. Every sealed file carries a canary comment, so files that take no comment line, such as JSON fixtures, are refused. The seal also fixes the run command, the mutation threshold and the base commit.
