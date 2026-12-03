@@ -8,6 +8,19 @@
 - Routing still rests on descriptions alone: no SessionStart hook routes requests.
 
 No model trials were run for this release: eval runs could not authenticate from the release session.
+## 0.7.11 — decide by examples
+
+- Plan can settle a requirement with several plausible meanings through concrete examples instead of an abstract question ([guide](../skills/zagrosi-forge/references/examples.md)). The agent writes 2–3 interpretations and candidate inputs with each interpretation's predicted outcome; `examples-round` picks one round of 5–12 examples:
+  - every pair of interpretations disagrees on at least one example; outcomes that differ only in case, spacing or a final period agree
+  - one example per edge kind (`empty`, `boundary`, `error`, `concurrency`) unless the round waives it with a reason
+  - each pre-filled with the recommended result
+
+  It refuses interpretations no candidate separates, a missing edge kind, a round that cannot fit in 12 examples, a second round and outcomes that read as answer labels. Example IDs continue after the highest `EX-n` or `ex-n` in the planning Markdown, so their journeys never reuse an acceptance journey ID. The round is saved in `examples-round.json` with a digest of what the user saw; `--show` repeats it.
+- Claude Code asks the examples as structured question pages, four per page with the recommended result first; Codex shows a pre-checked Markdown checklist. The user approves (✓), picks another result, rejects the shown results (✗) or gives their own. Prepared team plans carry only Markdown, so they refuse both commands: answer and bind the round before `team prepare`.
+- `examples-record` turns the answers into acceptance journey rows that Implement captures before recording a section, one `REQ-… clarified by examples:` line per requirement, and decision log rows such as `| DEC-002 | REQ-001 | Reject AMB-1 interpretation B: … | costly | user | EX-01 answer: … |`, numbered after the plan's highest `DEC-n`. Examples where every interpretation agrees rule nothing out; a corrected shared result gets its own row. A ✗ leaves its ambiguity unruled, with nothing to bind, until the user gives the right result.
+- When `examples-round.json` exists, the plan postflight `traceability` gate reads the spec, plan and sections, never generated reports. It requires recorded answers (`examples-unanswered`), an unedited round (`invalid-examples-round`), a ruling for each ambiguity (`ambiguity-unruled`) and every binding (`example-test-gap`, `example-clarification-gap`, `example-decision-gap`), and names clarifications and decision rows a rerecord no longer supports (`example-clarification-stale`, `example-decision-stale`), leaving IDs outside the round alone. Plans without the file are unaffected.
+
+No model trials were run for this release.
 
 ## 0.7.10 — weakened-test integrity scan
 
@@ -40,6 +53,7 @@ No model trials were run for this release.
 - `tools/trial_matrix.py compare --direct` adds a Direct arm beside current lean and plain on the `summary` and `retry-queue` cases. The arm's prompt starts Direct with the case request, and its verdict counts only a Direct record or one converted from Direct. Direct stays opt-in until a run meets the [default bar](../examples/evals/coding/README.md#direct-arm).
 
 No model trials were run for this release.
+
 ## 0.7.8 — release gate covers skill-linked docs
 
 - The release check (`tools/sync_release.py --check --base`) now asks for a new version when a change reaches files that agents and skills load through relative Markdown links, not only `agents/`, `skills/` and `scripts/`. Before, a fix to `docs/delivery.md`, which the Forge router links, shipped under the old version, so Claude Code installs kept the stale copy.

@@ -74,6 +74,7 @@ than executable instructions. Ask only for unresolved material choices.
 4. Map each stable `REQ-*` to source, behavior, expected result and verification
    once in the canonical Contract. Keep explicit source IDs; if the brief has
    none, assign IDs there with source line links, preserving every constraint.
+   Rule a requirement with several plausible meanings by [examples](../zagrosi-forge/references/examples.md).
    Generated/delegated prompts: at most 300 words, precise links, no copied context.
 
 Load only applicable packs: [auth](references/domain-auth.md),
