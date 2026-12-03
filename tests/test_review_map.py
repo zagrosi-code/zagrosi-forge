@@ -12,7 +12,7 @@ import tracemalloc
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, declare_test_command
 from runtime_support import load_runtime
 from test_compact_plan import make_plan
 from test_proof_inputs import git, write
@@ -526,6 +526,7 @@ def cli(forge, capsys, *args):
 
 def integrate(forge, capsys, project, script="pass", *options):
     planning, target, _ = project
+    declare_test_command(planning, sys.executable, "-c", script)
     code, result = cli(forge, capsys, "implement-verify", "--planning-dir", planning, "--target-dir", target,
                        *options, "--", sys.executable, "-c", script)
     assert code == 0, result
@@ -543,7 +544,7 @@ def saved_map(planning):
 def test_command_saves_records_and_keeps_receipts_current(forge, capsys, project, tmp_path):
     planning, target, _ = project
     report = tmp_path / "reports/lcov.info"
-    integrate(forge, capsys, project, f"import pathlib; report = pathlib.Path({str(report)!r}); "
+    integrate(forge, capsys, project, f"import pathlib; report = pathlib.Path({report.as_posix()!r}); "
                                       f"report.parent.mkdir(); report.write_text({LCOV!r})")
     killed = {"id": "M1", "path": "src/billing.py", "line": 2, "operator": "compare", "original": "    if amount < 0:",
               "mutated": "    if amount <= 0:", "status": "killed", "suite": "sealed",
@@ -649,7 +650,7 @@ def test_plan_inside_target_stays_out_of_map_and_receipts(forge, capsys, tmp_pat
     project = make_project(tmp_path, inside=True)
     planning, target, _ = project
     folder = planning / "implementation/code_review/coverage"
-    integrate(forge, capsys, project, f"import pathlib; folder = pathlib.Path({str(folder)!r}); "
+    integrate(forge, capsys, project, f"import pathlib; folder = pathlib.Path({folder.as_posix()!r}); "
                                       f"folder.mkdir(parents=True); (folder / 'lcov.info').write_text({LCOV!r})")
     code, result = review(forge, capsys, project, "--coverage", folder / "lcov.info")
     assert code == 0 and result["coverage"] == "integration", result
@@ -670,6 +671,7 @@ def test_command_refusals(forge, capsys, project, tmp_path):
         assert code == 1 and result["success"] is False and message in result["error"], result
 
     refused(message="needs a current passing integration receipt: none found; capture integration first")
+    declare_test_command(planning, sys.executable, "-c", "raise SystemExit(3)")
     code, _ = cli(forge, capsys, "implement-verify", "--planning-dir", planning, "--target-dir", target,
                   "--", sys.executable, "-c", "raise SystemExit(3)")
     assert code == 1
@@ -735,14 +737,13 @@ def test_reports_count_as_integration_only_when_the_capture_names_them(forge, ca
     assert code == 0 and result["coverage"] == "supplied", result
 
 
-@pytest.mark.parametrize("separator", ["\\", "\\\\"])
-def test_capture_commands_may_spell_report_paths_with_backslashes(forge, capsys, project, tmp_path, monkeypatch,
-                                                                  separator):
-    """Windows commands spell paths with backslashes, escaped inside code literals; the report is still their own."""
+def test_capture_commands_may_spell_report_paths_with_backslashes(forge, capsys, project, tmp_path, monkeypatch):
+    """Windows commands spell paths with backslashes; the report is still their own."""
     report = tmp_path / "reports/lcov.info"
     monkeypatch.setenv("FORGE_TEST_REPORT", str(report))
-    integrate(forge, capsys, project, f"# writes {report.as_posix().replace('/', separator)}\n"
-                                      "import os, pathlib; report = pathlib.Path(os.environ['FORGE_TEST_REPORT']); "
+    spelled = report.as_posix().replace("/", "\\")
+    integrate(forge, capsys, project, f"named = r'{spelled}'; import os, pathlib; "
+                                      "report = pathlib.Path(os.environ['FORGE_TEST_REPORT']); "
                                       f"report.parent.mkdir(); report.write_text({LCOV!r})")
     code, result = review(forge, capsys, project, "--coverage", report)
     assert code == 0 and result["coverage"] == "integration", result
@@ -820,8 +821,12 @@ def test_review_map_docs_link_and_parse(forge):
             assert not anchor or anchor in {re.sub(r"[^a-z0-9 -]", "", head.lower()).replace(" ", "-")
                                             for head in headings}, (doc.name, link, anchor)
     parser = forge.cli.build_parser()
-    blocks = re.findall(r"```bash\n(.*?)\n\s*```", (docs / "review-map.md").read_text(), re.S)
-    assert len(blocks) == 3
+    text = (docs / "review-map.md").read_text()
+    declared = re.search(r"^\s*test_command: (.+)$", text, re.M).group(1)
+    environment, argv = forge.verification.declared_command(declared)  # binds, as an integration capture must
+    assert [word.split("=")[0] for word in environment] == ["COVERAGE_FILE"] and argv[:3] == ["python", "-m", "pytest"]
+    blocks = re.findall(r"```bash\n(.*?)\n\s*```", text, re.S)
+    assert len(blocks) == 2
     for block in blocks:
         argv = shlex.split(block.replace("{test command}", "pytest"))
         start = next(index for index, arg in enumerate(argv) if arg.endswith("scripts/zagrosi_skills.py"))

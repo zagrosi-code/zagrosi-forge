@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import load_zagrosi_module
+from forge_test_helpers import declare_test_command, load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
 from test_team_collaboration import git, repositories
 from test_workflow_admission import two_sections
@@ -320,7 +320,9 @@ def test_integration_requires_full_plan_binding(forge, capsys, repositories, tmp
     session = reserve(forge, capsys, first, planning, SECTION)
     extra = ['--section', SECTION, '--integration'] if combined else []
     marker = tmp_path / 'executed'
-    command = ['--', sys.executable, '-c', f'from pathlib import Path; Path({str(marker)!r}).touch()']
+    # A Windows path's repr doubles its backslashes, which a declared test_command refuses as an escape.
+    command = ['--', sys.executable, '-c', f'from pathlib import Path; Path({marker.as_posix()!r}).touch()']
+    declare_test_command(planning, *command[1:])
     code, result = verify(forge, capsys, planning, first, *extra, *command)
     assert code == 1 and not marker.exists()
     assert not (planning / 'implementation/verification').exists()

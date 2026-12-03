@@ -47,22 +47,26 @@ source:
 
 1. **Integration** (no second suite run): the integration capture itself writes
    a report. Only a capture that already ran counts; never capture again for
-   the map. Put the options in PROJECT_CONFIG `test_command` while planning, or
-   add them when Finish captures again after fixes. Write the report and
-   coverage data into `{planning_dir}/implementation/code_review/coverage/`,
-   which receipts ignore; output elsewhere in the target stales the receipt.
-   For pytest with pytest-cov:
+   the map. That capture must run the declared `test_command`, so add the
+   options there while planning: a later edit stales every section record.
+   Write the report and coverage data into
+   `{planning_dir}/implementation/code_review/coverage/`, which receipts
+   ignore; output elsewhere in the target stales the receipt. For pytest with
+   pytest-cov, spelling out `{planning_dir}`:
 
-   ```bash
-   COVERAGE_FILE="{planning_dir}/implementation/code_review/coverage/.coverage" python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" -- {test command} --cov=. "--cov-report=json:{planning_dir}/implementation/code_review/coverage/coverage.json"
+   ```text
+   test_command: COVERAGE_FILE={planning_dir}/implementation/code_review/coverage/.coverage python -m pytest --cov=. --cov-report=json:{planning_dir}/implementation/code_review/coverage/coverage.json
    ```
+
+   Set `COVERAGE_FILE` in the host shell before each capture: the receipt binds
+   only the command after it.
 
    The source is `integration` when the current passing capture wrote every
    report: during its run, to a file or folder its command names. Otherwise it
    is `supplied`, and a supplied report earns no whole-file mutation credit. To
-   list proving tests per line, add `--cov-context=test` and set coverage.py's
-   `[json]` `show_contexts = true` before the capture: a later config edit
-   stales the receipt. Contexts grow the report with every test that runs a
+   list proving tests per line, also declare `--cov-context=test` and set
+   coverage.py's `[json]` `show_contexts = true` while planning: a later config
+   edit stales the receipt. Contexts grow the report with every test that runs a
    line, and the map reads reports up to 256 MiB, so on a large suite measure
    only the changed packages or leave contexts out.
 2. **Captured**: `review-map` runs the argv after `--`, a second suite run.

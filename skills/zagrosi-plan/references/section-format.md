@@ -15,6 +15,11 @@ Execution order: section-01-foundation.
 Parallel: no siblings.
 ```
 
+`test_command` is the suite an integration receipt must run as literal argv: one
+program, with no shell syntax, and backslashes only as path separators, never
+escapes. Quote words with spaces, and wrap a compound command as `sh -c '...'`.
+Plan postflight refuses one that cannot bind.
+
 PROJECT_CONFIG may add `coverage_command: ["<arg>", ...]` on one line: a JSON
 array of strings for the [review map](../../zagrosi-implement/references/review-map.md),
 where `{coverage_dir}` names its report folder. Add it now; a later edit stales

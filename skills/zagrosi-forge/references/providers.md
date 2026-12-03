@@ -29,12 +29,19 @@ Claude or Gemini from Codex.
 
 ## Delegated agents
 
-In Claude Code, run every delegated agent (same-host review, check derivation,
-research, user tests or debug escalation) in the foreground when `Agent` offers `run_in_background`: pass
-`run_in_background: false` and use the agent's result in the same turn; several
-calls in one message still run concurrently. Headless `claude -p` offers it and
-by default stops background agents still running 10 minutes after the last turn,
-so their work is lost. Without that parameter, the host decides how agents run.
+Wait for every delegated agent (same-host review, check derivation, research,
+user tests or debug escalation) and every background check or capture before
+editing what it inspects, recording its result or finishing. Never record review
+`pass` while that review is pending; its findings decide `pass` or `fixed`. An
+agent that fails, times out or is stopped returned no result: run it again, or
+note the missing review where its result would go. Silence is never a pass.
+
+In Claude Code, run delegated agents in the foreground when `Agent` offers
+`run_in_background`: pass `run_in_background: false` and use the agent's result
+in the same turn; several calls in one message still run concurrently. Headless
+`claude -p` offers it and by default stops background agents still running 10
+minutes after the last turn, so their work is lost. Without that parameter, the
+host decides how agents run.
 
 ## Native authentication
 

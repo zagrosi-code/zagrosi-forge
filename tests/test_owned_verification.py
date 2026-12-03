@@ -6,9 +6,13 @@ import sys
 
 import pytest
 
+from forge_test_helpers import declare_test_command
 from test_compact_plan import SECTION
 from test_verification_receipts import workspace, invoke, record_args, verify_args
 from test_verification_repositories import git, another_commit
+
+
+CHECK = (sys.executable, "check.py")
 
 
 @pytest.fixture
@@ -23,6 +27,7 @@ def owned_workspace(workspace):
         "normalize = runpy.run_path('private/labels.py')['normalize']\n"
         "assert normalize(' Ada  Lovelace ') == 'Ada  Lovelace'\n"
     )
+    declare_test_command(planning, *CHECK)
     section = planning / "sections" / f"{SECTION}.md"
     section.write_text(section.read_text().replace("src/labels.py", "private/labels.py")
                        .replace("tests/test_labels.py", "check.py"))
@@ -37,7 +42,7 @@ def select_ownership(workspace, owned):
 
 def capture(workspace, capsys, *command):
     code, payload = invoke(workspace, capsys, *verify_args(
-        workspace, "--section", SECTION, "--integration", "--", *(command or (sys.executable, "check.py"))))
+        workspace, "--section", SECTION, "--integration", "--", *(command or CHECK)))
     assert code == 0, payload
     return payload
 
@@ -113,10 +118,11 @@ def test_postflight_rejects_ignored_owned_change_after_recording(owned_workspace
 @pytest.mark.parametrize("owned", ["private/labels.py", "private"])
 def test_verifier_cannot_change_ignored_owned_source_and_pass(owned_workspace, capsys, owned):
     select_ownership(owned_workspace, owned)
+    command = (sys.executable, "-c", "import runpy; from pathlib import Path; runpy.run_path('check.py'); "
+               "Path('private/labels.py').write_text('def normalize(value): return value.lower()\\n')")
+    declare_test_command(owned_workspace[1], *command)
     code, result = invoke(owned_workspace, capsys, *verify_args(
-        owned_workspace, "--section", SECTION, "--integration", "--", sys.executable, "-c",
-        "import runpy; from pathlib import Path; runpy.run_path('check.py'); "
-        "Path('private/labels.py').write_text('def normalize(value): return value.lower()\\n')"))
+        owned_workspace, "--section", SECTION, "--integration", "--", *command))
     assert code == 1, result
     assert result["outcome"] == "failed"
     assert result["exit_code"] == 0
@@ -155,6 +161,7 @@ def test_empty_owned_descendant_changes_invalidate_receipts(owned_workspace, cap
                  "assert ready.is_dir()" if change == "remove" else
                  "assert ready.stat().st_mode & 0o777 == 0o750")
     command = (sys.executable, "-c", "from pathlib import Path; ready = Path('private/ready'); " + assertion)
+    declare_test_command(planning, *command)
     verified = capture(owned_workspace, capsys, *command)
 
     if change == "add":
@@ -184,6 +191,7 @@ def test_ignored_owned_repository_preserves_gitlink_identity(owned_workspace, ca
     command = (sys.executable, "-c", "import subprocess; "
                "entry = subprocess.check_output(['git', '-C', 'private/component', 'ls-files', '--stage', 'dependency']); "
                f"assert entry.split()[1].decode() == {first!r}")
+    declare_test_command(planning, *command)
     verified = capture(owned_workspace, capsys, *command)
 
     git(nested, "update-index", "--cacheinfo", f"160000,{second},dependency")

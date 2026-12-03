@@ -7,11 +7,12 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 import uuid
 
-from . import markdown, mutable_inputs, output, storage, verification_allowance
+from . import markdown, mutable_inputs, output, sections, storage, verification_allowance
 
 
 def receipt_path(planning_dir: Path, section: str | None = None) -> Path:
@@ -131,11 +132,61 @@ def section_result(args, planning_dir: Path, target_dir: Path) -> dict:
             "evidence": markdown.normalize_repeated(args.verification)}
 
 
+def declared_command(declared: str) -> tuple[list[str], list[str]]:
+    """A declared test_command as its leading NAME=value words, which belong to the host shell, and one program's argv.
+
+    Backslashes stay literal, as in Windows paths. One before whitespace, a quote, $, a backtick or another
+    backslash, or at the end, is refused even inside quotes: a shell may read it as an escape or line
+    continuation. Shell syntax is refused: its literal words would run only the first program, which can pass
+    without running the suite."""
+    if re.search(r"\\(?:[\s$`\"'\\]|\Z)", declared):
+        raise ValueError("Declared test_command has a backslash escape, which a shell reads differently: backslashes "
+                         "stay literal, as in Windows paths, so none may come before whitespace, a quote, $, a backtick "
+                         "or another backslash, or end the command. Quote instead, such as pytest 'tests/unit tests' "
+                         "or sh -c 'npm test -- --grep \"login flow\"'.")
+    lexer = shlex.shlex(declared, posix=True, punctuation_chars=True)
+    lexer.whitespace_split, lexer.commenters, lexer.escape = True, "", ""
+    try:
+        words = list(lexer)
+    except ValueError as exc:
+        raise ValueError(f"Declared test_command is not literal argv: {exc}.") from None
+    syntax = next((word for word in words if word and set(word) <= set(lexer.punctuation_chars)), None)
+    if syntax:
+        raise ValueError(f"Declared test_command uses shell syntax {syntax!r}; declare one program, such as sh -c '...'.")
+    split = next((index for index, word in enumerate(words) if not markdown.ENV_ASSIGNMENT.fullmatch(word)), len(words))
+    if split == len(words):
+        raise ValueError("Declared test_command names no command to capture.")
+    return words[:split], words[split:]
+
+
+def integration_command(planning_dir: Path) -> tuple[list[str], list[str]]:
+    """The declared test_command's host-shell assignments and the only argv a captured integration receipt may run."""
+    try:
+        return declared_command(sections.check_section_progress(planning_dir).get("project_config", {}).get("test_command") or "")
+    except ValueError as exc:
+        raise ValueError(f"{exc} Fix it in sections/index.md; once sections are recorded, that change stales "
+                         "their records, so re-verify and re-record each section.") from None
+
+
+def host_shell_inputs(environment: list[str]) -> str:
+    """Name the declared NAME=value words, which a receipt leaves to the host shell."""
+    return f"Set {shlex.join(environment)} in the host shell first; the receipt binds only the command after them."
+
+
+def runs_declared_command(command: list[str], declared: list[str]) -> bool:
+    """Only the program may differ: by directory, Windows suffix or Python version."""
+    return (len(command) == len(declared) and command[1:] == declared[1:]
+            and markdown.program_name(command[0]) == markdown.program_name(declared[0]))
+
+
 def integration_report(planning_dir: Path, target_dir: Path) -> dict:
     path = receipt_path(planning_dir)
     try:
         receipt = storage.load_json(path) if path.is_file() else None
         error, changed = _receipt_status(receipt, planning_dir, target_dir)
+        if (error is None and receipt["source"] == "captured"
+                and not runs_declared_command(receipt["command"], integration_command(planning_dir)[1])):
+            error = "Integration receipt ran a command other than the declared test_command; capture it again."
     except (OSError, ValueError) as exc:
         receipt, error, changed = None, str(exc), None
     return {"success": error is None, "receipt_path": str(path), "error": error,
@@ -222,6 +273,11 @@ def implement_verify(args) -> int:
                 identity = {"journey": journey, "command": command}
             if args.integration and args.section:
                 receipts[receipt_path(planning)] = {**before, "section": None}
+            if command and receipt_path(planning) in receipts:
+                environment, declared = integration_command(planning)
+                if not runs_declared_command(command, declared):
+                    raise ValueError(f"Integration verification must run the declared test_command {shlex.join(declared)}, "
+                                     f"not {shlex.join(command)}." + (f" {host_shell_inputs(environment)}" if environment else ""))
             allowance = verification_allowance.Allowance(planning, target, total) if command else None
             timeout = allowance.reserve(args.timeout) if allowance else args.timeout
             with allowance.preparation() if allowance else nullcontext():
