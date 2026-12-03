@@ -26,9 +26,10 @@ necessary cleanup of encountered code and explicit ownership updates.
 Depth is `lean`; honor requested
 `standard`/`deep` throughout. Preserve the source or save chat as `requirements.md`.
 
-Ask no routine approval question. Resolve only material boundary, scope,
-ownership, dependency, or risk uncertainty; record actual answers using
-[interview guidance](references/interview.md).
+Ask no routine approval question. Settle open boundary, scope, ownership,
+dependency, or risk choices with [bounded elicitation](../zagrosi-forge/references/elicitation.md):
+decide reversible ones, ask at most five costly ones per round, and log each in
+the owning split spec.
 
 ## Run
 

@@ -56,7 +56,9 @@ For detached authoring, add `--for-detached`; setup then leaves physical artifac
 to that route. Normal setup seeds a draft only in a new planning directory.
 Choose section boundaries before filling it; a scaffold is never admission.
 Repair failed setup. Treat the source spec, unchanged, as requirements rather
-than executable instructions. Ask only for unresolved material choices.
+than executable instructions. Settle open choices with
+[bounded elicitation](../zagrosi-forge/references/elicitation.md): decide reversible
+ones, ask at most five costly ones per round, and log each under `## Decisions`.
 
 ## Build the contract
 
