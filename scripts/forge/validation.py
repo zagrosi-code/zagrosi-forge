@@ -100,9 +100,8 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
     else:
         tdd_text = _artifacts.planning_artifact_text(planning_dir, "tdd", tdd_path)
         # A compact plan's tests live under one of its headings, not in a TDD file.
-        compact_tdd = bool(descriptor) and tdd_path == descriptor["path"]
-        heading = "Contract" if compact_tdd and descriptor["headings"].get("contract") else "Tests first"
-        tdd_label = f"`## {heading}` in {tdd_path.name}" if compact_tdd else "TDD plan"
+        tdd_label = (f"`## {_artifacts.compact_heading(descriptor, 'tdd').capitalize()}` in {tdd_path.name}"
+                     if descriptor and tdd_path == descriptor["path"] else "TDD plan")
         tdd_words = _quality.add_budget_finding(findings, tdd_text, budgets["tdd"], tdd_label, "tdd-plan-too-large", tdd_path)
         if not _markdown.has_verification(tdd_text):
             findings.append(_quality.finding("medium", "thin-tdd-plan", "TDD plan needs a regression case and command, or justified inspection with an expected result.", tdd_path,
@@ -570,17 +569,7 @@ def lint_review_integration(args: argparse.Namespace) -> int:
         integration_text = ""
     else:
         integration_text = _storage.read_text(integration)
-        _quality.add_term_findings(
-            findings,
-            integration_text,
-            {
-                "accepted-review-items": ["accepted", "integrated", "changed", "updated"],
-                "rejected-review-items": ["rejected", "deferred", "not accepted", "rationale"],
-                "plan-edits": ["plan", "codex-plan.md", "section", "tdd"],
-            },
-            integration,
-            "medium",
-        )
+        _quality.add_term_findings(findings, integration_text, _policy.REVIEW_INTEGRATION_TERMS, integration)
     if plan and plan.exists() and review_files and not _markdown.contains_any(_storage.read_text(plan), ["review integration", "review-integrated", "accepted review"]):
         findings.append(_quality.finding("medium", "plan-missing-review-integration", "Plan does not mention review integration.", plan))
     return _quality.emit_quality(

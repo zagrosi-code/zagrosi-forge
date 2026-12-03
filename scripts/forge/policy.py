@@ -204,6 +204,17 @@ PROJECT_MANIFEST_TERMS = {
 }
 
 
+REVIEW_INTEGRATION_TERMS = {
+    "accepted-review-items": ["accepted", "integrated", "changed", "updated"],
+    "rejected-review-items": ["rejected", "deferred", "not accepted", "rationale"],
+    "plan-edits": ["plan", "codex-plan.md", "section", "tdd"],
+}
+
+
+# A field left as a placeholder, such as `Risk: TODO`, is unfinished and satisfies no term group.
+UNFINISHED_FIELD_RE = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?\w[\w ]*:\s*(?:TBD|TODO|pending|<[^>]*>)\s*$")
+
+
 RISK_EXAMPLE = "Risk: an empty label could raise; test_empty_label covers it."
 TESTS_FIRST_EXAMPLE = "Tests first: test_trim_edges fails before the change."
 
@@ -241,6 +252,9 @@ TERM_EXAMPLES = {
     "boundary": "Boundary: this split owns src/labels.py.",
     "zagrosi-plan-commands": "Next: run zagrosi-plan on 01-labels/spec.md.",
     "cross-cutting-concerns": "Cross-cutting: both splits use the label helper.",
+    "accepted-review-items": "Accepted: REQ-001 now names the empty-label case.",
+    "rejected-review-items": "Rejected: a new label module; rationale: one helper suffices.",
+    "plan-edits": "Plan edits: codex-plan.md adds the empty-label case.",
 }
 
 

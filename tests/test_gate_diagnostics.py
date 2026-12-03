@@ -102,6 +102,8 @@ def test_owned_files_count_as_ownership(forge, tmp_path, capsys):
     assert "missing-ownership" not in codes()
     section.write_text(section.read_text().replace("## Owned files\n", "## Notes\n"))  # Paths alone are no declaration.
     assert "missing-ownership" in codes()
+    section.write_text(section.read_text().replace("## Notes\n", "## Notes\nOnly these paths may change:\n"))
+    assert "missing-ownership" not in codes()
 
 
 def test_term_findings_teach_a_passing_line(forge, tmp_path, capsys):
@@ -125,14 +127,17 @@ def test_term_findings_teach_a_passing_line(forge, tmp_path, capsys):
 def test_every_term_example_passes_its_groups(forge, tmp_path):
     policy = forge.policy
     for groups in (policy.LEAN_PLAN_TERMS, policy.STANDARD_PLAN_TERMS, policy.LEAN_SECTION_TERMS, policy.SECTION_INDEX_TERMS,
-                   policy.READINESS_TERMS, policy.EVIDENCE_TERMS, policy.SPLIT_SPEC_TERMS, policy.PROJECT_MANIFEST_TERMS):
+                   policy.READINESS_TERMS, policy.EVIDENCE_TERMS, policy.SPLIT_SPEC_TERMS, policy.PROJECT_MANIFEST_TERMS,
+                   policy.REVIEW_INTEGRATION_TERMS):
         for label, terms in groups.items():
             found = []
             forge.quality.add_term_findings(found, policy.TERM_EXAMPLES[label], {label: terms}, tmp_path, "medium")
             assert not found, (label, policy.TERM_EXAMPLES[label])
             forge.quality.add_term_findings(found, "", {label: terms}, tmp_path, "medium")
             advice = found[0].recommendation
-            assert policy.TERM_EXAMPLES[label] in advice and all(term.strip() in advice for term in terms), advice
+            assert policy.TERM_EXAMPLES[label] in advice, advice
+            # Words as the matcher reads them: "rg " keeps its space; a `Test discovery:` line needs a test name.
+            assert "`Test discovery:`" in advice if label == "test-discovery" else all(term in advice for term in terms), advice
 
 
 SECTION = """# {name}
@@ -267,6 +272,28 @@ def test_budget_findings_name_the_part(forge, tmp_path, capsys):
     finding = {item["code"]: item for item in findings}["tdd-plan-too-large"]
     assert finding["message"].startswith("`## Contract` in codex-plan.md has ") and "/400 words, " in finding["message"]
     assert finding["recommendation"].startswith("Shorten `### REQ-002` first ("), finding["recommendation"]
+    # A legacy compact plan keeps its tests under `## Tests first`.
+    legacy = make_plan(tmp_path / "legacy")
+    section = legacy / "sections/section-01-normalize.md"
+    section.write_text(section.read_text().replace("\n## Implementation contract", " Keep edges." * 200 + "\n## Implementation contract"))
+    findings = invoke(forge, capsys, "lint-plan", "--planning-dir", str(legacy), "--strict")[1]["findings"]
+    message = {item["code"]: item for item in findings}["tdd-plan-too-large"]["message"]
+    assert message.startswith("`## Tests first` in section-01-normalize.md has "), message
+
+
+@pytest.mark.parametrize("text, part", [
+    # Headings inside fences and comments are not parts.
+    ("## A\nword\n```\n## Fenced\n" + "x " * 50 + "\n```\n## B\nword\n", "`## A`"),
+    ("## A\nword\n<!--\n## Hidden\n" + "x " * 50 + "\n-->\n## B\nword\n", "`## A`"),
+    # The text before the first counted heading is named by that heading, not by `# Plan`.
+    ("# Plan\n" + "x " * 50 + "\n## A\nword\n## B\nword\n", "the text before `## A`"),
+    # One `##` over several `###`: naming the `##` would name nearly everything.
+    ("# TDD\n## Tests\n### REQ-001\n" + "x " * 50 + "\n### REQ-002\nword\n", "`### REQ-001`"),
+    ("## Only\n" + "x " * 50, None),
+])
+def test_largest_part_names_a_part_to_shorten(forge, text, part):
+    found = forge.markdown.largest_part(text)
+    assert (found and found[0]) == part, found
 
 
 SPEC = "Trim label edges.\nKeep case and internal spaces.\nKeep existing errors.\n"
@@ -319,12 +346,21 @@ def test_filled_scaffold_passes_first_time(forge, tmp_path, capsys):
     (planning / "spec.md").write_text(SPEC)
     code, setup = invoke(forge, capsys, "plan-setup", "--file", str(planning / "spec.md"), "--depth", "lean", "--flight", "off")
     assert code == 0 and setup["scaffold"]["unfinished"], setup
-    for path in map(Path, setup["scaffold"]["created"]):
+    def fill(match):
+        return f"{match[1]}: {FACTS.get(match[1], FACT)}"
+
+    created = list(map(Path, setup["scaffold"]["created"]))
+    for path in created:
         text = path.read_text().replace("Verdict: blocked", "Verdict: pass").replace(
             '{"version": 1, "mode": "TODO"}', '{"version": 1, "mode": "not_required", "reason": "New trimming only."}').replace(
             "## Owned files\nTODO", "## Owned files\n- src/labels.py\n- tests/test_labels.py")
-        text = re.sub(r"(?m)^(\w[\w ]*): TODO$", lambda match: f"{match[1]}: {FACTS.get(match[1], FACT)}", text)
+        text = re.sub(r"(?m)^(?!Risk:|Rollback:)(\w[\w ]*): TODO$", fill, text)
         path.write_text(text.replace("\nTODO\n", f"\n{FACT}\n"))
+    code, payload = plan_postflight(forge, capsys, planning)
+    # The scaffold's own `Risk: TODO` covers no risk; the finding names it.
+    assert code == 1 and "`Risk: TODO` is unfinished." in json.dumps(payload), payload
+    for path in created:
+        path.write_text(re.sub(r"(?m)^(Risk|Rollback): TODO$", fill, path.read_text()))
     code, payload = plan_postflight(forge, capsys, planning)
     assert code == 0, payload
 

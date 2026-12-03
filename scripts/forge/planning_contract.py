@@ -69,7 +69,7 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
             gaps.insert(0, "Add a `Behavior:` line.")
         if gaps:
             errors.append(f"{req_id} needs Behavior, Expected, and runnable verification: {' '.join(gaps[:2])}")
-        if re.search(r"(?im)^\w[\w ]*:\s*(?:TBD|TODO|pending|<[^>]*>)\s*$", contract):
+        if _policy.UNFINISHED_FIELD_RE.search(contract):
             errors.append(f"{req_id} still has unfinished contract fields.")
     if not ids:
         errors.append("Contract needs visible ### REQ-* mappings.")

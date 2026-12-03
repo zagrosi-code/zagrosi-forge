@@ -237,13 +237,21 @@ def add_term_findings(
     findings: list[_models.Finding], text: str, groups: dict[str, list[str]], path: Path, severity: str = "medium",
 ) -> None:
     """Report each term group the text lacks, naming its accepted words and a line that satisfies it."""
+    stubs = [match[0].strip() for match in _policy.UNFINISHED_FIELD_RE.finditer(text)]
+    text = _policy.UNFINISHED_FIELD_RE.sub("", text)
     for label, terms in groups.items():
         covered = test_discovery_evidence(text, terms) if label == "test-discovery" else _markdown.contains_any(text, terms)
         if not covered:
-            *others, last = [term.strip() for term in terms]
-            words = f"{', '.join(others)} or {last}" if others else last
+            if label == "test-discovery":
+                advice = "Add a `Test discovery:` line naming a test file or test function"
+            else:
+                # Quotes keep the spaces a term needs, such as "rg ".
+                *others, last = [f'"{term}"' if term != term.strip() else term for term in terms]
+                advice = "Add one line containing " + (f"{', '.join(others)} or {last}" if others else last)
             example = _policy.TERM_EXAMPLES.get(label)
+            stub = next((line for line in stubs if _markdown.contains_any(line, terms)), None)
             findings.append(finding(
-                severity, f"missing-{label}", f"Missing {label.replace('-', ' ')}.", path,
-                f"Add one line containing {words}" + (f', e.g. "{example}"' if example else "."),
+                severity, f"missing-{label}",
+                f"Missing {label.replace('-', ' ')}." + (f" `{stub}` is unfinished." if stub else ""), path,
+                advice + (f', e.g. "{example}"' if example else "."),
             ))

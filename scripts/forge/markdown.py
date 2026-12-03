@@ -180,7 +180,7 @@ def markdown_h2_sections(text: str) -> list[tuple[str, str]]:
 
 
 def largest_part(text: str) -> tuple[str, int] | None:
-    """Name the largest of two or more parts: ## sections, else ### sections, else paragraphs."""
+    """Name the largest of two or more parts: the first heading level used twice, else paragraphs."""
     lines = text.splitlines(keepends=True)
     starts: dict[str, list[int]] = {"##": [], "###": [], "": []}
     fence: tuple[str, int] | None = None
@@ -205,9 +205,10 @@ def largest_part(text: str) -> tuple[str, int] | None:
             fence = opening[:2]
         elif heading := re.match(r"(#{2,3})[ \t]", line):
             starts[heading[1]].append(index)
-    headings = starts["##"] or starts["###"]
+    # One `##` heading over several `###` ones would name nearly the whole text.
+    headings = next((level for level in (starts["##"], starts["###"]) if len(level) > 1), starts["##"] or starts["###"])
     marks = headings or starts[""]
-    parts = [("the text before the first heading", word_count("".join(lines[:marks[0]])))] if headings else []
+    parts = [(f"the text before `{lines[marks[0]].strip()}`", word_count("".join(lines[:marks[0]])))] if headings else []
     for start, end in zip(marks, [*marks[1:], len(lines)]):
         first = lines[start].strip()
         if not headings and len(first) > 40:
