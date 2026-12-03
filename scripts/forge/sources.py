@@ -84,7 +84,7 @@ TEST_MANIFEST = {
     "test_implementation_drift.py": "12f4cb0977c8557718015851ff1ae1a8bd7d305957d8b8e205942e453ba1fe7a",
     "test_implementation_phase_reuse.py": "f79a211e105becb4c23da1ea06a842d2fe1617bbb99fc1644195b7a6d13167db",
     "test_install_config_safety.py": "f776fa141814ea386b4b0ec8c830ad78a24e31fc1821476a5bed6b41b3e3ab77",
-    "test_installation.py": "13a7b956eba1ddadc3019d7a32dbaa63eb1c46c2abe9c57b2d1026155bb3cd5e",
+    "test_installation.py": "25f64d457b580326b83cfdf5b74baebcb2b5ae0712f82987fe1eae90aa18ba52",
     "test_installation_contract.py": "2acb191514056dbe634baf94f8ab7184097b473e0ce1f7b46c902d8632e1789e",
     "test_integrity.py": "dd05ed6bd76f6488f0692f40d33e02b144d1796c741f45a8a8dcba7f06ddc6da",
     "test_interview.py": "98e475914e946740b9ad4b0fc563f1d220e425b8608c844503d0c549b9f5ebad",

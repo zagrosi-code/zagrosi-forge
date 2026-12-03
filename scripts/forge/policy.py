@@ -85,6 +85,10 @@ MARKETPLACE = "zagrosi"
 PLUGIN_ID = f"{PLUGIN}@{MARKETPLACE}"
 
 
+# DEC-004: the Forge-era install that doctor and update-check report and install disables.
+LEGACY_PLUGIN_ID = "zagrosi-forge@zagrosi"
+
+
 REPOSITORY = "zagrosi-code/nicodeen"
 
 

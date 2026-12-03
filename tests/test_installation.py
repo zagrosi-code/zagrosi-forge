@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import tomllib
 
@@ -12,7 +13,9 @@ from forge_test_helpers import (
     PLUGIN_VERSION,
     ROOT,
     home_env,
+    load_zagrosi_module,
     run_cmd,
+    run_raw,
     run_script_raw,
 )
 
@@ -232,3 +235,139 @@ def test_install_codex_verifies_prompt_input_with_cached_plugin(tmp_path: Path) 
     assert unchanged["verification"]["status"] == "skipped"
     assert unchanged["verification"]["reason"] == "installation unchanged"
     assert unchanged["verification"]["required_skills"] == installed["verification"]["required_skills"]
+
+
+LEGACY_COMMANDS = ["claude plugin marketplace update zagrosi", "claude plugin uninstall zagrosi-forge@zagrosi",
+                   "claude plugin install nicodeen@zagrosi"]
+
+
+def legacy_install(scope: str = "user", version: str = "0.7.9", plugin: str = "zagrosi-forge", **extra) -> dict:
+    return {"scope": scope, "version": version, "installPath": f"/cache/zagrosi/{plugin}/{version}",
+            "installedAt": "2026-11-20T11:22:28.554Z", **extra}
+
+
+def claude_registry(root: Path, plugins: dict) -> dict[str, str]:
+    """An environment whose scratch Claude Code plugins root lists `plugins`, without host markers."""
+    root.mkdir(parents=True)
+    (root / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": plugins}))
+    env = {key: value for key, value in os.environ.items() if key not in ("CLAUDECODE", "CODEX_THREAD_ID")}
+    return {**env, "CLAUDE_CODE_PLUGIN_CACHE_DIR": str(root)}
+
+
+def test_legacy_claude_install_is_reported_with_exact_commands(tmp_path: Path) -> None:
+    env = claude_registry(tmp_path / "claude", {"zagrosi-forge@zagrosi": [legacy_install()]})
+    baseline = run_cmd("doctor", "--plugin-root", str(ROOT), env=claude_registry(tmp_path / "none", {}))
+    doctor = run_cmd("doctor", "--plugin-root", str(ROOT), env=env)
+    status = run_cmd("update-check", "--plugin-root", str(ROOT), "--config", str(tmp_path / "codex/config.toml"),
+                     env=env)
+
+    for key in ("success", "score", "finding_count", "findings"):  # Host state stays informational.
+        assert doctor[key] == baseline[key], key
+    assert "legacy" not in baseline["claude_plugin"] and baseline["next_steps"] == []
+    for claude, steps in ((doctor["claude_plugin"], doctor["next_steps"]), (status["claude"], status["next_steps"])):
+        assert claude["installed"] is False and claude["legacy"]["code"] == "legacy-plugin-installed"
+        assert claude["legacy"]["commands"] == LEGACY_COMMANDS
+        step = next(step for step in steps if "zagrosi-forge@zagrosi" in step)
+        positions = [step.index(f"`{command}`") for command in LEGACY_COMMANDS]
+        assert positions == sorted(positions) and step.startswith("Claude Code:") and "restart Claude Code" in step
+    assert status["restart_required"] is True
+
+
+def legacy_status(tmp_path: Path, monkeypatch, plugins: dict) -> tuple[dict, list[str]]:
+    hosts = load_zagrosi_module().hosts
+    env = claude_registry(tmp_path / "claude", plugins)
+    monkeypatch.setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", env["CLAUDE_CODE_PLUGIN_CACHE_DIR"])
+    status = hosts.claude_plugin_status(PLUGIN_VERSION)
+    return status, hosts.claude_plugin_steps(status)
+
+
+def test_legacy_project_installs_are_replaced_from_their_own_projects(tmp_path: Path, monkeypatch) -> None:
+    project = tmp_path / "my app"
+    (project / "nested/src").mkdir(parents=True)
+    monkeypatch.chdir(project / "nested/src")
+    status, steps = legacy_status(tmp_path, monkeypatch, {
+        "nicodeen@zagrosi": [legacy_install(version=PLUGIN_VERSION, plugin="nicodeen")],
+        "zagrosi-forge@zagrosi": [legacy_install("project", projectPath=str(project)),
+                                  legacy_install("local", projectPath=str(project / "nested")),
+                                  legacy_install("local", projectPath=str(tmp_path / "elsewhere"))],
+    })
+
+    assert status["installed"] is True and status["current"] is True
+    # Another project's Forge-era install does not apply here.
+    assert [row["scope"] for row in status["legacy"]["installs"]] == ["project", "local"]
+    outer, inner = (f"cd {shlex.quote(str(path))} && claude plugin" for path in (project, project / "nested"))
+    assert status["legacy"]["commands"] == ["claude plugin marketplace update zagrosi",
+                                            f"{outer} uninstall zagrosi-forge@zagrosi --scope project",
+                                            f"{outer} install nicodeen@zagrosi --scope project",
+                                            f"{inner} uninstall zagrosi-forge@zagrosi --scope local",
+                                            f"{inner} install nicodeen@zagrosi --scope local"]
+    assert len(steps) == 1 and "zagrosi-forge@zagrosi is still installed" in steps[0]
+
+
+def test_legacy_managed_install_is_named_not_commanded(tmp_path: Path, monkeypatch) -> None:
+    status, steps = legacy_status(tmp_path, monkeypatch, {"zagrosi-forge@zagrosi": [legacy_install("managed")]})
+    assert status["legacy"]["commands"] == [] and status["legacy"]["manual_scopes"] == ["managed"]
+    assert len(steps) == 1 and "managed scope" in steps[0] and "nicodeen@zagrosi" in steps[0]
+    assert "claude plugin" not in steps[0]
+
+
+def test_legacy_rows_with_an_unknown_scope_shape_are_an_unknown_format(tmp_path: Path, monkeypatch) -> None:
+    status, steps = legacy_status(tmp_path, monkeypatch, {"zagrosi-forge@zagrosi": [legacy_install(["user"])]})
+    assert status["registry_error"] and "legacy" not in status
+    assert steps == [f"Claude Code: {status['registry_error']}"]
+
+
+def test_legacy_install_beside_a_current_one_still_needs_its_steps(tmp_path: Path) -> None:
+    config = tmp_path / "codex/config.toml"
+    env = claude_registry(tmp_path / "claude", {
+        "nicodeen@zagrosi": [legacy_install(version=PLUGIN_VERSION, plugin="nicodeen")],
+        "zagrosi-forge@zagrosi": [legacy_install()],
+    })
+    run_cmd("self-update", "--plugin-root", str(ROOT), "--config", str(config), "--no-verify-codex", env=env)
+
+    status = run_cmd("update-check", "--plugin-root", str(ROOT), "--config", str(config), env=env)
+
+    assert status["cache"]["current"] and status["config"]["current"] and status["claude"]["current"] is True
+    assert status["restart_required"] is True  # Only the Forge-era install is left to replace.
+    assert status["claude"]["legacy"]["commands"] == LEGACY_COMMANDS[:2]  # nicodeen is already installed there.
+    assert "Claude Code: installed plugin is already current." in status["next_steps"]
+    assert any("zagrosi-forge@zagrosi is still installed" in step for step in status["next_steps"])
+
+
+def test_legacy_marketplace_renames_the_forge_era_plugin() -> None:
+    # Claude Code moves an enabled zagrosi-forge@zagrosi to the current name when the marketplace updates.
+    marketplace = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
+    assert marketplace["renames"] == {"zagrosi-forge": marketplace["plugins"][0]["name"]}
+
+
+def test_legacy_codex_entry_is_disabled_not_deleted(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    original = ('# Kept comment\nmodel = "gpt-6.2-astra"\n\n[plugins."zagrosi-forge@zagrosi"]\nenabled = true\n\n'
+                '[plugins."other@example"]\nenabled = true # keep me\n')
+    config.write_text(original)
+    disabled = original.replace("@zagrosi\"]\nenabled = true", "@zagrosi\"]\nenabled = false")
+    change = 'updated [plugins."zagrosi-forge@zagrosi"].enabled'
+    install = ("install", "--plugin-root", str(ROOT), "--config", str(config), "--no-verify-codex")
+
+    dry_run = run_cmd(*install, "--dry-run")
+    assert change in dry_run["changes"] and config.read_text() == original
+    assert "The Forge-era zagrosi-forge@zagrosi entry would be disabled in Codex config, not deleted." in dry_run["next_steps"]
+
+    installed = run_cmd(*install)
+    updated = config.read_text()
+    assert change in installed["changes"] and updated.startswith(disabled)
+    plugins = tomllib.loads(updated)["plugins"]
+    assert plugins == {"zagrosi-forge@zagrosi": {"enabled": False}, "other@example": {"enabled": True},
+                       "nicodeen@zagrosi": {"enabled": True}}
+    assert "The Forge-era zagrosi-forge@zagrosi entry is disabled in Codex config, not deleted." in installed["next_steps"]
+    repeated = run_cmd(*install)
+    assert repeated["config_changed"] is False and not any("Forge-era" in step for step in repeated["next_steps"])
+
+
+def test_legacy_codex_entry_the_writer_cannot_edit_is_named(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    original = '[plugins]\n"zagrosi-forge@zagrosi".enabled = true\n'
+    config.write_text(original)
+    result = run_raw("install", "--plugin-root", str(ROOT), "--config", str(config), "--no-verify-codex")
+    assert result.returncode == 1 and '[plugins."zagrosi-forge@zagrosi"]' in json.loads(result.stdout)["error"]
+    assert config.read_text() == original

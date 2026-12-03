@@ -170,13 +170,13 @@ def update_check(args: argparse.Namespace) -> int:
     try:
         existing = _codex_config.config_text(_codex_config.read_config(config_path)[0])
         expected_config, config_changes = expected_codex_config(existing, plugin_root)
-    except (OSError, ValueError):
-        return _output.print_json({"success": False, "operation": "update-check", "error": _codex_config.CONFIG_ERROR}, 1)
+    except (OSError, ValueError) as exc:
+        return _output.print_json({"success": False, "operation": "update-check", "error": _codex_config.error_text(exc)}, 1)
     config_current = expected_config == existing
     codex_current = cache_current and config_current
     host = _hosts.detect_host()
     claude = _hosts.claude_plugin_status(plugin_version)
-    restart_required = not codex_current or claude["current"] is False
+    restart_required = not codex_current or claude["current"] is False or "legacy" in claude
     next_steps: list[str] = []
     if not codex_current:
         command = shlex.join([
@@ -188,8 +188,8 @@ def update_check(args: argparse.Namespace) -> int:
     else:
         next_steps.append(f"Codex config and {_policy.PRODUCT} plugin cache are already current.")
     # Codex steps keep their text and position; each Claude Code step names its host.
-    next_steps.extend(["Claude Code: installed plugin is already current."] if claude["current"]
-                      else _hosts.claude_plugin_steps(claude))
+    next_steps.extend((["Claude Code: installed plugin is already current."] if claude["current"] else [])
+                      + _hosts.claude_plugin_steps(claude))
     next_steps.append("This check is local-only; update the git checkout separately when you want newer remote source.")
 
     payload = {
@@ -361,9 +361,9 @@ def install_codex(args: argparse.Namespace) -> int:
     except TimeoutError:
         return _output.print_json({"success": False, "operation": operation, "config_path": str(config_path),
                                   "error": "Another installation is still updating this configuration; retry when it finishes."}, 1)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
         return _output.print_json({"success": False, "operation": operation,
-                                  "error": _codex_config.CONFIG_ERROR, "config_path": str(config_path)}, 1)
+                                  "error": _codex_config.error_text(exc), "config_path": str(config_path)}, 1)
     changed = config_changed or bool(cache.get("changed"))
 
     verification: dict[str, Any]
@@ -412,6 +412,9 @@ def install_codex(args: argparse.Namespace) -> int:
         next_steps.append("Restart Codex so the plugin cache and marketplace are reloaded.")
     else:
         next_steps.append(f"Codex config and {_policy.PRODUCT} plugin cache are already current.")
+    if any(_policy.LEGACY_PLUGIN_ID in change for change in changes):
+        next_steps.append(f"The Forge-era {_policy.LEGACY_PLUGIN_ID} entry {'would be' if args.dry_run else 'is'} "
+                          "disabled in Codex config, not deleted.")
     next_steps.append("Use " + ", ".join(f"${skill}" for skill in required_skills) + " in Codex.")
     if _hosts.detect_host() == "claude":
         next_steps.append(_hosts.CLAUDE_INSTALL_STEP)

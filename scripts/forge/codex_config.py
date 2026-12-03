@@ -16,6 +16,17 @@ from . import policy as _policy
 
 
 CONFIG_ERROR = "Cannot safely edit this Codex configuration; use the native plugin installer."
+LEGACY_ERROR = (f"Cannot safely disable the Forge-era {_policy.LEGACY_PLUGIN_ID} entry in this Codex configuration; "
+                f'set enabled = false under [plugins."{_policy.LEGACY_PLUGIN_ID}"] by hand, then retry.')
+
+
+class LegacyEntryError(ValueError):
+    """The Forge-era entry has a shape this writer cannot edit safely."""
+
+
+def error_text(exc: Exception) -> str:
+    """Name the Forge-era entry when it alone stops an edit; every other failure keeps the generic refusal."""
+    return str(exc) if isinstance(exc, LegacyEntryError) else CONFIG_ERROR
 
 
 def _parse(text):
@@ -91,10 +102,14 @@ def _edit_table(text, path, entries, current):
 def expected_codex_config(existing: str, plugin_root: Path) -> tuple[str, list[str]]:
     original = _parse(existing)
     expected = deepcopy(original)
-    tables = (
+    tables = [
         (("marketplaces", _policy.MARKETPLACE), {"source_type": "local", "source": str(plugin_root)}),
         (("plugins", _policy.PLUGIN_ID), {"enabled": True}),
-    )
+    ]
+    legacy = ("plugins", _policy.LEGACY_PLUGIN_ID)
+    plugins = original.get("plugins")
+    if isinstance(plugins, dict) and _policy.LEGACY_PLUGIN_ID in plugins:
+        tables.append((legacy, {"enabled": False}))  # DEC-004: the Forge-era entry is disabled, never deleted.
     for path, entries in tables:
         table = expected
         for key in path:
@@ -102,7 +117,7 @@ def expected_codex_config(existing: str, plugin_root: Path) -> tuple[str, list[s
                 raise ValueError(CONFIG_ERROR)
             table = table.setdefault(key, {})
         if not isinstance(table, dict):
-            raise ValueError(CONFIG_ERROR)
+            raise LegacyEntryError(LEGACY_ERROR) if path == legacy else ValueError(CONFIG_ERROR)
         table.update(entries)
     if _same(original, expected):
         return existing, []
@@ -110,7 +125,12 @@ def expected_codex_config(existing: str, plugin_root: Path) -> tuple[str, list[s
     for path, entries in tables:
         current = original.get(path[0], {}).get(path[1], {})
         if any(current.get(key) != value or type(current.get(key)) is not type(value) for key, value in entries.items()):
-            updated, added = _edit_table(updated, path, entries, current)
+            try:
+                updated, added = _edit_table(updated, path, entries, current)
+            except ValueError:
+                if path != legacy:
+                    raise
+                raise LegacyEntryError(LEGACY_ERROR) from None
             changes.extend(added)
     if not _same(_parse(updated), expected):
         raise ValueError(CONFIG_ERROR)

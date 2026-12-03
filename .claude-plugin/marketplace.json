@@ -8,5 +8,6 @@
       "source": "./",
       "description": "Habit-forming project decomposition, planning and test-first implementation."
     }
-  ]
+  ],
+  "renames": {"zagrosi-forge": "nicodeen"}
 }
