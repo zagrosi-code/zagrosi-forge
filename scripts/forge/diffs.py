@@ -42,7 +42,7 @@ def git_name(name: str) -> str:
                                 name[1:-1].encode("utf-8", "surrogateescape")))
 
 
-def _header_name(header: str) -> str | None:
+def header_name(header: str) -> str | None:
     """New-side name of `diff --git <old> <new>`; None when unquoted spaces leave it ambiguous."""
     if quoted := _QUOTED_NAME.match(header):
         new = header[quoted.end() + 1:]
@@ -78,9 +78,9 @@ def changed_files_from_diff(text: str) -> list[str]:
         if line.startswith("diff --git "):
             in_header = True
             # Hand-edited diffs may end a header with spaces Git never writes.
-            name = _header_name(line[11:])
+            name = header_name(line[11:])
             if name is None:
-                name = _header_name(line[11:].rstrip())
+                name = header_name(line[11:].rstrip())
             if name is not None:
                 files.add(name)
         elif line.startswith(("--- ", "+++ ", "@@ ")):

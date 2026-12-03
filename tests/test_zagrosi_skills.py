@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -95,6 +96,77 @@ def test_skill_files_are_codex_native() -> None:
     # exercised by host/workflow tests; prose wording is not an executable API.
 
 
+def test_skill_files_fit_codex_byte_cap() -> None:
+    # Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included
+    # (MAX_SKILL_PROMPT_BYTES), which would drop a long skill's closing completion gate.
+    sizes = {skill.relative_to(ROOT).as_posix(): len(skill.read_bytes())
+             for skill in sorted((ROOT / "skills").glob("*/SKILL.md"))}
+    assert sizes
+    oversized = {path: size for path, size in sizes.items() if size > 8_000}
+    assert not oversized, f"SKILL.md files over Codex's 8,000-byte cap: {oversized}"
+
+
+def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
+    for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        frontmatter, _ = skill_parts(skill)
+        description = re.search(r"^description: (.+)$", frontmatter, re.MULTILINE)
+        # The Agent Skills format caps descriptions at 1,024 characters.
+        assert description and len(description[1]) <= 1024, skill
+        assert " Use when " in description[1] and " Not for " in description[1], skill
+        # A host ignores frontmatter that fails to parse, so the description stays a plain YAML scalar.
+        assert ": " not in description[1] and " #" not in description[1], skill
+
+
+def test_trigger_evals_fire_and_stay_quiet() -> None:
+    """`claude plugin eval` cases: each grades whether a request starts a Forge skill."""
+    skills = sorted(path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md"))
+    # The runner reads no file that holds several cases, so one `case.yaml` per case is the fewest files.
+    assert not [*(ROOT / "evals").rglob("prompt.md"), *(ROOT / "evals").rglob("graders")]
+    fired, quiet = [], 0
+    for path in sorted((ROOT / "evals").rglob("case.yaml")):
+        # CI has no YAML parser, so every case keeps one layout: fields, then `execution:` ending with the
+        # prompt's block scalar, then `graders:`.
+        case, graders = path.read_text().split("\ngraders:\n")
+        head, prompt = case.split("\n  prompt: |\n")
+        fields = dict(re.findall(r"^ *(\w+): (.+)$", head, re.MULTILINE))
+        assert fields["schema_version"] == '"1.1"' and fields["name"] == path.parent.name, path
+        # A block scalar takes its indent from its first line and ends at the first line indented less.
+        lines = prompt.split("\n")
+        assert lines[0][:4] == "    " and not lines[0][4].isspace(), path
+        assert all(not line or line.startswith("    ") for line in lines), path
+        # The documented run filters on this tag, so the runner skips the coding trial prompts, which have no graders.
+        tools, tags = (fields[key][1:-1].split(", ") for key in ("allowed_tools", "tags"))
+        assert "Skill" in tools and "triggers" in tags, path
+        entries = [dict(re.findall(r"^ *(\w+): (.+)$", entry, re.MULTILINE))
+                   for entry in re.split(r"^  - ", graders, flags=re.MULTILINE)[1:]]
+        [trigger] = [grader for grader in entries if grader.get("type") == "tool_used" and grader.get("tool") == "Skill"]
+        # Single quotes keep the regex's backslashes literal in YAML; the runner matches it against the
+        # JSON-encoded Skill input, where the name may carry the plugin prefix.
+        assert trigger["input_match"][0] == trigger["input_match"][-1] == "'", path
+        # The runner compiles a JavaScript regex, which has no inline flags such as `(?i)`.
+        assert "(?" not in trigger["input_match"].replace("(?:", ""), path
+        pattern = re.compile(trigger["input_match"][1:-1])
+        hits = {name: [bool(pattern.search(json.dumps({"skill": call}))) for call in (name, f"zagrosi-forge:{name}")]
+                for name in skills}
+        if trigger.get("max") == "0":
+            # A stay-quiet case forbids every Forge skill and counts in both arms of a baseline run.
+            assert all(all(hit) for hit in hits.values()), path
+            assert trigger.get("min") == "0" and trigger.get("arm") == "both", path
+            quiet += 1
+        else:
+            [name] = [name for name, hit in hits.items() if any(hit)]
+            assert all(hits[name]) and "min" not in trigger and "max" not in trigger, path
+            fired.append(name)
+    assert {"zagrosi-forge", "zagrosi-debug"} <= set(fired) and quiet, (fired, quiet)
+    assert "evals/results/" in (ROOT / ".gitignore").read_text().splitlines()
+    # Descriptions alone route requests: a SessionStart router would be a second router on both hosts.
+    hooks = [ROOT / ".claude-plugin/plugin.json", ROOT / ".codex-plugin/plugin.json", *ROOT.glob("hooks/*.json")]
+    for manifest in hooks[:2]:
+        listed = json.loads(manifest.read_text()).get("hooks", [])
+        hooks.extend(ROOT / path for path in ([listed] if isinstance(listed, str) else listed if isinstance(listed, list) else []))
+    assert not any("SessionStart" in path.read_text() for path in hooks if path.is_file())
+
+
 def test_skills_describe_state_first() -> None:
     reference = (ROOT / "skills/zagrosi-implement/references/state-first.md").read_text()
     for command in ("plan-setup", "--state-first", "--stage done", "--stage baseline", "implement-verify", "status --path"):
@@ -105,6 +177,36 @@ def test_skills_describe_state_first() -> None:
         content = (ROOT / "skills" / skill / "SKILL.md").read_text()
         assert f"]({link})" in content and "state-first" in content, skill
         assert len(content.split()) < 1000, skill
+
+
+def test_skills_describe_direct() -> None:
+    forge = load_zagrosi_module()
+    commands = next(action for action in forge.cli.build_parser()._actions
+                    if isinstance(action, argparse._SubParsersAction)).choices
+    stages = next(action for action in commands["direct"]._actions if action.dest == "stage").choices
+    reference = " ".join((ROOT / "skills/zagrosi-implement/references/direct.md").read_text().split())
+    # Every stage the helper accepts is documented, and a new session resumes through status.
+    for stage in stages:
+        assert f"--stage {stage}" in reference, stage
+    for given in ("status --path", "`direct-scope`", f"at most {forge.direct.LINE_LIMIT} changed lines",
+                  "`{planning_dir}/implementation/code_review/whole-change.diff`",
+                  "--stage review --notes 'Whole-change rulings: {model}: {rulings}'", "`Not reviewed: {reason}`",
+                  "[whole-change review](finish-review.md)", "[state-first](state-first.md)"):
+        assert given in reference, given
+    # The router names why a change fits Direct but keeps the default route until the user opts in.
+    router = " ".join((ROOT / "skills/zagrosi-forge/SKILL.md").read_text().split())
+    assert "Direct `status.json` | [Direct](../zagrosi-implement/references/direct.md);" in router
+    for given in ("is opt-in too", "a Git work tree", f"about {forge.direct.LINE_LIMIT} changed lines or fewer",
+                  "no binary files",
+                  "none of its risk triggers, such as a public contract, schema, migration, auth or payments; one owner",
+                  "say so in one line, naming each", "keep the default route unless the user opts in"):
+        assert given in router, given
+    implement = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text().split())
+    # The helper routes a status.json by its mode key, so the skill does too.
+    assert "A `status.json` follows its mode: [state-first](references/state-first.md) or [Direct](references/direct.md)." in implement
+    assert "[Direct](direct.md) follows this review" in (
+        ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text()
+    assert "](skills/zagrosi-implement/references/direct.md)" in (ROOT / "README.md").read_text()
 
 
 # Pre-approved helper commands only read Forge state; commands that write caller-chosen
@@ -328,6 +430,25 @@ def test_debug_and_implement_reach_the_learning_loop() -> None:
         assert rule in standard, rule
 
 
+def test_finish_scans_for_weakened_tests() -> None:
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    scan = 'integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"'
+    # The scan reads the change the reviewer reads, runs without a review too, and its flags reach the reviewer.
+    assert review.index("whole-change.diff") < review.index(scan) < review.index("Give the reviewer")
+    for rule in ("even when the review is skipped", "`integrity-no-base`", "the integrity scan's flags",
+                 "A flagged loosening the reviewer rejects is a finding", "the commit the saved diff starts from",
+                 "blocking `base-moved` flag"):
+        assert rule in review, rule
+    # Kept flags need a reason before the final postflight; quoting rules cover the reason.
+    rulings = review.split("## Rulings", 1)[1]
+    for rule in (f"{scan} --justify \"{{id}}\" '{{reason}}'", "`test-integrity` gate", "a reverted flag needs none",
+                 "Report each justified flag and its reason with the Finish summary"):
+        assert rule in rulings, rule
+    assert "`--result`, `--notes` and `--justify` values" in review
+    reviewer = " ".join((ROOT / "agents/forge-reviewer.md").read_text().split())
+    assert "For each integrity-scan flag" in reviewer
+
+
 def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
     # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
     _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
@@ -339,7 +460,7 @@ def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
         assert phrase in rule, phrase
     for path in ("zagrosi-implement/SKILL.md", "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md",
                  "zagrosi-implement/references/state-first.md", "zagrosi-implement/references/finish-review.md",
-                 "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
+                 "zagrosi-implement/references/direct.md", "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
         text, link = delegation_text(path)
         assert f"In Claude Code, run {link} in the foreground when offered." in text, path
     text, link = delegation_text("zagrosi-implement/references/compatibility.md")
