@@ -20,9 +20,9 @@ def check(target_dir: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     report: dict[str, Any] = {"path": PATH, "entries": 0, "bytes": 0}
-    # A link could read outside the target.
-    if path.is_symlink():
-        return {**report, "problems": [f"{PATH} is not a regular file."], "success": False}
+    # A link, as the file or as the folder holding it, could read outside the target.
+    if path.is_symlink() or path.parent.is_symlink():
+        return {**report, "problems": [f"{PATH} is reached through a symbolic link."], "success": False}
     try:
         data = path.read_bytes()
     except OSError as error:

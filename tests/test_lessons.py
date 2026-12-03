@@ -68,17 +68,20 @@ def test_check_ignores_byte_order_marks_and_crlf(forge, tmp_path):
     assert report["success"] and report["bytes"] == 12_000, report
 
 
-def test_check_refuses_a_linked_lessons_file(forge, tmp_path):
-    # A link could read outside the target.
-    path = tmp_path / ".forge/lessons.md"
-    path.parent.mkdir()
-    (tmp_path / "lessons.md").write_text(ENTRY)
+@pytest.mark.parametrize("link", [".forge/lessons.md", ".forge"])
+def test_check_refuses_a_lessons_file_reached_through_a_link(forge, tmp_path, link):
+    # A link, as the file or as the folder holding it, could read outside the target.
+    outside, target = tmp_path / "outside", tmp_path / "target"
+    outside.mkdir()
+    (outside / "lessons.md").write_text(ENTRY)
+    (target / link).parent.mkdir(parents=True)
     try:
-        path.symlink_to(tmp_path / "lessons.md")
+        (target / link).symlink_to(outside / "lessons.md" if link.endswith(".md") else outside)
     except OSError as error:
         pytest.skip(f"symlinks unavailable: {error}")
-    assert forge.lessons.check(tmp_path) == {"path": ".forge/lessons.md", "entries": 0, "bytes": 0,
-                                             "problems": [".forge/lessons.md is not a regular file."], "success": False}
+    assert forge.lessons.check(target) == {"path": ".forge/lessons.md", "entries": 0, "bytes": 0,
+                                           "problems": [".forge/lessons.md is reached through a symbolic link."],
+                                           "success": False}
 
 
 @pytest.fixture
