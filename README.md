@@ -171,9 +171,7 @@ code, prefer direct flow. [Preservation checks](skills/zagrosi-implement/referen
 gate completion but cannot prove coverage. Runtime sources are
 hash-checked; writes are locked and atomic.
 
-[Suite comparisons](examples/evals/coding/README.md#manifest-driven-suites)
-use frozen tasks, isolated checks and blind review;
-[historical results](https://github.com/zagrosi-code/zagrosi-forge/blob/557c5be148189b659e6f146095a9328ed50e8728/examples/evals/coding/behavior-contract-results-2026-10-02.md)
+[Historical results](https://github.com/zagrosi-code/zagrosi-forge/blob/557c5be148189b659e6f146095a9328ed50e8728/examples/evals/coding/behavior-contract-results-2026-10-02.md)
 keep failures.
 
 ## Privacy and data
