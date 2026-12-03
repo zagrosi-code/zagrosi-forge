@@ -166,6 +166,13 @@ def implement_progress(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
     if not getattr(args, "implementation_root", None) and direct.active(planning_dir):
         return direct.redirect(planning_dir)
+    unproven = args.stage in _state.UNPROVEN_OUTCOMES
+    if not unproven and any(getattr(args, name, None) for name in ("reason", "receipt", "requirement")):
+        return state_first.failure(planning_dir, "outcome-unsupported", "--reason, --receipt and --requirement belong to "
+                                   "--stage blocked or disputed.")
+    if unproven and (getattr(args, "implementation_root", None) or state_first.active(planning_dir)):
+        return state_first.failure(planning_dir, "outcome-unsupported", "Blocked and disputed outcomes need an ordinary "
+                                   "plan; state-first and detached plans do not record them.")
     if not getattr(args, "implementation_root", None) and state_first.active(planning_dir):
         return state_first.progress(args, planning_dir)
     if state_first.options_used(args):
@@ -175,6 +182,8 @@ def implement_progress(args: argparse.Namespace) -> int:
         from . import detached_progress as _detached_progress
 
         return _detached_progress.detached_implement_progress(args)
+    if args.stage != "started" and not unproven and (error := _state.reopen_error(planning_dir, args.section)):
+        return state_first.failure(planning_dir, "section-unproven", error)
     state_dir = planning_dir / "implementation"
     state_dir.mkdir(parents=True, exist_ok=True)
     path = state_dir / "forge-progress.json"
@@ -186,6 +195,13 @@ def implement_progress(args: argparse.Namespace) -> int:
         "result": args.result,
         "notes": args.notes,
     }
+    if unproven:
+        try:
+            event.update(_state.unproven_outcome(planning_dir, args.section, reason=getattr(args, "reason", None),
+                                                 receipt=getattr(args, "receipt", None),
+                                                 requirement=getattr(args, "requirement", None)))
+        except (OSError, ValueError) as exc:
+            return state_first.failure(planning_dir, "outcome-evidence", str(exc))
     try:
         event["snapshot"] = _state.contract_snapshot(planning_dir, args.section)
     except (OSError, ValueError) as exc:

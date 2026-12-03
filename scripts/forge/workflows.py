@@ -442,6 +442,8 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
             },
             1,
         )
+    if error := _state.reopen_error(planning_dir, args.section):
+        return _output.print_json({"success": False, "error_code": "section-unproven", "error": error, "section": args.section}, 1)
     compact = _markdown.is_lean_depth(_artifacts.planning_depth(planning_dir))
     verification = _markdown.normalize_repeated(args.verification)
     verification_result = verification_evidence.section_result(args, planning_dir, target_dir)
@@ -520,6 +522,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
         progress,
         dependencies,
         _state.completed_sections(planning_dir, state, target_dir=target_dir),
+        planning_dir=planning_dir,
     )
     payload = {
         "success": postflight is None or postflight["success"],
