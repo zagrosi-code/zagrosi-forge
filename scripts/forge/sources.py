@@ -83,6 +83,7 @@ TEST_MANIFEST = {
     "test_install_config_safety.py": "7214d15f4410b4b5d49bf1be558c83c2e713d2c2d7bb2c90f776814b53d247ba",
     "test_installation.py": "a8038ce8997a688fc27ac999062a855fde19a0adea178c16901576feda6c6090",
     "test_installation_contract.py": "b9a3c6df98bd94f46059ed1f9b29ef7dcd914f222570a1a9957804532d4000c6",
+    "test_integrity.py": "c1c3a0dc660492f8d98614e71173b3c56d0ea705081b78273bcff66dca30113a",
     "test_interview.py": "8e32056374b22a4247f916c3da205ceebd084ce66da0d79a2edebf4f0df4198b",
     "test_invoice_contract.py": "2e3ca21e6dd00c8efd134e66658cd2efe1816b32cc95ac41f78dcf3632832f23",
     "test_mutable_state.py": "c2a1bd08ce23094d4001a7e1998beac79c4c4ecf06f39dcf84a821ad86287b9e",
@@ -167,7 +168,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "fc5c7a19ee38133bf0bf46142636015448885be889cf8fb595381207ed4d58a7",
     "test_workflow_sequences.py": "b1f18dff1358350530bbb3dcaabb8910c7d12fca9c8934278719c00be43e67f0",
-    "test_zagrosi_skills.py": "a93f603e6fd0cb3d0a1ce718d6f719687d743f8808b6fc0a385a6b62ce29c53a"
+    "test_zagrosi_skills.py": "5b961c2a21be711af69c4ef84cbf07868bfd779363d177eb95e7588828337ff4"
 }
 # END TEST MANIFEST
 
