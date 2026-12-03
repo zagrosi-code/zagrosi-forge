@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.30 — debug fixes tied back to the spec
+## 0.7.31 — debug fixes tied back to the spec
 
 - A debug fix names the requirement it restores: `debug-record --fix "{change}" --req REQ-003 -- {check}`. Forge refuses a requirement the plan lacks, or any `--req` while the plan's contract does not hold, checks again as it saves the fix, and names the spec it read. A [Direct](../skills/zagrosi-implement/references/direct.md) record keeps no requirements, so its fixes take no `--req`; a state-first plan's requirements include the IDs in its `plan.md`, and without any its fixes take none either.
 - The fix's check must first be captured failing in the same case and directory, after any passing fix, and the tree must have changed since its latest failing run, a failed fix's run included. Unless the check is the symptom's reproduction, the reproduction runs again as evidence after the fix, on the tree the check runs on, and the fix passes only when both pass. Each captured run records the tree it saw. Forge no longer reruns a saved reproduction itself, so it runs only commands the caller wrote.
@@ -9,6 +9,18 @@
 - Captured debug runs record their directory and spend the plan's verification allowance wherever they run, as other helper checks do; `debug-record --allowance-seconds` raises it, and a symptom or fix it cut short is refused with that reason. Runs saved before this release kept no directory and match any, so an open case can still be fixed. A run that cannot run (exit 126 or 127), times out or leaves processes behind proves nothing, so it is refused as a symptom or a fix and never counts as a red run. An entry is refused when another call opened a new case while it ran, and a re-hashed entry whose fields have the wrong types reads as damaged.
 - A damaged record's remedy now leads `status`, even with a plan. `status --path` accepts the record path, and `--pretty` shows the case, and how a captured run ended, instead of a false `Next entry` line. Fixes saved before this release show only what their reproduction ran and how it ended.
 - Known limit: a case kept in another planning directory inside the target, and not ignored by Git, is ordinary source for this plan, so its entries stale this plan's receipts.
+
+No model trials were run for this release.
+
+## 0.7.30 — one-line code spans no longer open fences
+
+- A line that starts with a one-line code span, such as ```` ```make check``` runs the suite. ````, no longer opens a code fence when Forge reads Markdown. CommonMark forbids backticks in a backtick fence's info string, so GitHub shows that line as inline code. Before, every gate skipped the rest of the file after such a line, up to the next bare fence:
+  - plan gates missed the headings, owned files and cases that followed;
+  - verification and review checks failed with an unclosed fence;
+  - decision logs that followed went unchecked.
+- A code span that closes at the start of such a line now ends there, as on GitHub, so an HTML comment after it is still removed and a link inside it is not followed.
+- In a brief without requirement IDs, such a line now counts as brief content that Contract source links must cover.
+- Ordinary backtick fences, and tilde fences whose info string holds backticks, open as before.
 
 No model trials were run for this release.
 

@@ -51,15 +51,18 @@ def invoke(forge, capsys, *args: str) -> tuple[int, dict]:
     return code, json.loads(capsys.readouterr().out)
 
 
+SEMANTIC_GATES = (
+    "lint-plan", "lint-plan-artifacts", "lint-sections", "traceability",
+    "lint-implementation-readiness", "lint-artifact-schema", "lint-review-integration",
+)
+
+
 @pytest.mark.parametrize("depth", ["lean", "fast", "standard", "deep"])
 def test_two_file_plan_passes_semantic_gates_at_each_depth(forge, tmp_path, capsys, depth):
     planning = make_plan(tmp_path / "planning", depth)
     initial_files = {p.relative_to(planning) for p in planning.rglob("*") if p.is_file()}
     source = (planning / "spec.md").read_bytes()
-    for command in (
-        "lint-plan", "lint-plan-artifacts", "lint-sections", "traceability",
-        "lint-implementation-readiness", "lint-artifact-schema", "lint-review-integration",
-    ):
+    for command in SEMANTIC_GATES:
         code, payload = invoke(forge, capsys, command, "--planning-dir", str(planning), "--strict")
         assert code == 0, (command, payload)
         assert payload["success"] is True
@@ -179,6 +182,19 @@ def test_fenced_review_example_cannot_count_as_review(forge, tmp_path, capsys):
         code, payload = invoke(forge, capsys, command, "--planning-dir", str(planning))
         assert code == 1, payload
         assert not payload["success"]
+
+
+@pytest.mark.parametrize("heading", ["## Dependencies\n", "## Review\n"])
+def test_one_line_code_span_keeps_plan_gates_reading(forge, tmp_path, capsys, heading):
+    planning = make_plan(tmp_path / "planning")
+    section = planning / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text().replace(heading, heading + "```normalize``` stays the only entry point.\n"))
+    failing = {}
+    for command in SEMANTIC_GATES:
+        code, payload = invoke(forge, capsys, command, "--planning-dir", str(planning), "--strict")
+        if code:
+            failing[command] = sorted({item["code"] for item in payload.get("findings", [])})
+    assert not failing
 
 
 def test_context_budget_counts_canonical_section_once(forge, tmp_path, capsys):
