@@ -115,6 +115,14 @@ def home_env(home: Path, codex_home: Path | None = None) -> dict[str, str]:
     return env
 
 
+def without_user_excludes(repo: Path) -> None:
+    """Point Git in `repo` at an empty excludes file, so only the repository's own rules ignore files."""
+    excludes = repo / ".git" / "no-excludes"
+    excludes.write_bytes(b"")  # Not the null device, which Windows Git refuses as an excludes file.
+    subprocess.run(["git", "-C", str(repo), "config", "core.excludesFile", excludes.as_posix()], check=True,
+                   capture_output=True, timeout=10)
+
+
 def load_zagrosi_module(script: Path = SCRIPT):
     from runtime_support import load_runtime
     return load_runtime(script)

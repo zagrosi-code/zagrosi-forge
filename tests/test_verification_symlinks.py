@@ -1,5 +1,6 @@
 """Verification binds directory-link entries without opening or traversing them."""
 
+import errno
 from pathlib import Path
 import subprocess
 
@@ -99,6 +100,32 @@ def test_dangling_directory_link_becoming_resolvable_invalidates_receipt(workspa
     assert not forge.verification.integration_report(planning, target)["success"]
     verify(workspace, capsys)
     assert forge.verification.integration_report(planning, target)["success"]
+
+
+@pytest.mark.parametrize("winerror", [None, 123], ids=["einval", "winerror-123"])
+def test_unresolvable_links_bind_like_missing_targets(workspace, monkeypatch, winerror):
+    """Windows reports a link it cannot resolve with EINVAL or WinError 123, not FileNotFoundError."""
+    forge, planning, target = workspace
+    link = target / "unresolvable"
+    symlink(link, "missing", directory=False)
+    inputs = forge.mutable_inputs
+
+    def observe():
+        return inputs.verification_snapshot(planning, target), inputs.code_observations(target, [link.name])
+
+    missing = observe()
+    real_stat = Path.stat
+
+    def stat(path, *, follow_symlinks=True):
+        if follow_symlinks and path.name == link.name:
+            error = OSError(errno.EINVAL, "The filename, directory name, or volume label syntax is incorrect")
+            if winerror is not None:
+                error.winerror = winerror
+            raise error
+        return real_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert observe() == missing
 
 
 @pytest.mark.parametrize("git", [False, True], ids=["filesystem", "git"])

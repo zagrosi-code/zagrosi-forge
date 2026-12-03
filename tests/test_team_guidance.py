@@ -25,6 +25,9 @@ def test_each_workflow_routes_to_the_shared_collaboration_contract(name):
     skill = ROOT / 'skills' / name / 'SKILL.md'
     targets = {(skill.parent / value).resolve() for value in links(skill) if not value.startswith(('https:', '#'))}
     assert REFERENCE in targets
+    # A solo run skips the long contract; any other status of a Git target, an error included, follows it.
+    text = ' '.join(skill.read_text(encoding="utf-8").split())
+    assert re.search(r'For a Git target, run [^.;]+ and, unless it reports `unconfigured`, follow \[team coordination\]', text)
 
 
 @pytest.mark.parametrize('path', [GUIDE, REFERENCE])

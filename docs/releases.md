@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.31 — opt-in project hooks
+## 0.7.29 — opt-in project hooks
 
 - New `hooks install --host claude|codex --planning-dir <run> [--stop-gate] [--dry-run]` writes Forge's [project hooks](../skills/zagrosi-forge/references/hooks.md) into `.claude/settings.json` or `.codex/hooks.json`. Other settings and hooks stay as they were, a reinstall replaces only Forge's entries, and `--dry-run` prints the exact file without writing it. `hooks uninstall` removes only Forge's entries. Install refuses user configuration, a symbolic link anywhere on the settings path, a folder without a Forge run and unreadable files. The plugins still ship no hooks.
 - Each hook runs the helper, which answers from the run's records:
@@ -10,6 +10,67 @@
   - **Stop gate** (opt-in): blocks a stop once while a section is unrecorded, a receipt is stale or the final integration receipt is missing, and names the exact postflight command.
 - Only the Stop gate blocks. Without a run, hooks print nothing. On errors they exit 1, which both hosts report without blocking, including when Forge has moved and the helper is gone.
 - `hooks self-test` runs every installed entry with sample events and compares its answers with what Forge computes from the same records. It refuses entries whose run is gone.
+
+No model trials were run for this release.
+
+## 0.7.27 — differential check for behavior-preserving cleanup
+
+- New `differential-check` helper command. It runs the probes declared in `{planning_dir}/differential-probes.json` on the base and on the change and compares canonicalized results. The base is the merge base with `--base`, by default the default branch; an unchanged tree is refused as proving nothing, and so is a default branch that already holds commits made since implement-setup. Both sides are copies made the way the mutation gate makes them, secrets dropped unless kept with `--keep-env`; in the base copy every path the change touched returns to the base commit. Plan text never runs unseen: the first call lists every probe in full, every example input included, and returns `next_command` with `--approve` and the probes' digest; probes too large to list in full are refused.
+- Two probe kinds: **command probes** (literal argv, stdin and input files; exit code, stdout and stderr compared after declared `paths`, `timestamps`, `addresses` or regex normalizations) and **Python callable probes** (`module:function` with examples or a corpus; without either, up to 100 inputs generated from type hints of primitive and container types, edge samples first, fixed seed). Each probe runs twice on the base, which must agree with itself. A callable whose module or code lies outside the copy is refused before it is imported or called; a result with no comparable state and a probe file that would replace a copy's file are errors.
+- Divergences are findings with a reproducer: the probe and the input, with both results. The record under `implementation/verification/differential.json` claims equivalence only for the exercised inputs it lists, and binds the probes, the base commit and the current sources by digest.
+- When probes are declared, final `postflight --phase implement` adds a `differential-equivalence` gate that fails on a divergence, a probe error, a missing or stale record (probes, base or sources changed), an edited record, or a record whose probes file was deleted.
+- Evidence statements under `.forge/evidence/` never count as a change, files Git skips reading are refused (`differential-hidden-index-state`), and findings redact secrets the way receipts do. The check takes no verification lock, so `implement-verify --section` can capture it and a divergence can end a section with `--stage blocked`.
+- The [cleanup skill](../skills/zagrosi-cleanup/SKILL.md) points to the new [differential check reference](../skills/zagrosi-cleanup/references/differential.md).
+
+No model trials were run for this release.
+
+## 0.7.26 — sturdier verification inputs
+
+- In a Git target, untracked bytecode and test-runner caches (`__pycache__/`, `*.pyc`, `*.pyo`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`) are no longer verification inputs, as outside Git. Before, a Python `test_command` in a target whose ignore rules miss `__pycache__/` wrote bytecode, and `implement-verify` refused its own passing capture with `changed_components: ["source"]`. Bytecode that Git tracks, and every other untracked file, still counts. `attest-build` and `attest-verify` skip only untracked bytecode in `__pycache__/`.
+- A link whose target cannot be resolved, which Windows reports with errors such as `WinError 123` or `EINVAL` rather than as a missing file, now binds like a link to a missing target. Before, verification snapshots failed with a traceback.
+- When the declared `test_command` cannot bind, `status`, in full and compact output, gives the reason as `test_command_error`, the same text the `implement-verify` refusal and plan postflight give. Before, it showed only the `<command> <argument>` placeholders.
+
+No model trials were run for this release.
+
+## 0.7.25 — honest blocked and disputed outcomes
+
+- An ordinary section can now end `blocked`, when something it needs is missing, or `disputed`, when its contract is wrong, instead of done: `implement-progress --stage blocked|disputed --reason "<one line>"` cites `--receipt`, `--requirement` or both. The receipt must be this section's current `implement-verify --section` capture that failed with the check's own nonzero exit, or that `implement-verify` stopped at its timeout (exit 124 with the elapsed seconds), against current inputs; the requirement must be a `REQ-*` the section names. Manual evidence, other paths, stale or passing receipts, exits 125, 127 and 130, which are not the check's verdict, and placeholder or multi-line reasons are refused. The progress event keeps the reason and evidence, including the receipt's SHA-256. State-first and detached plans refuse outcomes.
+- An outcome stands, even after inputs change, until `--stage started` reopens the section; until then that section takes no other progress stage, not even a new outcome, and `implement-record-section` refuses it. A section with required compatibility checks must be activated first, so an outcome never blocks its activation.
+- Unproven sections never count complete. `status`, `next-section`, `implement-setup` and section records list `unproven_sections` with their reasons and evidence and never offer them in `ready_sections`, so a host cannot dispatch them as parallel work. When nothing else is ready, `next_section` still names one, and its entry stops with only the postflight command. Final postflight fails `unproven-sections` with one `section-blocked` or `section-disputed` finding per section and still runs the test-integrity scan. `attest-build` refuses with `unproven-sections`, naming each with its reason. `--pretty` lists them as `Unproven:` lines before other details.
+- [Blocked or disputed](../skills/zagrosi-implement/references/verification.md#blocked-or-disputed) says how to end a section; at Finish, list unproven sections first, claim only recorded sections done and ask the user to rule.
+
+No model trials were run for this release.
+
+## 0.7.24 — redacted receipts, visible index flags
+
+- Verification receipts redact secrets from their stdout and stderr tails before anything is written: private-key blocks (also JSON-escaped, behind a line prefix such as pytest's `E   + `, or cut by the 2,000-byte tail limit), known token formats, `Authorization` and `Bearer` credentials, URL passwords, and `name=value` or `"name": "value"` pairs whose name marks a secret. Failure lines, paths, `file:line` locations, traceback source and values under 8 characters stay, and the same output always redacts the same way.
+- The integrity scan reads the files Git's assume-unchanged or skip-worktree flags hide. A hidden test or config file is a blocking `hidden-index-state` flag that names the command clearing it, and its edits are scanned like any other. Patch-scope lists hidden edits, and Direct refuses to start or record while a test or config file is hidden. Files a sparse checkout leaves out count as hidden too, since an agent can set one up.
+- The README offers Codex and Claude reviews only. Since Google's 2026-06-18 cutoff, free, Google AI Pro and Ultra logins no longer reach the Gemini CLI; Code Assist Standard or Enterprise, Google Cloud and paid API-key logins still do, and `provider-review` still runs them.
+
+No model trials were run for this release.
+
+## 0.7.23 — proof-carrying pull requests
+
+- `attest-build` writes an [in-toto Statement v1](attestations.md) for a finished compact plan to `.forge/evidence/<planning path>.intoto.json`. Its subject is the Git tree without statements, so committing the statement keeps it valid. Its predicate, `https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1` ([schema](../scripts/forge/schemas/forge-evidence-v1.schema.json)), lists:
+  - the requirements and the sections covering each
+  - each section's red runs before its green run, late red runs before integration, green run, review, notes and compatibility mode
+  - the integration run and the Finish rulings with the reviewer's model
+  - the SHA-256 of every planning file and receipt it was lifted from
+
+  Build refuses, each with an error code and the next step, a dirty tree, unfinished sections, a failed or stale integration run, a capture that failed after it, missing rulings, partly committed records, records Git converts on checkout, runs that finish before they start, statement paths Git ignores, planning paths that signing would split, and plans another checkout could not resolve. It warns when a recorded string names the checkout or home folder.
+- `attest-verify` rechecks statements offline: the tree as the only subject, a clean checkout, the schema, real dates and runs that finish after they start, every section built and every requirement covered with none unknown, passing runs, and red runs that failed in order; a capture that never ran (exit 126 or 127) is not red. Where the planning folder is present it rehashes every record and, under the Forge release that built the statement, recollects the predicate. It reads statements as data, refuses repeated keys, `NaN`, out-of-range numbers, nesting past 64 levels and files over 16 MiB, and never runs a recorded command. `--changed-since`, `--predicate-output` and `--require-records` serve CI; `--pretty` lists each statement with its problems, and refusals with their dirty paths or remaining sections.
+- [Attestations](attestations.md) gives a GitHub Actions recipe: pull requests and pushes run the same strict checks, one changed statement each, and print the report on failure; pushes to the default branch sign keylessly with `actions/attest@v4`; consumers check with `gh attestation verify` pinned to the signing workflow and `refs/heads/main`. This repository does not sign its own statements yet.
+- Implement's [Finish](../skills/zagrosi-implement/references/finish-review.md) ends with an attest step when commits are authorized: build, verify and commit the statement after the final postflight.
+- Receipts ignore statements under `.forge/evidence/`, so a statement committed after the integration capture keeps them current.
+
+No model trials were run for this release.
+
+## 0.7.22 — lean route card and gated references
+
+- A one-page [lean route](../skills/zagrosi-forge/references/lean-route.md) gives a one-section `lean` run its command sequence, a section skeleton that passes the strict lean plan gates, and when to read each longer reference. Its one review runs on the [most capable tier](../skills/zagrosi-forge/references/providers.md#model-tiers), and its commands record the models that planned, wrote and reviewed. At `lean`, Forge's router sends a feature or a fix with a known cause there first; the card turns away state-first, Direct, detached and sealed runs. Plan and Implement send one lean section there instead of the plan and section formats and, when its fresh review saw the final diff and the integrity scan flags nothing, the whole-change review; a lean run builds the [review map](../skills/zagrosi-implement/references/review-map.md) only for a PR body. Cleanup's route now excludes any request with a new feature, bug fix or intended behavior change.
+- For a Git target, every skill follows [team coordination](../skills/zagrosi-forge/references/collaboration.md) unless `team status` reports `unconfigured`; any other status, an error included, still follows it. An unconfigured status now says: `No team is configured; skip team coordination and work solo.`
+- The [engineering standard](../skills/zagrosi-implement/references/engineering.md) keeps only its core rules, now 1,946 characters. Performance guidance and dependency versions, with the npm probe, sit beside the [worked lookup example](../skills/zagrosi-implement/references/lookup-example.md), read when a change affects cost or a dependency. The resource, call and boundary probes and full-compatibility rules moved to [compatibility checks](../skills/zagrosi-implement/references/compatibility.md), read for a refactor or a change to existing behavior, and the simplification examples to [Cleanup](../skills/zagrosi-cleanup/SKILL.md). The reviewer reads those linked parts for the same kinds of change.
+- Tests cap the card at 4,000 characters and the engineering core at 2,000, and run the card's commands end to end on a fresh repository. A one-section lean run without a compatibility pair, review findings or scan flags now reads the Forge, Plan and Implement skills, the card, research, review and the engineering core: 28,816 characters, down from 66,523 when it also read team coordination, the plan and section formats, compatibility checks, the whole-change review and the full engineering standard.
 
 No model trials were run for this release.
 

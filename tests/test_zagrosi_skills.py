@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
 
 from forge_test_helpers import (
@@ -12,6 +13,7 @@ from forge_test_helpers import (
     load_zagrosi_module,
     run_cmd,
 )
+from test_team_git import git
 
 
 def test_new_commands_are_discoverable() -> None:
@@ -151,6 +153,15 @@ def test_skill_files_fit_codex_byte_cap() -> None:
     assert sizes
     oversized = {path: size for path, size in sizes.items() if size > 8_000}
     assert not oversized, f"SKILL.md files over Codex's 8,000-byte cap: {oversized}"
+
+
+LEAN_ROUTE = ROOT / "skills/zagrosi-forge/references/lean-route.md"
+
+
+def test_lean_route_references_stay_small() -> None:
+    # A lean run reads both every time; longer guidance waits behind their links until it applies.
+    for path, cap in ((LEAN_ROUTE, 4_000), (ROOT / "skills/zagrosi-implement/references/engineering.md", 2_000)):
+        assert len(path.read_text(encoding="utf-8")) <= cap, path
 
 
 def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
@@ -649,3 +660,94 @@ def test_forge_routes_unknown_causes_to_debug() -> None:
     assert re.search(r"(?<!un)known cause", plan) and "unknown" not in plan
     triage = " ".join(USER_TEST_SKILL.read_text().split()).split("## Triage and fix", 1)[1]
     assert "diagnosing with [Debug](../zagrosi-debug/SKILL.md)" in triage.split("## Report", 1)[0]
+
+
+def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
+    _, router = skill_parts(ROOT / "skills/zagrosi-forge/SKILL.md")
+    rows = [line for line in router.splitlines() if line.startswith("| ")]
+    feature = next(row for row in rows if "then Implement" in row)
+    cleanup = next(row for row in rows if "[Cleanup](../zagrosi-cleanup/SKILL.md)" in row)
+    # A lean run reads the card before Plan; a feature or fix never routes to Cleanup.
+    assert feature.index("](references/lean-route.md)") < feature.index("](../zagrosi-plan/SKILL.md)")
+    assert rows.index(feature) < rows.index(cleanup)
+    assert "with no new feature, bug fix or intended behavior change" in cleanup
+    # Plan and Implement send one lean section back to the card instead of the longer formats.
+    for skill in ("zagrosi-plan", "zagrosi-implement"):
+        assert "](../zagrosi-forge/references/lean-route.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text(), skill
+    card = LEAN_ROUTE.read_text(encoding="utf-8")
+    for link in re.findall(r"\]\(([^)]+)\)", card):
+        path, _, anchor = link.partition("#")
+        assert (LEAN_ROUTE.parent / path).is_file(), link
+        heading = rf"^#+ {anchor.replace('-', ' ')}$"
+        assert not anchor or re.search(heading, (LEAN_ROUTE.parent / path).read_text(), re.M | re.I), link
+    # The run below takes the not_required path with a clean scan, so pin the other paths' wording.
+    rules = " ".join(card.split())
+    for rule in ("not for state-first, Direct, detached or sealed runs", "change to existing behavior declares `required`",
+                 "For `required`, capture the baseline now", "rerun its checks with `--stage candidate`",
+                 "With no flag and a review that saw the final diff", "Deferred: {deferrals}",
+                 "otherwise follow the [whole-change review]", "from any confirmed finding, debug lesson or surprise",
+                 "(../../zagrosi-implement/references/review-map.md): proof for a PR body",
+                 # This review replaces the whole-change review, so it runs on that role's tier.
+                 "Review in a fresh context on the [most capable tier](providers.md#model-tiers)"):
+        assert rule in rules, rule
+
+    # Run the card's commands in order on a fresh Git target, doing each step's work before its command:
+    # a renamed option, a skeleton the gates reject or a lost or reordered step fails here.
+    forge = load_zagrosi_module()
+    commands = next(action for action in forge.cli.build_parser()._actions
+                    if isinstance(action, argparse._SubParsersAction)).choices
+    target, planning = tmp_path / "repo", tmp_path / "planning"
+    (target / "src").mkdir(parents=True)
+    (target / "tests").mkdir()
+    (target / "src/labels.py").write_text("def normalize(value):\n    return value\n")
+    # Like a real Python repository, ignore bytecode: captures bind untracked files, and the check writes some.
+    (target / ".gitignore").write_text("__pycache__/\n")
+    for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "Start")):
+        git(target, *args)
+    planning.mkdir()
+    (planning / "spec.md").write_text("Trim label edges.\nKeep case and inner spaces.\n")
+    check = [sys.executable, "tests/test_labels.py"]
+    values = {"plugin_root": str(ROOT), "target_dir": str(target), "spec_file": str(planning / "spec.md"),
+              "planning_dir": str(planning), "sections_dir": str(planning / "sections"),
+              "section": "section-01-contract", "test command": shlex.join(check),
+              "observed failure": "ImportError: no trim_label", "file": "src/labels.py",
+              "model": "writer-model", "review model": "reviewer-model",
+              "test file": "tests/test_labels.py", "deferrals": "none"}
+    steps = card.split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
+    called = []
+    for span in re.findall(r"`([^`]+)`", steps):
+        argv = shlex.split(span)
+        if argv[0] not in commands:
+            continue
+        called.append(" ".join(argv[:2 if argv[0] == "team" else 1]))
+        if "--" in argv:
+            argv = [*argv[:argv.index("--") + 1], *check]
+        argv = [re.sub(r"\{([^{}]+)\}", lambda match: values[match[1]], value) for value in argv]
+        if argv[:3] == ["postflight", "--phase", "plan"]:
+            index = planning / "sections/index.md"
+            index.write_text(index.read_text().replace("<!-- FORGE_SCAFFOLD -->\n", "").replace(
+                "runtime: TODO", "runtime: python").replace("test_command: TODO", "test_command: python tests/test_labels.py"))
+            skeleton, = re.findall(r"(?ms)^````markdown\n(.*?)^````$", card)
+            (planning / "sections/section-01-contract.md").write_text(skeleton)
+        elif "red" in argv:
+            (target / "tests/test_labels.py").write_text(
+                'import sys\nsys.path.insert(0, "src")\nfrom labels import trim_label\n'
+                'assert trim_label(" Ada  Lovelace ") == "Ada  Lovelace"\n')
+        elif argv[0] == "implement-verify":
+            with (target / "src/labels.py").open("a") as source:
+                source.write("\n\ndef trim_label(value):\n    return value.strip()\n")
+        code = forge.entrypoint.main(argv)
+        payload = json.loads(capsys.readouterr().out)
+        # A string message keeps the whole payload; pytest truncates a tuple's repr and hides the reason.
+        assert code == 0 and payload["success"], f"{shlex.join(argv)}\n{json.dumps(payload, indent=1)}"
+        if argv[0] == "implement-verify":
+            values["receipt"] = payload["receipt_path"]
+    assert called == ["team status", "plan-setup", "postflight", "implement-setup", "implement-progress",
+                      "implement-verify", "implement-record-section", "integrity-scan", "implement-progress",
+                      "postflight"]
+    # The saved rulings close the whole-change review; a reworded note would leave it due without failing a gate.
+    assert forge.actions.whole_change_review(planning)["state"] == "done"
+    # The models that planned, wrote and reviewed are on record, as model tiers require.
+    assert json.loads((planning / "zagrosi_plan_config.json").read_text())["model"] == "writer-model"
+    saved = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"]
+    assert (saved[values["section"]]["model"], saved[values["section"]]["review_model"]) == ("writer-model", "reviewer-model")

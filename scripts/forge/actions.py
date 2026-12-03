@@ -33,15 +33,6 @@ FINISH_ACTIONS = {
 OBJECT_NAME = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
-def _integration_command(planning_dir: Path) -> tuple[list[str], list[str]]:
-    from .verification import integration_command
-
-    try:
-        return integration_command(planning_dir)
-    except ValueError:
-        return [], ["<command>", "<argument>"]
-
-
 def implementation_profile(planning_dir: Path, profile: str | None = None) -> str:
     if profile is not None:
         return profile
@@ -146,12 +137,17 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
         payload["test_command"] = sections.check_section_progress(planning_dir).get("project_config", {}).get("test_command")
         review = payload["whole_change_review"] = whole_change_review(planning_dir)
         if not integration["success"]:
-            environment, argv = _integration_command(planning_dir)
+            from .verification import host_shell_inputs, integration_command
+
+            try:
+                environment, argv = integration_command(planning_dir)
+            except ValueError as exc:
+                # The implement-verify refusal and plan postflight give this same reason.
+                environment, argv = [], ["<command>", "<argument>"]
+                payload["test_command_error"] = str(exc)
             commands["verify_integration"] = command("implement-verify", "--planning-dir", str(planning_dir),
                                                      "--target-dir", target, "--", *argv)
             if environment:
-                from .verification import host_shell_inputs
-
                 payload["integration_inputs"] = host_shell_inputs(environment)
         payload["next_action"] = (
             "repair the file at whole_change_review.path, then check status again"
