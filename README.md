@@ -15,7 +15,7 @@ Forge is a Claude Code and Codex plugin that takes a task from brief to tested,
 reviewed change.
 
 - **Plans first:** requirements, owned files and proving tests; [examples](skills/zagrosi-forge/references/examples.md) settle ambiguity.
-- **Builds test-first**, saves progress to disk and [attests](docs/attestations.md) the result; another session or host resumes it.
+- **Builds test-first** with sealed tests, a mutation gate and [attestations](docs/attestations.md); any session or host resumes it from disk.
 - **Behavior-preserving cleanup:** passing checks run before the edit and replay unchanged after.
 - **Optional second opinions:** Codex, Claude or Gemini review one packet; one agent writes.
 
@@ -138,7 +138,7 @@ stacked PRs, checks and deployment ([example](examples/release-handoff/README.md
 |---|---|
 | Project | `project-manifest.md` and child `spec.md` files |
 | Plan | `sections/index.md` and ordered sections with tests, evidence, risks and review |
-| Implement | Code, tests and machine-readable section records |
+| Implement | Code, tests, section records, [review map](skills/zagrosi-implement/references/review-map.md) |
 | Cleanup | Simpler code, preserved behavior and regression evidence |
 | User test | Task outcomes and findings |
 | Debug | Root cause and tested fix |

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from forge_test_helpers import declare_test_command
 from test_compact_plan import SECTION
 from test_compatibility_checks import CHECK, COMMAND, activate, block, contract, run
 from test_verification_receipts import invoke, verify_args, workspace
@@ -16,6 +17,12 @@ from test_verification_receipts import invoke, verify_args, workspace
 
 STALE = "Verification inputs changed; rerun verification against the current source and contract."
 OUTCOMES = [(0, False, "passed"), (3, False, "failed"), (124, True, "timed_out")]
+
+
+@pytest.fixture(autouse=True)
+def declared_command(workspace):
+    """Plans declare COMMAND, the integration argv these tests capture."""
+    declare_test_command(workspace[1], *COMMAND)
 
 
 def fake_executor(forge, monkeypatch):
@@ -87,6 +94,7 @@ def test_exact_duration_survives_capture_and_returned_summary(workspace, capsys,
 
 def test_old_fresh_receipt_without_duration_remains_reusable(workspace, monkeypatch):
     forge, planning, target = workspace
+    declare_test_command(planning, "fixture-command")
     old = saved_receipt(workspace)
     path = forge.verification.receipt_path(planning)
     before = path.read_bytes()
@@ -209,6 +217,7 @@ def test_unequal_malformed_known_fields_report_snapshot(workspace, monkeypatch, 
 @pytest.mark.parametrize("field", ["version", "source_file_count"])
 def test_existing_full_snapshot_equality_precedes_diagnostic_shape_checks(workspace, monkeypatch, field):
     forge, planning, target = workspace
+    declare_test_command(planning, "fixture-command")
     receipt = saved_receipt(workspace)
     current = copy.deepcopy(receipt["snapshot"])
     receipt["snapshot"][field] = True if field == "version" else float(current[field])
@@ -405,6 +414,7 @@ def test_output_metadata_absence_does_not_invent_counts_or_completeness(workspac
 def test_output_metadata_counts_utf8_bytes_and_distinguishes_stream_truncation(workspace, capsys):
     program = "import sys; sys.stdout.buffer.write(('é' * 1200).encode('utf-8')); sys.stderr.buffer.write('Ω!'.encode('utf-8'))"
     command = [COMMAND[0], "-c", program]
+    declare_test_command(workspace[1], *command)
     code, result = invoke(workspace, capsys, *verify_args(workspace, "--timeout", "10", "--", *command))
     receipt = json.loads(Path(result["receipt_path"]).read_text())
     assert code == 0 and result["success"]

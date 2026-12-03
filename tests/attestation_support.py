@@ -5,18 +5,21 @@ from __future__ import annotations
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import time
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, declare_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
 PLAN = "planning/feature"
 STATEMENT = f".forge/evidence/{PLAN}.intoto.json"
 RULINGS = "Whole-change rulings: test-model: No findings."
+# Every capture runs the plan's declared test_command, as integration must; the exit code comes from the environment.
+CHECK = (sys.executable, "-c", "import os; raise SystemExit(int(os.environ['FORGE_TEST_EXIT']))")
 
 
 def forge():
@@ -51,14 +54,18 @@ def new_repository(repo: Path, *, ignore: str = "") -> Path:
     if ignore:
         (repo / ".gitignore").write_text(ignore)
     make_plan(repo / PLAN)
+    declare_test_command(repo / PLAN, *CHECK)
     commit(repo, "plan")
     return repo
 
 
 def check(runtime, repo: Path, code: int, *section: str) -> dict:
-    planning = repo / PLAN
-    result = run(runtime, "implement-verify", "--planning-dir", str(planning), "--target-dir", str(repo), *section,
-                 "--", sys.executable, "-c", f"raise SystemExit({code})")[1]
+    os.environ["FORGE_TEST_EXIT"] = str(code)
+    try:
+        result = run(runtime, "implement-verify", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo),
+                     *section, "--", *CHECK)[1]
+    finally:
+        del os.environ["FORGE_TEST_EXIT"]
     assert result["exit_code"] == code, result
     return result
 

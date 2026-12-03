@@ -5,6 +5,7 @@ import hashlib
 import json
 import sys
 
+from forge_test_helpers import declare_test_command
 from test_compact_plan import SECTION
 from test_verification_receipts import invoke, verify_args, workspace
 
@@ -17,6 +18,7 @@ def report(workspace, capsys, *args):
 
 def test_repeated_actual_check_and_one_dual_scope_capture(workspace, capsys):
     command = [sys.executable, '-c', 'print("ok")']
+    declare_test_command(workspace[1], *command)
     for extra in [[], ['--integration']]:
         code, result = invoke(workspace, capsys, *verify_args(workspace, '--section', SECTION, *extra, '--', *command))
         assert code == 0, result

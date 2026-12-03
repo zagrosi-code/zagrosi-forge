@@ -333,6 +333,8 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
         "debug.json", "debug.json.lock",
     ))
     excluded.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
+    # Finish's learning step may add lessons after the integration capture.
+    excluded.add(target_dir / ".forge" / "lessons.md")
     excluded.update(planning_dir / name for name in (
         "zagrosi_plan_config.json", "deep_plan_config.json", "traceability.md", "forge-report.md",
     ))
