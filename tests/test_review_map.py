@@ -735,6 +735,19 @@ def test_reports_count_as_integration_only_when_the_capture_names_them(forge, ca
     assert code == 0 and result["coverage"] == "supplied", result
 
 
+@pytest.mark.parametrize("separator", ["\\", "\\\\"])
+def test_capture_commands_may_spell_report_paths_with_backslashes(forge, capsys, project, tmp_path, monkeypatch,
+                                                                  separator):
+    """Windows commands spell paths with backslashes, escaped inside code literals; the report is still their own."""
+    report = tmp_path / "reports/lcov.info"
+    monkeypatch.setenv("FORGE_TEST_REPORT", str(report))
+    integrate(forge, capsys, project, f"# writes {report.as_posix().replace('/', separator)}\n"
+                                      "import os, pathlib; report = pathlib.Path(os.environ['FORGE_TEST_REPORT']); "
+                                      f"report.parent.mkdir(); report.write_text({LCOV!r})")
+    code, result = review(forge, capsys, project, "--coverage", report)
+    assert code == 0 and result["coverage"] == "integration", result
+
+
 def test_attestation_drops_a_map_whose_mutation_results_changed(forge, capsys, project):
     planning, target, _ = project
     integrate(forge, capsys, project)

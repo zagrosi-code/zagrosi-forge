@@ -574,12 +574,18 @@ def _from_capture(paths: list[Path], receipt: dict, target: Path) -> bool:
     if not isinstance(argv, list):
         return False
 
+    def spelled(text: str) -> str:
+        # Commands spell one path with either separator, doubled inside code literals; Windows ignores case.
+        return os.path.normcase(re.sub(r"[\\/]+", "/", text))
+
+    parts = [spelled(part) for part in argv if isinstance(part, str)]
+
     def named(path: Path) -> bool:
         names = {str(path), str(path.parent)}
         if path.is_relative_to(target):
             names |= {path.relative_to(target).as_posix(), path.parent.relative_to(target).as_posix()}
-        names -= {"", ".", str(target)}
-        return any(name in part for name in names for part in argv if isinstance(part, str))
+        names = {spelled(name) for name in names} - {"", ".", spelled(str(target))}
+        return any(name in part for name in names for part in parts)
 
     return all(start - REPORT_SLACK_SECONDS <= path.stat().st_mtime <= end + REPORT_SLACK_SECONDS and named(path)
                for path in paths)
