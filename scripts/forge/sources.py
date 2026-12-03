@@ -17,16 +17,16 @@ from . import storage as _storage
 
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
-    "attestation_support.py": "65787c9bef5eec957c956986f0c937a87dd9b1f034f504699a26b51dd1c5e85f",
+    "attestation_support.py": "342b66872b316dcee15a8ac7ad5d6bab25e698680f3766cfadc8e65a6c2b6c2f",
     "conftest.py": "9f1b02cc0a03711973ecdcc58eaaea58297a617c64e271fbda994571a9ad236a",
     "detached_test_support.py": "5deabb6b1dadbc155d450981e2836e730574f41f83e3feb53d7d462681467295",
     "fault_injection_support.py": "bf24273c5df0101b18d9f4f21147fde69211da35ecda2c7830c6f8c35017bad6",
-    "forge_test_helpers.py": "7283811bfdb0360d1e3c032bd36702aca9e71049982bfc1ce8d23611c62b155a",
+    "forge_test_helpers.py": "f19f1e3f8915e58421ecc5d7b7ca4dd6905cbb7837e5b55340af471e1f473bfb",
     "runtime_support.py": "1317eecfdb7a424b0cecefe808dce719b9d2a102a30360ef813e049f16751699",
     "test_acceptance_journeys.py": "03a853b408e8171736947aaa5b2c5ae2751d808783f55ba331fc4d4b8a2985f2",
     "test_adapter_loading.py": "d8c4086464c3cd401caa2d6887b6f4ebbb44d863620f02086507d90da60a8b7c",
-    "test_attestation_records.py": "09908b5831f6bb0dc10086d3c12e4504de7fcb75b14ebaff048668c4196bc38a",
-    "test_attestations.py": "81d5bb201a8546ab13510c41be2a000d64350cc18f469e3d52525f819b72ffd6",
+    "test_attestation_records.py": "8eeb3ad428915c698e8f33b12b5392a3b299ecba96fa239a9947ef41a1fa87b0",
+    "test_attestations.py": "c9cc158edfab1bf3da1c7e8b3fdd65f923d5154b8df2d0098a2462e1103a81a1",
     "test_benchmark_forge.py": "1436b31c5fc07824a903fb4a2f5bccf565059dbffa67151da7819b932c2383eb",
     "test_build_measurements.py": "91963726a592276657010f2f253e319efa98fe071075ed31fa1933e4c3b02460",
     "test_cache_publication.py": "218df403a40b42fe170ee816d0dd5de2df7f58106ac79e7d4dd55983f0698aff",
@@ -172,11 +172,11 @@ TEST_MANIFEST = {
     "test_verification_history.py": "4e9c99dc7a387bf65be37eadcc68b6bfc786006c068a8b9df3a0a15f5d90c672",
     "test_verification_preparation.py": "cf39fda75a6aafbc98f52d405443a16ce18a9ec312e61a6ed7d0dd93e8f1c836",
     "test_verification_receipts.py": "30c17803d0eed45f9f931cd347d7bb79e6adac5ea78eacfc144c0a7f39cb5c2b",
-    "test_verification_repositories.py": "f3b16d6c3a8a41eb4876dafe542e8d6a0e56c8e8cf33f6b93929765bfd3cd603",
-    "test_verification_symlinks.py": "c722812b7b97b365765a0e33789d3c0c767ae6d2faf9785741fce66dbbb0a3a2",
+    "test_verification_repositories.py": "91fcec41ffb10ca7c9ea4b7ad91189cd1c88186623790553b785bdbed2897f1d",
+    "test_verification_symlinks.py": "fc9fb49dec877f67ea3efd8c81d380a5159b81128714878b4286ffc2de3f63d0",
     "test_workflow_admission.py": "a02a13a709a13c8553891a8431a0b7c11063cf72d9bb321f397d5e121b111cba",
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
-    "test_workflow_handoff.py": "85f3b219d49920cfae97aad9fada20d9804787ace0e7db55dde2d7561e8e2b80",
+    "test_workflow_handoff.py": "a1c24ab87639a2eecc02ebf42e94399b9d53d1afb02a122806cf9eafa0178f72",
     "test_workflow_sequences.py": "b1f18dff1358350530bbb3dcaabb8910c7d12fca9c8934278719c00be43e67f0",
     "test_zagrosi_skills.py": "2483c8d09c70872ba74f334644dd77ebfad9e4b3c16963cd2e59bcc8450610dc"
 }
