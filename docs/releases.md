@@ -1,5 +1,25 @@
 # Releases
 
+## 0.8.0 — forge is now nicodeen
+
+- Forge is now nicodeen, always lowercase: the plugin is `nicodeen@zagrosi` from [zagrosi-code/nicodeen](https://github.com/zagrosi-code/nicodeen), and GitHub redirects `zagrosi-code/zagrosi-forge` links. To replace a Claude Code install at user scope:
+
+  ```bash
+  claude plugin marketplace update zagrosi
+  claude plugin uninstall zagrosi-forge@zagrosi
+  claude plugin install nicodeen@zagrosi
+  ```
+
+  `doctor` and `update-check` print these commands for each Forge-era install, run from its project for project and local scopes, and name a managed install for whoever manages it. In Codex, `install` and `self-update` disable the old `zagrosi-forge@zagrosi` entry and never delete it.
+- Commands: `/zagrosi-forge:zagrosi-forge` is now `/nicodeen:nicodeen`, and `/zagrosi-forge:zagrosi-<skill>` is `/nicodeen:<skill>` for `project`, `plan`, `implement`, `cleanup`, `usertest` and `debug`. Codex's `$zagrosi-forge:zagrosi-<skill>` is `$nicodeen:<skill>`. The agents `zagrosi-forge:forge-reviewer` and `zagrosi-forge:forge-user-tester` are `nicodeen:reviewer` and `nicodeen:user-tester`.
+- New plans and runs write `.nicodeen/`, `NICODEEN_META`, `NICODEEN_SCAFFOLD`, `nicodeen-progress.json`, `refs/heads/nicodeen/team` and `refs/nicodeen/*`. Forge-era `.forge/`, `FORGE_META`, `FORGE_SCAFFOLD`, `forge-progress.json`, `refs/heads/forge/team` and `refs/forge/*` still load, and existing state keeps its names; a run with both progress files fails closed.
+- [`team migrate --expect`](collaboration.md#move-a-forge-era-board) moves a Forge-era team board to `refs/heads/nicodeen/team` in one atomic push, one way. Upgrade every clone first: Forge clients halt on a moved board.
+- SARIF exports name their tool `nicodeen` instead of `Zagrosi Forge`; update code-scanning filters that match the tool name.
+- New ember graphics, brand colour `#E8551E` and a parody notice in the README and Codex listing.
+- Unchanged: the `scripts/zagrosi_skills.py` helper and its commands, the `lean` depth, evaluation and gate names such as `forge_score`, and earlier tags.
+
+No model trials were run for this release.
+
 ## 0.7.17 — compact agent output
 
 - In Claude Code and Codex, a successful `plan-setup`, `status`, `implement-setup`, `next-section`, `implement-record-section`, `implement-progress`, `implement-verify`, `preflight` or `postflight` now prints a compact view. One `next_command` line replaces the `commands` arrays; follow it as `next_action` says. Echoed inputs, saved records, readiness lists and passed gates are left out; failed gates, a failed admission and their findings stay. One lean section's 11 calls printed 5.4k characters instead of 27.7k.
