@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, declare_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_mutable_state_safety import add_dependent_section, record_args, setup_args
@@ -16,6 +16,8 @@ def test_interrupted_dependency_sequence_keeps_one_effective_target(tmp_path, mo
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
     planning = make_plan(tmp_path / "planning", depth)
     second = add_dependent_section(planning)
+    check = (sys.executable, "-c", "from pathlib import Path; assert Path('source.py').read_text() == 'value = 1\\n'")
+    declare_test_command(planning, *check)
     target = tmp_path / "repo with spaces"
     target.mkdir()
     source = target / "source.py"
@@ -50,7 +52,7 @@ def test_interrupted_dependency_sequence_keeps_one_effective_target(tmp_path, mo
     assert json.loads(progress_path.read_text())["events"] == [original]
 
     receipt = invoke("implement-verify", "--planning-dir", str(planning), "--section", second,
-                     "--integration", "--", sys.executable, "-c", "from pathlib import Path; assert Path('source.py').read_text() == 'value = 1\\n'")
+                     "--integration", "--", *check)
     invoke("implement-record-section", "--sections-dir", str(planning / "sections"), "--section", second,
            "--review-status", "pass", "--verification-receipt", receipt["receipt_path"], "--flight", "off")
     for argv in (setup_args(planning), ["next-section", "--planning-dir", str(planning)],

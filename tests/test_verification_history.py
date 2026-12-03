@@ -9,17 +9,25 @@ import subprocess
 
 import pytest
 
+from forge_test_helpers import declare_test_command
 from test_compact_plan import SECTION
 from test_verification_receipts import workspace, invoke, verify_args, record_args
 
 
 @pytest.fixture
-def captured(workspace, monkeypatch):
+def outcomes():
+    """Planned outcomes of successive captures; the declared command alone cannot vary."""
+    return []
+
+
+@pytest.fixture
+def captured(workspace, monkeypatch, outcomes):
+    declare_test_command(workspace[1], "history-check")
     calls = []
 
     def capture(command, target, timeout):
         calls.append(command)
-        failed = command[-1] == "fail"
+        failed = bool(outcomes) and outcomes.pop(0) == "failed"
         return {"source": "captured", "command": command, "exit_code": 3 if failed else 0,
                 "outcome": "failed" if failed else "passed", "seconds": 0.25,
                 "stdout_tail": "counter-input rejected" if failed else "counter-input passed",
@@ -29,17 +37,18 @@ def captured(workspace, monkeypatch):
     return calls
 
 
-def verify(workspace, capsys, *selectors, label="pass"):
-    return invoke(workspace, capsys, *verify_args(workspace, *selectors, "--", "history-check", label))
+def verify(workspace, capsys, *selectors):
+    return invoke(workspace, capsys, *verify_args(workspace, *selectors, "--", "history-check"))
 
 
 def archive(path, raw):
     return path.parent / "history" / path.stem / (hashlib.sha256(raw).hexdigest() + ".json")
 
 
-def test_history_failed_receipt_survives_later_pass_without_payload_growth(workspace, captured, capsys):
+def test_history_failed_receipt_survives_later_pass_without_payload_growth(workspace, captured, outcomes, capsys):
     forge, planning, target = workspace
-    assert verify(workspace, capsys, "--section", SECTION, "--integration", label="fail")[0] == 1
+    outcomes.extend(["failed", "passed"])
+    assert verify(workspace, capsys, "--section", SECTION, "--integration")[0] == 1
     paths = [forge.verification.receipt_path(planning, SECTION), forge.verification.receipt_path(planning)]
     previous = {path: path.read_bytes() for path in paths}
     code, result = verify(workspace, capsys, "--section", SECTION, "--integration")
@@ -51,7 +60,7 @@ def test_history_failed_receipt_survives_later_pass_without_payload_growth(works
         assert archive(path, raw).read_bytes() == raw
         current, old = json.loads(path.read_bytes()), json.loads(raw)
         assert current.keys() == old.keys() and current["snapshot"] == old["snapshot"]
-        assert old["outcome"] == "failed" and old["command"][-1] == "fail"
+        assert old["outcome"] == "failed" and old["command"] == current["command"] == ["history-check"]
         assert old["stdout_tail"] == "counter-input rejected" and old["seconds"] == 0.25
     assert forge.verification.integration_report(planning, target)["success"]
     code, recorded = invoke(workspace, capsys, *record_args(
