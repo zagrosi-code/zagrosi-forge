@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -88,6 +89,7 @@ DECISION_ROWS = (
     "| DEC-002 | REQ-001 | Keep internal whitespace | costly | user | Q1 answer: \"keep it\". |\n"
 )
 FREE_FORM_DECISION = "DEC-001: reuse the function. Rationale: its ownership fits; reject a new abstraction.\n"
+COSTLY_LOG = DECISION_LOG + "| DEC-001 | REQ-001 | Drop the column | irreversible | default | Faster. |\n"
 
 
 def log_decisions(planning: Path, log: str) -> Path:
@@ -212,6 +214,9 @@ def test_legacy_decision_notes_stay_unchecked(forge, tmp_path, capsys):
     pytest.param("| ID | Decision | Reversibility | Decided by |\n|---|---|---|---|\n| DEC-001 | Drop | reversible | user |\n\n"
                  + DECISION_LOG + "| DEC-001 | REQ-001 | Drop | reversible | user |  |\n",
                  ["decision-log-columns", "invalid-decision-row"], id="malformed-log-claims-no-ids"),
+    pytest.param("Example:\n\n" + textwrap.indent(COSTLY_LOG, "    "), [], id="indented-code-example"),
+    pytest.param("- Decide once.\n\nExample:\n\n" + textwrap.indent(COSTLY_LOG, "\t"), [], id="tab-indented-code-after-a-list"),
+    pytest.param("- Decisions:\n\n" + textwrap.indent(COSTLY_LOG, "    "), ["costly-default-decision"], id="table-in-a-list-item"),
 ])
 def test_decision_logs_parse_like_github_tables(forge, log, expected):
     findings = forge.decisions.decision_findings([(Path("spec.md"), log)], {"REQ-001"})

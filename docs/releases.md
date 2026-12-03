@@ -11,7 +11,7 @@
 - Plan postflight, Implement's plan admission and project postflight check every table whose header names `Reversibility` and `Decided by`: in the source spec, the plan and its sections, or the split specs.
   - A `costly` or `irreversible` choice decided by `default` fails with `costly-default-decision`, even in a malformed row.
   - A row with a missing or unknown requirement, an ID reused for another decision, an empty cell or another value also fails. A log cites requirements and never declares them, so an ID that only the source spec's logs name is unknown.
-  - Tables are read as GitHub renders them, so a row without outer pipes or with an escaped pipe is still checked.
+  - Tables are read as GitHub renders them, so a row without outer pipes or with an escaped pipe is still checked, while a table in a fenced or indented code block is an example and is skipped.
   - Free-form `DEC-*` notes, `decisions.md` ledgers and state-first plans stay unchecked, so existing plans keep passing.
 - A chat brief captured by Project no longer sends answers to a separate interview file.
 - `decision_findings` in `scripts/forge/decisions.py` accepts any records, so other routes can apply the same check. A route without requirement IDs passes `None`.
