@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import itertools
 import json
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +27,8 @@ from forge_test_helpers import (
     write_required_plan_artifacts,
     write_single_section_fixture,
 )
+from test_compact_plan import SECTION, make_plan
+from test_workflow_admission import two_sections
 
 
 def test_implement_setup_and_record(tmp_path: Path) -> None:
@@ -389,9 +393,6 @@ def test_final_implement_postflight_requires_every_section_recorded(tmp_path: Pa
 
 
 def test_section_record_flight_defers_state_lint_while_sections_remain(tmp_path: Path) -> None:
-    from test_compact_plan import SECTION
-    from test_workflow_admission import two_sections
-
     planning = two_sections(tmp_path / "plan")
     record = run_cmd("implement-record-section", "--sections-dir", str(planning / "sections"), "--section", SECTION,
                      "--review-status", "pass", "--verification-outcome", "passed", "--verification-source",
@@ -689,3 +690,160 @@ def test_lean_record_rejects_incomplete_review_or_verification(tmp_path: Path) -
     assert postflight.returncode != 0
     payload = json.loads(postflight.stdout)
     assert "lint-implementation-state" in payload["blocking_gates"]
+
+
+SECOND = "section-02-consumer"
+RULINGS = "Whole-change rulings: claude-opus-5-5: "
+RULED = f"{RULINGS}Reviewed: {SECTION}, {SECOND}. No findings."
+
+
+def invoke(forge, capsys, *args: str) -> tuple[int, dict]:
+    code = forge.entrypoint.main(list(args))
+    return code, json.loads(capsys.readouterr().out)
+
+
+def record_attested(forge, capsys, planning: Path, section: str, status: str, *extra: str) -> tuple[int, dict]:
+    return invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
+                  "--target-dir", str(planning.parent), "--section", section, "--review-status", status,
+                  "--verification-outcome", "passed", "--verification-source", "attestation",
+                  "--verification", "pytest -q", "--flight", "off", *extra)
+
+
+@pytest.mark.parametrize("depth", ["lean", "fast"])
+def test_lean_sections_defer_their_fresh_review_to_finish(tmp_path: Path, capsys, depth: str) -> None:
+    forge = load_zagrosi_module()
+    planning = two_sections(tmp_path / "plan", depth=depth)
+    # No section reviewer ran, so a deferred record names none.
+    code, refused = record_attested(forge, capsys, planning, SECTION, "deferred", "--review-model", "claude-opus-5-5")
+    assert code == 1 and "deferred-review-model" in {item["code"] for item in refused["findings"]}, refused
+    code, first = record_attested(forge, capsys, planning, SECTION, "deferred", "--model", "claude-opus-5-5")
+    assert code == 0, first
+    # The deferred review still closes the section for its successor, whose returned record defers too.
+    assert first["record"]["review_status"] == "deferred" and first["next_section"] == SECOND
+    command = first["entry"]["commands"]["record"]
+    assert command[command.index("--review-status") + 1] == "deferred" and "--review-model" not in command
+    code, last = record_attested(forge, capsys, planning, SECOND, "deferred")
+    assert code == 0, last
+    # Finish names the sections its rulings must declare.
+    assert last["whole_change_review"]["deferred_sections"] == [SECTION, SECOND]
+    assert f"must declare Reviewed: {SECTION}, {SECOND}" in last["next_action"]
+
+
+@pytest.mark.parametrize("depth,sections", [("standard", 2), ("deep", 2), ("lean", 1)])
+def test_only_lean_plans_with_several_sections_defer_reviews(tmp_path: Path, capsys, depth: str, sections: int) -> None:
+    forge = load_zagrosi_module()
+    planning = two_sections(tmp_path / "plan", depth=depth) if sections == 2 else make_plan(tmp_path / "plan", depth)
+    code, result = record_attested(forge, capsys, planning, SECTION, "deferred")
+    assert code == 1, result
+    finding = next(item for item in result["findings"] if item["code"] == "review-not-deferrable")
+    assert "a lean plan with more than one section" in finding["message"]
+    assert SECTION not in forge.state.load_implementation_state(planning)["completed_sections"]
+    # Their returned record command still asks for the fresh review and its model.
+    code, entry = invoke(forge, capsys, "next-section", "--planning-dir", str(planning))
+    assert code == 0, entry
+    assert {"<review-status>", "<review-model>"} <= set(entry["commands"]["record"])
+
+
+@pytest.mark.parametrize("statuses,notes,uncovered", [
+    # Missing rulings, findings without rulings and a review that never ran cover no deferred section.
+    (("deferred", "deferred"), (), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"Whole-change findings: claude-opus-5-5: {SECTION} drops case.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"Whole-change rulings: Not reviewed: no subagent for {SECTION} or {SECOND}.",),
+     [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"Whole-change rulings: Not reviewed: Reviewed: {SECTION}, {SECOND}.",),
+     [SECTION, SECOND]),
+    # Only a declaration right after the model covers a section: naming one elsewhere, even to say it was
+    # skipped or not reviewed, covers nothing.
+    (("deferred", "deferred"), (f"{RULINGS}{SECTION} was not reviewed.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"{RULINGS}Fixed one. {SECTION} and {SECOND} were skipped.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"{RULINGS}No findings. Reviewed: {SECTION}, {SECOND}.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"{RULINGS}Not Reviewed: {SECTION}, {SECOND}.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"Whole-change rulings: Reviewed: {SECTION}, {SECOND}.",), [SECTION, SECOND]),
+    # The declaration holds exact section IDs and nothing else; a longer ID declares another section.
+    (("deferred", "deferred"), (f"{RULINGS}Reviewed: {SECTION}, {SECOND} was not reviewed.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (f"{RULINGS}Reviewed: {SECTION} skipped, {SECOND}.",), [SECTION, SECOND]),
+    (("deferred", "deferred"), (RULED.replace(SECTION, SECTION + "s"),), [SECTION]),
+    (("deferred", "deferred"), (f"{RULINGS}Reviewed: {SECOND}. Not reviewed: {SECTION}.",), [SECTION]),
+    (("deferred", "deferred"), (f"Whole-change findings: claude-opus-5-5: {SECTION} drops case.", RULED), []),
+    # As in the attestation, the latest rulings count.
+    (("deferred", "deferred"), (RULED, f"{RULINGS}Reviewed: {SECOND}. Fixed one."), [SECTION]),
+    # A model ID may hold a colon, and two reviewers' models share the declaration.
+    (("deferred", "deferred"),
+     (f"Whole-change rulings: us.anthropic.claude-opus-5-5-v1:0 and gpt-6.2-astra: Reviewed: {SECTION}, {SECOND}.",), []),
+    # Only deferred sections need declaring, and a run without them keeps its gates.
+    (("pass", "deferred"), (f"{RULINGS}Reviewed: {SECOND}. No findings.",), []),
+    (("pass", "fixed"), (), None),
+])
+def test_final_postflight_needs_rulings_declaring_each_deferred_section(
+        tmp_path: Path, capsys, statuses: tuple[str, str], notes: tuple[str, ...], uncovered: list[str] | None) -> None:
+    forge = load_zagrosi_module()
+    planning = two_sections(tmp_path / "plan")
+    code, result = invoke(forge, capsys, "implement-setup", "--sections-dir", str(planning / "sections"),
+                          "--target-dir", str(tmp_path), "--flight", "off")
+    assert code == 0, result
+    for section, status in zip((SECTION, SECOND), statuses, strict=True):
+        code, result = record_attested(forge, capsys, planning, section, status)
+        assert code == 0, result
+    code, result = invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning), "--target-dir",
+                          str(tmp_path), "--source", "attestation", "--outcome", "passed", "--evidence", "Suite passed")
+    assert code == 0, result
+    for note in notes:
+        code, result = invoke(forge, capsys, "implement-progress", "--planning-dir", str(planning), "--section", SECOND,
+                              "--stage", "review", "--notes", note)
+        assert code == 0, result
+    code, status = invoke(forge, capsys, "status", "--path", str(planning))
+    assert code == 0, status
+    code, result = invoke(forge, capsys, "postflight", "--phase", "implement", "--planning-dir", str(planning),
+                          "--sections-dir", str(planning / "sections"), "--target-dir", str(tmp_path), "--full-output")
+    gate = next((gate for gate in result["gates"] if gate["name"] == "whole-change-review"), None)
+    if uncovered is None:
+        assert code == 0 and gate is None, result
+        return
+    assert gate is not None and gate["success"] is (not uncovered) and (code == 0) is (not uncovered), result
+    # The Finish action names what the rulings still miss, and the failing gate says how to declare it.
+    assert ("must declare Reviewed: " + ", ".join(uncovered) in status["next_action"]) is bool(uncovered), status["next_action"]
+    if uncovered:
+        assert gate["payload"]["uncovered_sections"] == uncovered
+        assert ("--stage review --notes 'Whole-change rulings: <model>: Reviewed: <section>, <section>. <rulings>'"
+                in gate["payload"]["message"]), gate["payload"]["message"]
+
+
+def test_unproven_sections_are_never_covered_by_the_whole_change_review(tmp_path: Path, capsys, monkeypatch) -> None:
+    forge = load_zagrosi_module()
+    # Every saved time is a second later than the one before, so rulings saved before a record predate it.
+    start, ticks = datetime.now(timezone.utc).replace(microsecond=0), itertools.count()
+    monkeypatch.setattr(forge.storage, "now_iso", lambda: (start + timedelta(seconds=next(ticks))).isoformat())
+    planning = two_sections(tmp_path / "plan")
+
+    def run(*args: str) -> dict:
+        code, result = invoke(forge, capsys, *args)
+        assert code == 0, result
+        return result
+
+    def finish(rulings: str | None) -> tuple[int, list[str], dict]:
+        run("implement-verify", "--planning-dir", str(planning), "--target-dir", str(tmp_path), "--source",
+            "attestation", "--outcome", "passed", "--evidence", "Suite passed")
+        if rulings:
+            run("implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "review",
+                "--notes", rulings)
+        code, result = invoke(forge, capsys, "postflight", "--phase", "implement", "--planning-dir", str(planning),
+                              "--sections-dir", str(planning / "sections"), "--target-dir", str(tmp_path), "--full-output")
+        return code, [gate["name"] for gate in result["gates"]], result
+
+    run("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(tmp_path), "--flight", "off")
+    assert record_attested(forge, capsys, planning, SECTION, "deferred")[0] == 0
+    run("implement-progress", "--planning-dir", str(planning), "--section", SECOND, "--stage", "disputed",
+        "--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")
+    # Rulings declaring the disputed section never make it reviewed or done: the run stops on unproven-sections,
+    # and the whole-change-review gate waits until every section is recorded, so the two never meet.
+    code, names, result = finish(RULED)
+    assert code == 1 and "unproven-sections" in names and "whole-change-review" not in names, names
+    # Reopened and recorded after those rulings, the section stays uncovered until rulings saved since declare it.
+    run("implement-progress", "--planning-dir", str(planning), "--section", SECOND, "--stage", "started")
+    assert record_attested(forge, capsys, planning, SECOND, "deferred")[0] == 0
+    code, names, result = finish(None)
+    assert code == 1 and "unproven-sections" not in names, names
+    gate = next(gate for gate in result["gates"] if gate["name"] == "whole-change-review")
+    assert gate["payload"]["uncovered_sections"] == [SECOND], gate
+    code, names, result = finish(RULED)
+    assert code == 0 and "whole-change-review" in names and "unproven-sections" not in names, result

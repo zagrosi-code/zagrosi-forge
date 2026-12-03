@@ -72,8 +72,8 @@ never infer or extend a cap yourself.
    result before source edits with `implement-progress --planning-dir "{planning_dir}" --section
    "{section}" --stage red --command "{test command}" --result "{observed failure}"`.
    Prose alone is not a recovery checkpoint.
-3. Follow the engineering standard; avoid speculative layers. Preserve
-   validation, authorization, integrity, ownership, and rollback.
+3. Avoid speculative layers. Preserve validation, authorization, integrity,
+   ownership, and rollback.
 4. Capture targeted checks with `implement-verify --planning-dir "{planning_dir}"
    --target-dir "{target_dir}" --section "{section}" -- <command argv>`, as literal
    argv; set environment variables in the host shell first, never after `--`. First
@@ -87,12 +87,13 @@ never infer or extend a cap yourself.
    Challenge changed contracts with a concrete input, call sequence or failure
    path and a distinguishing check. Where the host supports fresh-context subagents,
    have one independently review behavior or contract changes
-   ([same-host review](../zagrosi-forge/references/providers.md#same-host-review)).
-   Verify findings against source/contracts; reproduce behavioral failures when
-   feasible, stating execution limits otherwise. Tell source bugs from invalid tests
-   or environment failures. Keep confirmed regressions, concrete cleanup gains and
-   justified deferrals; passing workflow records do not prove untested behavior.
-   Fix and retest affected checks.
+   ([same-host review](../zagrosi-forge/references/providers.md#same-host-review)),
+   except at `lean` with several sections: record review status `deferred`; the
+   whole-change review covers them. Verify findings against source/contracts;
+   reproduce behavioral failures when feasible, stating execution limits
+   otherwise. Tell source bugs from invalid tests or environment failures. Keep
+   confirmed regressions, concrete cleanup gains and justified deferrals; passing
+   workflow records do not prove untested behavior. Fix and retest affected checks.
 6. Record evidence; continue:
 
 ```bash
@@ -118,9 +119,8 @@ matching the final code and contracts; superseded ones stay in
 
 Label externally run or inspection-only checks with their source and outcome
 (`attestation` or `inspection`, `passed`) and actual evidence, never as captured
-execution; manual evidence cannot replace a required compatibility pair. Legacy
-free text is readable but proves no new completion. Failed, skipped, or unknown
-checks block completion.
+execution; manual evidence cannot replace a required compatibility pair. Failed,
+skipped, or unknown checks block completion.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" postflight --phase implement --planning-dir "{planning_dir}" --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth "{depth}"

@@ -14,7 +14,8 @@ records:
 - the plan's requirements and manifest sections, and which sections cover each requirement;
 - each section's red runs (failed captures and declared `red` events saved before its green run; a
   capture that exits 126 or 127 never ran, so it is not red), late red runs (saved after it and
-  before the integration run, such as Finish fixes), its green run, review verdict, recorded notes
+  before the integration run, such as Finish fixes), its green run, review verdict (`pass`, `fixed`,
+  or `deferred` to the Finish review on a `lean` plan with several sections), recorded notes
   (deviations), compatibility mode and journeys;
 - the integration run and the Finish whole-change rulings with the reviewer's model;
 - the SHA-256 of every planning file and receipt it was lifted from.
@@ -74,7 +75,9 @@ numbers, or a wrong envelope), `schema`, `subject-mismatch` (anything but one su
 digest is the `gitTree` in `source.tree`), `invalid-time` (a date the calendar lacks, or a run that
 finishes before it starts), `unbuilt-section`, `unknown-section`, `uncovered-requirement`,
 `unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a red run that passed or
-never ran), `red-after-green` and `late-red-out-of-order`. Against the
+never ran), `red-after-green`, `late-red-out-of-order` and `uncovered-deferred-review` (a `deferred`
+section the Finish rulings, saved after its record by a review that ran, do not declare as
+`{model}: Reviewed: section-01-api, section-02-ui.`). Against the
 checkout: `tree-mismatch` when HEAD's tree without statements differs from the subject,
 `dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones but not
 untracked bytecode in `__pycache__/`, and `invalid-evidence-path` for a statement name that holds
