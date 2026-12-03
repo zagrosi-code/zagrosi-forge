@@ -293,6 +293,9 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     def status() -> dict:
         return run("status", "--path", str(planning))[1]
 
+    def layers() -> list[list[str]]:
+        return run("parallel-plan", "--planning-dir", str(planning))[1]["layers"]
+
     def unproven_findings() -> dict[str, str]:
         code, payload = run("postflight", "--phase", "implement", "--planning-dir", str(planning), "--target-dir", str(target))
         assert code == 1 and "unproven-sections" in payload["blocking_gates"], payload
@@ -310,6 +313,11 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     assert saved["unproven_sections"][disputed]["evidence"] == {"requirement": "REQ-001"}
     # Never offered as work; with nothing else ready, next_section still brings back the stop guidance.
     assert (saved["completed_sections"], saved["ready_sections"], saved["next_section"]) == ([], [], blocked)
+    # parallel-plan agrees: neither unproven section is scheduled, nor the one waiting on them.
+    code, payload = run("parallel-plan", "--planning-dir", str(planning))
+    assert (code, payload["layers"]) == (1, []), payload
+    assert payload["blocked_or_cyclic"] == [blocked, dependent, disputed]
+    assert set(payload["unproven_sections"]) == {blocked, disputed}
     for command in (("next-section", "--planning-dir", str(planning)),
                     ("implement-setup", "--sections-dir", str(sections), "--target-dir", str(target), "--flight", "off")):
         code, payload = run(*command)
@@ -327,6 +335,7 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     saved = status()
     assert set(saved["unproven_sections"]) == {blocked}
     assert (saved["ready_sections"], saved["next_section"]) == ([disputed], disputed)
+    assert layers() == [[disputed]]
     code, payload = record(disputed)
     assert (code, payload["next_section"]) == (0, blocked), payload
     assert payload["entry"]["next_action"].startswith(stop)
@@ -334,6 +343,7 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     saved = status()
     assert (saved["completed_sections"], saved["blocked_sections"]) == ([disputed], {dependent: [blocked]})
     assert set(saved["unproven_sections"]) == {blocked} and saved["next_action"].startswith(stop)
+    assert layers() == []
     code, payload = progress(disputed, "blocked", "--reason", reasons[blocked], "--requirement", "REQ-001")
     assert (code, payload["error_code"]) == (1, "outcome-evidence"), payload
     assert list(unproven_findings().values()) == ["section-blocked"]
@@ -344,6 +354,7 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     assert record(blocked)[0] == 0
     saved = status()
     assert saved["unproven_sections"] == {} and saved["next_section"] == dependent
+    assert layers() == [[dependent]]
 
 
 @pytest.mark.parametrize("loosen", ["skip", "hidden"])

@@ -108,11 +108,13 @@ def parallel_plan(args: argparse.Namespace) -> int:
     available = set(completed)
     layers: list[list[str]] = []
     unresolved = set(remaining)
+    unproven = readiness["unproven_sections"]
 
     while unresolved:
         layer: list[str] = []
         claimed: set[str | tuple[int, int]] = set()
-        for section in sorted(unresolved):
+        # Unproven sections wait for the user's ruling, as in ready_sections: no layer takes them or what waits on them.
+        for section in sorted(unresolved.difference(unproven)):
             paths = ownership[section]
             if all(dep in available for dep in deps.get(section, [])) and not ownership_overlaps(claimed, paths):
                 layer.append(section)
@@ -131,6 +133,7 @@ def parallel_plan(args: argparse.Namespace) -> int:
             "completed_sections": sorted(completed),
             "layers": layers,
             "blocked_or_cyclic": sorted(unresolved),
+            "unproven_sections": unproven,
             "unknown_dependencies": unknown_dependencies,
         },
         0 if success else 1,
