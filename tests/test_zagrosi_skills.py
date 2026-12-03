@@ -93,6 +93,50 @@ def test_skill_files_are_codex_native() -> None:
     # exercised by host/workflow tests; prose wording is not an executable API.
 
 
+def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
+    for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        frontmatter, _ = skill_parts(skill)
+        description = re.search(r"^description: (.+)$", frontmatter, re.MULTILINE)
+        # The Agent Skills format caps descriptions at 1,024 characters.
+        assert description and len(description[1]) <= 1024, skill
+        assert " Use when " in description[1] and " Not for " in description[1], skill
+        # A host ignores frontmatter that fails to parse, so the description stays a plain YAML scalar.
+        assert ": " not in description[1] and " #" not in description[1], skill
+
+
+def test_trigger_evals_fire_and_stay_quiet() -> None:
+    """`claude plugin eval` cases: each grades whether a request starts a Forge skill."""
+    skills = sorted(path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md"))
+    fired, quiet = [], 0
+    for prompt in sorted((ROOT / "evals").rglob("prompt.md")):
+        frontmatter, body = skill_parts(prompt)
+        tools, tags = (re.search(rf"^{key}: \[(.+)\]$", frontmatter, re.MULTILINE) for key in ("allowed_tools", "tags"))
+        # The documented run filters on this tag, which keeps the runner off the coding trials' case.yaml files.
+        assert body.strip() and tools and tags and "Skill" in tools[1].split(", ") and "triggers" in tags[1].split(", "), prompt
+        graders = [dict(re.findall(r"^(\w+): (.+)$", skill_parts(path)[0], re.MULTILINE))
+                   for path in sorted((prompt.parent / "graders").glob("*.md"))]
+        [trigger] = [grader for grader in graders if grader.get("type") == "tool_used" and grader.get("tool") == "Skill"]
+        # Single quotes keep the regex's backslashes literal in YAML; the runner matches it against the
+        # JSON-encoded Skill input, where the name may carry the plugin prefix.
+        assert trigger["input_match"][0] == trigger["input_match"][-1] == "'", prompt
+        pattern = re.compile(trigger["input_match"][1:-1])
+        hits = {name: [bool(pattern.search(json.dumps({"skill": call}))) for call in (name, f"zagrosi-forge:{name}")]
+                for name in skills}
+        if trigger.get("max") == "0":
+            # A stay-quiet case forbids every Forge skill and counts in both arms of a baseline run.
+            assert all(all(hit) for hit in hits.values()), prompt
+            assert trigger.get("min") == "0" and trigger.get("arm") == "both", prompt
+            quiet += 1
+        else:
+            [name] = [name for name, hit in hits.items() if any(hit)]
+            assert all(hits[name]) and "min" not in trigger and "max" not in trigger, prompt
+            fired.append(name)
+    assert "zagrosi-forge" in fired and quiet, (fired, quiet)
+    assert "evals/results/" in (ROOT / ".gitignore").read_text().splitlines()
+    # Descriptions alone route requests: a SessionStart router would be a second router on both hosts.
+    assert not any("SessionStart" in path.read_text() for path in (ROOT / ".claude-plugin/plugin.json", *ROOT.glob("hooks/*.json")))
+
+
 def test_skills_describe_state_first() -> None:
     reference = (ROOT / "skills/zagrosi-implement/references/state-first.md").read_text()
     for command in ("plan-setup", "--state-first", "--stage done", "--stage baseline", "implement-verify", "status --path"):

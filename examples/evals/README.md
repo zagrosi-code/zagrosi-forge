@@ -62,6 +62,24 @@ criteria. A [partial Claude Code run](https://github.com/zagrosi-code/zagrosi-fo
 stopped after two of four repetitions, without blind review. Its `plain` agents
 kept notes on their own, so the probe could not separate them from `notes`.
 
+## Trigger Evals
+
+[`evals/`](../../evals) holds `claude plugin eval` cases that check whether skill
+descriptions start the right workflow. A new multi-file service should start the
+`zagrosi-forge` router; a typo fix should start no Forge skill. Run them from the
+repository root:
+
+```bash
+claude plugin eval . --tag triggers --ablation none --runs 5 --threshold 0.8 --no-publish
+```
+
+The runner reads `case.yaml` files in any folder named `evals`; `--tag triggers`
+skips the coding trials' own `case.yaml` files. `--ablation none` skips the
+baseline arm without the plugin, which cannot start a Forge skill and would only
+double the cost. Each run is a Claude Code session billed to your account. Results go to `evals/results/`, which Git ignores. When a
+description changes, add a pair: one request the skill should take and one it
+should leave alone.
+
 ## Comparison Protocol
 
 When comparing Forge against another planning system, use the same input brief,

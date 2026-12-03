@@ -1,5 +1,14 @@
 # Releases
 
+## 0.7.5 — skill trigger evals
+
+- Every skill description now says when to use the skill and what it is not for, so a host picks Forge for features, fixes and plans and leaves typo fixes, one-line edits and questions alone. Implement shortens four sentences, keeping their rules, to stay under its 1,000-word budget.
+- [`evals/`](../evals) holds the first trigger pair for `claude plugin eval`: a new multi-file service should start the router, and a typo fix should start no Forge skill. Run it with `--tag triggers`, as [the eval guide](../examples/evals/README.md#trigger-evals) shows; a pasted-stack-trace pair follows the debug route.
+- A test checks each description's clauses, 1,024-character limit and plain YAML form, and that each case's Skill grader names one real skill or forbids them all. Run results stay out of Git.
+- Routing still rests on descriptions alone: no SessionStart hook routes requests.
+
+No model trials were run for this release: eval runs could not authenticate from the release session.
+
 ## 0.7.4 — whole-change review at Finish
 
 - For ordinary plans, Implement's Finish runs one [whole-change review](../skills/zagrosi-implement/references/finish-review.md) once the integration receipt is current, before the final postflight. A fresh-context reviewer, on the most capable model the host lets you choose, receives:
