@@ -1,11 +1,11 @@
-<!-- FORGE_META
+<!-- NICODEEN_META
 {
   "artifact_type": "implementation_plan",
-  "workflow": "zagrosi-plan",
+  "workflow": "nicodeen:plan",
   "depth_mode": "lean",
   "requirement_ids": ["REQ-001", "REQ-002"]
 }
-END_FORGE_META -->
+END_NICODEEN_META -->
 
 # Implementation Plan
 

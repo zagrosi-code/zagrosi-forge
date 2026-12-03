@@ -1,4 +1,4 @@
-"""Finished Forge runs in throwaway Git repositories, recorded with the real helpers."""
+"""Finished nicodeen runs in throwaway Git repositories, recorded with the real helpers."""
 
 from __future__ import annotations
 
@@ -17,11 +17,11 @@ from test_compact_plan import SECTION, make_plan
 
 PLAN = "planning/feature"
 SECOND = "section-02-consumer"
-STATEMENT = f".forge/evidence/{PLAN}.intoto.json"
+STATEMENT = f".nicodeen/evidence/{PLAN}.intoto.json"
 RULINGS = "Whole-change rulings: test-model: No findings."
 LATER = "2999-01-01T00:00:00+00:00"
 # Every capture runs the plan's declared test_command, as integration must; the exit code comes from the environment.
-CHECK = (sys.executable, "-c", "import os; raise SystemExit(int(os.environ['FORGE_TEST_EXIT']))")
+CHECK = (sys.executable, "-c", "import os; raise SystemExit(int(os.environ['NICODEEN_TEST_EXIT']))")
 
 
 def forge():
@@ -53,8 +53,8 @@ def new_repository(repo: Path, *, ignore: str = "") -> Path:
     # Commits start detached maintenance whose locks and packs come and go while tests copy `.git`.
     git(repo, "config", "maintenance.auto", "false")
     git(repo, "config", "gc.auto", "0")
-    git(repo, "config", "user.email", "forge@example.test")
-    git(repo, "config", "user.name", "Forge tests")
+    git(repo, "config", "user.email", "nicodeen@example.test")
+    git(repo, "config", "user.name", "nicodeen tests")
     git(repo, "config", "commit.gpgsign", "false")
     git(repo, "config", "core.autocrlf", "false")  # Records keep the bytes they were written with.
     git(repo, "config", "core.longpaths", "true")  # Receipt archives pass Windows' 260-character limit in pytest's tmp.
@@ -68,12 +68,12 @@ def new_repository(repo: Path, *, ignore: str = "") -> Path:
 
 
 def check(runtime, repo: Path, code: int, *section: str) -> dict:
-    os.environ["FORGE_TEST_EXIT"] = str(code)
+    os.environ["NICODEEN_TEST_EXIT"] = str(code)
     try:
         result = run(runtime, "implement-verify", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo),
                      *section, "--", *CHECK)[1]
     finally:
-        del os.environ["FORGE_TEST_EXIT"]
+        del os.environ["NICODEEN_TEST_EXIT"]
     assert result["exit_code"] == code, result
     return result
 

@@ -717,6 +717,11 @@ def test_edits_made_before_the_first_setup_are_not_new(forge, capsys, tmp_path, 
     assert {flag["kind"] for flag in payload["flags"][1:]} == {"test-skip", "assertion-removed"}
 
 
+def test_planning_state_in_the_target_root_is_excluded_under_either_name(forge, tmp_path):
+    excluded = forge.integrity._excluded(tmp_path, tmp_path)
+    assert {f"{name}/" for name in forge.policy.STATE_DIRS} <= set(excluded)
+
+
 def hide(target, flag, *paths):
     git(target, "update-index", f"--{flag}", "--", *paths)
 

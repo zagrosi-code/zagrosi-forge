@@ -61,7 +61,7 @@ def test_interrupted_checkpoint_resumes_across_host_packages(package, tmp_path, 
             owner.terminate()
         owner.communicate(timeout=5)
     assert owner.returncode != 0
-    log = planning / "implementation/forge-progress.json"
+    log = planning / "implementation/nicodeen-progress.json"
     original_event = json.loads(log.read_text())["events"][0]
     for _ in range(2):
         entry = run(helper(second, "next-section", "--planning-dir", planning), target)

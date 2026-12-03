@@ -333,7 +333,7 @@ def test_implement_progress_preserves_overlapping_writes(tmp_path: Path, monkeyp
     original_write_json = module.storage.write_json
 
     def slow_progress_write(path: Path, payload: dict) -> None:
-        if path.name == "forge-progress.json":
+        if path.name == "nicodeen-progress.json":
             time.sleep(0.05)
         original_write_json(path, payload)
 
@@ -359,7 +359,7 @@ def test_implement_progress_preserves_overlapping_writes(tmp_path: Path, monkeyp
         thread.join(timeout=2)
     assert not any(thread.is_alive() for thread in threads)
 
-    state = json.loads((planning / "implementation" / "forge-progress.json").read_text())
+    state = json.loads((planning / "implementation" / "nicodeen-progress.json").read_text())
     assert sorted(event["stage"] for event in state["events"]) == ["green", "red"]
 
 
@@ -473,7 +473,7 @@ def test_progress_saved_after_capture_keeps_integration_receipt(tmp_path: Path) 
             "--source", "attestation", "--outcome", "passed", "--evidence", "Full test suite passed")
     run_cmd("implement-progress", "--planning-dir", str(planning), "--section", "section-01-lean-default",
             "--stage", "review", "--notes", "Whole-change rulings: model: No findings.")
-    assert (planning / "implementation" / "forge-progress.json.lock").is_file()
+    assert (planning / "implementation" / "nicodeen-progress.json.lock").is_file()
     postflight = run_raw("postflight", "--phase", "implement", "--planning-dir", str(planning), "--sections-dir",
                          str(sections), "--target-dir", str(tmp_path), "--depth", "lean", "--flight", "strict")
     assert postflight.returncode == 0, json.loads(postflight.stdout)["blocking_gates"]

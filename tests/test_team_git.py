@@ -90,7 +90,7 @@ def test_metadata_preserves_dirty_index_head_fetch_and_refs(repositories):
     assert transport.read().revision == result.revision
     assert original == {name: (repo.git_dir / name).read_bytes() for name in original}
     assert git(alice, "status", "--porcelain=v1").stdout == status
-    assert not git(alice, "for-each-ref", "refs/forge", "refs/remotes").stdout
+    assert not git(alice, "for-each-ref", "refs/nicodeen", "refs/forge", "refs/remotes").stdout
     assert (alice / "code.txt").read_text() == "unstaged\n"
     assert (alice / "private.txt").read_text() == "private\n"
 
@@ -143,7 +143,7 @@ def test_publication_preserves_single_raw_url_rewrite(repositories, push_mode):
     transport = client(forge, alice)
     created = transport.write(board(), None, lambda attempt: None)
     assert transport.read().revision == created.revision
-    assert git(remote, "rev-parse", "refs/heads/forge/team").stdout.strip() == created.revision
+    assert git(remote, "rev-parse", "refs/heads/nicodeen/team").stdout.strip() == created.revision
     assert git(alice, "config", "remote.origin.url").stdout.strip() == "forge:board"
     if push_mode == "explicit-pushurl":
         assert git(alice, "config", "remote.origin.pushurl").stdout.strip() == "forge:publish"
@@ -162,7 +162,7 @@ def test_publication_preserves_multiline_receivepack(repositories):
     transport = client(forge, alice)
     created = transport.write(board(), None, lambda attempt: None)
     assert invoked.read_text() == "complete\n"
-    assert git(remote, "rev-parse", "refs/heads/forge/team").stdout.strip() == created.revision
+    assert git(remote, "rev-parse", "refs/heads/nicodeen/team").stdout.strip() == created.revision
     assert transport.read().revision == created.revision
     assert git(alice, "config", "--null", "--get-all", "remote.origin.receivepack").stdout == receivepack + "\0"
 
@@ -226,7 +226,7 @@ def test_pending_commit_survives_gc_and_retries_exact_revision(repositories, mon
     forge = load_zagrosi_module()
     transport = client(forge, alice)
     expected = transport.write(board(), None, lambda attempt: None).revision if existing else None
-    unrelated = "refs/forge/team-pending/unrelated"
+    unrelated = "refs/nicodeen/team-pending/unrelated"
     head = git(alice, "rev-parse", "HEAD").stdout.strip()
     git(alice, "update-ref", unrelated, head)
     execute = forge.team_git.execute
@@ -247,7 +247,7 @@ def test_pending_commit_survives_gc_and_retries_exact_revision(repositories, mon
     assert transport.retry(attempts[0]).revision == attempts[0]["revision"]
     assert transport.read().revision == attempts[0]["revision"]
     assert git(alice, "for-each-ref", "--format=%(refname) %(objectname)",
-               "refs/forge/team-pending").stdout.splitlines() == [f"{unrelated} {head}"]
+               "refs/nicodeen/team-pending").stdout.splitlines() == [f"{unrelated} {head}"]
 
 
 def test_pending_commit_survives_gc_during_receipt_save_failure(repositories):
@@ -265,7 +265,7 @@ def test_pending_commit_survives_gc_during_receipt_save_failure(repositories):
     assert retained.returncode == 0 and retained.stdout.strip() == "commit", retained.stderr
     assert transport.read(allow_missing=True).revision is None
     assert transport.retry(attempts[0]).revision == attempts[0]["revision"]
-    assert not git(alice, "for-each-ref", "refs/forge/team-pending").stdout
+    assert not git(alice, "for-each-ref", "refs/nicodeen/team-pending").stdout
 
 
 def test_contended_pending_commit_survives_failed_receipt_clear(repositories, monkeypatch):
@@ -298,7 +298,7 @@ def test_contended_pending_commit_survives_failed_receipt_clear(repositories, mo
         forge.team.retry(context)
     assert failed.value.code == "team-contention"
     assert context["checkout"]["pending"] is None
-    assert not git(alice, "for-each-ref", "refs/forge/team-pending").stdout
+    assert not git(alice, "for-each-ref", "refs/nicodeen/team-pending").stdout
 
 
 @pytest.mark.parametrize("symbolic", [False, True], ids=["changed-target", "symbolic-target"])
@@ -310,7 +310,7 @@ def test_pending_cleanup_preserves_ref_changed_after_receipt(repositories, symbo
     branch = git(alice, "symbolic-ref", "HEAD").stdout.strip()
     refs = []
     def changed_reference(attempt):
-        reference = f"refs/forge/team-pending/{attempt['revision']}"
+        reference = f"refs/nicodeen/team-pending/{attempt['revision']}"
         refs.append(reference)
         assert git(alice, "rev-parse", "--verify", reference).stdout.strip() == attempt["revision"]
         if symbolic:
@@ -453,7 +453,7 @@ def test_push_settings_preserve_raw_alias_values_and_later_pin(repositories, mon
     push = next(argv for argv in calls if "push" in argv)
     alias = push[-2]
     assert alias.startswith("forge-team-") and alias != name
-    assert push[-1] == f"{result.revision}:{forge.team_git.TEAM_REF}"
+    assert push[-1] == f"{result.revision}:{forge.policy.TEAM_REFS[0]}"
     configured = [push[index + 1] for index, arg in enumerate(push[:-1]) if arg == "-c"]
     assert configured == [
         "push.followTags=false", "push.recurseSubmodules=no",
@@ -503,8 +503,8 @@ def test_push_settings_preserve_per_key_failure_and_pending_receipt(repositories
     assert "private-diagnostic" not in str(failed.value)
     assert failed_key == ["remote.origin.proxy"] and not transport_calls
     assert len(attempts) == 1
-    assert git(alice, "rev-parse", f"refs/forge/team-pending/{attempts[0]['revision']}").stdout.strip() == attempts[0]["revision"]
-    assert git(remote, "rev-parse", "--verify", forge.team_git.TEAM_REF, check=False).returncode != 0
+    assert git(alice, "rev-parse", f"refs/nicodeen/team-pending/{attempts[0]['revision']}").stdout.strip() == attempts[0]["revision"]
+    assert git(remote, "rev-parse", "--verify", forge.policy.TEAM_REFS[0], check=False).returncode != 0
 
 
 def test_push_settings_use_one_bounded_read_for_real_publication(repositories, monkeypatch):
@@ -523,12 +523,12 @@ def test_push_settings_use_one_bounded_read_for_real_publication(repositories, m
 
     monkeypatch.setattr(forge.team_git, "execute", observe)
     created = transport.write(board(), None, lambda attempt: None)
-    assert git(remote, "rev-parse", forge.team_git.TEAM_REF).stdout.strip() == created.revision
+    assert git(remote, "rev-parse", forge.policy.TEAM_REFS[0]).stdout.strip() == created.revision
     assert len(settings) == 1
     assert settings[0][1] == forge.team_git.BOARD_LIMIT + 4096
     assert git(alice, "rev-parse", "HEAD").stdout == before_head
     assert (transport.repo.git_dir / "config").read_bytes() == before_config
-    assert not git(alice, "for-each-ref", "refs/forge", "refs/remotes").stdout
+    assert not git(alice, "for-each-ref", "refs/nicodeen", "refs/forge", "refs/remotes").stdout
 
 
 def test_push_settings_discard_truncated_batch_and_publish_with_old_caps(repositories, monkeypatch):
@@ -552,7 +552,7 @@ def test_push_settings_discard_truncated_batch_and_publish_with_old_caps(reposit
     monkeypatch.setattr(forge.team_git, "execute", truncate_batch)
     attempts = []
     created = transport.write(board(), None, attempts.append)
-    assert git(remote, "rev-parse", forge.team_git.TEAM_REF).stdout.strip() == created.revision
+    assert git(remote, "rev-parse", forge.policy.TEAM_REFS[0]).stdout.strip() == created.revision
     assert len(settings) == 7 and "--get-regexp" in settings[0][0]
     assert [argv[1:] for argv, _ in settings[1:]] == [
         ["config", "--null", "--get-all", f"remote.origin.{key}"]
@@ -561,7 +561,7 @@ def test_push_settings_discard_truncated_batch_and_publish_with_old_caps(reposit
     assert all(cap == forge.team_git.BOARD_LIMIT + 4096 for _, cap in settings)
     assert len(pushes) == 1 and not any("poisoned-destination" in arg for arg in pushes[0])
     assert len(attempts) == 1 and created.revision == attempts[0]["revision"]
-    assert not git(alice, "for-each-ref", "refs/forge", "refs/remotes").stdout
+    assert not git(alice, "for-each-ref", "refs/nicodeen", "refs/forge", "refs/remotes").stdout
 
 
 @pytest.mark.parametrize("response, expected_code", [
@@ -605,5 +605,5 @@ def test_push_settings_batch_failure_and_absence_do_not_publish(repositories, mo
     else:
         assert not later
     assert len(attempts) == 1
-    assert git(alice, "rev-parse", f"refs/forge/team-pending/{attempts[0]['revision']}").stdout.strip() == attempts[0]["revision"]
-    assert git(remote, "rev-parse", "--verify", forge.team_git.TEAM_REF, check=False).returncode != 0
+    assert git(alice, "rev-parse", f"refs/nicodeen/team-pending/{attempts[0]['revision']}").stdout.strip() == attempts[0]["revision"]
+    assert git(remote, "rev-parse", "--verify", forge.policy.TEAM_REFS[0], check=False).returncode != 0

@@ -8,7 +8,7 @@ from pathlib import Path
 from . import artifacts, mutable_inputs, policy, sections, state, storage
 from .command_args import command
 
-# Finish's whole-change review (skills/zagrosi-implement/references/finish-review.md) saves
+# Finish's whole-change review (skills/implement/references/finish-review.md) saves
 # review progress events with these note prefixes; whether they exist, not when, decides what is left. Only deferred
 # section coverage reads time: the latest rulings cover the deferred sections recorded before them.
 WHOLE_CHANGE_FINDINGS = "Whole-change findings:"
@@ -66,8 +66,9 @@ def whole_change_review(planning_dir: Path) -> dict:
         # Ignored rather than sent for repair: the same file holds every section record.
         review.update(start=None, start_error=(f"Ignored the saved start in {state.implementation_state_path(planning_dir)}: "
                                                "it needs a full commit object name or null, a branch or null, and git status lines."))
-    path = planning_dir / "implementation" / "forge-progress.json"
+    path = planning_dir / "implementation"
     try:
+        path = storage.progress_path(path)  # DEC-003: this run's progress name; both names fail closed.
         progress = state.validate_implementation_progress(storage.load_json(path), path) if path.exists() else {}
         events = [event for event in progress.get("events", [])
                   if isinstance(event, dict) and event.get("stage") == "review" and isinstance(event.get("notes"), str)

@@ -299,11 +299,11 @@ def test_project_decision_ids_are_unique_across_splits(tmp_path: Path) -> None:
 
 
 def test_elicitation_reference_is_shared_and_its_log_passes(forge) -> None:
-    reference = ROOT / "skills/zagrosi-forge/references/elicitation.md"
+    reference = ROOT / "skills/nicodeen/references/elicitation.md"
     text = reference.read_text(encoding="utf-8")
-    for skill in ("zagrosi-project", "zagrosi-plan"):
-        assert "](../zagrosi-forge/references/elicitation.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
-    assert not (ROOT / "skills/zagrosi-project/references/interview.md").exists()
+    for skill in ("project", "plan"):
+        assert "](../nicodeen/references/elicitation.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+    assert not (ROOT / "skills/project/references/interview.md").exists()
     assert "at most five questions per round" in text and "2–3 approaches" in text
     for value in (*forge.decisions.REVERSIBILITY, *forge.decisions.DECIDERS):
         assert f"`{value}`" in text, value

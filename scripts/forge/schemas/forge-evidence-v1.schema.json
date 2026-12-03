@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1/schema.json",
-  "title": "Forge evidence predicate v1",
-  "description": "Predicate of an in-toto Statement v1 whose subject is a Git tree without the statements under .forge/evidence/. Consumers ignore unknown fields.",
+  "title": "nicodeen evidence predicate v1",
+  "description": "Predicate of an in-toto Statement v1 whose subject is a Git tree without the statements under .nicodeen/evidence/ or Forge-era .forge/evidence/. Consumers ignore unknown fields.",
   "type": "object",
   "required": [
     "builder",

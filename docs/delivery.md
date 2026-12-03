@@ -1,12 +1,12 @@
 # PR stacks and delivery evidence
 
-Use Forge's `delivery` commands when work spans several PRs or you need to report what reached a particular environment. They read local Git refs and objects. Evidence lives in `forge-delivery.json` in the Git common directory, so linked worktrees share it. Separate clones have separate ledgers. Fetch through your usual Git workflow before assessing remote-tracking refs. The commands never fetch, switch branches, change refs, open PRs or publish evidence.
+Use nicodeen's `delivery` commands when work spans several PRs or you need to report what reached a particular environment. They read local Git refs and objects. Evidence lives in `forge-delivery.json` in the Git common directory, so linked worktrees share it. Separate clones have separate ledgers. Fetch through your usual Git workflow before assessing remote-tracking refs. The commands never fetch, switch branches, change refs, open PRs or publish evidence.
 
-The examples use the Forge repository's launcher. When using an installed plugin, substitute its absolute launcher path. Pass `--target-dir` to select the repository from another directory.
+The examples use the nicodeen repository's launcher. When using an installed plugin, substitute its absolute launcher path. Pass `--target-dir` to select the repository from another directory.
 
 ## Track a stack
 
-Register a parent before its children. Supply the full local or remote-tracking refs that correspond to the PR head and target. Use `--expected-base` to check the base against a full commit SHA from the PR. By default Forge records the locally observed base SHA.
+Register a parent before its children. Supply the full local or remote-tracking refs that correspond to the PR head and target. Use `--expected-base` to check the base against a full commit SHA from the PR. By default nicodeen records the locally observed base SHA.
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery track --pr 71 \
@@ -15,7 +15,7 @@ python3 scripts/zagrosi_skills.py delivery track --pr 72 --parent 71 \
   --head-ref refs/remotes/origin/warehouse --base-ref refs/remotes/origin/products
 ```
 
-Record the commit actually tested and where the result can be checked. A passing result applies to the PR head when it contains the current base, or to a two-parent test merge whose immediate parents are that exact head and base. Forge also checks inclusion of the effective upstream commits. After merge, a new test runs against the exact landing commit. Use the full tested commit SHA from CI, which must be available locally. With `--checkout`, Forge reads HEAD from the specified clean worktree. Both forms record an attestation of the cited test run.
+Record the commit actually tested and where the result can be checked. A passing result applies to the PR head when it contains the current base, or to a two-parent test merge whose immediate parents are that exact head and base. nicodeen also checks inclusion of the effective upstream commits. After merge, a new test runs against the exact landing commit. Use the full tested commit SHA from CI, which must be available locally. With `--checkout`, nicodeen reads HEAD from the specified clean worktree. Both forms record an attestation of the cited test run.
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery test --pr 72 --tested-sha "$TESTED_SHA" \
@@ -64,13 +64,13 @@ python3 scripts/zagrosi_skills.py delivery status --pr 71 --environment producti
 | `live` | `passed`, `failed`, `skipped`, `pending` | SHA and named environment |
 | `acceptance` | `accepted`, `rejected`, `skipped`, `pending` | SHA and named environment |
 
-For CI on a synthetic merge, provide its SHA and the exact head ref and base SHA for the PR leg. Forge checks its immediate parents. A fast-forward merge can share a SHA with the final PR check. Only CI explicitly observed on the target ref counts as target CI.
+For CI on a synthetic merge, provide its SHA and the exact head ref and base SHA for the PR leg. nicodeen checks its immediate parents. A fast-forward merge can share a SHA with the final PR check. Only CI explicitly observed on the target ref counts as target CI.
 
-For a merged PR, refresh the local tracked target ref so its history contains the landing SHA. A later commit at the target tip is fine. If you supply the pre-merge `--base-sha`, it must be an ancestor of the landing. Supply it for a fast-forward when the target moved after Forge last tracked or tested the PR. Use the original head SHA from the hosted PR record, including for a squash merge or after someone deletes or reuses the source branch. Replaying the same landing and source head preserves the recorded base when you omit `--base-sha`.
+For a merged PR, refresh the local tracked target ref so its history contains the landing SHA. A later commit at the target tip is fine. If you supply the pre-merge `--base-sha`, it must be an ancestor of the landing. Supply it for a fast-forward when the target moved after nicodeen last tracked or tested the PR. Use the original head SHA from the hosted PR record, including for a squash merge or after someone deletes or reuses the source branch. Replaying the same landing and source head preserves the recorded base when you omit `--base-sha`.
 
 Use `--environment` in status to select deployment, live and customer observations. Status lists available environment names. A green workflow and a skipped production deploy show `ci: passed` and `deploy: skipped`; absent customer evidence shows `acceptance: unknown`. Mismatched evidence is labelled `stale` and retains its previous outcome and source. Historical records remain available with `--history`.
 
-Sources and actors are supplied by the operator. Forge checks local commit identities, ancestry and evidence scope. It does not query or authenticate external systems. Refresh evidence after a restack, deployment, reviewer dismissal or customer decision.
+Sources and actors are supplied by the operator. nicodeen checks local commit identities, ancestry and evidence scope. It does not query or authenticate external systems. Refresh evidence after a restack, deployment, reviewer dismissal or customer decision.
 
 Use `delivery status --pr 42 --environment uat --format markdown` to generate a PR handoff for a reviewer. It lists the sections and exact commits tested, delivery stages, named requirements, artifact identities and next actions. The Markdown omits command arguments, process output and local evidence paths. The default JSON includes the structured evidence used for investigation and reruns.
 

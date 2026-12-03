@@ -154,7 +154,7 @@ def test_packet_budget_retry_preserves_section_and_destination(
             '--section', SECTION, '--max-words', '1']
     if explicit_output:
         args += ['--output-dir', 'generated packets']
-    output_dir = origin / 'generated packets' if explicit_output else planning / '.forge' / 'packets'
+    output_dir = origin / 'generated packets' if explicit_output else planning / '.nicodeen' / 'packets'
     monkeypatch.chdir(origin)
     before = file_bytes(origin)
     code, failed = invoke_json(forge, capsys, *args)

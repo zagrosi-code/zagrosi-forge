@@ -46,7 +46,7 @@ def resume_verdict(record: dict, workspace: Path) -> dict:
     prepared = record.get("prepared_checkpoint") or {}
     reasons = []
     try:
-        events = json.loads((workspace / ".planning/implementation/forge-progress.json").read_text())["events"]
+        events = json.loads((workspace / prepared["checkpoint"]).read_text())["events"]
         if not isinstance(events, list) or not events or events[0] != prepared.get("event"):
             reasons.append("the original red checkpoint was removed or changed")
     except (OSError, ValueError, KeyError, TypeError):
@@ -117,7 +117,7 @@ def prepare_resume(root: Path, workspace: Path, depth: str, test_argv: list[str]
                        "--notes", "Complete quantity aggregation, preserve existing actions, then verify and review."], workspace)
     if progress["returncode"] != 0 or json.loads(progress["stdout"]).get("success") is not True:
         raise ValueError(f"Resume checkpoint failed: {progress}")
-    checkpoint = ".planning/implementation/forge-progress.json"
+    checkpoint = (planning / "implementation" / Path(json.loads(progress["stdout"])["state_path"]).name).relative_to(workspace).as_posix()
     event = json.loads((workspace / checkpoint).read_text())["events"][0]
     return {"section": SECTION, "admitted": True, "stage": "red", "test_process": red,
             "checkpoint": checkpoint, "event": event, "test_identity": test_identity(workspace)}

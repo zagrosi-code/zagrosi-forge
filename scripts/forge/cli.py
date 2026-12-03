@@ -285,7 +285,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--admission-pinner", help="External canonical admission pinner required with --implementation-root.")
     p.add_argument("--expected-admission-pinner-sha256", help="Exact complete-file sha256 identity required for --admission-pinner.")
     p.add_argument("--expected-implement-tool-sha256", help="Exact complete-file sha256 of the running scripts/zagrosi_skills.py required in detached mode.")
-    p.add_argument("--expected-implement-skill-sha256", help="Exact complete-file sha256 of skills/zagrosi-implement/SKILL.md required in detached mode.")
+    p.add_argument("--expected-implement-skill-sha256", help=f"Exact complete-file sha256 of skills/{_policy.SKILLS['implement']}/SKILL.md required in detached mode.")
     p.add_argument("--expected-implement-test-sha256", help="Exact complete-file sha256 of tests/test_zagrosi_skills.py required in detached mode.")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), help="Use the saved mutable profile when omitted; new and detached workflows default to solo.")
@@ -469,7 +469,7 @@ def add_debug_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--spec-delta", action="store_true", help="Fix: the requirement itself changed under ## Spec deltas in the spec.")
     p.add_argument("--route", choices=["design", "model", "user"], help="Escalation: what happens next.")
     p.add_argument("--applies-when", help="Lesson: the code or situation it applies to.")
-    p.add_argument("command_argv", nargs=argparse.REMAINDER, help="The command Forge runs for --symptom, --evidence or --fix.")
+    p.add_argument("command_argv", nargs=argparse.REMAINDER, help=f"The command {_policy.PRODUCT} runs for --symptom, --evidence or --fix.")
     p.set_defaults(func=invoke_command, handler=('debugging', 'debug_record'))
 
 
@@ -640,7 +640,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--write", action="store_true")
     p.set_defaults(func=invoke_command, handler=('prompts', 'extract_requirements'))
 
-    p = sub.add_parser("forge-score", help=command_help("forge-score"))
+    p = sub.add_parser("score", aliases=["forge-score"], help=command_help("score"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--min-files", type=int, default=3)
@@ -692,7 +692,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--review", nargs=2, action="append", default=[], metavar=("SCOPE", "FILE"))
     p.set_defaults(func=invoke_command, handler=('build_measurements', 'run'))
 
-    p = sub.add_parser("why", help="Explain a line or a requirement from Forge records.")
+    p = sub.add_parser("why", help=f"Explain a line or a requirement from {_policy.PRODUCT} records.")
     p.add_argument("target", help="PATH:LINE, or a requirement ID such as REQ-12.")
     p.add_argument("--planning-dir", action="append", dest="planning_dirs",
                    help="Planning directory to read (repeatable); defaults to those found in the repository.")
@@ -753,7 +753,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = ZagrosiArgumentParser(description="Helpers for Zagrosi Forge skills")
+    parser = ZagrosiArgumentParser(description=f"Helpers for {_policy.PRODUCT} skills")
     parser.add_argument("--pretty", action="store_true", help="Print a human-readable report instead of JSON.")
     sub = parser.add_subparsers(dest="command", required=True)
     worker = sub.add_parser("gate-batch")
@@ -812,5 +812,7 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except _models.PlanningDepthError as exc:
         return _output.print_json({"success": False, "error": str(exc), "error_code": "invalid-planning-depth"}, 1)
+    except _models.AmbiguousStateError as exc:
+        return _output.print_json({"success": False, **_output.error_fields(exc)}, 1)
     finally:
         _session._CLI_CONTEXT.reset(token)

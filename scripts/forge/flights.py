@@ -392,7 +392,7 @@ def _implement_postflight_report(
             "message": "Retry completion recording to resolve pending or failed postflight checks.",
         }))
     if final and recording_status["unproven_sections"]:
-        progress_path = planning_dir / "implementation" / "forge-progress.json"
+        progress_path = _storage.progress_path(planning_dir / "implementation")
         gates.append(_gates.direct_gate("unproven-sections", False, {
             "findings": [_quality.finding("high", f"section-{entry['outcome']}", _output.unproven_summary(section, entry),
                                           progress_path, f"Ask the user to rule: {_state.RULING}.").to_dict()

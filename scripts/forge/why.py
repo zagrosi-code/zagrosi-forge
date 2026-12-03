@@ -28,7 +28,7 @@ from . import provenance as _provenance
 from . import state as _state
 from . import storage as _storage
 from . import verification as _verification
-from .policy import REQ_ID_RE
+from .policy import PRODUCT, REQ_ID_RE
 
 LINE_TARGET = re.compile(r"(?P<path>.+):(?P<line>[1-9][0-9]*)")
 # Letters and digits a line needs to count as strong evidence, so lone braces and keywords never match alone.
@@ -472,7 +472,7 @@ def _sources(root: Path, planning_dirs: list[str] | None) -> tuple[list[dict[str
                   "records": {}, "events": [], "requirements": None}
         try:
             source["records"] = _state.load_implementation_state(directory).get("completed_sections", {})
-            progress = directory / "implementation" / "forge-progress.json"
+            progress = _storage.progress_path(directory / "implementation")
             if progress.is_file():
                 events = _state.validate_implementation_progress(_storage.load_json(progress), progress).get("events", [])
                 source["events"] = [event for event in events if isinstance(event, dict)]
@@ -583,7 +583,7 @@ def explain_line(repository: _Repository, sources: list[dict[str, Any]], path: s
             raise ValueError(f"{path} does not exist.")
         blame = _blame(repository.root, path, line)
         return {"success": True, "query": query, "provenance": "none", "blame": blame, "answers": [],
-                "message": f"no Forge provenance (not a text file Forge maps); plain git blame: {_plain(blame)}"}
+                "message": f"no {PRODUCT} provenance (not a text file {PRODUCT} maps); plain git blame: {_plain(blame)}"}
     if not 1 <= line <= len(text.normalized):
         raise ValueError(f"{path} has {len(text.normalized)} lines; line {line} is outside it.")
     blame = _blame(repository.root, path, line)
@@ -593,7 +593,7 @@ def explain_line(repository: _Repository, sources: list[dict[str, Any]], path: s
                               "blame": blame, "answers": answers}
     if not answers:
         reason = " (blank line)" if row is None else ""
-        result["message"] = f"no Forge provenance{reason}; plain git blame: {_plain(blame)}"
+        result["message"] = f"no {PRODUCT} provenance{reason}; plain git blame: {_plain(blame)}"
     return result
 
 
@@ -657,7 +657,7 @@ def explain_requirement(repository: _Repository, sources: list[dict[str, Any]], 
         result["warnings"] = [(f"{len(plans)} plans cite {requirement}; each section lists what it means there. "
                                "Pass --planning-dir to choose one.")]
     if not sections:
-        result["message"] = f"no Forge provenance; no provenance map cites {requirement}."
+        result["message"] = f"no {PRODUCT} provenance; no provenance map cites {requirement}."
     return result
 
 
@@ -694,14 +694,14 @@ def _section_text(answer: dict[str, Any]) -> list[str]:
 
 def format_text(result: dict[str, Any]) -> list[str]:
     if not result.get("success"):
-        return [f"Forge why: {result.get('error')}"]
+        return [f"{PRODUCT} why: {result.get('error')}"]
     query = result["query"]
     if query["kind"] == "line":
         heading = f"{query['path']}:{query['line']}"
         if not result["answers"]:
             lines = [f"{heading}: {result['message']}"]
         else:
-            lines = [f"{heading}: Forge provenance; plain git blame: {_plain(result['blame'])}"]
+            lines = [f"{heading}: {PRODUCT} provenance; plain git blame: {_plain(result['blame'])}"]
             for answer in result["answers"]:
                 recorded = answer["recorded"]
                 commit = f" {recorded['commit'][:12]} ({recorded['commit_status']})" if recorded.get("commit") else ""

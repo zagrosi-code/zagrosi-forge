@@ -4,9 +4,10 @@
   "owner": {"name": "Zagrosi"},
   "plugins": [
     {
-      "name": "zagrosi-forge",
+      "name": "nicodeen",
       "source": "./",
-      "description": "Test-first planning, implementation and behavior-preserving cleanup for Claude Code and Codex, with optional cross-model review."
+      "description": "Habit-forming project decomposition, planning and test-first implementation."
     }
-  ]
+  ],
+  "renames": {"zagrosi-forge": "nicodeen"}
 }

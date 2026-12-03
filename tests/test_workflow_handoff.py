@@ -87,7 +87,7 @@ def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch)
     notes = actions.implementation_commands(planning, SECTION, target_dir=target)["record_options"]["--notes"]
     assert notes.startswith("One string holding every justified review deferral")
     # finish-review.md saves exactly the markers the helper reads.
-    guide = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    guide = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
     for marker, values in ((actions.WHOLE_CHANGE_FINDINGS, "{findings}"), (actions.WHOLE_CHANGE_RULINGS, "{rulings}")):
         assert f"--stage review --notes '{marker} {{model}}: {values}'" in guide
     # Learn follows the rulings on every path, so each resumed Finish reaches it before postflight.
@@ -145,7 +145,8 @@ def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch)
     capture()
     review, action, commands = status()
     assert review["state"] == "done" and action.startswith("apply Learn") and "verify_integration" not in commands
-    progress = planning / "implementation" / "forge-progress.json"
+    progress = forge.storage.progress_path(planning / "implementation")
+    assert progress.name == "nicodeen-progress.json"
     progress.write_text("{")
     review, action, _ = status()
     assert review["state"] == "unreadable" and review["error"] and review["path"] == str(progress)

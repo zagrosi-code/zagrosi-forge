@@ -108,7 +108,7 @@ def save_records(planning: Path, commits: dict[str, str | None]) -> None:
               for name in commits]
     events.append({"section": "section-02-render", "stage": "review", "timestamp": "2026-12-01T11:00:00+00:00",
                    "notes": "Whole-change rulings: test-model: No findings."})
-    write(planning / "implementation/forge-progress.json", json.dumps({"events": events}))
+    write(planning / "implementation/nicodeen-progress.json", json.dumps({"events": events}))
 
 
 @pytest.fixture
@@ -462,7 +462,7 @@ def test_record_map_survives_link_loops_and_a_planning_root(forge, tmp_path):
     base = commit(repo, "Human base")
     make_planning(repo)
     write(repo / "risk-register.md", "R-1: Parsing drops quoted commas.\n")
-    write(repo / ".forge/packets/section-01-parse.md", "Context packet for the parse section.\n")
+    write(repo / ".nicodeen/packets/section-01-parse.md", "Context packet for the parse section.\n")
     write(repo / "sections/section-00-retired.md", "# section-00-retired\n\nNo longer in the manifest.\n")
     write(repo / "src/app.py", PARSE, append=True)
     parse = commit(repo, "section-01-parse with its plan")
@@ -762,7 +762,7 @@ def test_why_requirement_reports_deleted_requirement_lines(forge, history, capsy
     assert [(item["file"], item["status"]) for item in section["tests"]] == [("tests/test_app.py", "present")]
     assert [item["id"] for item in section["decisions"]] == ["DEC-002"]
     assert line["answers"][0]["requirements"][0]["status"] == "deleted"
-    assert unknown["provenance"] == "none" and unknown["message"] == "no Forge provenance; no provenance map cites REQ-404."
+    assert unknown["provenance"] == "none" and unknown["message"] == "no nicodeen provenance; no provenance map cites REQ-404."
 
 
 def test_why_answers_non_forge_lines_with_plain_blame(forge, history, capsys):
@@ -777,9 +777,9 @@ def test_why_answers_non_forge_lines_with_plain_blame(forge, history, capsys):
     code, beyond = run(forge, capsys, "why", "src/app.py:99", "--target-dir", str(repo))
 
     assert human["provenance"] == "none" and human["answers"] == []
-    assert human["message"].startswith(f"no Forge provenance; plain git blame: {base[:12]} Human ")
+    assert human["message"].startswith(f"no nicodeen provenance; plain git blame: {base[:12]} Human ")
     assert human["message"].endswith('"Human base"')
-    assert untracked["message"] == "no Forge provenance; plain git blame: untracked file"
+    assert untracked["message"] == "no nicodeen provenance; plain git blame: untracked file"
     assert labels(found) == [("section-01-parse", "exact", "high")]
     assert found["answers"][0]["planning_dir"] == str((repo / "plans/blame").resolve())
     assert code == 1 and beyond["error"] == "src/app.py has 17 lines; line 99 is outside it."
@@ -798,7 +798,7 @@ def test_pretty_why_prints_the_chain(forge, history, capsys):
     assert forge.entrypoint.main(["--pretty", "why", "REQ-002", *arguments]) == 0
     requirement = capsys.readouterr().out
 
-    for expected in (f"{target}: Forge provenance; plain git blame: ", "section-01-parse: exact, high confidence",
+    for expected in (f"{target}: nicodeen provenance; plain git blame: ", "section-01-parse: exact, high confidence",
                      "REQ-001 (current): Parse comma-separated fields.",
                      "DEC-001: Drop empty fields [reversible; default]",
                      "red: 2026-12-01T09:00:00+00:00 python -m pytest tests/test_app.py",
@@ -924,8 +924,8 @@ def test_why_answers_files_forge_never_maps_with_plain_blame(forge, history, cap
     code, missing = run(forge, capsys, "why", "src/missing.py:1", "--target-dir", str(repo))
 
     assert binary["provenance"] == "none"
-    assert binary["message"].startswith("no Forge provenance (not a text file Forge maps); plain git blame: ")
-    assert pending["message"] == "no Forge provenance; plain git blame: not committed yet"
+    assert binary["message"].startswith("no nicodeen provenance (not a text file nicodeen maps); plain git blame: ")
+    assert pending["message"] == "no nicodeen provenance; plain git blame: not committed yet"
     assert code == 1 and missing["error"] == "src/missing.py does not exist."
 
 
@@ -1083,11 +1083,24 @@ def test_why_needs_half_the_lost_lines_to_follow_them_elsewhere(forge, history, 
     assert labels(five) == [("section-02-render", "moved", "medium")]
 
 
+def test_why_reads_a_forge_era_progress_file(forge, history, capsys):
+    """DEC-003: a run that kept `forge-progress.json` still shows its red runs and rulings."""
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    implementation = planning / "implementation"
+    (implementation / "nicodeen-progress.json").rename(implementation / "forge-progress.json")
+
+    payload = why(forge, capsys, repo, "REQ-001", planning)
+
+    [section] = payload["sections"]
+    assert section["evidence"]["red"] and section["evidence"]["rulings"], payload
+
+
 @pytest.mark.parametrize("progress", [{"created_at": "x"}, {"events": ["x"]}])
 def test_why_reads_progress_files_without_usable_events(forge, history, capsys, progress):
     repo, planning, base = history
     forge.provenance.record_map(planning, repo, base=base)
-    write(planning / "implementation/forge-progress.json", json.dumps(progress))
+    write(planning / "implementation/nicodeen-progress.json", json.dumps(progress))
 
     payload = why(forge, capsys, repo, "REQ-001", planning)
 
@@ -1181,7 +1194,7 @@ def test_why_blames_untracked_paths_holding_glob_characters(forge, history, caps
 
     payload = why(forge, capsys, repo, "src/[ab].py:1", planning)
 
-    assert payload["message"] == "no Forge provenance; plain git blame: untracked file"
+    assert payload["message"] == "no nicodeen provenance; plain git blame: untracked file"
 
 
 def test_why_dates_blame_in_the_author_time_zone(forge):

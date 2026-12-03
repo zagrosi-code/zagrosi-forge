@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from forge_test_helpers import (
+    load_zagrosi_module,
     project_manifest_codes,
     run_raw,
     write_compact_project_fixture,
@@ -17,6 +18,21 @@ def test_compact_project_manifest_rejects_duplicate_requirement_ownership(tmp_pa
     manifest.write_text(manifest.read_text().replace("| 02-billing | REQ-002 |", "| 02-billing | REQ-001, REQ-002 |"))
 
     assert "duplicate-requirement-owner" in project_manifest_codes(planning)
+
+
+@pytest.mark.parametrize("invocation,accepted", [("/nicodeen:plan", True), ("$nicodeen:plan", True), ("current", True),
+                                                 ("$zagrosi-plan", True), ("/zagrosi-forge:zagrosi-plan", True),
+                                                 ("/deep-plan", False)])
+def test_compact_project_manifest_rows_name_this_plugins_plan_skill(tmp_path: Path, invocation: str, accepted: bool) -> None:
+    """A split row names the plan skill, current or Forge-era; another plugin's planner is not its next command."""
+    if invocation == "current":
+        invocation = "/" + load_zagrosi_module().policy.skill_ref("plan")
+    planning = write_compact_project_fixture(tmp_path)
+    manifest = planning / "project-manifest.md"
+    manifest.write_text(manifest.read_text().replace("`$zagrosi-plan 01-auth/spec.md`", f"`{invocation} 01-auth/spec.md`"))
+
+    findings = json.loads(run_raw("lint-project-manifest", "--planning-dir", str(planning), "--strict").stdout)["findings"]
+    assert ("invalid-next-command" in {item["code"] for item in findings}) is not accepted
 
 
 def test_compact_project_manifest_rejects_dependency_cycles(tmp_path: Path) -> None:

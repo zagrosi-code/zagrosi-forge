@@ -22,4 +22,4 @@ graders:
   - name: debug-fired
     type: tool_used
     tool: Skill
-    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?zagrosi-debug"'
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?debug"'

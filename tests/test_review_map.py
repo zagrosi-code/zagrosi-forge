@@ -495,7 +495,7 @@ LCOV ="TN:test_refund\nSF:src/billing.py\nDA:1,1\nDA:2,1\nDA:3,0\nDA:4,1\nend_of
 # A coverage command that checks its environment and that stale reports are gone, then writes lcov. Its copy in
 # .coverage proves coverage.py data files are never read as reports.
 COVER = ("import os, pathlib, sys; folder = pathlib.Path(sys.argv[1]); "
-         "assert os.environ['FORGE_COVERAGE_DIR'] == str(folder); "
+         "assert os.environ['NICODEEN_COVERAGE_DIR'] == os.environ['FORGE_COVERAGE_DIR'] == str(folder); "
          "assert os.environ['COVERAGE_FILE'] == str(folder / '.coverage'); "
          "assert not any(folder.iterdir()); (folder / 'lcov.info').write_text(sys.argv[2]); "
          "(folder / '.coverage').write_text(sys.argv[2])")
@@ -810,10 +810,10 @@ def test_summaries_keep_the_top_three_hotspots(forge, capsys, project):
 
 def test_review_map_docs_link_and_parse(forge):
     """The Finish step follows the rulings, links resolve, and every documented command parses."""
-    docs = ROOT / "skills/zagrosi-implement/references"
+    docs = ROOT / "skills/implement/references"
     finish = (docs / "finish-review.md").read_text()
     assert finish.index("\n## Rulings\n") < finish.index("\n## Review map\n") and "[review map](review-map.md)" in finish
-    for doc in (docs / "review-map.md", docs / "finish-review.md", ROOT / "skills/zagrosi-plan/references/section-format.md"):
+    for doc in (docs / "review-map.md", docs / "finish-review.md", ROOT / "skills/plan/references/section-format.md"):
         for link, anchor in re.findall(r"\]\(([^)#\s]+\.md)(?:#([^)\s]+))?\)", doc.read_text()):
             linked = (doc.parent / link).resolve()
             assert linked.is_file(), (doc.name, link)

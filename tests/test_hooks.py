@@ -139,7 +139,7 @@ def test_context_hooks_answer_from_records(forge, project, capsys, monkeypatch):
     code, answer, _ = run_hook(forge, capsys, monkeypatch, "scope", {"hook_event_name": "UserPromptSubmit"}, planning)
     assert code == 0
     line = answer["hookSpecificOutput"]["additionalContext"]
-    assert line.startswith(f"Forge scope: {SECTION} owns src/labels.py, tests/test_labels.py (run ")
+    assert line.startswith(f"nicodeen scope: {SECTION} owns src/labels.py, tests/test_labels.py (run ")
     assert line.endswith(".planning).") and "\n" not in line
     compact = {"hook_event_name": "SessionStart", "source": "compact"}
     code, answer, _ = run_hook(forge, capsys, monkeypatch, "compact", compact, planning)
@@ -183,11 +183,11 @@ def test_unproven_sections_wait_for_the_users_ruling(forge, project, capsys, mon
     (planning / "implementation/verification").mkdir()
     (planning / "implementation/verification/integration.json").write_text("{}", encoding="utf-8")
     stop = {"hook_event_name": "Stop", "stop_hook_active": False}
-    note = f"Forge: unproven sections wait for the user's ruling: {SECTION} (blocked)."
+    note = f"nicodeen: unproven sections wait for the user's ruling: {SECTION} (blocked)."
     assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, {"systemMessage": note})
     code, answer, _ = run_hook(forge, capsys, monkeypatch, "scope", {"hook_event_name": "UserPromptSubmit"}, planning)
     line = answer["hookSpecificOutput"]["additionalContext"]
-    assert line.startswith(f"Forge scope: {SECTION} owns ") and line.endswith(", blocked and unproven until the user rules.")
+    assert line.startswith(f"nicodeen scope: {SECTION} owns ") and line.endswith(", blocked and unproven until the user rules.")
     compact = {"hook_event_name": "SessionStart", "source": "compact"}
     brief = run_hook(forge, capsys, monkeypatch, "compact", compact, planning)[1]["hookSpecificOutput"]["additionalContext"]
     assert f"- Section: {SECTION} (stage blocked)" in brief and f"- Next action: stop: {SECTION} is unproven" in brief
@@ -202,7 +202,7 @@ def test_hooks_stay_silent_without_a_run_and_never_exit_two(forge, tmp_path, cap
         assert run_hook(forge, capsys, monkeypatch, hook, event, tmp_path)[:2] == (0, None)
     code, out, err = cli(forge, capsys, "hooks", "run", "scope", "--planning-dir", str(tmp_path),
                          stdin="not json", monkeypatch=monkeypatch)
-    assert (code, out) == (1, "") and err.startswith("Forge scope hook:")
+    assert (code, out) == (1, "") and err.startswith("nicodeen scope hook:")
     code, out, _ = cli(forge, capsys, "resume", "--planning-dir", str(tmp_path))
     assert code == 1 and json.loads(out)["error_code"] == "no-forge-run"
 
@@ -249,7 +249,7 @@ def test_stop_gate_blocks_a_completion_status_no_longer_counts(forge, project, c
         "--flight", "off")
     # An attested completion leaves no receipt and no progress event: only the saved record shows the work.
     assert not (planning / "implementation/verification").exists()
-    assert not (planning / "implementation/forge-progress.json").exists()
+    assert not (planning / "implementation/nicodeen-progress.json").exists()
     assert forge.state.implementation_recording_status(planning, target_dir=root)["recorded_sections"] == [SECTION]
     # Revising the section's contract invalidates the completion, so status lists the section as remaining again.
     contract = planning / "sections" / f"{SECTION}.md"
@@ -325,6 +325,21 @@ def test_claude_install_merges_reinstalls_and_uninstalls_only_forge_entries(forg
     code, out, _ = cli(forge, capsys, "hooks", "uninstall", "--host", "claude", "--target-dir", str(root))
     assert code == 0 and json.loads(out)["removed_forge_entries"] == 4
     assert json.loads(settings.read_text(encoding="utf-8")) == original
+
+
+def test_install_and_uninstall_replace_entries_a_forge_era_install_wrote(forge, project, capsys):
+    """Entries naming the old plugin's helper path still count: the helper's name did not change."""
+    root, planning = project
+    settings = root / ".claude/settings.json"
+    settings.parent.mkdir()
+    helper = "/home/u/.claude/plugins/cache/zagrosi/zagrosi-forge/0.7.34/scripts/zagrosi_skills.py"
+    old = {"type": "command", "command": "python3",
+           "args": ["-I", "-c", forge.hooks.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
+    settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [old]}]}}), encoding="utf-8")
+    code, payload = install(forge, capsys, root, planning, "claude")
+    assert code == 0 and payload["replaced_forge_entries"] == 1 and helper not in payload["content"], payload
+    code, out, _ = cli(forge, capsys, "hooks", "uninstall", "--host", "claude", "--target-dir", str(root))
+    assert code == 0 and json.loads(out)["removed_forge_entries"] == 3
 
 
 def test_codex_install_writes_project_hooks_json_with_regex_matchers(forge, project, capsys):

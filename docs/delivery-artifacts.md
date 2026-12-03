@@ -8,12 +8,12 @@ python3 scripts/zagrosi_skills.py delivery artifact record \
   --name runtime --file dist/runtime.zip --source builds/42 --actor builder > runtime-receipt.json
 ```
 
-Forge hashes the file as a stream and records its basename, byte count and SHA-256. The Git revision must be the current PR head or its recorded landing commit. Each distinct build can have its own receipt, including multiple builds from the same revision. Repeating the same record with the same inputs preserves its original timestamp and ID. Supply `--observed-at` with an explicit timezone to enter a dated observation.
+nicodeen hashes the file as a stream and records its basename, byte count and SHA-256. The Git revision must be the current PR head or its recorded landing commit. Each distinct build can have its own receipt, including multiple builds from the same revision. Repeating the same record with the same inputs preserves its original timestamp and ID. Supply `--observed-at` with an explicit timezone to enter a dated observation.
 
 Give the receiver the artifact and the JSON receipt from a trusted source. The receiver can run the installed launcher's verification command from any directory, including a machine without the producer's Git checkout.
 
 ```sh
-python3 /path/to/forge/scripts/zagrosi_skills.py delivery artifact verify \
+python3 /path/to/nicodeen/scripts/zagrosi_skills.py delivery artifact verify \
   --receipt runtime-receipt.json --file downloads/candidate.zip
 ```
 

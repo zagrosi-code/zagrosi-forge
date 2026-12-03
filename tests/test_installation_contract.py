@@ -9,10 +9,7 @@ import pytest
 from forge_test_helpers import ROOT, load_zagrosi_module
 
 
-SKILLS = [f"zagrosi-forge:{name}" for name in (
-    "zagrosi-forge", "zagrosi-project", "zagrosi-plan", "zagrosi-implement", "zagrosi-cleanup", "zagrosi-usertest",
-    "zagrosi-debug",
-)]
+SKILLS = [f"nicodeen:{name}" for name in ("nicodeen", "project", "plan", "implement", "cleanup", "usertest", "debug")]
 
 
 @pytest.mark.parametrize("missing", [None, *SKILLS])

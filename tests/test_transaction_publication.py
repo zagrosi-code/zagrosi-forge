@@ -139,7 +139,7 @@ def test_section_record_real_sigkill_recovers_every_durable_edge(
         "pinners",
         "zagrosi_implement_config.json",
         "zagrosi_implement_state.json",
-        "forge-progress.json",
+        "nicodeen-progress.json",
     }
     marker = fixture.implementation_root / "pinners" / ".record-section.lock"
     assert marker.is_file()

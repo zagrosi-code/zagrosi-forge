@@ -275,7 +275,7 @@ def test_fixed_command_literals_match_live_constants_and_protocol() -> None:
     with pytest.raises(module.models.DetachedImplementationError) as drift:
         module.unit12_adapter.require_fixed_commands({**live, "HANDOFF_PYTHON": live["HANDOFF_PYTHON"] + "-moved"})
     assert drift.value.code == "handoff-command-drift"
-    protocol = (ROOT / "skills/zagrosi-implement/references/detached-protocol.md").read_text(encoding="utf-8")
+    protocol = (ROOT / "skills/implement/references/detached-protocol.md").read_text(encoding="utf-8")
     runner_dirs = {entry["runner"].rpartition("/")[0] + "/" for entry in contract.HANDOFF_SECTION_CONTRACTS.values()}
     for literal in (live["HANDOFF_GIT"], *runner_dirs):
         assert f"`{literal}`" in protocol

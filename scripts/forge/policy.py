@@ -49,10 +49,89 @@ SHELL_FENCE_LANGUAGES = frozenset({"bash", "sh", "shell", "zsh"})
 SHELL_HEREDOC_DELIMITER_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
-FORGE_META_START = "FORGE_META"
+# DEC-003: names written into users' repositories, current name first. Forge-era names stay
+# readable and writable: existing state keeps receiving writes under the name it already has.
+META_BLOCKS = (("NICODEEN_META", "END_NICODEEN_META"), ("FORGE_META", "END_FORGE_META"))
 
 
-LEGACY_META_START = "DEEP_META"
+LEGACY_META_BLOCK = ("DEEP_META", "END_DEEP_META")
+
+
+SCAFFOLD_MARKERS = ("<!-- NICODEEN_SCAFFOLD -->", "<!-- FORGE_SCAFFOLD -->")
+
+
+STATE_DIRS = (".nicodeen", ".forge")
+
+
+# attest-build writes statements under the first; Forge-era statements under the other still verify.
+EVIDENCE_DIRS = tuple(f"{name}/evidence" for name in STATE_DIRS)
+
+
+# What plan commands write under a state directory. A plan at a repository root shares its state directories
+# with repository markers such as team.json, so only these decide which name holds the plan's outputs.
+PLAN_OUTPUTS = ("packets", "tdd-skeletons", "scores", "report.html", "trials")
+
+
+PROGRESS_FILES = ("nicodeen-progress.json", "forge-progress.json")
+
+
+TEAM_REFS = ("refs/heads/nicodeen/team", "refs/heads/forge/team")
+
+
+REF_NAMESPACES = ("refs/nicodeen/", "refs/forge/")
+
+
+# Sealed tests: new seals write the current form; Forge-era seals keep theirs and still verify.
+SEALED_REFS = tuple(f"{namespace}sealed/" for namespace in REF_NAMESPACES)
+
+
+REQUIREMENT_MARKERS = ("nicodeen-req:", "forge-req:")
+
+
+CANARY_PREFIXES = ("nicodeen-canary-", "forge-canary-")
+
+
+# Mutation and coverage commands receive each variable under every prefix.
+ENV_PREFIXES = ("NICODEEN", "FORGE")
+
+
+# Product identity: plugin, marketplace, repository and skill names live only here.
+PRODUCT = "nicodeen"
+
+
+PLUGIN = "nicodeen"
+
+
+MARKETPLACE = "zagrosi"
+
+
+PLUGIN_ID = f"{PLUGIN}@{MARKETPLACE}"
+
+
+# DEC-004: the Forge-era install that doctor and update-check report and install disables.
+LEGACY_PLUGIN_ID = "zagrosi-forge@zagrosi"
+
+
+REPOSITORY = "zagrosi-code/nicodeen"
+
+
+REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
+
+
+SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement": "implement",
+          "cleanup": "cleanup", "usertest": "usertest", "debug": "debug"}
+
+
+def skill_ref(role: str) -> str:
+    """A skill's plugin-scoped name, as messages cite it."""
+    return f"{PLUGIN}:{SKILLS[role]}"
+
+
+SKILL_REFS = tuple(skill_ref(role) for role in SKILLS)
+
+
+# A split's next command may name the plan skill the way earlier releases did.
+PLAN_INVOCATIONS = (skill_ref("plan"), "zagrosi-plan")
 
 
 REVIEW_BOARD_PASSES = [
@@ -204,7 +283,7 @@ SPLIT_SPEC_TERMS = {
 
 PROJECT_MANIFEST_TERMS = {
     **SECTION_INDEX_TERMS,
-    "zagrosi-plan-commands": ["$zagrosi-plan", "zagrosi-plan", "$deep-plan", "deep-plan"],
+    "zagrosi-plan-commands": [f"${skill_ref('plan')}", *PLAN_INVOCATIONS, "$deep-plan", "deep-plan"],
     "cross-cutting-concerns": ["cross-cutting", "shared", "common"],
 }
 
@@ -255,7 +334,7 @@ TERM_EXAMPLES = {
     "acceptance-criteria": "Acceptance criteria: done when test_trim_edges passes.",
     "scope": "Out of scope: label case.",
     "boundary": "Boundary: this split owns src/labels.py.",
-    "zagrosi-plan-commands": "Next: run zagrosi-plan on 01-labels/spec.md.",
+    "zagrosi-plan-commands": f"Next: run {skill_ref('plan')} on 01-labels/spec.md.",
     "cross-cutting-concerns": "Cross-cutting: both splits use the label helper.",
     "accepted-review-items": "Accepted: REQ-001 now names the empty-label case.",
     "rejected-review-items": "Rejected: a new label module; rationale: one helper suffices.",
@@ -659,11 +738,11 @@ COMMAND_CATALOG = [
         "examples": ["python3 scripts/zagrosi_skills.py traceability --planning-dir planning/01-auth --strict"],
     },
     {
-        "name": "forge-score",
+        "name": "score",
         "phase": "quality",
         "summary": "Score plan quality.",
-        "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py forge-score --planning-dir planning/01-auth --depth standard"],
+        "aliases": ["forge-score"],
+        "examples": ["python3 scripts/zagrosi_skills.py score --planning-dir planning/01-auth --depth standard"],
     },
     {
         "name": "eval-suite",
@@ -787,7 +866,7 @@ SUCCESS_GATE_PAYLOAD_KEYS = (
 LOCAL_GATE_COMMANDS = frozenset({
     "doctor", "status", "codebase-evidence", "lint-interview", "lint-project-manifest", "lint-plan",
     "lint-sections", "traceability", "lint-evidence", "lint-artifact-schema",
-    "lint-review-integration", "lint-plan-artifacts", "lint-implementation-readiness", "forge-score",
+    "lint-review-integration", "lint-plan-artifacts", "lint-implementation-readiness", "forge-score", "score",
 })
 
 

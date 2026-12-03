@@ -15,6 +15,8 @@ import tempfile
 import time
 
 from . import CLI_PATH
+from . import models as _models
+from . import policy as _policy
 from . import session as _session
 
 def now_iso() -> str:
@@ -79,6 +81,33 @@ def write_bytes(path: Path, content: bytes) -> None:
 
 def load_json(path: Path) -> dict[str, Any]:
     return json.loads(read_text(path))
+
+
+def planning_state_dir(planning_dir: Path) -> Path:
+    """DEC-003: the state directory holding this plan's outputs, else an existing one, else `.nicodeen`.
+
+    `team migrate` adds `.nicodeen/team.json` beside a root plan's Forge-era outputs; those outputs keep
+    `.forge`, and outputs already in both directories fail closed rather than split further.
+    """
+    names = _policy.STATE_DIRS
+    holding = [name for name in names
+               if any(os.path.lexists(planning_dir / name / entry) for entry in _policy.PLAN_OUTPUTS)]
+    if len(holding) > 1:
+        raise _models.AmbiguousStateError(planning_dir, holding)
+    existing = holding or [name for name in names if os.path.lexists(planning_dir / name)]
+    return planning_dir / (existing[0] if existing else names[0])
+
+
+def progress_name(where: Path | str, present) -> str:
+    """The run's progress file name; both names present could split its events, so fail closed."""
+    found = tuple(name for name in _policy.PROGRESS_FILES if present(name))
+    if len(found) > 1:
+        raise _models.AmbiguousProgressError(where, found)
+    return found[0] if found else _policy.PROGRESS_FILES[0]
+
+
+def progress_path(directory: Path) -> Path:
+    return directory / progress_name(directory, lambda name: os.path.lexists(directory / name))
 
 
 def absolute_path_no_follow(raw: str | os.PathLike[str]) -> Path:

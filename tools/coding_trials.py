@@ -27,6 +27,7 @@ from coding_trial_git import initialize_repository
 from coding_trial_resume import prepare_resume, resume_verdict
 from coding_trial_comparison import task_acceptance
 from coding_trial_outcomes import known_total
+import plugin_layout
 
 PACK = ROOT / "examples/evals/coding"
 CASES = json.loads((PACK / "cases.json").read_text())
@@ -78,9 +79,9 @@ def prepare(trial: Path, case: str, depth: str | None = None, *,
     """`brief` replaces the workspace prompt.md before the baseline is recorded."""
     plugin_root = (plugin_root or ROOT).resolve()
     if plain_agent and case == "resume":
-        raise ValueError("The Forge resume checkpoint has no comparable plain-agent arm")
+        raise ValueError("The resume case's persisted checkpoint has no comparable plain-agent arm")
     if direct and (plain_agent or case == "resume" or (depth or CASES[case]["depth"]) != "lean"):
-        raise ValueError("The Direct arm is a Forge arm at lean depth; the resume checkpoint has no Direct start")
+        raise ValueError("The Direct arm runs the plugin at lean depth; the resume case's checkpoint has no Direct start")
     tests = test_command(CASES[case])
     trial.mkdir(parents=True, exist_ok=False)
     workspace = trial / "workspace"
@@ -97,12 +98,12 @@ def prepare(trial: Path, case: str, depth: str | None = None, *,
     workflow = ("Use your normal engineering workflow. Do not read or invoke Forge skills/tools.\n"
                 if plain_agent else
                 f"Use Forge at {selected} depth from {plugin_root}; use this exact tree for skills and CLI commands.\n"
-                f"Read {plugin_root / 'skills/zagrosi-implement/references/engineering.md'} and applicable Forge skills.\n"
-                + (f"Opt into the Direct route: follow {plugin_root / 'skills/zagrosi-implement/references/direct.md'} "
+                f"Read {plugin_layout.skill_path(plugin_root, 'implement', 'references/engineering.md')} and applicable Forge skills.\n"
+                + (f"Opt into the Direct route: follow {plugin_layout.skill_path(plugin_root, 'implement', 'references/direct.md')} "
                    "with one record under .planning. Start it with the task below as --request, without the constraints "
                    "after it, and convert the record if the change outgrows Direct.\n" if direct else
                    "Complete admitted planning, implementation, regression checks and completion recording.\n"))
-    entry_skill = plugin_root / "skills/zagrosi-forge/SKILL.md"
+    entry_skill = plugin_layout.skill_path(plugin_root, "entry")
     if not plain_agent and entry_skill.is_file():
         workflow += f"Start with {entry_skill} and follow its routing and linked phase guidance.\n"
     prompt = (f"Work only in {workspace}.\n{workflow}\n"
@@ -252,8 +253,8 @@ def main() -> int:
     parser.add_argument("--case", choices=CASES, default="summary")
     parser.add_argument("--depth", choices=("lean", "standard", "deep"))
     parser.add_argument("--plugin-root", type=Path, default=ROOT, help="Source under test; evaluator stays in this checkout")
-    parser.add_argument("--plain-agent", action="store_true", help="No Forge prompt or workflow requirement")
-    parser.add_argument("--direct", action="store_true", help="Forge at lean depth, opted into the Direct route")
+    parser.add_argument("--plain-agent", action="store_true", help="No plugin prompt or workflow requirement")
+    parser.add_argument("--direct", action="store_true", help="The plugin at lean depth, opted into the Direct route")
     parser.add_argument("--telemetry", type=Path)
     parser.add_argument("--review", type=Path, help="Independent review JSON outside the candidate workspace")
     parser.add_argument("--timeout", type=int, default=600)

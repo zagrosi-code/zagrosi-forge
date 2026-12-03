@@ -20,6 +20,7 @@ import unicodedata
 
 from . import command_args, mutable_inputs, output, proof_inputs, sections, storage, verification, verification_allowance
 from .markdown import is_test_path
+from .policy import ENV_PREFIXES
 
 STATUSES = ("proven", "weak", "unproven")
 RECORDS = ("implementation", "code_review")
@@ -619,7 +620,8 @@ def _captured(planning: Path, target: Path, command: list[str], timeout: float,
         folder.mkdir(parents=True)
         mutable_inputs.prepared_contract(planning, target)
     result = verification._capture(argv, target, timeout,
-                                   env={"COVERAGE_FILE": str(folder / ".coverage"), "FORGE_COVERAGE_DIR": str(folder)})
+                                   env={"COVERAGE_FILE": str(folder / ".coverage"),
+                                        **{f"{prefix}_COVERAGE_DIR": str(folder) for prefix in ENV_PREFIXES}})
     allowance.settle(result)
     errors = []
     if result["outcome"] != "passed":

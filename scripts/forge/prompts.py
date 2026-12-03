@@ -50,9 +50,9 @@ def deep_plan_generate_section_prompts(args: argparse.Namespace) -> int:
         "plan_path": str(plan_path),
         "index_path": str(index_path),
         "source_path": str(source_path),
-        "depth_path": str(plugin_root / "skills/zagrosi-plan/references/depth-standards.md"),
-        "engineering_path": str(plugin_root / "skills/zagrosi-implement/references/engineering.md"),
-        "format_path": str(plugin_root / "skills/zagrosi-plan/references/section-format.md"),
+        "depth_path": str(plugin_root / "skills" / _policy.SKILLS["plan"] / "references/depth-standards.md"),
+        "engineering_path": str(plugin_root / "skills" / _policy.SKILLS["implement"] / "references/engineering.md"),
+        "format_path": str(plugin_root / "skills" / _policy.SKILLS["plan"] / "references/section-format.md"),
     }
     reference_file = None
     for section in batch:
@@ -186,7 +186,7 @@ def agent_prompts(args: argparse.Namespace) -> int:
     prompts_dir = planning_dir / ".prompts" / "agents"
     prompts_dir.mkdir(parents=True, exist_ok=True)
     written: list[str] = []
-    engineering_path = _storage.current_plugin_root() / "skills/zagrosi-implement/references/engineering.md"
+    engineering_path = _storage.current_plugin_root() / "skills" / _policy.SKILLS["implement"] / "references/engineering.md"
     for name in prompt_names:
         path = prompts_dir / f"{name}.md"
         path.write_text(

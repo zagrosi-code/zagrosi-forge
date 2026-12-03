@@ -12,7 +12,7 @@ from test_team_plans import commit_plan
 
 
 SKILLS = sorted(path.parent.name for path in (ROOT / 'skills').glob('*/SKILL.md'))
-REFERENCE = ROOT / 'skills/zagrosi-forge/references/collaboration.md'
+REFERENCE = ROOT / 'skills/nicodeen/references/collaboration.md'
 GUIDE = ROOT / 'docs/collaboration.md'
 
 
@@ -28,6 +28,13 @@ def test_each_workflow_routes_to_the_shared_collaboration_contract(name):
     # A solo run skips the long contract; any other status of a Git target, an error included, follows it.
     text = ' '.join(skill.read_text(encoding="utf-8").split())
     assert re.search(r'For a Git target, run [^.;]+ and, unless it reports `unconfigured`, follow \[team coordination\]', text)
+
+
+def test_reference_names_the_current_discovery_file_and_its_forge_era_fallback():
+    text = REFERENCE.read_text(encoding="utf-8")
+    current, forge_era = load_zagrosi_module().policy.STATE_DIRS
+    assert f'`{current}/team.json`' in text and f'Forge-era: `{forge_era}/team.json`' in text
+    assert f'`{current}/plans/' in text
 
 
 @pytest.mark.parametrize('path', [GUIDE, REFERENCE])
@@ -51,7 +58,8 @@ def test_documented_helper_examples_match_the_public_command_parser():
                 assert args.handler == ('team_cli', 'run')
                 assert args.target_dir, line
                 documented.add(args.team_action)
-    assert documented == {'init', 'join', 'status', 'prepare', 'start', 'update', 'check', 'finish', 'recover', 'retry', 'leave'}
+    assert documented == {'init', 'join', 'status', 'prepare', 'start', 'update', 'check', 'finish', 'recover', 'retry', 'leave',
+                          'migrate'}
 
 
 @pytest.mark.parametrize('host', ['codex', 'claude'])
@@ -69,7 +77,7 @@ def test_readable_preparation_returns_workspace_without_editing_clearance(reposi
     assert forge.entrypoint.main([*command, '--pretty']) == 0
     readable = capsys.readouterr()
     assert not readable.err
-    assert 'Forge team: prepared' in readable.out
+    assert 'nicodeen team: prepared' in readable.out
     assert 'Editing clearance: not established' in readable.out
     assert forge.entrypoint.main(command) == 0
     prepared = json.loads(capsys.readouterr().out)
@@ -115,6 +123,6 @@ def test_readable_preparation_failure_remains_actionable(repositories, capsys):
                                  '--planning-dir', str(planning), '--pretty']) == 1
     captured = capsys.readouterr()
     assert not captured.err
-    assert 'Forge team: unavailable' in captured.out
+    assert 'nicodeen team: unavailable' in captured.out
     assert 'Editing clearance: not established' in captured.out
     assert 'contract' in captured.out.lower()

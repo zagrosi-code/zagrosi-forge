@@ -23,10 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from . import artifacts, gates, mutable_inputs, output, storage, verification
-from .policy import REQ_ID_RE
+from .policy import CANARY_PREFIXES, PRODUCT, REQ_ID_RE, REQUIREMENT_MARKERS, SEALED_REFS
 
-REF_PREFIX = "refs/forge/sealed/"
-MARKER = "forge-req:"
 DEFAULT_THRESHOLD = 0.6
 MAX_FILES, MAX_BYTES = 500, 10 * 1024 * 1024
 COMMENTS = {
@@ -204,8 +202,8 @@ def _counts(files: dict[str, bytes]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for data in files.values():
         for line in data.decode("utf-8", "replace").splitlines():
-            if MARKER in line:
-                for requirement in REQ_ID_RE.findall(line.split(MARKER, 1)[1]):
+            if marker := next((marker for marker in REQUIREMENT_MARKERS if marker in line), None):
+                for requirement in REQ_ID_RE.findall(line.split(marker, 1)[1]):
                     counts[requirement] = counts.get(requirement, 0) + 1
     return dict(sorted(counts.items()))
 
@@ -252,7 +250,7 @@ def _with_canary(files: dict[str, bytes], canary: str) -> dict[str, bytes]:
         raise SealError("sealed-unmarkable", "Every sealed file must take a comment line, so the canary marks its copies; "
                         "ask the test author to state expected values in test code instead of data files.",
                         suffixes=unmarkable)
-    return {path: data + (b"" if not data or data.endswith(b"\n") else b"\n") + f"{comments[path]} forge-sealed: {canary}\n".encode()
+    return {path: data + (b"" if not data or data.endswith(b"\n") else b"\n") + f"{comments[path]} {PRODUCT}-sealed: {canary}\n".encode()
             for path, data in sorted(files.items())}
 
 
@@ -291,8 +289,8 @@ def _archive(target: Path, record: dict) -> Archive:
     if not isinstance(commitment, str):
         raise SealError("sealed-missing", "The plan requires sealed tests; seal them at Plan with sealed-tests seal.")
     mismatch = SealError("sealed-commitment-mismatch", "The sealed archive or plan record no longer matches the commitment.")
-    ref = REF_PREFIX + commitment[:16]
-    if record.get("ref") != ref:
+    ref = record.get("ref")
+    if ref not in [prefix + commitment[:16] for prefix in SEALED_REFS]:
         raise mismatch
     found = _git(target, "rev-parse", "--verify", "-q", ref)
     if found.returncode != 0:
@@ -317,7 +315,7 @@ def _archive(target: Path, record: dict) -> Archive:
             zlib.error) as exc:
         raise mismatch from exc
     if ([record.get("mutation_threshold"), record.get("base_commit")] != [archive.threshold, archive.base]
-            or not archive.canary.startswith("forge-canary-") or not archive.run):
+            or not archive.canary.startswith(CANARY_PREFIXES) or not archive.run):
         raise mismatch
     if _counts(files) != record.get("counts") or len(files) != record.get("files"):
         raise SealError("sealed-counts-mismatch", "Sealed test counts differ from the plan record.")
@@ -493,11 +491,11 @@ def seal(args) -> int:
         threshold = previous.get("mutation_threshold", DEFAULT_THRESHOLD) if args.mutation_threshold is None else args.mutation_threshold
         if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
             raise ValueError("The mutation threshold must be a number from 0 to 1.")
-        canary = "forge-canary-" + secrets.token_hex(16)
+        canary = CANARY_PREFIXES[0] + secrets.token_hex(16)
         files = _with_canary(_staged(staging) if staging.is_dir() else {}, canary)
         counts = _counts(files)
         if not counts:
-            raise SealError("sealed-no-tests", "Stage test files marked with forge-req: REQ-ID comments.")
+            raise SealError("sealed-no-tests", f"Stage test files marked with {REQUIREMENT_MARKERS[0]} REQ-ID comments.")
         from .planning_contract import requirements
 
         if unknown := sorted(set(counts) - set(requirements(planning)[0])):
@@ -525,7 +523,7 @@ def seal(args) -> int:
         raw = _canonical(manifest)
         commitment = hashlib.sha256(raw).hexdigest()
         blob = _checked_git(target, "hash-object", "-w", "--stdin", data=gzip.compress(raw, mtime=0))
-        ref = REF_PREFIX + commitment[:16]
+        ref = SEALED_REFS[0] + commitment[:16]
         _checked_git(target, "update-ref", ref, blob)
         record = {key: previous[key] for key in ("policy",) if key in previous}
         record.update(commitment=commitment, ref=ref, object=blob, counts=counts, files=len(files),

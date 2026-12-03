@@ -10,7 +10,7 @@ export function checkPublicTypes(workspace) {
   const packageFile = new URL('./node_modules/typescript/package.json', import.meta.url);
   const expected = JSON.parse(readFileSync(new URL('./package.json', import.meta.url))).devDependencies.typescript;
   if (!existsSync(compiler) || !existsSync(packageFile) || JSON.parse(readFileSync(packageFile)).version !== expected) {
-    throw new Error(`TypeScript public contract requires compiler ${expected}; run npm ci --prefix tools in the Forge checkout.`);
+    throw new Error(`TypeScript public contract requires compiler ${expected}; run npm ci --prefix tools in this checkout.`);
   }
   const imports = {
     __CANDIDATE__: path.resolve(workspace),

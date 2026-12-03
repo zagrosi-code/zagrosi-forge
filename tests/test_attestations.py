@@ -76,7 +76,7 @@ def test_build_writes_statement_bound_to_tree(runtime, tmp_path):
     assert runtime.attestation_records.predicate_errors(data["predicate"]) == []
     commit(repo, "evidence")
     assert runtime.attestation.source_tree(repo) == tree
-    (repo / ".forge/evidence/notes.md").write_text("Other files stay source.\n")
+    (repo / ".nicodeen/evidence/notes.md").write_text("Other files stay source.\n")
     commit(repo, "evidence notes")
     git(repo, "rm", "-q", "--cached", STATEMENT)
     assert runtime.attestation.source_tree(repo) == git(repo, "write-tree") != tree
@@ -146,7 +146,7 @@ def test_loadable_or_tracked_bytecode_stays_dirty(runtime, copy, name, index):
 
 
 def naive_red_time(repo: Path) -> None:
-    progress = repo / PLAN / "implementation/forge-progress.json"
+    progress = repo / PLAN / "implementation/nicodeen-progress.json"
     data = json.loads(progress.read_text())
     red = next(event for event in data["events"] if event.get("stage") == "red")
     red["timestamp"] = red["timestamp"][:19]
@@ -161,7 +161,7 @@ def naive_red_time(repo: Path) -> None:
     ("failed-integration", "failed-integration", "implement-verify without --section"),
     ("untracked-record", "untracked-record", ""), ("linked-evidence", "invalid-evidence-path", ""),
     ("comma-in-plan-name", "invalid-evidence-path", ""), ("naive-red-time", "invalid-record", ""),
-    ("ignored-evidence", "invalid-evidence-path", "Git ignores .forge/evidence/"),
+    ("ignored-evidence", "invalid-evidence-path", "Git ignores .nicodeen/evidence/"),
     ("failure-after-integration", "stale-integration", "after the integration run"),
     ("malformed-config", "invalid-record", ""),
 ])
@@ -185,7 +185,7 @@ def test_build_refuses_with_code(runtime, tmp_path, case, code, words):
     elif case == "linked-evidence":
         new_repository(repo)
         (tmp_path / "elsewhere").mkdir()
-        symlink(repo / ".forge", tmp_path / "elsewhere")
+        symlink(repo / ".nicodeen", tmp_path / "elsewhere")
         commit(repo)
         record_section(runtime, repo)
         finish(runtime, repo)
@@ -200,7 +200,7 @@ def test_build_refuses_with_code(runtime, tmp_path, case, code, words):
         naive_red_time(repo)
         commit(repo)
     elif case == "ignored-evidence":
-        finished_repository(runtime, repo, ignore=".forge/\n")
+        finished_repository(runtime, repo, ignore=".nicodeen/\n")
     elif case == "failure-after-integration":
         finished_repository(runtime, repo)
         check(runtime, repo, 1, "--section", SECTION)
@@ -272,11 +272,29 @@ def test_verify_changed_since_and_predicate_output(runtime, copy, tmp_path):
     code, result = verify(runtime, copy, "--changed-since", unrelated)
     assert code == 1 and result["error_code"] == "invalid-revision", result
     assert "exit code 1" in result["error"] and "full history" in result["error"], result
-    shutil.copy(copy / STATEMENT, copy / ".forge/evidence/copy.intoto.json")
+    shutil.copy(copy / STATEMENT, copy / ".nicodeen/evidence/copy.intoto.json")
     commit(copy, "second statement")
     two = tmp_path / "two.json"
     code, result = verify(runtime, copy, "--changed-since", base, "--predicate-output", str(two))
     assert code == 1 and result["error_code"] == "predicate-output" and not two.exists(), result
+
+
+def test_forge_era_statements_and_progress_still_verify(runtime, tmp_path):
+    """DEC-003: a run that kept `forge-progress.json` builds, and statements under `.forge/evidence/` verify."""
+    repo = finished_repository(runtime, tmp_path / "repo")
+    implementation = repo / PLAN / "implementation"
+    (implementation / "nicodeen-progress.json").rename(implementation / "forge-progress.json")
+    commit(repo, "Forge-era progress")
+    code, built = build(runtime, repo)
+    assert code == 0 and Path(built["statement_path"]) == (repo / STATEMENT).resolve(), built
+    assert f"{PLAN}/implementation/forge-progress.json" in statement(repo)["predicate"]["records"]
+    old = repo / ".forge/evidence" / f"{PLAN}.intoto.json"
+    old.parent.mkdir(parents=True)
+    (repo / STATEMENT).rename(old)
+    commit(repo, "Forge-era statement")
+    code, result = verify(runtime, repo, "--changed-since", "HEAD~1")
+    assert code == 0 and [Path(report["statement"]).resolve() for report in result["statements"]] == [old.resolve()], result
+    assert result["statements"][0]["records_checked"] is True
 
 
 def test_pretty_reports_name_each_statement(runtime, copy, capsys):
@@ -287,13 +305,13 @@ def test_pretty_reports_name_each_statement(runtime, copy, capsys):
     report = {"statement": "a.intoto.json", "errors": ["tree-mismatch: x"], "warnings": ["no-red-run: s"],
               "records_checked": False}
     assert runtime.output.format_pretty({"success": False, "statements": [report]}).splitlines() == [
-        "ZAGROSI FORGE ATTESTATION", "Status: FAIL", "Statements: 1", "  [FAIL] a.intoto.json (records not rechecked)",
+        "nicodeen ATTESTATION", "Status: FAIL", "Statements: 1", "  [FAIL] a.intoto.json (records not rechecked)",
         "    error: tree-mismatch: x", "    warning: no-red-run: s"]
     assert runtime.output.format_pretty({"success": True, "statements": []}).splitlines()[2] == "Statements: none"
     built = {"success": True, "statement_path": "s.intoto.json", "tree": "abc", "sections": ["one"],
              "warnings": ["private-path: /a"]}
     assert runtime.output.format_pretty(built).splitlines() == [
-        "ZAGROSI FORGE ATTESTATION", "Status: PASS", "Statement: s.intoto.json", "Tree: abc", "Sections: one",
+        "nicodeen ATTESTATION", "Status: PASS", "Statement: s.intoto.json", "Tree: abc", "Sections: one",
         "Warning: private-path: /a"]
     for details, line in (({"paths": ["hidden.py", "b.py"]}, "Paths: hidden.py, b.py"),
                           ({"remaining_sections": [SECTION], "pending_sections": []}, f"Remaining Sections: {SECTION}")):
@@ -308,7 +326,7 @@ def test_verify_reports_an_empty_statement_path_per_statement(runtime, copy):
 
 def test_statement_names_hold_regular_files_only(runtime, copy):
     """A link or submodule at a statement name would drop out of the attested tree."""
-    symlink(copy / ".forge/evidence/linked.intoto.json", "../../source.py", directory=False)
+    symlink(copy / ".nicodeen/evidence/linked.intoto.json", "../../source.py", directory=False)
     commit(copy, "link at a statement name")
     code, result = verify(runtime, copy)
     assert code == 1 and result["error_code"] == "invalid-evidence-path", result
@@ -351,7 +369,7 @@ def test_verify_accepts_unknown_fields(runtime, copy):
 def test_verify_refuses_statement_names_that_signing_would_split(runtime, copy):
     """actions/attest splits subject-path on commas and line breaks and expands globs."""
     base = git(copy, "rev-parse", "HEAD~1")
-    shutil.copy(copy / STATEMENT, copy / ".forge/evidence/odd,name.intoto.json")
+    shutil.copy(copy / STATEMENT, copy / ".nicodeen/evidence/odd,name.intoto.json")
     commit(copy, "statement with a comma in its name")
     code, result = verify(runtime, copy, "--changed-since", base)
     assert code == 1 and result["error_code"] == "invalid-statement-path", result
@@ -388,8 +406,8 @@ def test_verify_skips_recollection_across_versions(runtime, copy):
     code, result = verify(runtime, copy)
     [report] = result["statements"]
     [warning] = report["warnings"]
-    assert code == 0 and warning.startswith("recollect-skipped: built by Forge 0.0.1, running "), result
-    assert "verify with Forge 0.0.1" in warning
+    assert code == 0 and warning.startswith("recollect-skipped: built by nicodeen 0.0.1, running "), result
+    assert "verify with nicodeen 0.0.1" in warning
     assert report["records_checked"] is False
     code, result = verify(runtime, copy, "--statement", str(copy / STATEMENT), "--require-records")
     assert code == 1 and result["statements"][0]["errors"] == [warning]
@@ -478,7 +496,7 @@ SOURCE_EDITS = {
     "uncommitted-source": lambda repo: (repo / "source.py").write_text("value = 2\n"),
     "status-hidden-source": lambda repo: (git(repo, "update-index", "--skip-worktree", "source.py"),
                                           (repo / "source.py").write_text("value = 2\n")),
-    "renamed-source": lambda repo: git(repo, "mv", "source.py", ".forge/evidence/moved.intoto.json"),
+    "renamed-source": lambda repo: git(repo, "mv", "source.py", ".nicodeen/evidence/moved.intoto.json"),
 }
 
 

@@ -12,12 +12,11 @@ import shlex
 
 from . import attestation, output, storage
 from .attestation_records import EvidenceError, moment
-from .mutable_inputs import EVIDENCE_DIR
+# The page's prose names the product only through PRODUCT.
+from .policy import PRODUCT
 
-# The product's name, kept here once: the page's prose names it only through PRODUCT.
-PRODUCT = "Zagrosi Forge"
-# Recheck commands expect the delivered repository in repo/ and the product's checkout in forge/, side by side.
-HELPER = "python3 forge/scripts/zagrosi_skills.py"
+# Recheck commands expect the delivered repository in repo/ and the product's checkout in nicodeen/, side by side.
+HELPER = "python3 nicodeen/scripts/zagrosi_skills.py"
 CERTIFICATE_SUFFIX = ".certificate.html"
 DATA_OPEN = '<script type="application/json" id="forge-statement">'
 DATA_CLOSE = "</script>"
@@ -159,7 +158,7 @@ def render(statement: dict) -> bytes:
     plan, entries, source, builder = predicate["plan"], predicate["sections"], predicate["source"], predicate["builder"]
     built_with = (f"{PRODUCT} {_text(builder['version'])}" if builder["version"] is not None
                   else f"{PRODUCT}; the version was not recorded")
-    path = f"{EVIDENCE_DIR}/{source['planning_path']}.intoto.json"
+    path = f"{attestation.EVIDENCE}/{source['planning_path']}.intoto.json"
     digest = hashlib.sha256(attestation.statement_bytes(statement)).hexdigest()
     covering = {requirement: [] for requirement in plan["requirements"]}
     for name in plan["sections"]:
@@ -191,7 +190,7 @@ def render(statement: dict) -> bytes:
         "<dl>",
         "<dt>Files delivered</dt>",
         f"<dd>Git tree {_code(source['tree'])}: a fingerprint of every committed file, leaving out statements such "
-        f"as this one under {_code(EVIDENCE_DIR + '/')}.</dd>",
+        f"as this one under {_code(attestation.EVIDENCE + '/')}.</dd>",
         "<dt>Repository</dt>",
         "<dd>Not named in the statement; the Git tree identifies the files.</dd>",
         "<dt>Plan</dt>",
@@ -236,7 +235,7 @@ def render(statement: dict) -> bytes:
         f"<dd>{_code(path)}</dd>",
         "</dl>",
         f"<p>Clone the repository into {_code('repo')} and put {built_with} from {_code(builder['id'])} in "
-        f"{_code('forge')}, side by side. The plan's folder, {_code(source['planning_path'])}, must be in the clone: "
+        f"{_code('nicodeen')}, side by side. The plan's folder, {_code(source['planning_path'])}, must be in the clone: "
         "the records behind the evidence live there. With Python 3.11 or later, run these next to them; "
         "CERTIFICATE.html is this file:</p>",
         f"<pre><code>git -C repo log -1 --format=%H -- {_text(path)}",
@@ -251,7 +250,7 @@ def render(statement: dict) -> bytes:
         "<p>If the team signs statements in GitHub Actions, also check who signed this one; OWNER/REPO names the "
         "repository on GitHub:</p>",
         f"<pre><code>gh attestation verify repo/{_text(path)} --repo OWNER/REPO --predicate-type "
-        f"{_text(statement['predicateType'])} --signer-workflow OWNER/REPO/.github/workflows/forge-evidence.yml "
+        f"{_text(statement['predicateType'])} --signer-workflow OWNER/REPO/.github/workflows/nicodeen-evidence.yml "
         "--source-ref refs/heads/main</code></pre>",
         "</section>",
         '<section class="limits">',
@@ -392,7 +391,7 @@ def _build(args) -> int:
                                                               f"{_converted(data, canonical)}. Certificates embed and "
                                                               "fingerprint them byte for byte: rebuild the statement "
                                                               "with attest-build rather than edit it.")
-    evidence = f"{EVIDENCE_DIR}/{planning_path}.intoto.json"
+    evidence = f"{attestation.EVIDENCE}/{planning_path}.intoto.json"
     blob = attestation._git(target, "hash-object", "--no-filters", "--stdin", data=data).strip()
     if attestation._run_git(target, "rev-parse", "--verify", "--quiet", f"HEAD:{evidence}").stdout.strip() != blob:
         return attestation._refuse("uncommitted-statement", f"Commit this statement as {evidence} first: the "

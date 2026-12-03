@@ -13,12 +13,12 @@ import time
 from coding_trial_process import _execute
 from coding_trial_runner import ClaudeTelemetry, Telemetry, writer_command, writer_environment
 from native_plugin_smoke import live_flags
+import plugin_layout
 
 _processes = importlib.import_module(_execute.__module__)
-EXPECTED_SKILLS = {"zagrosi-forge:" + name for name in
-                   ("zagrosi-forge", "zagrosi-cleanup", "zagrosi-plan", "zagrosi-project", "zagrosi-implement",
-                    "zagrosi-usertest", "zagrosi-debug")}
-PROGRESS = ".planning/implementation/forge-progress.json"
+# New runs write nicodeen-progress.json; a Forge-era plan keeps forge-progress.json.
+PROGRESS_FILES = (".planning/implementation/nicodeen-progress.json", ".planning/implementation/forge-progress.json")
+PROGRESS = PROGRESS_FILES[0]
 
 
 def read_json(path, default=None):
@@ -28,9 +28,14 @@ def read_json(path, default=None):
         return default
 
 
+def progress_events(workspace):
+    path = next((workspace / name for name in PROGRESS_FILES if (workspace / name).exists()), workspace / PROGRESS)
+    progress = read_json(path, {})
+    return progress.get("events", []) if isinstance(progress, dict) else []
+
+
 def red_event(workspace):
-    progress = read_json(workspace / PROGRESS, {})
-    for event in progress.get("events", []) if isinstance(progress, dict) else []:
+    for event in progress_events(workspace):
         if isinstance(event, dict) and event.get("stage") == "red" and isinstance(event.get("snapshot"), dict):
             return event
     return None
@@ -60,6 +65,7 @@ def run_session(command, workspace, destination, prompt, *, host, plugin_root, t
     stderr = _processes._Tail(12000)
     start = time.monotonic()
     stop, checkpoint, termination_error = None, None, None
+    expected = plugin_layout.skill_ids(plugin_root)
 
     def observe(event):
         telemetry.observe(event, time.monotonic() - start)
@@ -71,7 +77,7 @@ def run_session(command, workspace, destination, prompt, *, host, plugin_root, t
             evidence["final_text"] = event.get("result") if isinstance(event.get("result"), str) else ""
         if event.get("type") == "system" and event.get("subtype") == "init":
             evidence["registered_skills"] = sorted({name for key in ("skills", "slash_commands")
-                for name in event.get(key, []) if isinstance(name, str)} & EXPECTED_SKILLS)
+                for name in event.get(key, []) if isinstance(name, str)} & expected)
         item = event.get("item") or {}
         if event.get("type") == "item.completed" and item.get("type") == "agent_message":
             evidence["final_text"] = item.get("text") if isinstance(item.get("text"), str) else ""
@@ -84,7 +90,7 @@ def run_session(command, workspace, destination, prompt, *, host, plugin_root, t
             values = block.get("input") or {}
             if not isinstance(values, dict):
                 continue
-            if block.get("name") == "Skill" and values.get("skill") in EXPECTED_SKILLS:
+            if block.get("name") == "Skill" and values.get("skill") in expected:
                 evidence["plugin_actions"].append({"kind": "skill", "name": values["skill"]})
             elif str(plugin_root) in str(values):
                 evidence["plugin_actions"].append({"kind": "tool", "name": block.get("name")})

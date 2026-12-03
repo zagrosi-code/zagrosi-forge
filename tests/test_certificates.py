@@ -177,7 +177,7 @@ def forge_page(runtime, repo: Path, tmp_path: Path, change) -> Path:
 
 @pytest.mark.parametrize(("case", "expected"), [
     ("same-release", ["recollect-mismatch: finish_review/model", "recollect-mismatch: finish_review/rulings"]),
-    ("other-release", ["recollect-skipped: built by Forge 0.7.0"]),
+    ("other-release", ["recollect-skipped: built by nicodeen 0.7.0"]),
     ("unsafe-plan-path", ["invalid-evidence-path: "]),
 ])
 def test_verify_rejects_consistent_forgeries(runtime, copy, tmp_path, case, expected):
@@ -238,7 +238,7 @@ def test_verify_names_a_reformatted_statement(runtime, copy, tmp_path):
 def test_certificate_commands_report_checkout_refusals(runtime, copy):
     """A link at a statement name stops the tree check; both commands refuse with its code, as attest-verify does."""
     assert build(runtime, copy)[0] == 0
-    symlink(copy / ".forge/evidence/linked.intoto.json", "../../source.py", directory=False)
+    symlink(copy / ".nicodeen/evidence/linked.intoto.json", "../../source.py", directory=False)
     commit(copy, "link at a statement name")
     for code, result in (build(runtime, copy), verify(runtime, copy)):
         assert code == 1 and result["error_code"] == "invalid-evidence-path", result
@@ -335,7 +335,7 @@ def test_hostile_strings_stay_inert(runtime, attested):
 
 
 def test_hostile_records_round_trip(runtime, tmp_path):
-    """Hostile text saved through Forge's own helpers survives build and verify as inert text."""
+    """Hostile text saved through nicodeen's own helpers survives build and verify as inert text."""
     repo = new_repository(tmp_path / "repo")
     record_section(runtime, repo)
     finish(runtime, repo, rulings=f"Whole-change rulings: test-model: {HOSTILE}")
@@ -384,7 +384,7 @@ def test_private_path_warnings_name_checkout_and_home(runtime, tmp_path, monkeyp
 
 def test_documented_certificate_commands_parse(runtime):
     doc = (ROOT / "docs/attestations.md").read_text(encoding="utf-8")
-    finish_review = (ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text(encoding="utf-8")
+    finish_review = (ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8")
     commands = [match[1] for line in (doc + finish_review).splitlines()
                 if (match := re.search(r'zagrosi_skills\.py"? (certificate [^`\n]*)', line))]
     assert {tuple(shlex.split(command)[:2]) for command in commands} == {("certificate", "build"), ("certificate", "verify")}

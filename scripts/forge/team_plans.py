@@ -23,8 +23,8 @@ _ARTIFACTS = {*policy.LEGACY_PLAN_FILES, 'codex-spec.md', 'claude-spec.md',
               'codex-integration-notes.md', 'claude-integration-notes.md', 'codex-evidence.md',
               'claude-evidence.md', 'decisions.md', 'risk-register.md', 'quality-gates.md'}
 _MUTABLE_FILES = {'traceability.md', 'forge-report.md', 'assumption-ledger.md',
-                  '.forge/scores/history.jsonl', '.forge/report.html'}
-_MUTABLE_DIRS = {'implementation', '.forge/packets', '.forge/tdd-skeletons'}
+                  *(f'{state}/{name}' for state in policy.STATE_DIRS for name in ('scores/history.jsonl', 'report.html'))}
+_MUTABLE_DIRS = {'implementation', *(f'{state}/{name}' for state in policy.STATE_DIRS for name in ('packets', 'tdd-skeletons'))}
 _EXCLUDED_DIRS = {'implementation', '.git', '.zagrosi-project', '.deep-project', '__pycache__',
                   '.cache', 'cache', 'compatibility', 'baselines', '.prompts'}
 
@@ -61,7 +61,7 @@ def _source_exists(repo, commit):
 
 def _retain_source(repo, commit):
     # A marker alone is not a Git reachability root after history is rewritten.
-    team_git._run(repo.root, 'update-ref', '--no-deref', 'refs/forge/plan-sources/' + commit, commit)
+    team_git._run(repo.root, 'update-ref', '--no-deref', policy.REF_NAMESPACES[0] + 'plan-sources/' + commit, commit)
 
 
 def _name(value):
@@ -150,7 +150,7 @@ def _eligible(name, entries):
     portable = team_state._portable(name)
     parts = portable.split('/')
     if (not name.endswith('.md') or any(part in _EXCLUDED_DIRS for part in parts)
-            or 'interview' in parts[-1] or portable in _MUTABLE_FILES or portable.startswith('.forge/')):
+            or 'interview' in parts[-1] or portable in _MUTABLE_FILES or parts[0] in policy.STATE_DIRS):
         _fail('A shared contract links to an excluded private or generated artifact.')
     item = entries.get(name)
     if item is None or item['mode'] not in {'100644', '100755'} or not 0 <= item['size'] <= FILE_LIMIT:

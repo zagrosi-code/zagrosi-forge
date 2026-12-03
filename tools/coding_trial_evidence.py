@@ -24,7 +24,7 @@ def plugin_files(root: Path) -> dict[str, str]:
 
 def evaluator_files(root: Path, oracle: Path, cases: Path) -> dict[str, str]:
     paths = [oracle, cases, *sorted((cases.parent / "resume-plan").rglob("*.md")),
-             *sorted((root / "tools").glob("coding_trial*.py")), root / "tools/trial_matrix.py",
+             *sorted((root / "tools").glob("coding_trial*.py")), root / "tools/trial_matrix.py", root / "tools/plugin_layout.py",
              *(root / "tools" / name for name in ("typescript_trial_checks.mjs", "typescript_type_checks.mjs",
                  "typescript_public_contract.ts", "package.json", "package-lock.json"))]
     return {**plugin_files(root), **{p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -142,8 +142,11 @@ def _text(value) -> bool:
 
 
 def _forge_plan_md(marker: Path) -> bool:
-    """A host-neutral plan.md is Forge's only with Forge metadata or a state-first status beside it."""
-    return (marker.parent / "status.json").is_file() or "<!-- FORGE_META" in marker.read_text(encoding="utf-8", errors="replace")
+    """A host-neutral plan.md is the plugin's only with its metadata (either family) or a state-first status beside it."""
+    if (marker.parent / "status.json").is_file():
+        return True
+    text = marker.read_text(encoding="utf-8", errors="replace")
+    return "<!-- NICODEEN_META" in text or "<!-- FORGE_META" in text
 
 
 def _direct_record(marker: Path) -> bool:

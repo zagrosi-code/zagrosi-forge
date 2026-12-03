@@ -219,7 +219,7 @@ def test_resume_preserves_original_test_and_history_while_allowing_progress(tmp_
         '        items = list(items)\n        result = json.loads(invoice("json", items, customer))\n'
         '        result["item_count"] = sum(item["quantity"] for item in items)\n        return result', 1))
     tests = workspace / "tests/test_ledger.py"
-    history = workspace / ".planning/implementation/forge-progress.json"
+    history = workspace / ".planning/implementation/nicodeen-progress.json"
     if change == "remove-test":
         tests.write_text(tests.read_text().split("    def test_summary_counts_quantities", 1)[0])
     elif change == "replace-test":

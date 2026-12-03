@@ -1,11 +1,11 @@
-<!-- FORGE_META
+<!-- NICODEEN_META
 {
   "artifact_type": "split_spec",
-  "workflow": "zagrosi-project",
+  "workflow": "nicodeen:project",
   "depth_mode": "lean",
   "requirement_ids": ["REQ-001", "REQ-002"]
 }
-END_FORGE_META -->
+END_NICODEEN_META -->
 
 # Auth And Preferences Spec
 

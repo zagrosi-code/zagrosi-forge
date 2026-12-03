@@ -11,6 +11,7 @@ import re
 import stat
 
 from . import artifacts, json_schema, markdown, models, mutable_inputs, planning_contract, sections, state, state_first
+from . import storage
 from .actions import NOT_REVIEWED, WHOLE_CHANGE_RULINGS
 from .direct import UNRUNNABLE
 
@@ -18,7 +19,7 @@ BUILDER_ID = "https://github.com/zagrosi-code/zagrosi-forge"
 PREDICATE_TYPE = f"{BUILDER_ID}/attestations/evidence/v1"
 SCHEMA_PATH = Path(__file__).with_name("schemas") / "forge-evidence-v1.schema.json"
 # The runtime verifies only Python sources; this digest binds the schema bytes to them.
-SCHEMA_SHA256 = "32ec9e67ada878c72b2eb1d9fba4810f3613f9e54387e2bbb74e1ef7deb3206d"
+SCHEMA_SHA256 = "1f099314745064fe7d67c812f546bd4614e298b6028256ebeb30a9febb842592"
 # Forge's records are small; anything larger, or not a regular file, is refused unread.
 RECORD_LIMIT = 16 * 1024 * 1024
 MODEL = re.compile(r"\S+")
@@ -245,7 +246,7 @@ def collect(planning: Path, target: Path) -> dict:
     except (models.PlanningDepthError, OSError, ValueError) as exc:
         raise EvidenceError("invalid-record", f"Cannot read the plan: {exc}") from exc
     saved = records.json(state.implementation_state_path(planning)) or {}
-    progress = records.json(planning / "implementation" / "forge-progress.json") or {}
+    progress = records.json(storage.progress_path(planning / "implementation")) or {}
     events = value if isinstance(value := progress.get("events"), list) else []
     completed = value if isinstance(value := saved.get("completed_sections"), dict) else {}
     pending = value if isinstance(value := saved.get("pending_sections"), dict) else {}

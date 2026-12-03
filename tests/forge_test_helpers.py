@@ -36,12 +36,12 @@ PLUGIN_VERSION = json.loads((ROOT / ".codex-plugin" / "plugin.json").read_text()
 
 IMPLEMENTATION_SOURCE_RELATIVE_PATHS = {
     "tool": Path("scripts/zagrosi_skills.py"),
-    "skill": Path("skills/zagrosi-implement/SKILL.md"),
+    "skill": Path("skills/implement/SKILL.md"),
     "test": Path("tests/test_zagrosi_skills.py"),
 }
 
 
-DETACHED_CONTRACT_RELATIVE_PATH = Path("skills/zagrosi-implement/references/detached-frozen.md")
+DETACHED_CONTRACT_RELATIVE_PATH = Path("skills/implement/references/detached-frozen.md")
 
 # The runtime reads this private global-lock anchor; conftest sets one per test.
 DETACHED_LOCK_ANCHOR_ENV = "ZAGROSI_TEST_DETACHED_LOCK_ANCHOR"
@@ -106,6 +106,15 @@ def run_text(*args: str, cwd: Path | None = None, timeout: float = CLI_TIMEOUT_S
     return result.stdout
 
 
+def git_out(root: Path, *args: str, stdin: str | None = None) -> str:
+    """Run git in root and return its stripped stdout. Input goes as UTF-8 bytes: a text-mode pipe turns
+    LF into CRLF on Windows, which would end a name such as a tree's `board.json` with CR."""
+    result = subprocess.run(["git", "-C", str(root), *args], input=None if stdin is None else stdin.encode(),
+                            capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    return result.stdout.decode().strip()
+
+
 def home_env(home: Path, codex_home: Path | None = None) -> dict[str, str]:
     # Windows reads the home directory from USERPROFILE, not HOME.
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
@@ -152,7 +161,7 @@ def write_required_plan_artifacts(planning_dir: Path) -> None:
     write_missing(
         "codex-research.md",
         "# Research\n\nVerified current state with `rg` and `uv run pytest`. Existing files include `scripts/zagrosi_skills.py`, "
-        "`tests/test_zagrosi_skills.py`, and `skills/zagrosi-implement/SKILL.md`.\n",
+        "`tests/test_zagrosi_skills.py`, and `skills/implement/SKILL.md`.\n",
     )
     write_missing(
         "codex-evidence.md",

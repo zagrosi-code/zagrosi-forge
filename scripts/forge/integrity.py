@@ -22,6 +22,7 @@ from typing import Any
 from . import diffs as _diffs
 from . import markdown as _markdown
 from . import output as _output
+from . import policy as _policy
 from . import storage as _storage
 
 RECORD = Path("implementation") / "code_review" / "integrity.json"
@@ -470,13 +471,13 @@ def _resolve_base(target_dir: Path, revision: str) -> str:
 
 
 def _excluded(planning_dir: Path, target_dir: Path) -> tuple[str, ...]:
-    """Planning files inside the target are Forge's own records, not the change."""
+    """Planning files inside the target are the plugin's own records, not the change."""
     try:
         relative = planning_dir.resolve().relative_to(target_dir.resolve())
     except ValueError:
         return ()
     if relative == Path("."):
-        return ("implementation/", "sections/", "reviews/", ".forge/")
+        return ("implementation/", "sections/", "reviews/", *(f"{name}/" for name in _policy.STATE_DIRS))
     return (relative.as_posix() + "/",)
 
 

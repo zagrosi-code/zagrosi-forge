@@ -126,7 +126,7 @@ def main() -> int:
     parser.add_argument("operation", choices=("run", "compare", "report", "blind", "apply-reviews"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("--plugin-root", type=Path, default=ROOT)
-    parser.add_argument("--previous-root", type=Path, help="Optional third comparison arm; omit for current Forge versus plain")
+    parser.add_argument("--previous-root", type=Path, help="Optional third comparison arm; omit to compare the current checkout with plain")
     parser.add_argument("--direct", action="store_true", help="Add a Direct arm beside current lean and plain")
     parser.add_argument("--model")
     parser.add_argument("--effort", choices=EFFORT_CHOICES)
@@ -168,7 +168,7 @@ def main() -> int:
         if set(selected) - cases.keys() or len(set(selected)) != len(selected) or len(set(depths)) != len(depths):
             parser.error("cases must exist in the fixed evaluator; cases and depths must not repeat")
         if comparison and "resume" in selected:
-            parser.error("Forge's persisted resume checkpoint has no comparable plain-agent arm")
+            parser.error("The resume case's persisted checkpoint has no comparable plain-agent arm")
         roots = {"current": root, "plain": root, **({"direct": root} if args.direct else {})}
         if args.previous_root:
             roots["previous"] = args.previous_root.resolve()

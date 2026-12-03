@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 import stat
 import subprocess
 
-from . import artifacts, context, ownership, sections, session, storage
+from . import artifacts, context, lessons, ownership, policy, sections, session, storage
 
 # Bytecode and the caches test runners leave beside sources; they are inputs only where Git tracks them.
 CACHE_DIRECTORIES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
@@ -37,13 +37,12 @@ def _link_mode(path: Path) -> int:
         return 0
 
 
-# Statements written by attest-build attest receipts, so they are never receipt inputs.
-EVIDENCE_DIR = ".forge/evidence"
-
-
 def is_statement(path: str) -> bool:
-    """Whether a target-relative POSIX path names an attestation statement."""
-    return path.startswith(f"{EVIDENCE_DIR}/") and path.endswith(".intoto.json")
+    """Whether a target-relative POSIX path names an attestation statement, in either evidence folder.
+
+    Statements attest receipts, so they are never receipt inputs.
+    """
+    return path.startswith(tuple(f"{folder}/" for folder in policy.EVIDENCE_DIRS)) and path.endswith(".intoto.json")
 
 
 def digest(value) -> str:
@@ -330,13 +329,14 @@ def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
 
     A directory in the set covers everything inside it.
     """
-    records = {planning_dir / name for name in (".zagrosi-project", ".deep-project", ".forge/scores", ".forge/report.html",
-                                               "implementation/verification", "implementation/code_review")}
+    records = {planning_dir / name for name in (".zagrosi-project", ".deep-project", "implementation/verification",
+                                               "implementation/code_review")}
+    records.update(planning_dir / state / name for state in policy.STATE_DIRS for name in ("scores", "report.html"))
     records.update(planning_dir / "sections" / f"{name}.md" for name in ["index", *names])
     records.update(planning_dir / "implementation" / name for name in (
         "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",
-        "deep_implement_state.json", "forge-progress.json", "forge-progress.json.lock", ".mutable-state.lock",
-        "debug.json", "debug.json.lock", "provenance.json",
+        "deep_implement_state.json", *policy.PROGRESS_FILES, *(f"{name}.lock" for name in policy.PROGRESS_FILES),
+        ".mutable-state.lock", "debug.json", "debug.json.lock", "provenance.json",
     ))
     records.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
     records.update(planning_dir / name for name in (
@@ -365,7 +365,7 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     contracts["planning_config"] = artifacts.planning_config(planning_dir)
     excluded = planning_records(planning_dir, names)
     # Finish's learning step may add lessons after the integration capture.
-    excluded.add(target_dir / ".forge" / "lessons.md")
+    excluded.update(target_dir / name for name in lessons.PATHS)
     paths = source_paths(target_dir)
     for name in sorted(owned):
         relative = Path(name)
@@ -385,7 +385,7 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
                     existing.extend(value for value in metadata if value not in existing)
             paths.setdefault(entry, [])
     # Receipt/report writes may create these containers; ordinary children remain inputs.
-    containers = {planning_dir / "implementation", planning_dir / ".forge"}
+    containers = {planning_dir / "implementation", *(planning_dir / state for state in policy.STATE_DIRS)}
     observed = [path.relative_to(target_dir).as_posix() for path in paths
                 if path not in containers and not any(
                     path == excluded_path or path.is_relative_to(excluded_path) for excluded_path in excluded)]

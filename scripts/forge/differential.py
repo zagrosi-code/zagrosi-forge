@@ -23,7 +23,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from . import command_args, diffs, gates, mutable_inputs, mutation, probe_runner, proof_inputs, sealed, storage, verification
+from . import command_args, diffs, gates, mutable_inputs, mutation, policy, probe_runner, proof_inputs, sealed, storage
+from . import verification
 from .child_process import execute
 from .sealed import SealError
 
@@ -324,8 +325,8 @@ def _runner() -> str:
     try:
         return sys.modules[__package__].verify_sources()[probe_runner.__name__].decode("utf-8")
     except ImportError as exc:
-        raise SealError("differential-runtime-changed", "Forge's runtime files changed since it started, so the probe "
-                        "runner cannot be trusted; start Forge again.") from exc
+        raise SealError("differential-runtime-changed", f"{policy.PRODUCT}'s runtime files changed since it started, so "
+                        f"the probe runner cannot be trusted; start {policy.PRODUCT} again.") from exc
 
 
 def _reproducer(probe: dict, item: dict | None) -> dict:

@@ -160,7 +160,7 @@ def provider_review(args: argparse.Namespace) -> int:
                 report["provider_error"] = reported
                 if AUTHENTICATION.search(reported):
                     failure_kind = "authentication"
-                    recovery = "Sign in through the provider's native CLI, then retry; Forge never handles credentials."
+                    recovery = "Sign in through the provider's native CLI, then retry; nicodeen never handles credentials."
                     if args.provider in PROVIDERS:
                         report["login_argv"] = PROVIDERS[args.provider]
             raise ValueError(f"Provider request failed (exit {result['returncode']}); no fallback was attempted.")

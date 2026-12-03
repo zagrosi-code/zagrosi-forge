@@ -107,7 +107,7 @@ def test_owned_files_count_as_ownership(forge, tmp_path, capsys):
 
 
 def test_term_findings_teach_a_passing_line(forge, tmp_path, capsys):
-    # Replays the 0.7.4 plan whose risk wording was only discoverable in Forge's source.
+    # Replays the 0.7.4 plan whose risk wording was only discoverable in the plugin's source.
     planning = compact_plan(tmp_path, "Behavior: Trim label edges.\nExpected: `test_trim_edges` gives 'Ada'.\n"
                                       "Command: uv run pytest tests/test_labels.py\n")
     section = planning / "sections/section-01-labels.md"
@@ -319,7 +319,7 @@ FACT = "src/labels.py returns labels as given."
 
 
 def doc_blocks(name):
-    return [body for _, body in re.findall(r"(?ms)^(`{3,})markdown\n(.*?)^\1$", (ROOT / "skills/zagrosi-plan/references" / name).read_text())]
+    return [body for _, body in re.findall(r"(?ms)^(`{3,})markdown\n(.*?)^\1$", (ROOT / "skills/plan/references" / name).read_text())]
 
 
 def fill_section(text):

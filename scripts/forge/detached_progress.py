@@ -158,7 +158,7 @@ def detached_implement_progress(args: argparse.Namespace) -> int:
             _sources.verify_implementation_sources(config)
             state = _detached_state.load_detached_progress(root_fd, config)
             append_event(state)
-            _secure_io.write_canonical_json_at(root_fd, "forge-progress.json", state)
+            _secure_io.write_canonical_json_at(root_fd, Path(config["progress_path"]).name, state)
             guard.verify_unchanged()
             _sources.verify_implementation_sources(config)
             _detached_authority.verify_detached_authorities(planning_dir, implementation_root, root_fd, config, guard)
@@ -171,7 +171,7 @@ def detached_implement_progress(args: argparse.Namespace) -> int:
                     "implementation_root": str(implementation_root),
                     "planning_tree_sha256": guard.digest,
                     "admission_pinner_sha256": config["admission_pinner_sha256"],
-                    "state_path": str(implementation_root / "forge-progress.json"),
+                    "state_path": config["progress_path"],
                     "event": event,
                     "event_count": len(state["events"]),
                 }

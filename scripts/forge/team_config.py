@@ -6,7 +6,6 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import re
 import stat
 import tempfile
@@ -14,7 +13,7 @@ import time
 import uuid
 
 from . import policy
-from .team_git import TEAM_REF, decode_json
+from .team_git import decode_json
 from .team_state import MAX_SESSIONS, TeamError, validate_board
 
 _LIMIT = 8 * 1024 * 1024
@@ -112,10 +111,20 @@ def _state_valid(value):
             or set(pending["pin"]) != {"remote", "endpoint_digest"}
             or not isinstance(pending["pin"]["remote"], str) or not _hex(pending["pin"]["endpoint_digest"], 64)
             or not isinstance(pending.get("name"), str)
+            or ("ref" in pending and pending["ref"] not in policy.TEAM_REFS)
             or ("receipt" in pending and not _receipt(pending["receipt"]))):
         return False
     return all((_hex(key) or _hex(key, 64)) and _checkout_valid(checkout)
                for key, checkout in value["checkouts"].items())
+
+
+def _marker_text(value):
+    return json.dumps(value, sort_keys=True, indent=2) + "\n"
+
+
+def marker_file(ref):
+    """A board ref's discovery marker lives in the same name family (DEC-003)."""
+    return f"{policy.STATE_DIRS[policy.TEAM_REFS.index(ref)]}/team.json"
 
 
 def _directory(path):
@@ -261,7 +270,7 @@ class LocalTeam:
                     acquired = True
                 except OSError:
                     if time.monotonic() >= deadline:
-                        raise TeamError("team-local-busy", "Another Forge process is updating local team state; retry shortly.")
+                        raise TeamError("team-local-busy", "Another nicodeen process is updating local team state; retry shortly.")
                     time.sleep(.02)
             self._held = True
             yield self
@@ -344,39 +353,83 @@ class LocalTeam:
             self.admit_checkout(state, value)
         return value
 
-    def marker(self):
-        parent = self.repo.root / ".forge"
-        if parent.is_symlink():
+    def _discovery(self, ref):
+        """One family's discovery file; a Forge-era one may be DEC-008's tombstone, read as the new ref's marker."""
+        path = self.repo.root / marker_file(ref)
+        if not os.path.lexists(path):
+            return None  # Including a regular file where the family's directory would be.
+        if path.parent.is_symlink():
             raise TeamError("team-marker", "Team discovery directory cannot be a symbolic link.")
-        marker = _read(parent / "team.json", limit=4096)
+        marker = _read(path, limit=4096)
         if marker is None:
             return None
-        if (not isinstance(marker, dict) or set(marker) != {"version", "board_id", "ref"} or
-                type(marker["version"]) is not int or marker["version"] != 1 or
-                not isinstance(marker["board_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", marker["board_id"]) or
-                marker["ref"] != TEAM_REF):
-            raise TeamError("team-marker", "Team discovery marker is invalid or unsupported.")
-        return marker
+        keys = set(marker) if isinstance(marker, dict) else set()
+        if keys in ({"version", "board_id", "ref"}, {"version", "board_id", "moved_to"}) and _hex(marker["board_id"]):
+            if marker["version"] == 1 and type(marker["version"]) is int and marker.get("ref") == ref:
+                return marker
+            if (marker["version"] == 2 and type(marker["version"]) is int and ref != policy.TEAM_REFS[0]
+                    and marker.get("moved_to") == policy.TEAM_REFS[0]):
+                return {"version": 1, "board_id": marker["board_id"], "ref": marker["moved_to"]}
+        raise TeamError("team-marker", "Team discovery marker is invalid or unsupported.")
+
+    def marker(self):
+        """DEC-003 and DEC-008: the current family's marker wins, and both families must name one board."""
+        found = [marker for marker in map(self._discovery, policy.TEAM_REFS) if marker is not None]
+        if len({marker["board_id"] for marker in found}) > 1:
+            raise TeamError("team-marker", "Team discovery files name different boards; inspect them before continuing.")
+        return found[0] if found else None
 
     @staticmethod
     def marker_digest(marker):
         return hashlib.sha256(json.dumps(marker, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
-    def write_marker(self, board_id):
+    @classmethod
+    def marker_digests(cls, marker):
+        """A moved board keeps its identity: its marker in either family names the same team (DEC-008)."""
+        return {cls.marker_digest({**marker, "ref": ref}) for ref in policy.TEAM_REFS}
+
+    def movable(self, board_id):
+        """DEC-008: raise unless move_marker can rewrite this checkout's discovery for `board_id`."""
+        found = self.marker()
+        if found is None or found["board_id"] != board_id:
+            raise TeamError("team-marker", "Team discovery names another board; it will not be moved.")
+        family = (self.repo.root / marker_file(policy.TEAM_REFS[0])).parent
+        if family.is_symlink() or (os.path.lexists(family) and not family.is_dir()):
+            raise TeamError("team-local-state", f"{family.name} must be a directory, not a link or file, before the board moves.")
+
+    def move_marker(self, board_id):
+        """DEC-008: the Forge-era discovery file becomes the tombstone, then the current family gets its marker.
+
+        Only the two team.json files change, and a rerun changes nothing."""
+        current, forge_era = policy.TEAM_REFS
+        self.movable(board_id)
+        tombstone = {"version": 2, "board_id": board_id, "moved_to": current}
+        path = self.repo.root / marker_file(forge_era)
+        if _read(path, limit=4096) != tombstone:
+            _replace(path, _marker_text(tombstone).encode())
+        self.write_marker(board_id, current)
+        return self.marker()
+
+    def write_marker(self, board_id, ref=policy.TEAM_REFS[0]):
+        """Discovery for a board under `ref`, written in that ref's name family.
+
+        A moved board's tombstone already names the current ref, so its missing current marker is still written."""
         if not isinstance(board_id, str) or not re.fullmatch(r"[a-f0-9]{32}", board_id):
             raise TeamError("team-marker", "Team board identity is invalid.")
-        wanted = {"version": 1, "board_id": board_id, "ref": TEAM_REF}
+        if ref not in policy.TEAM_REFS:
+            raise TeamError("team-marker", "Team board reference is unsupported.")
+        wanted = {"version": 1, "board_id": board_id, "ref": ref}
         existing = self.marker()
-        if existing is not None:
-            if existing != wanted:
-                raise TeamError("team-marker", "An unrelated team marker exists; it will not be replaced.")
+        if existing is not None and existing != wanted:
+            raise TeamError("team-marker", "An unrelated team marker exists; it will not be replaced.")
+        if self._discovery(ref) is not None:
             return
-        parent = self.repo.root / ".forge"
+        parent = (self.repo.root / marker_file(ref)).parent
         _directory(parent)
         descriptor, temporary = tempfile.mkstemp(prefix=".team-", dir=parent)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(wanted, sort_keys=True, indent=2) + "\n")
+                stream.write(_marker_text(wanted))
                 stream.flush()
                 os.fsync(stream.fileno())
             try:

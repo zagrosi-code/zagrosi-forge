@@ -37,7 +37,10 @@ def load_detached_config(root_fd: int, planning_dir: Path, implementation_root: 
         "planning_dir": str(_storage.absolute_path_no_follow(planning_dir)),
         "implementation_root": str(_storage.absolute_path_no_follow(implementation_root)),
         "state_path": str(_storage.absolute_path_no_follow(implementation_root) / "zagrosi_implement_state.json"),
-        "progress_path": str(_storage.absolute_path_no_follow(implementation_root) / "forge-progress.json"),
+        "progress_path": str(
+            _storage.absolute_path_no_follow(implementation_root)
+            / _detached_state.detached_progress_name(set(os.listdir(root_fd)))
+        ),
         "reviews_dir": str(_storage.absolute_path_no_follow(implementation_root) / "code_review"),
         "evidence_dir": str(_storage.absolute_path_no_follow(implementation_root) / "evidence"),
         "pinners_dir": str(_storage.absolute_path_no_follow(implementation_root) / "pinners"),

@@ -23,9 +23,9 @@ SEALED_TEST = (
     "import unittest\n"
     "from src.labels import normalize\n\n\n"
     "class Acceptance(unittest.TestCase):\n"
-    "    def test_edges(self):  # forge-req: REQ-001\n"
+    "    def test_edges(self):  # nicodeen-req: REQ-001\n"
     "        self.assertEqual(normalize(' Ada  Lovelace '), 'Ada  Lovelace')\n\n"
-    "    def test_case(self):  # forge-req: REQ-001\n"
+    "    def test_case(self):  # nicodeen-req: REQ-001\n"
     "        self.assertEqual(normalize('aDA'), 'aDA')\n"
 )
 RUN = [sys.executable, "-m", "unittest", "discover", "-s", "tests/sealed"]
@@ -133,7 +133,7 @@ def test_seal_records_only_commitment_and_counts(forge, capsys, project):
     saved = config(project)["sealed_tests"]
     assert result["counts"] == saved["counts"] == {"REQ-001": 2}
     assert result["commitment"] == saved["commitment"] and saved["files"] == 1 and saved["mutation_threshold"] == 0.6
-    assert saved["ref"].startswith("refs/forge/sealed/") and saved["author"] == "codex:test-model"
+    assert saved["ref"].startswith("refs/nicodeen/sealed/") and saved["author"] == "codex:test-model"
     assert git(project.target, "cat-file", "-t", saved["ref"]) == "blob"
     assert git(project.target, "log", "--all", "--format=%s") == "base"
     assert not project.stage.exists()
@@ -183,7 +183,7 @@ def test_seal_refusals(forge, capsys, project, case, code):
 
 
 def test_gherkin_robot_and_clojure_tests_carry_the_canary(forge, capsys, project):
-    for name, text in {"tests/sealed/labels.feature": "Feature: labels\n  # forge-req: REQ-001\n  Scenario: trims\n",
+    for name, text in {"tests/sealed/labels.feature": "Feature: labels\n  # nicodeen-req: REQ-001\n  Scenario: trims\n",
                        "tests/sealed/labels.robot": "*** Test Cases ***\nTrims\n    Log    ok\n",
                        "tests/sealed/labels_test.clj": "(ns labels-test)"}.items():
         (project.stage / name).write_text(text)
@@ -191,7 +191,7 @@ def test_gherkin_robot_and_clojure_tests_carry_the_canary(forge, capsys, project
     assert code == 0, result
     sealed_archive = archive(project)
     last = {item["path"]: base64.b64decode(item["data"]).decode().splitlines()[-1] for item in sealed_archive["files"]}
-    mark = f"forge-sealed: {sealed_archive['canary']}"
+    mark = f"nicodeen-sealed: {sealed_archive['canary']}"
     assert last["tests/sealed/labels.feature"] == last["tests/sealed/labels.robot"] == f"# {mark}"
     assert last["tests/sealed/labels_test.clj"] == f"; {mark}" and last[SEALED] == f"# {mark}"
 
@@ -245,7 +245,7 @@ def test_commitment_tamper_is_refused(forge, capsys, project, tamper, expected):
     if tamper in {"archive", "object"}:  # "object" repoints the plan too, so only the commitment can tell.
         weakened = archive(project)
         weakened["files"][0]["data"] = base64.b64encode(
-            b"def test_a():  # forge-req: REQ-001\n    pass\n\n\ndef test_b():  # forge-req: REQ-001\n    pass\n").decode()
+            b"def test_a():  # nicodeen-req: REQ-001\n    pass\n\n\ndef test_b():  # nicodeen-req: REQ-001\n    pass\n").decode()
         blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=project.target, check=True, capture_output=True,
                               input=gzip.compress(json.dumps(weakened).encode())).stdout.decode().strip()
         git(project.target, "update-ref", data["sealed_tests"]["ref"], blob)
@@ -354,7 +354,7 @@ def test_leaks_are_refused_before_reveal(forge, capsys, project, leak):
     record(forge, capsys, project)
     if leak == "copy":
         (project.target / "tests").mkdir()
-        (project.target / "tests/test_mine.py").write_text(f"# forge-sealed: {canary}\n")
+        (project.target / "tests/test_mine.py").write_text(f"# nicodeen-sealed: {canary}\n")
     elif leak == "notes":
         (project.planning / "implementation/agent-notes.md").write_text(f"Peeked: {canary}\n")
     elif leak == "history":
@@ -371,6 +371,26 @@ def test_leaks_are_refused_before_reveal(forge, capsys, project, leak):
     assert {item["kind"] for item in result["leaks"]} == {
         "copy": {"source"}, "notes": {"planning"}, "history": {"history"}, "folder": {"path"}}[leak]
     assert not (project.target / SEALED).exists()
+
+
+def test_forge_era_seals_still_reveal_and_run(forge, capsys, project, monkeypatch):
+    # A 0.7.18 seal keeps its ref, canary, comment label and requirement markers.
+    with monkeypatch.context() as era:
+        era.setattr(forge.sealed, "SEALED_REFS", ("refs/forge/sealed/",))
+        era.setattr(forge.sealed, "CANARY_PREFIXES", ("forge-canary-",))
+        era.setattr(forge.sealed, "PRODUCT", "forge")
+        (project.stage / SEALED).write_text(SEALED_TEST.replace("nicodeen-req:", "forge-req:"))
+        assert seal(forge, capsys, project)[0] == 0
+    saved = config(project)["sealed_tests"]
+    assert saved["ref"].startswith("refs/forge/sealed/") and saved["counts"] == {"REQ-001": 2}
+    canary = archive(project)["canary"]
+    assert canary.startswith("forge-canary-")
+    fix_source(project)
+    status, revealed = reveal(forge, capsys, project)
+    assert status == 0 and revealed["files"] == [SEALED], revealed
+    assert (project.target / SEALED).read_text().endswith(f"# forge-sealed: {canary}\n")
+    status, ran = sealed(forge, capsys, project, "run")
+    assert status == 0 and ran["outcome"] == "passed", ran
 
 
 def test_reveal_writes_identical_files_and_restores_edits(forge, capsys, project):

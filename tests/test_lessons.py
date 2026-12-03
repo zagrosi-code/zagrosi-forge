@@ -1,4 +1,5 @@
-"""The learning loop's `.forge/lessons.md`: its check and the final postflight's `lessons` gate."""
+"""The learning loop's `.nicodeen/lessons.md` (Forge-era: `.forge/lessons.md`): its check and the final
+postflight's `lessons` gate."""
 
 from __future__ import annotations
 
@@ -19,8 +20,8 @@ def forge():
     return load_zagrosi_module()
 
 
-def write(target, content):
-    path = target / ".forge/lessons.md"
+def write(target, content, state=".nicodeen"):
+    path = target / state / "lessons.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content if isinstance(content, bytes) else content.encode())
 
@@ -42,7 +43,7 @@ def test_check_accepts_valid_lessons_and_reports_each_problem(forge, tmp_path):
         "Lesson 'Pin the clock in tests' lacks applies_when.", "Lesson 'Pin the clock in tests' lacks retire_when."]
 
     write(tmp_path, b"## Bad bytes\napplies_when: \xff\nretire_when: never\n")
-    assert forge.lessons.check(tmp_path)["problems"] == [".forge/lessons.md is not UTF-8 text."]
+    assert forge.lessons.check(tmp_path)["problems"] == [".nicodeen/lessons.md is not UTF-8 text."]
 
 
 def test_check_caps_entries_and_bytes(forge, tmp_path):
@@ -51,24 +52,24 @@ def test_check_caps_entries_and_bytes(forge, tmp_path):
 
     write(tmp_path, entries(31))
     assert forge.lessons.check(tmp_path)["problems"] == [
-        ".forge/lessons.md has 31 entries; the cap is 30. Retire or merge entries."]
+        ".nicodeen/lessons.md has 31 entries; the cap is 30. Retire or merge entries."]
 
     write(tmp_path, entries(1, 12_001))
     assert forge.lessons.check(tmp_path)["problems"] == [
-        ".forge/lessons.md has 12001 bytes; the cap is 12000. Retire or merge entries."]
+        ".nicodeen/lessons.md has 12001 bytes; the cap is 12000. Retire or merge entries."]
 
 
 def test_check_ignores_byte_order_marks_and_crlf(forge, tmp_path):
     # A byte order mark or the CRLF line endings a Windows checkout writes change nothing.
     write(tmp_path, b"\xef\xbb\xbf" + ENTRY.encode())
-    assert forge.lessons.check(tmp_path) == {"path": ".forge/lessons.md", "entries": 1, "bytes": len(ENTRY),
+    assert forge.lessons.check(tmp_path) == {"path": ".nicodeen/lessons.md", "entries": 1, "bytes": len(ENTRY),
                                              "problems": [], "success": True}
     write(tmp_path, entries(30, 12_000).replace("\n", "\r\n"))
     report = forge.lessons.check(tmp_path)
     assert report["success"] and report["bytes"] == 12_000, report
 
 
-@pytest.mark.parametrize("link", [".forge/lessons.md", ".forge"])
+@pytest.mark.parametrize("link", [".nicodeen/lessons.md", ".nicodeen"])
 def test_check_refuses_a_lessons_file_reached_through_a_link(forge, tmp_path, link):
     # A link, as the file or as the folder holding it, could read outside the target.
     outside, target = tmp_path / "outside", tmp_path / "target"
@@ -79,9 +80,19 @@ def test_check_refuses_a_lessons_file_reached_through_a_link(forge, tmp_path, li
         (target / link).symlink_to(outside / "lessons.md" if link.endswith(".md") else outside)
     except OSError as error:
         pytest.skip(f"symlinks unavailable: {error}")
-    assert forge.lessons.check(target) == {"path": ".forge/lessons.md", "entries": 0, "bytes": 0,
-                                           "problems": [".forge/lessons.md is reached through a symbolic link."],
+    assert forge.lessons.check(target) == {"path": ".nicodeen/lessons.md", "entries": 0, "bytes": 0,
+                                           "problems": [".nicodeen/lessons.md is reached through a symbolic link."],
                                            "success": False}
+
+
+def test_forge_era_lessons_file_is_checked_where_it_is(forge, tmp_path):
+    write(tmp_path, ENTRY, ".forge")
+    assert forge.lessons.check(tmp_path) == {"path": ".forge/lessons.md", "entries": 1, "bytes": len(ENTRY),
+                                             "problems": [], "success": True}
+    # Plan research reads one file, so a second would hide its entries.
+    write(tmp_path, ENTRY)
+    assert forge.lessons.check(tmp_path)["problems"] == [
+        ".forge/lessons.md and .nicodeen/lessons.md both exist; merge them into .nicodeen/lessons.md."]
 
 
 @pytest.fixture
@@ -149,7 +160,16 @@ def test_receipts_ignore_only_the_lessons_file(forge, capsys, tmp_path, target):
     planning = make_plan(tmp_path / "plan")
     code, payload = finish(forge, capsys, planning, target)
     assert code == 0, payload["blocking_gates"]
-    (target / ".forge").mkdir()
-    (target / ".forge/notes.md").write_text("Kept beside the lessons file.\n")
+    (target / ".nicodeen").mkdir()
+    (target / ".nicodeen/notes.md").write_text("Kept beside the lessons file.\n")
     code, payload = postflight(forge, capsys, planning, target)
     assert code == 1 and payload["blocking_gates"] == ["integration-verification"], payload["blocking_gates"]
+
+
+def test_receipts_ignore_a_forge_era_lessons_file(forge, capsys, tmp_path, target):
+    planning = make_plan(tmp_path / "plan")
+    code, payload = finish(forge, capsys, planning, target)
+    assert code == 0, payload["blocking_gates"]
+    write(target, ENTRY, ".forge")
+    code, payload = postflight(forge, capsys, planning, target)
+    assert code == 0 and "lessons" in gate_names(payload), payload["blocking_gates"]

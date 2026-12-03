@@ -6,6 +6,7 @@ from pathlib import Path
 import os
 
 from . import models as _models
+from . import policy as _policy
 
 DETACHED_CONFIG_SCHEMA = "zagrosi-detached-implementation-config-v2"
 
@@ -94,11 +95,11 @@ ADMISSION_STATE_FIELDS = {"schema", "r_sha256", "p_sha256", "d_sha256", "a_sha25
 DETACHED_TOP_LEVEL_DIRECTORIES = {"code_review", "evidence", "pinners"}
 
 
-DETACHED_TOP_LEVEL_FILES = {
-    "zagrosi_implement_config.json",
-    "zagrosi_implement_state.json",
-    "forge-progress.json",
-}
+DETACHED_FIXED_FILES = {"zagrosi_implement_config.json", "zagrosi_implement_state.json"}
+
+
+# DEC-003: a root holds exactly one progress file, under the name its setup wrote.
+DETACHED_TOP_LEVEL_FILES = DETACHED_FIXED_FILES | set(_policy.PROGRESS_FILES)
 
 
 DETACHED_TOP_LEVEL_ALLOWED = DETACHED_TOP_LEVEL_DIRECTORIES | DETACHED_TOP_LEVEL_FILES
@@ -172,7 +173,7 @@ IMPLEMENTATION_SOURCE_NAMES = ("tool", "skill", "test")
 DETACHED_CONTRACT_RELATIVE_PATH = Path("references/detached-frozen.md")
 
 
-DETACHED_CONTRACT_SHA256 = "sha256:6d748a53abd0b8c5a18c4fc253c37437412478fdec63ba2c3f3cb47c40bcd95f"
+DETACHED_CONTRACT_SHA256 = "sha256:7fd68a2065771bfec66e28b3bb49598f14cd1371c3b2b75e5946942ef0fc5b83"
 
 
 DETACHED_CONFIG_FIELDS = {

@@ -97,7 +97,7 @@ def forge_score(args: argparse.Namespace) -> int:
     blocking_score = _quality.quality_score(blocking_findings, args.profile)
     advisory_score = _quality.quality_score(advisory_findings, args.profile)
     trend = None
-    history_path = planning_dir / ".forge" / "scores" / "history.jsonl"
+    history_path = _storage.planning_state_dir(planning_dir) / "scores" / "history.jsonl"
     if history_path.exists():
         previous_rows = [json.loads(line) for line in _storage.read_text(history_path).splitlines() if line.strip()]
         if previous_rows:

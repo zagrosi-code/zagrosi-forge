@@ -1,6 +1,6 @@
 # Review a release handoff
 
-From the Forge checkout or installed plugin directory, run the example with Python 3.11+ and Git. It creates a temporary repository and a linked reviewer worktree. All checks run locally.
+From the nicodeen checkout or installed plugin directory, run the example with Python 3.11+ and Git. It creates a temporary repository and a linked reviewer worktree. All checks run locally.
 
 ```sh
 python3 examples/release-handoff/run.py
@@ -22,7 +22,7 @@ The parent PR creates an invoice table. The child adds an approval column. A rea
 | `review.md` | The child was rebased, both checks reran and the new artifact is recorded at the rebased commit. |
 | `final-receipt.json` | The importable run includes the exact command, commit, timing and outcome. Stdout and stderr were omitted. |
 
-To check the received bytes again from the Forge directory:
+To check the received bytes again from the nicodeen directory:
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery artifact verify \

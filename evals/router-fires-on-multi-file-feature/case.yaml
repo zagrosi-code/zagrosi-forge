@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: router-fires-on-multi-file-feature
-description: A new service spanning several files should start the Forge router.
+description: A new service spanning several files should start the nicodeen router.
 tags: [triggers]
 execution:
   max_turns: 12
@@ -11,4 +11,4 @@ graders:
   - name: router-fired
     type: tool_used
     tool: Skill
-    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?zagrosi-forge"'
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?nicodeen"'

@@ -16,9 +16,16 @@ import tempfile
 import time
 from pathlib import Path
 
+TOOLS = Path(__file__).resolve().parent
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+
+import plugin_layout  # noqa: E402
+
 DEPTHS = ("lean", "standard", "deep")
 COMMANDS = ("status", "lint_plan", "forge_score", "context_brief", "plan_preflight", "implement_preflight", "plan_postflight")
-META = re.compile(r"(<!--\s*FORGE_META\s*)(.*?)(\s*END_FORGE_META\s*-->)", re.S)
+# Either family is read; copies carry FORGE_META, which every compared runtime reads (DEC-003).
+META = re.compile(r"(<!--\s*(?:NICODEEN|FORGE)_META\s*)(.*?)(\s*END_(?:NICODEEN|FORGE)_META\s*-->)", re.S)
 
 
 def fixture(source: Path, destination: Path, depth: str) -> tuple[Path, Path]:
@@ -33,10 +40,11 @@ def fixture(source: Path, destination: Path, depth: str) -> tuple[Path, Path]:
             metadata = json.loads(match[2])
             metadata["depth_mode"] = depth
             changed += 1
-            return match[1] + json.dumps(metadata, sort_keys=True) + match[3]
+            return (match[1].replace("NICODEEN", "FORGE") + json.dumps(metadata, sort_keys=True)
+                    + match[3].replace("NICODEEN", "FORGE"))
         path.write_text(META.sub(update, text))
     if not changed:
-        raise ValueError("Benchmark fixture needs explicit FORGE_META depth metadata")
+        raise ValueError("Benchmark fixture needs explicit NICODEEN_META or FORGE_META depth metadata")
     if any((planning / name).exists() for name in ("zagrosi_plan_config.json", "deep_plan_config.json")):
         raise ValueError("Use an unconfigured fixture so metadata controls depth")
     target = destination / "target"
@@ -101,19 +109,21 @@ def measure(root: Path, source: Path, name: str, depth: str) -> dict:
 def skill_loads(root: Path) -> dict:
     """Explicit reading scenarios, not model telemetry or all stored Markdown."""
     skills = root / "skills"
-    engineering = "zagrosi-implement/references/engineering.md"
+    names = plugin_layout.skills(root)
+    project, plan, implement = names["project"], names["plan"], names["implement"]
+    engineering = f"{implement}/references/engineering.md"
     scenarios = {
-        "project": ["zagrosi-project/SKILL.md", engineering, *[f"zagrosi-project/references/{name}.md" for name in ("splitting", "manifest-format", "spec-format")]],
-        "plan_lean": ["zagrosi-plan/SKILL.md", engineering, *[f"zagrosi-plan/references/{name}.md" for name in ("plan-format", "section-format", "review")]],
-        "implement_mutable": ["zagrosi-implement/SKILL.md", engineering],
+        "project": [f"{project}/SKILL.md", engineering, *[f"{project}/references/{name}.md" for name in ("splitting", "manifest-format", "spec-format")]],
+        "plan_lean": [f"{plan}/SKILL.md", engineering, *[f"{plan}/references/{name}.md" for name in ("plan-format", "section-format", "review")]],
+        "implement_mutable": [f"{implement}/SKILL.md", engineering],
     }
     # Current lean instructions explicitly link research; previous entrypoints
     # made that reference conditional on wider investigation.
     if (skills / engineering).exists():
-        scenarios["plan_lean"].append("zagrosi-plan/references/research.md")
-    scenarios["plan_standard"] = [*scenarios["plan_lean"], "zagrosi-plan/references/depth-standards.md", "zagrosi-plan/references/research.md"]
+        scenarios["plan_lean"].append(f"{plan}/references/research.md")
+    scenarios["plan_standard"] = [*scenarios["plan_lean"], f"{plan}/references/depth-standards.md", f"{plan}/references/research.md"]
     scenarios["plan_deep"] = scenarios["plan_standard"]
-    scenarios["implement_detached"] = [*scenarios["implement_mutable"], "zagrosi-implement/references/detached-frozen.md"]
+    scenarios["implement_detached"] = [*scenarios["implement_mutable"], f"{implement}/references/detached-frozen.md"]
     loads = {}
     for name, candidates in scenarios.items():
         paths = sorted({relative for relative in candidates if (skills / relative).exists()})

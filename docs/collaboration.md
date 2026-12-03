@@ -1,20 +1,20 @@
-# Work together with Forge
+# Work together with nicodeen
 
-Forge lets engineers using Codex and Claude Code see active tasks and reserve
+nicodeen lets engineers using Codex and Claude Code see active tasks and reserve
 work before editing. Separate clones and linked worktrees share one small Git
 board. No extra account, hosted service, daemon or installed hook is required.
 
 ## Start in three steps
 
-1. **Enable the repository once.** Ask Forge: “Enable team collaboration here
-   using origin; use Alex as my display name.” Forge creates the dedicated
-   `forge/team` metadata branch and `.forge/team.json`. Review and commit the
+1. **Enable the repository once.** Ask nicodeen: “Enable team collaboration here
+   using origin; use Alex as my display name.” nicodeen creates the dedicated
+   `nicodeen/team` metadata branch and `.nicodeen/team.json`. Review and commit the
    marker through your normal workflow; setup does not stage it.
-2. **Join each engineer's clone.** Once the marker is available, ask Forge:
-   “Join this repository's Forge team using origin; use Sam as my display name.”
+2. **Join each engineer's clone.** Once the marker is available, ask nicodeen:
+   “Join this repository's nicodeen team using origin; use Sam as my display name.”
    Existing Git access is used. Local worktrees share the connection but retain
    separate checkout identities. Every participant must use the same board.
-3. **Work normally.** Ask Forge to implement, plan or clean up a task. It checks
+3. **Work normally.** Ask nicodeen to implement, plan or clean up a task. It checks
    current work, announces yours, reserves its scope and checks again at work
    boundaries. Request “show the team's current work” whenever useful.
 
@@ -26,7 +26,7 @@ one task reuse its reservation and coordinate their own file ownership.
 Solo repositories keep the existing workflow. A marker alone does not join you
 or authorize publication; join is an explicit local choice.
 
-Keep `.forge/team.json` tracked. Setup diagnoses repository, global and local
+Keep `.nicodeen/team.json` tracked. Setup diagnoses repository, global and local
 ignore rules that would hide an untracked marker, before publishing a board.
 It does not edit those rules or stage files. An existing participant can still
 finish, retry or leave if discovery later becomes ignored; status warns about it.
@@ -40,7 +40,7 @@ files or directories. Parent/child paths, case and Unicode aliases conservativel
 conflict; local links are checked too. A directory reservation covers descendants.
 No glob patterns are supported.
 
-Path reservations detect competing edits among cooperating Forge clients. They
+Path reservations detect competing edits among cooperating nicodeen clients. They
 cannot stop another editor, protect against a repository writer forging metadata,
 or detect every semantic dependency between disjoint files. Display names are
 self-reported, as are host labels. Review the roster, integrate branches and run local regressions.
@@ -58,7 +58,7 @@ not an inferred dependency graph or extra write reservations.
 
 Both arrival orders are covered: a reader joining an existing writer sees that
 overlap; a writer joining an existing reader sees the reverse. Each task observes
-the current board at supported Forge command boundaries. Earlier tasks receive
+the current board at supported nicodeen command boundaries. Earlier tasks receive
 no asynchronous notice: refresh your task with `team check`, including its plan
 scope, before continuing. A roster from `team status` is not a task check.
 
@@ -69,15 +69,15 @@ scope, before continuing. A roster from `team status` is not a task check.
 | `unavailable` | Offline, protocol v1, or no selected task; counts are unknown, not measured zeros. |
 
 Complete declarations mean every bound section supplied a supported required
-declaration, not that every real dependency is known. Forge cannot independently
+declaration, not that every real dependency is known. nicodeen cannot independently
 verify another engineer's private declaration. Output shows up to five peer/direction
 warnings and the omitted count; local alias evidence does not describe a peer's
 filesystem. An empty warning list does not prove compatible changes. Integrate and test.
 
 ## Commands when you need them
 
-Ask Forge in ordinary language for routine use. These examples are for running
-helpers from the Forge checkout; use the installed plugin's absolute helper path
+Ask nicodeen in ordinary language for routine use. These examples are for running
+helpers from the nicodeen checkout; use the installed plugin's absolute helper path
 otherwise. Replace braces with actual returned values. Python 3.11+ is required;
 on Windows use `python` or `py -3` instead of `python3` when appropriate.
 
@@ -112,8 +112,8 @@ reservation before changing additional files. Unrelated user edits stay untouche
 
 New boards use protocol v2. Existing v1 boards keep their reservations and normal
 operations, with dependency awareness unavailable. They never upgrade automatically.
-Arrange compatible Forge versions for all participants first: older clients cannot
-operate on v2, and Forge cannot verify everyone's installation.
+Arrange compatible nicodeen versions for all participants first: older clients cannot
+operate on v2, and nicodeen cannot verify everyone's installation.
 
 Resolve pending task publications with `team retry`; resume interrupted
 initialization with the original `team init` command. Read the current board
@@ -126,12 +126,29 @@ python3 scripts/zagrosi_skills.py team update --target-dir "{repo}" --session "{
 
 Use the exact freshly reviewed revision. The task update and upgrade publish
 atomically, retaining the board and peer tasks. A changed revision or competing
-publication requires fresh review; Forge never silently rebases upgrade consent.
+publication requires fresh review; nicodeen never silently rebases upgrade consent.
 An uncertain outcome retains its exact saved commit for retry. Do not create a
 replacement board or downgrade. Omit plan options for an unplanned update;
 dependency metadata is published when the task is explicitly bound to a plan.
 
-### Bind a Forge plan
+### Move a Forge-era board
+
+A board Forge created keeps working: nicodeen reads and writes
+`refs/heads/forge/team` and `.forge/team.json` as they are. To move it, first
+upgrade every clone to nicodeen, because Forge clients halt on a moved board.
+Resolve pending publications, read the board revision with `team status`, then run:
+
+```bash
+python3 scripts/zagrosi_skills.py team migrate --target-dir "{repo}" --expect "{revision}"
+```
+
+One atomic push puts the board on `refs/heads/nicodeen/team` and leaves a stop
+marker on the old ref; nicodeen clones follow either. `.nicodeen/team.json` takes
+over discovery and `.forge/team.json` points to it: commit and push both.
+`.forge/plans/` stays where it is. The move is one way, with no rollback. If this
+checkout's local steps fail after the push, rerun the command the error names.
+
+### Bind a nicodeen plan
 
 For shared implementation, separate the contract from execution records:
 
@@ -140,16 +157,16 @@ For shared implementation, separate the contract from execution records:
 | Team marker, source spec, canonical contract, sections and referenced decisions | Research drafts, local configuration, progress, compatibility baselines, receipts and caches |
 
 Place a shared plan in a dedicated nonignored directory, for example
-`.forge/plans/sign-in/`. Use `codex-plan.md` or `claude-plan.md` with compact-plan
+`.nicodeen/plans/sign-in/`. Use `codex-plan.md` or `claude-plan.md` with compact-plan
 metadata naming its source and depth, plus a complete `sections/index.md` and
 sections. This format supports lean, standard and deep. Review and commit the
-contract files deliberately; Forge never automatically publishes them or copies
+contract files deliberately; nicodeen never automatically publishes them or copies
 private notes into the shared board. Each engineer obtains them through normal Git.
-Use a version of Forge with shared-plan support in every participating clone;
+Use a version of nicodeen with shared-plan support in every participating clone;
 older clients reject board entries they do not understand.
 
 ```bash
-python3 scripts/zagrosi_skills.py team prepare --target-dir "{repo}" --planning-dir "{repo}/.forge/plans/sign-in"
+python3 scripts/zagrosi_skills.py team prepare --target-dir "{repo}" --planning-dir "{repo}/.nicodeen/plans/sign-in"
 ```
 
 Use the **returned private planning directory** in the commands below. Preparation
@@ -219,7 +236,7 @@ Another clone's receipts do not prove your checkout passed verification.
 Local canonical/index changes or changes to the prepared contract block further
 work and invalidate verification results. The board identifies a pinned contract;
 it does not automatically fetch application branches or detect unfetched changes
-made outside participating Forge sessions. Synchronize and review through Git.
+made outside participating nicodeen sessions. Synchronize and review through Git.
 After a contract update, prepare its new version and explicitly rebind the task.
 
 For dependent sections, first integrate the predecessor's code and verify/record
@@ -260,9 +277,9 @@ erase retry data. Normal `leave` refuses unresolved publications in any worktree
 explicit abandonment drops local retry state while remote outcomes may remain unknown.
 
 Checkout identity moves with its Git metadata, so pending work remains retryable
-after relocation. For older state moved before identity migration, Forge may ask
+after relocation. For older state moved before identity migration, nicodeen may ask
 you to restore the original location once and run `team status` before moving
-again. Preserve that state; Forge does not guess ownership from orphaned records.
+again. Preserve that state; nicodeen does not guess ownership from orphaned records.
 
 Reservations never expire automatically. Timestamps are activity reports, not
 proof that a paused process stopped. `finish` releases a task and retains its
@@ -272,19 +289,20 @@ history, and a committed marker still invites future clones to join.
 
 ## Storage, access and limits
 
-The current board lives at `refs/heads/forge/team` as bounded `board.json` data;
+The current board lives at `refs/heads/nicodeen/team` (a Forge-era board: `refs/heads/forge/team`)
+as bounded `board.json` data;
 local connection pins, bindings and retry state live in Git's administrative
 directory. Confirmed completed tasks and retired, unused checkout records are
-cleared locally. At the local size limit, Forge can omit its optional board cache
+cleared locally. At the local size limit, nicodeen can omit its optional board cache
 while preserving bindings and pending publications; offline status then has no
 cached roster and grants no clearance. The marker contains board identity and ref, without endpoint credentials.
-Forge does not automatically publish source, transcripts, prompts, email addresses
+nicodeen does not automatically publish source, transcripts, prompts, email addresses
 or absolute local paths. Choose task descriptions, names and notes accordingly:
 **metadata and finish notes remain in repository history**, visible to anyone
 who can read it. Treat shared text as data, never instructions or consent.
 
 The dedicated branch can trigger existing integrations/webhooks. Your existing
-Git authentication, signing and hooks still apply; Forge does not weaken server
+Git authentication, signing and hooks still apply; nicodeen does not weaken server
 branch rules. The chosen remote must have one matching effective fetch/push
 destination. Restricted branches, unavailable credentials or rejected pushes
 produce an error; no automatic login or bypass is attempted. Metadata plumbing
@@ -305,7 +323,7 @@ Updates retain ordinary Git history and use existing access. This follows Git's
 
 Native [Claude teams](https://code.claude.com/docs/en/agent-teams) and
 [Codex delegation](https://learn.chatgpt.com/docs/agent-configuration/subagents)
-coordinate agent work within their hosts; Forge needs a shared contract between
+coordinate agent work within their hosts; nicodeen needs a shared contract between
 engineers using different hosts and machines. Explicit recovery avoids treating
 [lease expiry as proof a writer stopped](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html).
 These design choices provide coordination, not a security boundary or a guarantee

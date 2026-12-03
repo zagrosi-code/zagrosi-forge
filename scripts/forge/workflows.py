@@ -297,7 +297,7 @@ def _mutable_lifecycle(args: argparse.Namespace, operation) -> int:
             args.profile = _actions.implementation_profile(planning_dir, args.profile)
             return operation(args)
     except (OSError, ValueError) as exc:
-        return _output.print_json({"success": False, "error": str(exc), "planning_dir": str(planning_dir)}, 1)
+        return _output.print_json({"success": False, **_output.error_fields(exc), "planning_dir": str(planning_dir)}, 1)
 
 
 def _mutable_implement_setup(args: argparse.Namespace) -> int:
@@ -318,7 +318,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
 
     admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
     if not admission["success"]:
-        return _output.print_json({**admission, "error": "Forge planning admission failed; finish zagrosi-plan before implementation."}, 1)
+        return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before implementation."}, 1)
 
     readiness = _state.mutable_admitted_readiness(planning_dir, state=state, profile=args.profile,
                                                 progress=progress, admission=admission, target_dir=target_dir)
@@ -413,7 +413,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         mutable_inputs.prepared_contract(planning_dir, target_dir)
         if not state_path.exists():
             if repo.get("available"):
-                # Finish's whole-change review diffs from here (skills/zagrosi-implement/references/finish-review.md).
+                # Finish's whole-change review diffs from here (skills/implement/references/finish-review.md).
                 state["start"] = {"commit": repo["head"], "branch": repo["branch"], "dirty": repo["dirty_files"]}
             _storage.write_json(state_path, state)
         _storage.write_json(config_path, config)
@@ -448,7 +448,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
     target_dir = mutable_inputs.target_directory(planning_dir, getattr(args, "target_dir", None))
     admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
     if not admission["success"]:
-        return _output.print_json({**admission, "error": "Forge planning admission failed; finish zagrosi-plan before recording implementation."}, 1)
+        return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before recording implementation."}, 1)
     progress = _sections.check_section_progress(planning_dir)
     known = set(progress.get("sections", []))
     if args.section not in known:

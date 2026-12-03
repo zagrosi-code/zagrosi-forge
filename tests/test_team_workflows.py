@@ -128,8 +128,8 @@ def test_solo_entry_and_setup_do_not_add_team_fields(forge, capsys, tmp_path):
 def test_marker_without_join_blocks_before_activation(forge, capsys, repositories, tmp_path):
     first, second, _ = repositories
     configure(forge, capsys, first)
-    (second / '.forge').mkdir()
-    (second / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+    (second / '.nicodeen').mkdir()
+    (second / '.nicodeen/team.json').write_bytes((first / '.nicodeen/team.json').read_bytes())
     planning = make_plan(tmp_path / 'plan')
     before = files(planning)
     code, result = setup(forge, capsys, planning, second)
@@ -218,8 +218,8 @@ def test_missing_binding_offers_explicit_choices_for_multiple_owned_tasks(
 def test_missing_binding_does_not_offer_a_peer_task_as_local_repair(forge, capsys, repositories, tmp_path):
     first, second, _ = repositories
     configure(forge, capsys, first)
-    (second / '.forge').mkdir()
-    (second / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+    (second / '.nicodeen').mkdir()
+    (second / '.nicodeen/team.json').write_bytes((first / '.nicodeen/team.json').read_bytes())
     team(forge, capsys, second, 'join', '--name', 'Blair')
     peer = team(forge, capsys, second, 'start', '--task', 'Peer planning', '--host', 'claude')['session']
     planning = make_plan(tmp_path / 'plan')
@@ -262,8 +262,8 @@ def test_changed_scope_blocks_before_setup_writes(forge, capsys, repositories, t
 def test_peer_planning_claim_blocks_setup_and_scope_repair_without_mutation(forge, capsys, repositories):
     first, second, _ = repositories
     configure(forge, capsys, first)
-    (second / '.forge').mkdir()
-    (second / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+    (second / '.nicodeen').mkdir()
+    (second / '.nicodeen/team.json').write_bytes((first / '.nicodeen/team.json').read_bytes())
     team(forge, capsys, second, 'join', '--name', 'Blair')
     planning = make_plan(first / 'plans/current')
     session = reserve(forge, capsys, first, planning, SECTION)

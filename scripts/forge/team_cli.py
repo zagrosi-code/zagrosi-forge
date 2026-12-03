@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import policy
+
 
 def add_team_commands(sub, invoke_command):
     parser = sub.add_parser("team", help="Coordinate work with engineers using the same Git repository.")
@@ -19,6 +21,7 @@ def add_team_commands(sub, invoke_command):
         "recover": "Take an explicitly agreed handoff at an observed revision.",
         "retry": "Reconcile or retry the exact pending publication.",
         "leave": "Disconnect local participation; preserve remote history.",
+        "migrate": "Move a Forge-era board to the current ref in one atomic push; teammates then need nicodeen.",
     }
     for action, help_text in descriptions.items():
         command = actions.add_parser(action, help=help_text)
@@ -47,7 +50,7 @@ def add_team_commands(sub, invoke_command):
             command.add_argument("--task", required=True)
         if action in {"start", "update"}:
             command.add_argument("--upgrade-protocol", action="store_true",
-                                 help="Publish protocol v2; all participants need a compatible Forge client.")
+                                 help="Publish protocol v2; all participants need a compatible nicodeen client.")
             command.add_argument("--expect", help="Exact v1 board revision reviewed for this protocol upgrade.")
         if action in {"start", "update", "recover"}:
             command.add_argument("--host", choices=["codex", "claude", "other"], default=None)
@@ -55,6 +58,8 @@ def add_team_commands(sub, invoke_command):
             command.add_argument("--state", choices=["planning", "working", "blocked", "review", "handoff"])
         if action in {"update", "finish"}:
             command.add_argument("--note", required=action == "finish")
+        if action == "migrate":
+            command.add_argument("--expect", required=True, help="Exact Forge-era board revision reviewed for this move.")
         if action == "recover":
             command.add_argument("--expect", required=True, help="Exact board revision reviewed for this handoff.")
             command.add_argument("--reason", required=True)
@@ -82,11 +87,13 @@ def _dispatch(args):
             return team.roster(observed)
         if observed is None:
             raise TeamError("team-not-configured", "Initialize or join a team board before publishing work.")
-        if context.get("reconciled") and action in {"start", "update", "finish", "recover", "retry"}:
+        if context.get("reconciled") and action in {"start", "update", "finish", "recover", "retry", "migrate"}:
             return {**team._result(context, context["reconciled"]), "recovered_operation": True,
                     "next_action": "Previous publication confirmed. Review its result before starting another operation."}
         if action == "retry":
             return team.retry(context)
+        if action == "migrate":
+            return team.migrate(context, args.expect)
         paths, binding = getattr(args, "path", None), None
         plan_fields, contracts = {}, {}
         selected = getattr(args, "section", None)
@@ -163,7 +170,7 @@ def run(args):
                   "error_code": "team-local-error", "error": "The local team operation failed; preserve its state and inspect repository access.",
                   "failure_type": type(exc).__name__}
     if (session._CLI_CONTEXT.get() or {}).get("pretty"):
-        lines = [f"Forge team: {result.get('status', 'unknown')}"]
+        lines = [f"{policy.PRODUCT} team: {result.get('status', 'unknown')}"]
         for key, label in (("revision", "Board revision"), ("planning_dir", "Planning directory"),
                            ("sections_dir", "Sections directory")):
             if result.get(key):

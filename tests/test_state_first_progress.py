@@ -213,7 +213,7 @@ def test_standard_progress_rejects_state_first_options(run, tmp_path):
     for extra in (("--stage", "done"), ("--stage", "red", "--", *PASS), ("--stage", "red", "--file", "src/a.py")):
         code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-01-normalize", *extra)
         assert code == 1 and "state-first" in payload["error"]
-    assert not (planning / "implementation/forge-progress.json").exists()
+    assert not any((planning / "implementation" / name).exists() for name in ("nicodeen-progress.json", "forge-progress.json"))
 
 
 def test_next_section_and_allowance_use_state_first_status(run, workspace):

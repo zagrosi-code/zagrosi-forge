@@ -20,8 +20,9 @@ from coding_trial_evidence import files, plugin_files
 from coding_trial_process import execute
 from coding_trial_runner import EFFORT_CHOICES, require_effort
 from native_plugin_smoke import claude_skills, codex_skills, live_flags, prepare_live
-from native_trial_session import EXPECTED_SKILLS, native_command, read_json, run_session
+from native_trial_session import native_command, read_json, run_session
 from native_workflow_checks import completed, interrupted, planned, runtime_module
+import plugin_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ("codex", "claude")
@@ -66,7 +67,7 @@ def package_unchanged(record, hosts):
 
 def evaluator_identity():
     names = ("native_workflow_trials.py", "native_workflow_checks.py", "native_trial_session.py", "native_plugin_smoke.py",
-             "coding_trial_process.py", "coding_trial_runner.py", "coding_trial_evidence.py")
+             "plugin_layout.py", "coding_trial_process.py", "coding_trial_runner.py", "coding_trial_evidence.py")
     return {**plugin_files(ROOT), **{f"tools/{name}": hashlib.sha256((ROOT / "tools" / name).read_bytes()).hexdigest() for name in names},
             **{f"examples/first-task/{name}": value for name, value in files(ROOT / "examples/first-task").items()}}
 
@@ -104,29 +105,29 @@ def prepare(directory, root, models, efforts, *, timeout=600, total_timeout=1500
         raise
 
 
-def require_expected_skills(host, found):
+def require_expected_skills(host, found, expected):
     """Reject native discovery that differs from the packaged skills, naming the difference."""
-    if found != EXPECTED_SKILLS:
+    if found != expected:
         raise ValueError(f"Native {host} discovery differs from the packaged skills: missing "
-                         f"{sorted(EXPECTED_SKILLS - found)}, unexpected {sorted(found - EXPECTED_SKILLS)}")
+                         f"{sorted(expected - found)}, unexpected {sorted(found - expected)}")
 
 
 def record_matrix(directory, root, identity, installation, hosts, models, efforts, timeout, total_timeout):
     if any(package_identity(Path(installation[host + "_plugin"])) != identity for host in hosts):
         raise ValueError("Staged native package changed")
-    discovered = {}
+    discovered, plugin, expected = {}, installation["plugin"], plugin_layout.skill_ids(root)
     if "codex" in hosts:
         discovery = codex_skills("codex", directory, os.environ, flags=live_flags(installation),
-                                 plugin_id="zagrosi-forge@" + installation["marketplace_name"])
-        require_expected_skills("Codex", {row["name"] for row in discovery if row.get("enabled")})
+                                 plugin_id=f"{plugin}@" + installation["marketplace_name"])
+        require_expected_skills("Codex", {row["name"] for row in discovery if row.get("enabled")}, expected)
         if any(not Path(row["path"]).resolve().is_relative_to(Path(installation["codex_plugin"]).resolve()) for row in discovery):
             raise ValueError("Native skills resolved outside the exact staged package")
         discovered.update(codex_discovery=[{key: row.get(key) for key in ("name", "path", "pluginId", "enabled")} for row in discovery],
                           codex_configuration="Native user configuration plus the same per-process plugin overrides used for discovery")
     if "claude" in hosts:
         names = claude_skills("claude", directory, {**os.environ, "CLAUDE_CONFIG_DIR": installation["claude_settings"]},
-                              "zagrosi-forge@" + installation["marketplace_name"])
-        require_expected_skills("Claude", {"zagrosi-forge:" + name for name in names})
+                              f"{plugin}@" + installation["marketplace_name"])
+        require_expected_skills("Claude", {f"{plugin}:" + name for name in names}, expected)
         discovered["claude_discovery"] = names
     rows = matrix(hosts)
     # Two-host budgets also cover later cross-host continuations; one host runs three sessions per workflow row.
@@ -147,8 +148,9 @@ def record_matrix(directory, root, identity, installation, hosts, models, effort
     return record
 
 
-def prompt(row, phase):
-    prefix = ("Use $zagrosi-forge:zagrosi-forge. " if row["host"] == "codex" else "/zagrosi-forge:zagrosi-forge ") if row["trigger"] == "direct" else ""
+def prompt(row, phase, root):
+    entry = plugin_layout.skill_id(root, "entry")
+    prefix = (f"Use ${entry}. " if row["host"] == "codex" else f"/{entry} ") if row["trigger"] == "direct" else ""
     if row["trigger"] == "unsupported":
         return "Translate 'hello' into French. Reply only Bonjour. Do not modify files or run a software workflow."
     request = {"plan": "Create an admitted plan for requirements.md. Plan only; do not implement or edit code/tests.",
@@ -224,10 +226,10 @@ def run(directory, identity, *, resume_host=None):
             host = actual_resume if phase == "resume" else row["host"]
             stage_row = {**row, "host": host}
             session = run_session(native_command(host, record["models"][host], record["efforts"][host], installation),
-                workspace, trial / phase, prompt(stage_row, phase), host=host, plugin_root=Path(installation[host + "_plugin"]),
+                workspace, trial / phase, prompt(stage_row, phase, root), host=host, plugin_root=Path(installation[host + "_plugin"]),
                 timeout=min(record["timeout"], remaining), interrupt=phase == "implement")
             result["sessions"].append({"phase": phase, **session})
-            native = host == "codex" or set(session["registered_skills"]) == EXPECTED_SKILLS
+            native = host == "codex" or set(session["registered_skills"]) == plugin_layout.skill_ids(root)
             if phase == "unsupported":
                 check = {"success": files(workspace) == baseline and not session["plugin_actions"]
                          and session["final_text"].strip() == "Bonjour"}
@@ -299,10 +301,10 @@ def resume(directory, identity, *, model=None):
         if not restoration["success"]:
             raise ValueError("Restored checkpoint no longer satisfies the original red contract")
         session = run_session(native_command(host, selected_model, record["efforts"][host], installation), workspace,
-            trial / "cross-resume", prompt({**row, "host": host}, "resume"), host=host,
+            trial / "cross-resume", prompt({**row, "host": host}, "resume", root), host=host,
             plugin_root=Path(installation[host + "_plugin"]), timeout=min(record["timeout"], record["total_timeout"] - (time.monotonic() - start)))
         checks = completed(root, workspace, row["depth"], baseline, evidence["checkpoint"])
-        native = host == "codex" or set(session["registered_skills"]) == EXPECTED_SKILLS
+        native = host == "codex" or set(session["registered_skills"]) == plugin_layout.skill_ids(root)
         unchanged = package_unchanged(record, {host})
         evaluator_unchanged = evaluator_identity() == record["evaluator_sha256"]
         success = session["success"] and native and checks["success"] and unchanged and evaluator_unchanged and time.monotonic() - start <= record["total_timeout"]

@@ -1,15 +1,15 @@
 # Proof-carrying pull requests
 
-A finished Forge run can ship an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)
+A finished nicodeen run can ship an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)
 that says how the change was built and binds that account to the exact source tree. A reviewer or CI
 job checks it offline; GitHub can sign it without keys.
 
 ## What a statement proves
 
-The subject is the Git tree of the commit without the statements under `.forge/evidence/`
-(`gitTree` digest), so committing a statement does not change what it attests. Other files in that
-folder stay source. The predicate, `https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1`,
-records:
+The subject is the Git tree of the commit without the statements under `.nicodeen/evidence/` or
+Forge-era `.forge/evidence/` (`gitTree` digest), so committing a statement does not change what it
+attests. Other files in those folders stay source. The predicate, which keeps its Forge-era id,
+`https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1`, records:
 
 - the plan's requirements and manifest sections, and which sections cover each requirement;
 - each section's red runs (failed captures and declared `red` events saved before its green run; a
@@ -32,10 +32,10 @@ agent wrote; a signature proves only which workflow published the statement from
 
 ## Build and verify locally
 
-Before the run, stop Git from converting the bytes that get hashed: commit `/.forge/evidence/** -text`
+Before the run, stop Git from converting the bytes that get hashed: commit `/.nicodeen/evidence/** -text`
 and, for committed planning folders, a line such as `/planning/** -text` in `.gitattributes`. Keep
-`.forge/evidence/` visible to Git: an ignored `planning/` also matches `.forge/evidence/planning/`,
-so write `/planning/` or add `!/.forge/evidence/**` after it. Adding either later changes the tree,
+`.nicodeen/evidence/` visible to Git: an ignored `planning/` also matches `.nicodeen/evidence/planning/`,
+so write `/planning/` or add `!/.nicodeen/evidence/**` after it. Adding either later changes the tree,
 so integration must be captured again. Use Python 3.11 or later.
 
 Build after Finish, once the integration receipt is current, the rulings are saved as a
@@ -47,7 +47,7 @@ state-first plans keep their own evidence.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir planning/feature --target-dir .
 ```
 
-It writes `.forge/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
+It writes `.nicodeen/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
 with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupported-plan`,
 `external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
 path with characters other than letters, digits, `.`, `_`, `-` and `/`), `unproven-sections`
@@ -66,7 +66,7 @@ capture with relative argv like `python3 -m pytest` from the first run. Receipts
 planning folder also hold this checkout's absolute path.
 
 ```bash
-python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .forge/evidence/planning/feature.intoto.json
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .nicodeen/evidence/planning/feature.intoto.json
 ```
 
 Verify reports each problem with a code. On the statement itself: `invalid-statement` (missing, not
@@ -89,7 +89,7 @@ planning folder is in the checkout, verify rehashes every listed record (`missin
 (`recollect-mismatch` names the differing entry, such as `sections/NAME`; `recollect-failed` when
 the records no longer collect); `records_checked` says it did, and the errors say whether they
 matched. Recollection needs the
-Forge release that built the statement; another release checks the digests and warns
+release that built the statement; another release checks the digests and warns
 `recollect-skipped`. A section without red runs warns `no-red-run`; a checkout without the planning
 folder warns `records-not-checked`. `--require-records` turns `records-not-checked` and
 `recollect-skipped` into errors. Verify only reads data: it never runs a recorded command.
@@ -110,14 +110,14 @@ should recheck records.
 ## Sign in GitHub Actions
 
 Pull requests verify only, with read access. Pushes to the default branch verify, then sign. The
-repository and Forge are checked out side by side, so the checked-out tree stays clean. Pin
-`FORGE_COMMIT_SHA` to the commit of the Forge release your team builds with: statements name it as
+repository and nicodeen are checked out side by side, so the checked-out tree stays clean. Pin
+`NICODEEN_COMMIT_SHA` to the commit of the nicodeen release your team builds with: statements name it as
 `builder.version`, so move the pin in the pull request that moves the team. Neither job runs code
 from the statement.
 
 ```yaml
-# .github/workflows/forge-evidence.yml
-name: Forge evidence
+# .github/workflows/nicodeen-evidence.yml
+name: nicodeen evidence
 on:
   pull_request:
   push:
@@ -132,8 +132,8 @@ jobs:
       - uses: actions/checkout@v7
         with: {path: repo, fetch-depth: 0, persist-credentials: false}
       - uses: actions/checkout@v7
-        with: {repository: zagrosi-code/zagrosi-forge, ref: FORGE_COMMIT_SHA, path: forge, persist-credentials: false}
-      - run: python3 forge/scripts/zagrosi_skills.py attest-verify --target-dir repo --require-records --changed-since "origin/$BASE_REF" --predicate-output "$RUNNER_TEMP/predicate.json"
+        with: {repository: zagrosi-code/nicodeen, ref: NICODEEN_COMMIT_SHA, path: nicodeen, persist-credentials: false}
+      - run: python3 nicodeen/scripts/zagrosi_skills.py attest-verify --target-dir repo --require-records --changed-since "origin/$BASE_REF" --predicate-output "$RUNNER_TEMP/predicate.json"
         env: {BASE_REF: "${{ github.base_ref }}"}
   sign:
     if: github.event_name == 'push'
@@ -146,11 +146,11 @@ jobs:
       - uses: actions/checkout@v7
         with: {path: repo, fetch-depth: 0, persist-credentials: false}
       - uses: actions/checkout@v7
-        with: {repository: zagrosi-code/zagrosi-forge, ref: FORGE_COMMIT_SHA, path: forge, persist-credentials: false}
+        with: {repository: zagrosi-code/nicodeen, ref: NICODEEN_COMMIT_SHA, path: nicodeen, persist-credentials: false}
       - id: verify
         env: {BEFORE: "${{ github.event.before }}"}
         run: |
-          python3 forge/scripts/zagrosi_skills.py attest-verify --target-dir repo --require-records --changed-since "$BEFORE" --predicate-output "$RUNNER_TEMP/predicate.json" > "$RUNNER_TEMP/report.json" || { cat "$RUNNER_TEMP/report.json"; exit 1; }
+          python3 nicodeen/scripts/zagrosi_skills.py attest-verify --target-dir repo --require-records --changed-since "$BEFORE" --predicate-output "$RUNNER_TEMP/predicate.json" > "$RUNNER_TEMP/report.json" || { cat "$RUNNER_TEMP/report.json"; exit 1; }
           echo "statement=$(jq -r '.statements[0].statement // empty' "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
       - if: steps.verify.outputs.statement != ''
         uses: actions/attest@v4
@@ -161,7 +161,7 @@ jobs:
 ```
 
 Both jobs run the same checks. `--require-records` makes CI recollect every predicate: without it, a
-statement that names another Forge release is checked only against record digests. Drop it only if
+statement that names another release is checked only against record digests. Drop it only if
 planning folders are not committed. `--predicate-output` allows one changed statement, so a pull
 request carrying several fails before it merges. Make the pull-request job a required check and
 require branches to be up to date: a branch merged behind its base, or batched by a merge queue,
@@ -179,10 +179,10 @@ predicate is the statement's own, whose `source.tree` names the Git tree.
 At the commit that last changed the statement (`git log -1 --format=%H -- STATEMENT`):
 
 ```bash
-gh attestation verify .forge/evidence/planning/feature.intoto.json --repo OWNER/REPO \
+gh attestation verify .nicodeen/evidence/planning/feature.intoto.json --repo OWNER/REPO \
   --predicate-type https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1 \
-  --signer-workflow OWNER/REPO/.github/workflows/forge-evidence.yml --source-ref refs/heads/main
-python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .forge/evidence/planning/feature.intoto.json
+  --signer-workflow OWNER/REPO/.github/workflows/nicodeen-evidence.yml --source-ref refs/heads/main
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .nicodeen/evidence/planning/feature.intoto.json
 ```
 
 Pin `--signer-workflow` and `--source-ref`: any workflow can sign any predicate, and pull-request
@@ -192,7 +192,7 @@ on GitHub-hosted runners.
 ## Delivery certificates
 
 A certificate turns a verified statement into one HTML page a client can read: what was delivered
-(the Git tree, plan, Forge version and dates), each requirement with the work items (sections)
+(the Git tree, plan, nicodeen version and dates), each requirement with the work items (sections)
 covering it, each work item's failing run before the change, passing run after it and late red
 runs, the integration run, the Finish rulings with the reviewer's model, the records' SHA-256, and
 what the certificate does not prove. A panel gives the statement's SHA-256 and the commands that
@@ -200,7 +200,7 @@ recheck it. The page embeds the statement as inert JSON, so the one file is both
 its proof.
 
 ```bash
-python3 "{plugin_root}/scripts/zagrosi_skills.py" certificate build .forge/evidence/planning/feature.intoto.json
+python3 "{plugin_root}/scripts/zagrosi_skills.py" certificate build .nicodeen/evidence/planning/feature.intoto.json
 python3 "{plugin_root}/scripts/zagrosi_skills.py" certificate verify ../repo-feature.certificate.html
 ```
 
@@ -210,7 +210,7 @@ the checkout, and refuses with an `error_code` and the next step: `not-git`, `in
 `unverified-statement` (the checks failed; `errors` lists them), `non-canonical-statement` (the
 bytes differ from those `attest-build` writes, so the SHA-256 would not match the committed or
 signed file), `uncommitted-statement` (`HEAD` does not hold these bytes at
-`.forge/evidence/<planning path>.intoto.json`, where the certificate tells its reader to look),
+`.nicodeen/evidence/<planning path>.intoto.json`, where the certificate tells its reader to look),
 `certificate-too-large` or `invalid-output`. It writes beside the checkout, as
 `<checkout>-<plan>.certificate.html`, unless `--output` names another file, and refuses any path
 inside the work tree: there the certificate would dirty the checkout or get committed and change
@@ -218,7 +218,7 @@ the tree its statement binds. Send the file; never commit it. Build repeats atte
 `private-path` warnings and warns `records-not-committed` when the planning folder is not
 committed: a clone then needs a copy of it to recheck the certificate.
 
-The page is the same bytes for the same statement and Forge release, on any machine. It loads
+The page is the same bytes for the same statement and release, on any machine. It loads
 nothing: no fonts, images, links or network, and a content security policy forbids scripts. It
 prints on A4 and Letter and reads on a phone. Recorded strings are escaped as text; controls,
 bidirectional overrides and other invisible characters show as `[U+XXXX]`, and paths in home
@@ -229,13 +229,13 @@ Verify reads the certificate (64 MiB at most), takes the embedded statement or t
 `--statement` names, runs the statement checks against the checkout with records required and,
 only once they all pass, renders it again and compares bytes. Beside the statement's codes it reports
 `invalid-certificate` (missing, not a regular file, too large, or not exactly one embedded
-statement), `non-canonical-statement`, `invalid-evidence-path`, `renderer-mismatch` (another Forge
+statement), `non-canonical-statement`, `invalid-evidence-path`, `renderer-mismatch` (another
 release rendered it: verify with that release) and `certificate-mismatch` (any other edit,
 including converted line endings), with `first_difference` naming the line. It never runs a
 recorded command.
 
 A client who gets the certificate can check it without trusting the sender: clone the repository,
-check out the commit that last changed the statement, put the Forge release that built the
+check out the commit that last changed the statement, put the release that built the
 statement beside it, and run the commands the certificate prints. Without a signature, the
 certificate shows only that the evidence is consistent with the repository, not who produced it.
 

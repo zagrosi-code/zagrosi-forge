@@ -23,7 +23,7 @@ from test_state_first import cli, ready, write_workspace
 
 
 def documented_detached_plan(path: Path, depth: str) -> Path:
-    reference = ROOT / "skills/zagrosi-plan/references/detached-plan-format.md"
+    reference = ROOT / "skills/plan/references/detached-plan-format.md"
     artifacts = re.findall(r"^### `([^`]+)`\n\n```markdown\n(.*?)^```", reference.read_text(), re.M | re.S)
     assert {name for name, _ in artifacts} == {
         "spec.md", "codex-plan.md", "reviews/codex.md", "sections/index.md", "sections/section-01-normalize.md",
@@ -131,7 +131,7 @@ def test_section_prompts_keep_investigation_depth_and_short_guidance(tmp_path, d
     prompt = Path(payload["prompt_files"][0])
     text = prompt.read_text(encoding="utf-8")
     assert f"Apply `{depth}` investigation/review depth:" in text
-    assert str(ROOT / "skills/zagrosi-plan/references/depth-standards.md") in expanded_section_prompt(prompt)
+    assert str(ROOT / "skills/plan/references/depth-standards.md") in expanded_section_prompt(prompt)
     assert len(text.split()) <= 300
 
 
@@ -162,7 +162,7 @@ def test_blocked_outcome_needs_a_reason_and_evidence(tmp_path, capsys):
     (target / "source.py").write_text("value = 1\n")
     assert run("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(target), "--flight", "off")[0] == 0
     receipt = planning / "implementation/verification" / f"{SECTION}.json"
-    progress = planning / "implementation/forge-progress.json"
+    progress = planning / "implementation/nicodeen-progress.json"
     reason = "The brief never supplies the locale table that locale-aware trimming needs."
     cite = ("--reason", reason, "--receipt", str(receipt))
 
@@ -266,7 +266,7 @@ def test_outcome_waits_for_compatibility_activation(tmp_path, capsys):
                "--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")
     code, payload = run(*dispute)
     assert (code, payload["error_code"]) == (1, "outcome-evidence") and "--section" in payload["error"], payload
-    assert not (planning / "implementation/forge-progress.json").exists()
+    assert not (planning / "implementation/nicodeen-progress.json").exists()
     assert run("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(target), "--flight", "off")[0] == 0
     assert run(*dispute)[0] == 0
 

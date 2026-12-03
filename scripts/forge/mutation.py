@@ -23,9 +23,11 @@ from xml.etree import ElementTree
 from . import gates, markdown, mutable_inputs, sealed, storage, verification
 from .child_process import execute
 from .mutants import build, mutants, split_lines
+from .policy import ENV_PREFIXES, PRODUCT
 from .sealed import Archive, SealError
 
 KIND = "forge-mutation-results"
+CONTROL = f"{PRODUCT} mutation control"
 BUILTIN = "forge-builtin"
 MAX_MUTANTS = 100
 MIN_SCORED = 5
@@ -349,12 +351,12 @@ def _builtin(copy: Path, env: dict[str, str], argv: list[str], changed: dict[str
     if modules:
         if not _passed(again := _run(argv, copy, env, limit)):
             raise _unstable(again)
-        negative = _altered(copy, modules, lambda raw: raw + b"\npass  # forge mutation control\n", argv, env, limit)
+        negative = _altered(copy, modules, lambda raw: raw + f"\npass  # {CONTROL}\n".encode(), argv, env, limit)
         if not _passed(negative):
             raise SealError("mutation-suite-nonspecific", "The tests fail when a no-op line is added to changed code, so "
                             "they check source bytes or syntax trees, not behavior. Leave those checks out of the "
                             "mutation command with the test tool's selection options.", **_tails(negative))
-        positive = _altered(copy, modules, lambda _raw: b'raise RuntimeError("forge mutation control")\n', argv, env, limit)
+        positive = _altered(copy, modules, lambda _raw: f'raise RuntimeError("{CONTROL}")\n'.encode(), argv, env, limit)
         if _passed(positive):
             raise SealError("mutation-sandbox-not-loaded", "The tests pass while every changed module raises on import: "
                             "they load code from outside the copy (an installed package or absolute path) or never import it.",
@@ -476,7 +478,7 @@ def _mark(copy: Path, names: list[str]) -> list[str]:
         raw = path.read_bytes()
         if comment and not (name.endswith(".php") and raw.rstrip().endswith(b"?>")):
             marked.append(name)
-            path.write_bytes(raw + (b"\n" if raw and not raw.endswith(b"\n") else b"") + f"{comment} forge mutation control\n".encode())
+            path.write_bytes(raw + (b"\n" if raw and not raw.endswith(b"\n") else b"") + f"{comment} {CONTROL}\n".encode())
     return marked
 
 
@@ -502,15 +504,16 @@ def _external(copy: Path, env: dict[str, str], argv: list[str], report_name: str
     if os.path.lexists(report):
         report.unlink()
     marked = _mark(copy, files)
-    result = _run(command, copy, {**env, "FORGE_CHANGED_FILES": "\n".join(files), "FORGE_CHANGED_RANGES": "\n".join(ranges)},
-                  timeout)
+    exported = {"FILES": "\n".join(files), "RANGES": "\n".join(ranges)}
+    result = _run(command, copy, {**env, **{f"{prefix}_CHANGED_{kind}": value for prefix in ENV_PREFIXES
+                                            for kind, value in exported.items()}}, timeout)
     if result["timed_out"]:
         raise SealError("mutation-tool-timeout", f"The mutation command was stopped at the {timeout:g}-second timeout, so "
                         "its report may be partial and is not scored. Raise --timeout or narrow the run.", **_tails(result))
     _report_path(copy, report)
     if not report.is_file():
         raise SealError("mutation-report-missing", f"The mutation command did not write {report_name} in the copy. If the "
-                        "tool's first test run failed there, note that Forge appends a comment line to changed files "
+                        f"tool's first test run failed there, note that {PRODUCT} appends a comment line to changed files "
                         "in the copy, so suites that check source bytes fail.", **_tails(result))
     try:
         tool, rows = _report_rows(report)
@@ -558,7 +561,7 @@ def _survivors(records: list[dict]) -> list[dict]:
 
 def _failure(receipt: dict) -> SealError:
     if receipt["outcome"] == "untested":
-        return SealError("mutation-untested", "No mutant was scored and Forge could not mutate some changed files "
+        return SealError("mutation-untested", f"No mutant was scored and {PRODUCT} could not mutate some changed files "
                          "(another language, or syntax this Python cannot parse); pass a mutation tool's report with "
                          "--report.", unmutated=receipt["unmutated"])
     return SealError("mutation-score-low", f"Mutation score {receipt['score']} is below the sealed threshold "
@@ -576,7 +579,7 @@ def run(args) -> int:
             raise ValueError("Use a timeout from 1 to 86400 seconds.")
         _check_keep(args.keep_env)
         started, started_at = time.monotonic(), storage.now_iso()
-        with tempfile.TemporaryDirectory(prefix="forge-mutation-", ignore_cleanup_errors=True) as temporary:
+        with tempfile.TemporaryDirectory(prefix=f"{PRODUCT}-mutation-", ignore_cleanup_errors=True) as temporary:
             copy = Path(temporary).resolve() / "target"
             with verification._verification_lock(planning):  # Runs happen in the copy, outside the lock.
                 archive = sealed._revealed(planning, target, record)

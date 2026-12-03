@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import markdown as _markdown
 from . import models as _models
+from . import policy as _policy
 from . import quality as _quality
 
 REVERSIBILITY = ("reversible", "costly", "irreversible")
@@ -54,7 +55,7 @@ def decision_findings(
                 findings.append(_quality.finding(
                     "medium", "decision-log-columns",
                     f"{path.name} decision log lacks the columns {', '.join(missing)}.", path,
-                    "Use the decision log from the Forge elicitation reference.",
+                    f"Use the decision log from the {_policy.PRODUCT} elicitation reference.",
                 ))
             for row in rows:
                 cells = {name: _clean(row[index]) if 0 <= index < len(row) else "" for name, index in columns.items()}

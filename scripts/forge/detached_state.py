@@ -107,6 +107,14 @@ def ensure_detached_root_file_slot(
         os.close(parent_fd)
 
 
+def detached_progress_name(names: set[str]) -> str:
+    """DEC-003: a root keeps the progress name its setup wrote; a new root takes the current one."""
+    try:
+        return _storage.progress_name("Detached implementation root", names.__contains__)
+    except _models.AmbiguousProgressError as exc:
+        raise _models.DetachedImplementationError(exc.code, str(exc)) from exc
+
+
 def require_detached_top_level_inventory(
     root_fd: int,
     *,
@@ -117,8 +125,13 @@ def require_detached_top_level_inventory(
     allowed = _detached_contract.DETACHED_TOP_LEVEL_ALLOWED | (
         _detached_contract.DETACHED_ROOT_RECOVERABLE_TEMPS if allow_recoverable_temps else set()
     )
+    required = (
+        _detached_contract.DETACHED_TOP_LEVEL_DIRECTORIES
+        | _detached_contract.DETACHED_FIXED_FILES
+        | {detached_progress_name(first)}
+    )
     unknown = sorted(first - allowed)
-    missing = sorted(_detached_contract.DETACHED_TOP_LEVEL_ALLOWED - first) if complete else []
+    missing = sorted(required - first) if complete else []
     if unknown or missing:
         raise _models.DetachedImplementationError(
             "unsafe-detached-root-inventory",
@@ -311,7 +324,7 @@ def detached_progress_default(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_detached_progress(root_fd: int, config: dict[str, Any]) -> dict[str, Any]:
-    progress, _ = _secure_io.load_canonical_json_at(root_fd, "forge-progress.json")
+    progress, _ = _secure_io.load_canonical_json_at(root_fd, Path(config["progress_path"]).name)
     _handoff_wire.require_exact_fields(progress, _detached_contract.DETACHED_PROGRESS_FIELDS, "Detached implementation progress")
     if (
         progress.get("schema") != _detached_contract.DETACHED_PROGRESS_SCHEMA
@@ -434,7 +447,7 @@ def detached_section_evidence_values(section: str, values: list[str]) -> list[st
         if name in reserved_names or relative in reserved_paths:
             raise _models.DetachedImplementationError(
                 "reserved-evidence-row",
-                "Section 26 and Section 28 privileged handoff evidence rows are derived by Forge and cannot be caller supplied.",
+                "Section 26 and Section 28 privileged handoff evidence rows are derived by nicodeen and cannot be caller supplied.",
                 evidence_row=value,
             )
     required = _detached_contract.REQUIRED_PRIVILEGED_SECTION_EVIDENCE.get(section)

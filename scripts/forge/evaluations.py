@@ -252,7 +252,7 @@ def html_report(args: argparse.Namespace) -> int:
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Zagrosi Forge Report</title>
+  <title>nicodeen report</title>
   <style>
     body {{ font-family: system-ui, sans-serif; margin: 2rem; line-height: 1.45; }}
     table {{ border-collapse: collapse; width: 100%; margin: 1rem 0; }}
@@ -261,9 +261,9 @@ def html_report(args: argparse.Namespace) -> int:
   </style>
 </head>
 <body>
-  <h1>Zagrosi Forge Report</h1>
+  <h1>nicodeen report</h1>
   <p>Planning directory: <code>{html.escape(str(planning_dir))}</code></p>
-  <p class="score">Forge Score: {score}</p>
+  <p class="score">Score: {score}</p>
   <h2>Components</h2>
   <table>{rows}</table>
   <h2>Traceability</h2>
@@ -273,7 +273,7 @@ def html_report(args: argparse.Namespace) -> int:
 </body>
 </html>
 """
-    output = _storage.resolve_path(args.output) if args.output else planning_dir / ".forge" / "report.html"
+    output = _storage.resolve_path(args.output) if args.output else _storage.planning_state_dir(planning_dir) / "report.html"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(content, encoding="utf-8")
     return _output.print_json({"success": True, "planning_dir": str(planning_dir), "output": str(output), "forge_score": score})
@@ -306,7 +306,7 @@ def e2e_trial_record(args: argparse.Namespace) -> int:
             "rework_notes": args.rework_notes,
         },
     }
-    output_dir = _storage.resolve_path(args.output_dir) if args.output_dir else planning_dir / ".forge" / "trials"
+    output_dir = _storage.resolve_path(args.output_dir) if args.output_dir else _storage.planning_state_dir(planning_dir) / "trials"
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / f"{re.sub(r'[^a-zA-Z0-9_.-]+', '-', args.name).strip('-') or 'trial'}.json"
     output.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")

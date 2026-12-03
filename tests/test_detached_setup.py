@@ -104,13 +104,13 @@ def test_detached_setup_requires_exact_final_pinner_semantics_and_trusted_hash(t
     (
         "slot_write:zagrosi_implement_config.json",
         "slot_write:zagrosi_implement_state.json",
-        "slot_write:forge-progress.json",
+        "slot_write:nicodeen-progress.json",
         "slot_fsync:zagrosi_implement_config.json",
         "slot_fsync:zagrosi_implement_state.json",
-        "slot_fsync:forge-progress.json",
+        "slot_fsync:nicodeen-progress.json",
         "final:zagrosi_implement_config.json",
         "final:zagrosi_implement_state.json",
-        "final:forge-progress.json",
+        "final:nicodeen-progress.json",
     ),
 )
 def test_detached_setup_recovers_only_its_exact_authenticated_pending_prefix(
@@ -185,7 +185,7 @@ def test_detached_setup_recovers_only_its_exact_authenticated_pending_prefix(
         expected_slot = {
             "zagrosi_implement_config.json": "config",
             "zagrosi_implement_state.json": "state",
-            "forge-progress.json": "progress",
+            "nicodeen-progress.json": "progress",
         }[crash_after_relative]
         if payload.get("schema") == module.detached_contract.DETACHED_SETUP_PREFIX_SCHEMA and payload.get("slot") == expected_slot:
             crashed = True
@@ -211,11 +211,11 @@ def test_detached_setup_recovers_only_its_exact_authenticated_pending_prefix(
     assert captured[-1][0]["success"] is True
     assert_canonical_json_file(implementation_root / "zagrosi_implement_config.json")
     assert_canonical_json_file(implementation_root / "zagrosi_implement_state.json")
-    assert_canonical_json_file(implementation_root / "forge-progress.json")
+    assert_canonical_json_file(implementation_root / "nicodeen-progress.json")
     assert {path.name for path in implementation_root.iterdir()} == {
         "zagrosi_implement_config.json",
         "zagrosi_implement_state.json",
-        "forge-progress.json",
+        "nicodeen-progress.json",
         "code_review",
         "evidence",
         "pinners",
@@ -297,8 +297,8 @@ def test_detached_setup_rejects_arbitrary_prefix_and_unknown_top_level_before_wr
     planted.mkdir(mode=0o700)
     (planted / "zagrosi_implement_config.json").write_bytes(b"{}\n")
     (planted / "zagrosi_implement_config.json").chmod(0o600)
-    (planted / ".forge-progress.json.tmp").write_bytes(b'{"attacker":true}\n')
-    (planted / ".forge-progress.json.tmp").chmod(0o600)
+    (planted / ".nicodeen-progress.json.tmp").write_bytes(b'{"attacker":true}\n')
+    (planted / ".nicodeen-progress.json.tmp").chmod(0o600)
     planted_before = planning_tree_snapshot(planted)
     refused_prefix = setup(planted)
     assert refused_prefix.returncode != 0
@@ -405,7 +405,7 @@ def test_detached_setup_rejects_impossible_authenticated_prefix_shapes_without_m
             and relative == "zagrosi_implement_config.json"
         ) or (
             invalid_shape == "config-plus-progress"
-            and relative == "forge-progress.json"
+            and relative == "nicodeen-progress.json"
         ):
             raise OSError("injected setup prefix stop")
         return result

@@ -312,9 +312,9 @@ def test_canonical_section_prompts_include_budget_format_and_engineering(forge, 
     assert str(planning / "spec.md") in text
     assert str(planning / "sections/index.md") in text
     assert str(planning / "sections" / f"{SECTION}.md") in text
-    assert str(ROOT / "skills/zagrosi-plan/references/depth-standards.md") in text
-    assert str(ROOT / "skills/zagrosi-implement/references/engineering.md") in text
-    assert str(ROOT / "skills/zagrosi-plan/references/section-format.md") in text
+    assert str(ROOT / "skills/plan/references/depth-standards.md") in text
+    assert str(ROOT / "skills/implement/references/engineering.md") in text
+    assert str(ROOT / "skills/plan/references/section-format.md") in text
     assert all(f"## {heading}" in text for heading in ("Evidence", "Decisions", "Review"))
     assert "Reviewed:" in text
     assert "latest stable" in text and "to the planner" in text
@@ -328,9 +328,9 @@ def test_long_prompt_paths_preserve_inputs_across_partial_batches(forge, tmp_pat
     # Rendering only needs the supplied install location. Keep every actual file under a short path.
     plugin_root = Path(tmp_path.anchor) / ("a-" * 48 + "plugin")
     guides = {
-        "depth_path": "skills/zagrosi-plan/references/depth-standards.md",
-        "format_path": "skills/zagrosi-plan/references/section-format.md",
-        "engineering_path": "skills/zagrosi-implement/references/engineering.md",
+        "depth_path": "skills/plan/references/depth-standards.md",
+        "format_path": "skills/plan/references/section-format.md",
+        "engineering_path": "skills/implement/references/engineering.md",
     }
     monkeypatch.setattr(forge.storage, "current_plugin_root", lambda: plugin_root)
     index = planning / "sections/index.md"
@@ -372,7 +372,7 @@ def test_agent_prompts_link_the_engineering_standard(forge, tmp_path, capsys):
     assert code == 0, payload
     for path in payload["prompt_files"]:
         text = Path(path).read_text()
-        assert str(ROOT / "skills/zagrosi-implement/references/engineering.md") in text
+        assert str(ROOT / "skills/implement/references/engineering.md") in text
         assert "Use only evidence from the repository and named planning artifacts" in text
         if Path(path).stem == "section-writer":
             assert "latest stable" in text and "to the planner" in text

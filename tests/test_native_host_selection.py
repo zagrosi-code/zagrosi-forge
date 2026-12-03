@@ -10,7 +10,7 @@ from forge_test_helpers import ROOT
 from test_native_workflow_trials import native, trials
 
 MANIFEST = ".codex-plugin/package-files.json"
-SKILLS = ("zagrosi-cleanup", "zagrosi-debug", "zagrosi-forge", "zagrosi-implement", "zagrosi-plan", "zagrosi-project", "zagrosi-usertest")
+SKILLS = ("cleanup", "debug", "implement", "nicodeen", "plan", "project", "usertest")
 FAKE_CLAUDE = r'''
 import json, os, shutil, sys
 from pathlib import Path
@@ -78,8 +78,9 @@ else:
 
 def package(root):
     content = {MANIFEST: "", "README.md": "package bytes\n", ".codex-plugin/plugin.json": "{}\n",
-               ".claude-plugin/plugin.json": json.dumps({"name": "zagrosi-forge", "version": "9.9.9"}),
-               "scripts/zagrosi_skills.py": "# launcher\n", **{f"skills/{name}/SKILL.md": f"# {name}\n" for name in SKILLS}}
+               ".claude-plugin/plugin.json": json.dumps({"name": "nicodeen", "version": "9.9.9"}),
+               "scripts/zagrosi_skills.py": "# launcher\n",
+               "scripts/forge/policy.py": (ROOT / "scripts/forge/policy.py").read_text(), **{f"skills/{name}/SKILL.md": f"# {name}\n" for name in SKILLS}}
     for name, text in content.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,6 +126,20 @@ def test_claude_only_staging_installs_natively_without_codex(tmp_path, fake_cli)
     assert [path.name for path in user.iterdir()] == ["settings.json"] and (user / "settings.json").read_text() == "{}"
 
 
+def test_staging_and_session_flags_name_the_package_under_test(tmp_path, fake_cli):
+    source = package(tmp_path / "source")
+    policy = (ROOT / "scripts/forge/policy.py").read_text()
+    assert policy.count('PLUGIN = "nicodeen"') == 1
+    (source / "scripts/forge/policy.py").write_text(policy.replace('PLUGIN = "nicodeen"', 'PLUGIN = "renamed"'))
+    result = native.prepare_live(source, tmp_path / "staging", hosts=("claude",))
+    namespace = result["marketplace_name"]
+    assert result["plugin"] == "renamed" and ["claude", "plugin", "install", f"renamed@{namespace}"] in fake_cli()
+    flags = native.live_flags({**result, "marketplace": str(tmp_path / "staging")})
+    assert f"plugins.renamed@{namespace}.enabled=true" in flags
+    # The user's own installs, current and Forge-era, stay off in trial sessions.
+    assert {f"plugins.{identity}.enabled=false" for identity in ("zagrosi-forge@zagrosi", native.plugin_layout.plugin_id())} <= set(flags)
+
+
 def test_two_host_staging_keeps_each_catalog_separate(tmp_path, fake_cli, monkeypatch):
     # Codex also reads .claude-plugin catalogs, so its marketplace must contain only its own.
     monkeypatch.setenv("FAKE_CODEX_ALLOWED", "1")
@@ -149,7 +164,7 @@ def test_claude_install_rejects_mismatched_or_escaped_copies(tmp_path, fake_cli,
 def test_native_trials_expect_every_packaged_skill():
     packaged = sorted(path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md"))
     assert list(SKILLS) == packaged
-    assert trials.EXPECTED_SKILLS == {"zagrosi-forge:" + name for name in packaged}
+    assert trials.plugin_layout.skill_ids(ROOT) == {f"{trials.plugin_layout.plugin(ROOT)}:{name}" for name in packaged}
 
 
 def test_single_host_matrix_continues_on_the_same_host():
@@ -213,9 +228,9 @@ def test_failed_discovery_removes_the_codex_namespace(tmp_path, fake_cli, monkey
 
     monkeypatch.setattr(trials, "prepare_live", stage)
     monkeypatch.setattr(trials, "codex_skills", lambda *args, **kwargs: [
-        {"name": "zagrosi-forge:" + name, "path": str(Path(staged["codex_plugin"], "skills", name, "SKILL.md")), "enabled": True}
+        {"name": "nicodeen:" + name, "path": str(Path(staged["codex_plugin"], "skills", name, "SKILL.md")), "enabled": True}
         for name in SKILLS])
-    with pytest.raises(ValueError, match=r"Native Claude discovery .* missing \['zagrosi-forge:zagrosi-cleanup'\], unexpected \[\]"):
+    with pytest.raises(ValueError, match=r"Native Claude discovery .* missing \['nicodeen:cleanup'\], unexpected \[\]"):
         trials.prepare(tmp_path / "matrix", package(tmp_path / "plugin"), {"codex": "pinned", "claude": "pinned"},
                        {"codex": "medium", "claude": "medium"})
     cache = Path(staged["temporary_cache"])

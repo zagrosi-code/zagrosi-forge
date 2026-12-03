@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 VERSION = 2
+STOP_VERSION = 3
 MAX_SESSIONS = 128
 MAX_PATHS = 256
 MAX_BOARD_BYTES = 1024 * 1024
@@ -253,7 +254,18 @@ def _assert_claims(sessions: dict, root: Path | None = None):
     _assert_plan_readers(sessions, claimed, keys, inodes, root)
 
 
+def stop_marker(value) -> dict | None:
+    """DEC-008: a moved board's old ref holds exactly these keys, naming the ref the board moved to."""
+    if (isinstance(value, dict) and set(value) == {"version", "board_id", "moved_to"} and type(value["version"]) is int
+            and value["version"] == STOP_VERSION and _token(value["board_id"]) and isinstance(value["moved_to"], str)):
+        return {"board_id": value["board_id"], "moved_to": value["moved_to"]}
+    return None
+
+
 def validate_board(value) -> dict:
+    moved = stop_marker(value)
+    if moved is not None:
+        raise TeamError("team-board-moved", "This team board moved; its old ref keeps only a stop marker.", **moved)
     if not isinstance(value, dict) or set(value) != {"version", "board_id", "sessions"}:
         _invalid("Board fields do not match the collaboration schema.")
     if type(value["version"]) is not int or value["version"] not in (1, VERSION) or not _token(value["board_id"]):

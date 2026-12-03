@@ -59,7 +59,8 @@ TOOL = (
     "pathlib.Path(report).parent.mkdir(parents=True, exist_ok=True)\n"
     "pathlib.Path(report).write_text(pathlib.Path(source).read_text())\n"
     "pathlib.Path(seen).write_text(json.dumps({'argv': sys.argv[4:], 'cwd': os.getcwd(),\n"
-    "    'files': os.environ.get('FORGE_CHANGED_FILES'), 'ranges': os.environ.get('FORGE_CHANGED_RANGES'),\n"
+    "    'files': os.environ.get('NICODEEN_CHANGED_FILES'), 'ranges': os.environ.get('NICODEEN_CHANGED_RANGES'),\n"
+    "    'forge_era': [os.environ.get('FORGE_CHANGED_FILES'), os.environ.get('FORGE_CHANGED_RANGES')],\n"
     "    'secret': os.environ.get('FORGE_TEST_TOKEN'), 'pythonpath': os.environ.get('PYTHONPATH'),\n"
     "    'pricing': pathlib.Path('src/pricing.py').read_text()}))\n"
 )
@@ -249,8 +250,9 @@ def test_tool_reports_score_only_changed_lines(forge, capsys, project, tmp_path,
     seen = json.loads((tmp_path / "seen.json").read_text())
     assert seen["argv"] == ["src/labels.py", "src/pricing.py", "--mutate=src/labels.py:2-2,src/pricing.py:1-4"]
     assert seen["files"] == "src/labels.py\nsrc/pricing.py" and seen["secret"] is None
+    assert seen["forge_era"] == [seen["files"], seen["ranges"]]  # Forge-era tool configurations keep working.
     assert seen["cwd"] != str(project.target) and seen["pythonpath"].startswith(seen["cwd"])
-    assert seen["pricing"] == PRICING + "# forge mutation control\n"
+    assert seen["pricing"] == PRICING + "# nicodeen mutation control\n"
     assert not (project.target / name).exists()
     saved = receipt(project)
     assert saved["controls"] == {"negative": "appended", "marked": ["src/labels.py", "src/pricing.py"]}
@@ -395,7 +397,7 @@ def test_changed_lines_leave_out_generated_files_and_count_templates(forge, tmp_
         {"src/hand.py": {1, 2}, "src/notes.py": {1, 2}, "src/view.vue": {1}}, ["src/api_pb2.py", "src/schema_pb2.py"])
     assert forge.mutation._mark(target, ["src/view.vue", "src/hand.py"]) == ["src/hand.py"]
     assert (target / "src/view.vue").read_text() == "<template><p>{{ total }}</p></template>\n"
-    assert (target / "src/hand.py").read_text().endswith("# forge mutation control\n")
+    assert (target / "src/hand.py").read_text().endswith("# nicodeen mutation control\n")
 
 
 def test_the_copy_holds_ignored_and_tracked_env_files_and_kept_variables(forge, capsys, project, monkeypatch):

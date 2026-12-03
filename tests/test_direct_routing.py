@@ -61,7 +61,7 @@ def test_pretty_status_lists_steps_and_scope(forge, run, workspace, capsys):
     finish(run, planning, workspace)
     assert forge.entrypoint.main(["status", "--pretty", "--path", str(planning)]) == 0
     text = capsys.readouterr().out
-    assert "ZAGROSI FORGE DIRECT" in text and "Scope: 2 of 100 lines in 1 files" in text
+    assert "nicodeen DIRECT" in text and "Scope: 2 of 100 lines in 1 files" in text
     assert "  red: failed" in text and "  integration: passed" in text and "Next action: review" in text
 
 

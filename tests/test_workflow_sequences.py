@@ -37,7 +37,7 @@ def test_interrupted_dependency_sequence_keeps_one_effective_target(tmp_path, mo
     monkeypatch.chdir(tmp_path)
     invoke("implement-progress", "--planning-dir", str(planning), "--section", second,
            "--stage", "red", "--command", "python -m unittest", "--result", "Missing export reproduced")
-    progress_path = planning / "implementation/forge-progress.json"
+    progress_path = planning / "implementation/nicodeen-progress.json"
     original = json.loads(progress_path.read_text())["events"][0]
     for _ in range(2):
         next_work = invoke("next-section", "--planning-dir", str(planning))

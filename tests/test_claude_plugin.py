@@ -62,7 +62,7 @@ def test_doctor_reports_missing_or_invalid_claude_metadata(package, name, conten
     ("plugin", {"skills": "./other-skills/"}, "claude-skill-root"),
     ("marketplace", {"name": "other"}, "claude-marketplace-name"),
     ("marketplace", {"plugins": []}, "claude-marketplace-plugin"),
-    ("marketplace", {"plugins": [{"name": "zagrosi-forge", "source": "./other"}]}, "claude-marketplace-source"),
+    ("marketplace", {"plugins": [{"name": "nicodeen", "source": "./other"}]}, "claude-marketplace-source"),
 ])
 def test_doctor_rejects_claude_metadata_that_cannot_load_shared_skills(package, name, change, code):
     path = package / ".claude-plugin" / f"{name}.json"
@@ -150,7 +150,7 @@ def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, dep
         (stage / "tests/sealed/test_labels_sealed.py").write_text(
             "import unittest\nfrom src.labels import normalize\n\n"
             "class SealedLabels(unittest.TestCase):\n"
-            "    def test_edges_and_case(self):  # forge-req: REQ-001\n"
+            "    def test_edges_and_case(self):  # nicodeen-req: REQ-001\n"
             "        self.assertEqual(normalize('  aDA  b '), 'aDA  b')\n", encoding="utf-8")
         sealed_argv = [sys.executable, "-m", "unittest", "discover", "-s", "tests/sealed"]
         seal = forge("sealed-tests seal", "--from", stage, "--author", "fixture:author", "--", *sealed_argv)

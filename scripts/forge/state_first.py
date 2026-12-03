@@ -460,7 +460,7 @@ def _progress_problem(args: argparse.Namespace, argv: list[str], example: str) -
 
 
 def _busy(exc: TimeoutError) -> str:
-    return f"{exc}. Another Forge check or status change holds the plan; retry when it ends."
+    return f"{exc}. Another nicodeen check or status change holds the plan; retry when it ends."
 
 
 def _row_tree(tree: dict[str, str], files: list[str]) -> dict[str, str]:

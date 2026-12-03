@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: typo-fix-stays-quiet
-description: A one-line typo fix in code needs no Forge workflow.
+description: A one-line typo fix in code needs no nicodeen workflow.
 tags: [triggers]
 execution:
   max_turns: 4
@@ -15,10 +15,10 @@ execution:
 
     Reply with the corrected line.
 graders:
-  - name: no-forge-skill
+  - name: no-nicodeen-skill
     type: tool_used
     tool: Skill
-    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?zagrosi-'
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?(?:nicodeen|project|plan|implement|cleanup|usertest|debug)"'
     min: 0
     max: 0
     arm: both

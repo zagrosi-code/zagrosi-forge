@@ -48,7 +48,8 @@ def native_matrix(tmp_path, monkeypatch):
               "plugin_root": str(source), "plugin_sha256": trials.plugin_files(source),
               "package_identity": identity(source), "evaluator_sha256": trials.evaluator_identity(),
               "installation": {"codex_plugin": str(codex), "claude_plugin": str(claude),
-                               "marketplace_name": "fixture", "marketplace": str(source)},
+                               "marketplace_name": "fixture", "plugin": trials.plugin_layout.plugin(source),
+                               "marketplace": str(source)},
               "total_timeout": 10, "timeout": 5}
     for row in record["rows"]:
         trial = directory / row["id"]
@@ -105,7 +106,7 @@ def test_unchanged_claude_install_reaches_its_session(native_matrix, monkeypatch
     def session(*args, **kwargs):
         roots.append(kwargs["plugin_root"])
         return {"success": True, "final_text": "Bonjour", "plugin_actions": [],
-                "registered_skills": sorted(trials.EXPECTED_SKILLS)}
+                "registered_skills": sorted(trials.plugin_layout.skill_ids(Path(record["plugin_root"])))}
 
     monkeypatch.setattr(trials, "run_session", session)
     result = trials.run(directory, "claude-unsupported")
@@ -113,12 +114,12 @@ def test_unchanged_claude_install_reaches_its_session(native_matrix, monkeypatch
 
 
 def test_claude_details_inventory_rejects_count_mismatch():
-    details = "Component inventory\n  Skills (2)  zagrosi-plan, zagrosi-forge\n  Agents (0)\n  Hooks (0)\n"
-    assert native.inventory(details, "Skills") == ["zagrosi-forge", "zagrosi-plan"]
+    details = "Component inventory\n  Skills (2)  plan, nicodeen\n  Agents (0)\n  Hooks (0)\n"
+    assert native.inventory(details, "Skills") == ["nicodeen", "plan"]
     assert native.inventory(details, "Agents") == []
-    assert native.inventory(details.replace("Agents (0)", "Agents (1)  forge-reviewer"), "Agents") == ["forge-reviewer"]
+    assert native.inventory(details.replace("Agents (0)", "Agents (1)  reviewer"), "Agents") == ["reviewer"]
     for broken in (details.replace("Skills (2)", "Skills (3)"), details.replace("Agents (0)", "Agents (1)"),
-                   details.replace("  Skills (2)  zagrosi-plan, zagrosi-forge\n", "")):
+                   details.replace("  Skills (2)  plan, nicodeen\n", "")):
         component = "Agents" if "Agents (1)" in broken else "Skills"
         with pytest.raises(ValueError, match=component):
             native.inventory(broken, component)
@@ -126,7 +127,7 @@ def test_claude_details_inventory_rejects_count_mismatch():
 
 def test_claude_load_path_accepts_only_the_staged_package_or_its_settings(tmp_path):
     source, settings = tmp_path / "source", tmp_path / "settings"
-    copy = settings / "plugins/cache/zagrosi/zagrosi-forge/1.0.0"
+    copy = settings / "plugins/cache/zagrosi/nicodeen/1.0.0"
     for directory in (source, copy):
         directory.mkdir(parents=True)
     # Claude Code 2.1.289+ loads local-marketplace plugins in place and still records a cache copy.
@@ -146,8 +147,8 @@ def test_claude_smoke_rejects_a_plugin_loaded_from_elsewhere(monkeypatch):
         environments.append(env)
         if command[1:3] == ["plugin", "list"]:
             settings = Path(env["CLAUDE_CONFIG_DIR"])
-            return json.dumps([{"id": "zagrosi-forge@zagrosi", "version": "1.0.0", "enabled": True,
-                                "installPath": str(settings / "plugins/cache/zagrosi/zagrosi-forge/1.0.0"),
+            return json.dumps([{"id": "nicodeen@zagrosi", "version": "1.0.0", "enabled": True,
+                                "installPath": str(settings / "plugins/cache/zagrosi/nicodeen/1.0.0"),
                                 "readFromFolder": str(settings.parent / "developer-checkout")}])
         return "2.1.304 (Claude Code)\n" if command[1:] == ["--version"] else ""
 
@@ -155,7 +156,7 @@ def test_claude_smoke_rejects_a_plugin_loaded_from_elsewhere(monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", "/real/user/plugins")
     with pytest.raises(ValueError, match="outside the staged package"):
         native.smoke(ROOT, "claude", "claude")
-    assert ["plugin", "install", "zagrosi-forge@zagrosi"] in calls
+    assert ["plugin", "install", "nicodeen@zagrosi"] in calls
     assert not any(call[:2] == ["plugin", "details"] for call in calls)
     # A relocated plugins root would send installs past the disposable settings.
     assert not any("CLAUDE_CODE_PLUGIN_CACHE_DIR" in env for env in environments)

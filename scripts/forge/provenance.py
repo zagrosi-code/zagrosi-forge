@@ -23,6 +23,7 @@ from . import markdown as _markdown
 from . import mutable_inputs as _mutable_inputs
 from . import output as _output
 from . import ownership as _ownership
+from . import policy as _policy
 from . import sections as _sections
 from . import state as _state
 from . import storage as _storage
@@ -258,7 +259,7 @@ def _base(root: Path, planning_dir: Path, explicit: str | None, head: str | None
 
 def _saved_bases(root: Path, planning_dir: Path) -> list[str]:
     """Bases the plan saved, best first: the integrity scan's, moved past upstream work merged or rebased in
-    (skills/zagrosi-implement/references/finish-review.md), then the first setup's HEAD and its start commit."""
+    (skills/implement/references/finish-review.md), then the first setup's HEAD and its start commit."""
     try:
         values: list[Any] = [_integrity._load_record(planning_dir).get("base")]
     except _integrity.IntegrityError as exc:
@@ -353,9 +354,10 @@ def _record_texts(planning_dir: Path, names: list[str]) -> list[tuple[str, str]]
 
 
 def _planning_records(planning_dir: Path, names: list[str], root: Path) -> list[str]:
-    """Repository paths of the plan's records, source brief, generated `.forge` files and section
-    files, which are never code."""
-    records = _mutable_inputs.planning_records(planning_dir, names) | {planning_dir / ".forge"}
+    """Repository paths of the plan's records, source brief, generated state files (`.nicodeen`, or
+    Forge-era `.forge`) and section files, which are never code."""
+    records = _mutable_inputs.planning_records(planning_dir, names)
+    records.update(planning_dir / state for state in _policy.STATE_DIRS)
     records.update((planning_dir / "sections").glob("*.md"))
     if spec := _artifacts.requirement_source_spec(planning_dir):
         records.add(spec)

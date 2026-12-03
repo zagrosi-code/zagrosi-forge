@@ -13,7 +13,7 @@ import re
 import shlex
 import subprocess
 
-from . import mutable_inputs, output, storage
+from . import mutable_inputs, output, policy, storage
 from .actions import uncovered_deferrals
 from .attestation_records import BUILDER_ID, PREDICATE_TYPE, EvidenceError, Records, collect, is_link, moment
 from .attestation_records import finishes_before_start, plan_files, predicate_errors, red_time, run_start
@@ -28,7 +28,8 @@ STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 STATEMENT_LIMIT = 16 * 1024 * 1024
 # Forge nests about eight levels; the bound keeps every later walk of hostile input off the recursion limit.
 STATEMENT_DEPTH = 64
-EVIDENCE = mutable_inputs.EVIDENCE_DIR
+# attest-build writes statements here; Forge-era ones under the other evidence folder still verify.
+EVIDENCE = policy.EVIDENCE_DIRS[0]
 # actions/attest splits `subject-path` on commas and line breaks and expands globs, so names stay literal.
 STATEMENT_NAME = re.compile(r"[A-Za-z0-9._/-]+")
 NAME_RULE = "Signing needs statement names of letters, digits, '.', '_', '-' and '/'"
@@ -103,7 +104,8 @@ def _without_statements(target: Path, tree: str, prefix: str = "") -> str | None
         header, name = entry.split(b"\t", 1)
         mode, kind, oid = header.split(b" ")
         path = prefix + os.fsdecode(name)
-        if kind == b"tree" and (f"{EVIDENCE}/".startswith(f"{path}/") or path.startswith(f"{EVIDENCE}/")):
+        if kind == b"tree" and any(f"{folder}/".startswith(f"{path}/") or path.startswith(f"{folder}/")
+                                   for folder in policy.EVIDENCE_DIRS):
             child = _without_statements(target, oid.decode(), f"{path}/")
             changed |= child != oid.decode()
             if child is None:
@@ -125,7 +127,7 @@ def _without_statements(target: Path, tree: str, prefix: str = "") -> str | None
 
 
 def source_tree(target: Path) -> str:
-    """The tree of HEAD without statements under `.forge/evidence/`: what a committed statement attests."""
+    """The tree of HEAD without statements in either evidence folder: what a committed statement attests."""
     head = _git(target, "rev-parse", "HEAD^{tree}").decode().strip()
     return _without_statements(target, head) or _hash_tree(target, b"")
 
@@ -225,7 +227,7 @@ def build(args) -> int:
         if _ignored(target, evidence_path := destination.relative_to(target).as_posix()):
             return _refuse("invalid-evidence-path", f"Git ignores {evidence_path}, so it would not be committed: "
                                                     f"git check-ignore -v {evidence_path} names the rule. Anchor "
-                                                    "it, such as /planning/, or add !/.forge/evidence/** after it.")
+                                                    f"it, such as /planning/, or add !/{EVIDENCE}/** after it.")
         status = state.implementation_recording_status(planning, target_dir=target)
         if unproven := status["unproven_sections"]:
             return _refuse("unproven-sections", "Blocked and disputed sections are unproven, never finished: "
@@ -471,8 +473,8 @@ def verify_statement(path: Path, target: Path, *, require_records: bool = False,
     errors += _digest_errors(predicate["records"], target)
     version = _forge_version()
     if (built := predicate["builder"]["version"]) != version:
-        strict.append(f"recollect-skipped: built by Forge {built}, running {version}; rebuild with Forge {version} "
-                      f"or verify with Forge {built}")
+        strict.append(f"recollect-skipped: built by {policy.PRODUCT} {built}, running {version}; rebuild with "
+                      f"{policy.PRODUCT} {version} or verify with {policy.PRODUCT} {built}")
     elif not errors:
         errors += _recollect_errors(predicate, target, planning)
         report["records_checked"] = True
@@ -489,7 +491,7 @@ def _changed_statements(target: Path, revision: str) -> list[Path]:
         raise EvidenceError("invalid-revision", f"No merge base with {revision}: {exc}; fetch the full history, such "
                                                 "as fetch-depth: 0 in actions/checkout") from exc
     names = _git(target, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--diff-filter=d", base, "HEAD",
-                 "--", EVIDENCE).split(b"\0")
+                 "--", *policy.EVIDENCE_DIRS).split(b"\0")
     paths = [os.fsdecode(name) for name in names if mutable_inputs.is_statement(os.fsdecode(name))]
     # CI passes these names on to signing steps, which would split or expand them.
     if unsafe := [path for path in paths if not STATEMENT_NAME.fullmatch(path)]:

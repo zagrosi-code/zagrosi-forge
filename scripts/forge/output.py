@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 
+from . import policy as _policy
 from . import session as _session
 
 def plain_status(success: Any) -> str:
@@ -125,7 +126,7 @@ def format_actions(payload: dict[str, Any]) -> list[str]:
 
 
 def format_state_first(payload: dict[str, Any]) -> list[str]:
-    lines = ["ZAGROSI FORGE STATE-FIRST", f"Status: {plain_status(payload.get('success'))}",
+    lines = [f"{_policy.PRODUCT} STATE-FIRST", f"Status: {plain_status(payload.get('success'))}",
              f"Planning dir: {payload.get('planning_dir')}"]
     if payload.get("goal"):
         lines.append(f"Goal: {payload['goal']}")
@@ -153,7 +154,7 @@ def format_state_first(payload: dict[str, Any]) -> list[str]:
 
 
 def format_direct(payload: dict[str, Any]) -> list[str]:
-    lines = ["ZAGROSI FORGE DIRECT", f"Status: {plain_status(payload.get('success'))}",
+    lines = [f"{_policy.PRODUCT} DIRECT", f"Status: {plain_status(payload.get('success'))}",
              f"Planning dir: {payload.get('planning_dir')}"]
     if payload.get("request"):
         lines.append(f"Request: {payload['request']}")
@@ -186,7 +187,7 @@ def unproven_summary(section: str, entry: dict[str, Any]) -> str:
 
 
 def format_attestation(payload: dict[str, Any]) -> list[str]:
-    lines = ["ZAGROSI FORGE ATTESTATION", f"Status: {plain_status(payload.get('success'))}"]
+    lines = [f"{_policy.PRODUCT} ATTESTATION", f"Status: {plain_status(payload.get('success'))}"]
     if payload.get("statement_path"):
         lines += [f"Statement: {payload['statement_path']}", f"Tree: {payload.get('tree')}",
                   f"Sections: {', '.join(payload.get('sections') or [])}"]
@@ -271,10 +272,10 @@ def pretty_path(payload: dict[str, Any], *keys: str) -> str | None:
 def summarize_gate(gate: dict[str, Any]) -> str:
     payload = gate.get("payload", {}) if isinstance(gate.get("payload"), dict) else {}
     details: list[str] = []
-    if "score" in payload:
-        details.append(f"score {payload['score']}")
-    if "forge_score" in payload:
-        details.append(f"forge {payload['forge_score']}")
+    for key in ("score", "forge_score"):  # Score gates report both; earlier payloads only forge_score.
+        if key in payload:
+            details.append(f"score {payload[key]}")
+            break
     if payload.get("finding_count"):
         details.append(f"{payload['finding_count']} finding(s)")
     if gate.get("required") is False:
@@ -371,7 +372,7 @@ def _format_diagnostics(payload: dict[str, Any], label: str, *, actions_shown: b
 
 
 def format_flight(payload: dict[str, Any], indent: str = "") -> list[str]:
-    title = f"ZAGROSI FORGE {payload.get('stage', 'flight').upper()}: {str(payload.get('phase', 'workflow')).upper()}"
+    title = f"{_policy.PRODUCT} {payload.get('stage', 'flight').upper()}: {str(payload.get('phase', 'workflow')).upper()}"
     lines = [
         f"{indent}{title}",
         f"{indent}Status: {plain_status(payload.get('success'))}   Mode: {payload.get('mode', 'auto')}",
@@ -425,7 +426,7 @@ def _claude_plugin_line(status: dict[str, Any]) -> str:
 
 def _quality_heading(payload: dict[str, Any]) -> list[str]:
     lines = [
-        f"ZAGROSI FORGE GATE: {str(payload.get('gate', 'quality')).upper()}",
+        f"{_policy.PRODUCT} GATE: {str(payload.get('gate', 'quality')).upper()}",
         f"Status: {plain_status(payload.get('success'))}   Score: {payload.get('score', 'n/a')}   Strict: {payload.get('strict', False)}",
     ]
     path = pretty_path(payload, "planning_dir", "plugin_root", "path")
@@ -448,7 +449,7 @@ def format_setup(payload: dict[str, Any]) -> list[str]:
         phase = "implement"
     status = "BLOCKED" if (payload.get("admission") or {}).get("success") is False else plain_status(payload.get("success"))
     lines = [
-        f"ZAGROSI FORGE: {phase.upper()}",
+        f"{_policy.PRODUCT}: {phase.upper()}",
         f"Status: {status}   Mode: {payload.get('mode', 'n/a')}",
     ]
     for label, key in (
@@ -486,7 +487,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
     if {"phase", "stage", "gates"}.issubset(payload):
         lines = format_flight(payload)
     elif isinstance(payload.get("providers"), list):
-        lines = ["ZAGROSI FORGE REVIEWERS"]
+        lines = [f"{_policy.PRODUCT} REVIEWERS"]
         for provider in payload["providers"]:
             available = "available" if provider.get("available") else "unavailable"
             lines.append(f"  {provider['provider']}: {available}; authentication: {provider.get('authentication', 'unknown')}")
@@ -501,7 +502,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
         if payload.get("note"):
             lines.append(payload["note"])
     elif payload.get("schema") == "forge-provider-review-v1":
-        lines = ["ZAGROSI FORGE PROVIDER REVIEW", f"Request: {plain_status(payload.get('success'))}",
+        lines = [f"{_policy.PRODUCT} PROVIDER REVIEW", f"Request: {plain_status(payload.get('success'))}",
                  f"Provider: {payload.get('provider')}",
                  f"Requested model: {payload.get('requested_model') or 'native default'}",
                  f"Observed models: {', '.join(payload.get('observed_models') or []) or 'unreported'}",
@@ -516,7 +517,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
             lines.append(f"Login: {pretty_command(payload['login_argv'])}")
     elif payload.get("operation") == "update-check":
         lines = [
-            "ZAGROSI FORGE UPDATE CHECK",
+            f"{_policy.PRODUCT} UPDATE CHECK",
             f"Status: {plain_status(payload.get('success'))}   Restart required: {payload.get('restart_required', False)}",
             f"Host: {payload.get('host')}",
             f"Codex config: {payload.get('config_path')}",
@@ -535,7 +536,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
         lines.extend(_next_step_lines(payload))
     elif payload.get("operation") in {"install-codex", "self-update"}:
         lines = [
-            "ZAGROSI FORGE SELF UPDATE" if payload.get("operation") == "self-update" else "ZAGROSI FORGE INSTALL",
+            f"{_policy.PRODUCT} SELF UPDATE" if payload.get("operation") == "self-update" else f"{_policy.PRODUCT} INSTALL",
             f"Status: {plain_status(payload.get('success'))}   Changed: {payload.get('changed', False)}",
             f"Codex config: {payload.get('config_path')}",
             f"Codex home: {payload.get('codex_home')}",
@@ -555,7 +556,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
         lines.extend(_next_step_lines(payload))
     elif "forge_score" in payload:
         lines = [
-            "ZAGROSI FORGE SCORE",
+            f"{_policy.PRODUCT} SCORE",
             f"Status: {plain_status(payload.get('success'))}   Score: {payload.get('forge_score')}   Grade: {payload.get('grade', 'n/a')}",
             f"Planning dir: {payload.get('planning_dir')}",
         ]
@@ -566,7 +567,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
     elif "commands" in payload and isinstance(payload.get("commands"), list):
         phase_filter = payload.get("phase_filter") or "all"
         lines = [
-            "ZAGROSI FORGE COMMANDS",
+            f"{_policy.PRODUCT} COMMANDS",
             f"Phase: {phase_filter}",
         ]
         grouped: dict[str, list[dict[str, Any]]] = {}
@@ -588,7 +589,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
                           *_next_step_lines(payload)])
     elif "results" in payload and "plugin_root" in payload:
         lines = [
-            "ZAGROSI FORGE RELEASE CHECK",
+            f"{_policy.PRODUCT} RELEASE CHECK",
             f"Status: {plain_status(payload.get('success'))}",
             f"Plugin root: {payload.get('plugin_root')}",
             "Commands:",
@@ -607,7 +608,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
         lines = format_setup(payload)
     elif "next_action" in payload:
         lines = [
-            "ZAGROSI FORGE STATUS",
+            f"{_policy.PRODUCT} STATUS",
             f"Status: {plain_status(payload.get('success'))}",
             f"Planning dir: {payload.get('planning_dir')}",
         ]
@@ -618,7 +619,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
             else:
                 lines.append(f"Sections: {progress.get('progress', 'n/a')} ({progress.get('state', 'unknown')})")
     else:
-        lines = ["ZAGROSI FORGE", f"Status: {plain_status(payload.get('success', True))}"]
+        lines = [_policy.PRODUCT, f"Status: {plain_status(payload.get('success', True))}"]
         # Refusals list what to act on, such as dirty paths or sections still to record.
         for key in ("planning_dir", "output", "state_path", "path", "record_path", "paths", "remaining_sections",
                     "pending_sections"):
@@ -717,6 +718,12 @@ def failure_summary(payload: dict[str, Any], *, pretty: bool = False) -> dict[st
         summary["record"]["compatibility"]["prior_attempts"] = history
     return {**summary, "diagnostics": diagnostics, "full_report": str(report),
             "output_schema": "forge-flight-summary-v1"}
+
+
+def error_fields(exc: Exception) -> dict[str, str]:
+    """The failure message, plus its stable code when the error defines one."""
+    code = getattr(exc, "code", None)
+    return {"error": str(exc), **({"error_code": code} if isinstance(code, str) else {})}
 
 
 AGENT_VIEW_COMMANDS = frozenset({"plan-setup", "status", "implement-setup", "next-section", "implement-record-section",

@@ -40,8 +40,8 @@ def test_matrix_covers_each_host_depth_trigger_and_explicit_continuation_directi
         for depth in ("lean", "standard", "deep") for trigger in ("direct", "indirect")}
     for row in workflow:
         assert (row["host"] == row["resume_host"]) is (row["trigger"] == "indirect")
-        prompt = trials.prompt(row, "plan")
-        assert ("zagrosi-forge" in prompt) is (row["trigger"] == "direct")
+        prompt = trials.prompt(row, "plan", ROOT)
+        assert (trials.plugin_layout.skill_id(ROOT, "entry") in prompt) is (row["trigger"] == "direct")
         assert "SKILL.md" not in prompt and "Plan only" in prompt
         assert "Use .planning itself as the planning root" in prompt
 
@@ -103,14 +103,15 @@ def test_fast_successful_output_cannot_race_the_budget_check(workspace, tmp_path
 
 
 def test_claude_registration_and_skill_use_come_from_native_events(workspace, tmp_path):
-    events = [{"type": "system", "subtype": "init", "skills": sorted(sessions.EXPECTED_SKILLS)},
-              {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "zagrosi-forge:zagrosi-forge"}}]}},
+    skills, entry = sessions.plugin_layout.skill_ids(ROOT), sessions.plugin_layout.skill_id(ROOT, "entry")
+    events = [{"type": "system", "subtype": "init", "skills": sorted(skills)},
+              {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": entry}}]}},
               {"type": "result", "result": "complete", "is_error": False}]
     code = "import json; events=" + repr(events) + "; [print(json.dumps(event)) for event in events]"
     report = sessions.run_session([sys.executable, "-c", code], workspace, tmp_path / "attempt", "task",
         host="claude", plugin_root=ROOT, timeout=3)
-    assert report["success"] and set(report["registered_skills"]) == sessions.EXPECTED_SKILLS
-    assert report["plugin_actions"] == [{"kind": "skill", "name": "zagrosi-forge:zagrosi-forge"}]
+    assert report["success"] and set(report["registered_skills"]) == skills
+    assert report["plugin_actions"] == [{"kind": "skill", "name": entry}]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="The fake writer uses a POSIX executable script")
@@ -205,10 +206,12 @@ def test_behavior_oracle_preserves_required_keyword_capable_argument(workspace, 
 
 
 def test_native_cli_overrides_preserve_literal_plugin_identity():
-    install = {"marketplace_name": "fixture", "marketplace": "/a path", "codex_plugin": "/plugin", "claude_plugin": "/plugin"}
+    install = {"marketplace_name": "fixture", "plugin": "nicodeen", "marketplace": "/a path", "codex_plugin": "/plugin",
+               "claude_plugin": "/plugin"}
     command = sessions.native_command("codex", "pinned-model", "medium", install)
-    assert "plugins.zagrosi-forge@fixture.enabled=true" in command
-    assert "plugins.zagrosi-forge@zagrosi.enabled=false" in command
+    assert "plugins.nicodeen@fixture.enabled=true" in command
+    # The user's own installs, current and Forge-era, stay off.
+    assert {"plugins.nicodeen@zagrosi.enabled=false", "plugins.zagrosi-forge@zagrosi.enabled=false"} <= set(command)
     assert command[-1] == "-" and "--ignore-user-config" not in command
 
 
@@ -265,7 +268,8 @@ def unsupported_matrix(tmp_path, workspace, monkeypatch):
     package.mkdir()
     (package / ".codex-plugin").mkdir()
     (package / ".codex-plugin/package-files.json").write_text('[".codex-plugin/package-files.json"]')
-    installation = {"codex_plugin": str(package), "claude_plugin": str(package), "marketplace_name": "test", "marketplace": str(package)}
+    installation = {"codex_plugin": str(package), "claude_plugin": str(package), "marketplace_name": "test",
+                    "plugin": trials.plugin_layout.plugin(package), "marketplace": str(package)}
     trials.write(directory / "matrix.json", {"rows": [{"id": "codex-unsupported", "host": "codex", "trigger": "unsupported"}],
         "models": {"codex": "pinned"}, "efforts": {"codex": "medium"}, "plugin_root": str(package),
         "package_identity": trials.package_identity(package), "installation": installation, "total_timeout": 10, "timeout": 5,
@@ -332,7 +336,7 @@ def test_later_cross_host_resume_restores_exact_checkpoint_and_retains_previous_
     def continue_model(*args, **kwargs):
         assert kwargs["host"] == "claude"
         (workspace / "labels.py").write_text("fresh continuation")
-        return {"success": True, "registered_skills": sorted(sessions.EXPECTED_SKILLS)}
+        return {"success": True, "registered_skills": sorted(sessions.plugin_layout.skill_ids(Path(record["plugin_root"])))}
 
     monkeypatch.setattr(trials, "interrupted", restored)
     monkeypatch.setattr(trials, "run_session", continue_model)

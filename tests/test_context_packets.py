@@ -323,7 +323,7 @@ def test_missing_or_invalid_section_fails_without_packet(forge, plan, capsys, se
     code = forge.entrypoint.main(["implementation-packet", "--planning-dir", str(plan), "--section", section])
     assert code == 1
     assert not json.loads(capsys.readouterr().out)["success"]
-    assert not (plan / ".forge" / "packets").exists()
+    assert not (plan / ".nicodeen" / "packets").exists()
 
 
 @pytest.mark.parametrize("max_words,line_limit", [(0, 80), (-1, 80), (1000, 0), (1000, -1)])
@@ -331,7 +331,7 @@ def test_nonpositive_context_budgets_fail(forge, plan, max_words, line_limit):
     assert not forge.context.build_context(plan, SECTION, max_words, line_limit)["success"]
 
 
-@pytest.mark.parametrize("marker", ["FORGE", "DEEP"])
+@pytest.mark.parametrize("marker", ["NICODEEN", "FORGE", "DEEP"])
 def test_metadata_does_not_become_context_or_requirement_scope(forge, marker):
     text = (
         f'<!-- {marker}_META\n{{"requirement_ids":["REQ-001"]}}\nEND_{marker}_META -->\n'
@@ -383,7 +383,7 @@ def test_packet_ignores_unrelated_coverage_gaps(forge, plan, capsys):
     result = json.loads(capsys.readouterr().out)
     assert code == 0
     assert result["success"]
-    packet = plan / ".forge" / "packets" / f"{SECTION}-packet.md"
+    packet = plan / ".nicodeen" / "packets" / f"{SECTION}-packet.md"
     assert packet.exists()
     assert "REQ-002" not in packet.read_text()
     assert result["requirements"] == ["REQ-001"]
@@ -411,7 +411,7 @@ def test_selected_coverage_gap_does_not_write_packet(forge, plan, capsys, gap):
     result = json.loads(capsys.readouterr().out)
     assert code == 1
     assert not result["success"]
-    assert not (plan / ".forge" / "packets").exists()
+    assert not (plan / ".nicodeen" / "packets").exists()
 
 
 @pytest.mark.parametrize("source", ["spec.md", "requirements.md", "custom-spec.md"])
@@ -542,7 +542,7 @@ def test_broken_explicit_contract_link_fails_without_writing_packet(forge, plan,
     assert code == 1
     assert not result["success"]
     assert "linked" in result["error"]
-    assert not (plan / ".forge" / "packets").exists()
+    assert not (plan / ".nicodeen" / "packets").exists()
 
 
 def test_linked_contract_over_budget_is_not_omitted(forge, plan):

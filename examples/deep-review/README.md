@@ -1,8 +1,8 @@
 # Deep Review Example Track
 
-This track contains starter material for exercising Forge in `deep` mode. It is
+This track contains starter material for exercising nicodeen in `deep` mode. It is
 not included in `eval-suite` rows because it is an input scenario rather than a
-completed planning fixture. Use it when comparing Forge against other planning
+completed planning fixture. Use it when comparing nicodeen against other planning
 systems on a problem that needs migration strategy, rollback design, data
 integrity review, implementation feasibility review, and context-resume
 discipline.
@@ -11,7 +11,7 @@ Deep mode has no word-count floor. Depth comes from evidence and resolved
 decisions; every artifact stays bounded to information needed to implement and
 verify the change. Expected output should include:
 
-- a [canonical compact plan](../../skills/zagrosi-plan/references/plan-format.md)
+- a [canonical compact plan](../../skills/plan/references/plan-format.md)
   covering migration order, contracts, failure modes, data integrity, rollout,
   and rollback: one section for bounded work, a shared plan for multiple sections
 - test design beside its requirements, with separate artifacts only for

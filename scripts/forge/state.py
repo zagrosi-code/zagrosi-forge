@@ -99,8 +99,8 @@ def unproven_sections(planning_dir: Path, sections) -> dict[str, dict[str, Any]]
     A completion record outranks an outcome, so status callers pass only unrecorded sections. Unreadable progress
     reads as none here: other progress readers send that file for repair, and an unrecorded section never counts
     complete either way."""
-    path = planning_dir / "implementation" / "forge-progress.json"
     try:
+        path = _storage.progress_path(planning_dir / "implementation")
         events = validate_implementation_progress(_storage.load_json(path), path).get("events", []) if path.exists() else []
     except (OSError, ValueError):
         return {}

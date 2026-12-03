@@ -1,4 +1,4 @@
-"""The evidence predicate is lifted from Forge's own records and validated by its checked-in schema."""
+"""The evidence predicate is lifted from nicodeen's own records and validated by its checked-in schema."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def test_collect_lifts_runs_rulings_and_record_hashes(runtime, finished):
                                           "recorded_at": collected["finish_review"]["recorded_at"]}
     implementation = f"{PLAN}/implementation"
     expected = {f"{PLAN}/spec.md", f"{PLAN}/sections/index.md", f"{PLAN}/sections/{SECTION}.md",
-                f"{implementation}/zagrosi_implement_state.json", f"{implementation}/forge-progress.json",
+                f"{implementation}/zagrosi_implement_state.json", f"{implementation}/nicodeen-progress.json",
                 f"{implementation}/verification/integration.json"}
     archives = {name for name in collected["records"] if "/history/" in name}
     assert set(collected["records"]) == expected | archives and len(archives) == 1
@@ -86,7 +86,7 @@ def test_collect_ignores_checks_that_never_ran(runtime, tmp_path):
     """A command that cannot start exits 126 or 127 and proves nothing, as in Direct."""
     repo = new_repository(tmp_path / "repo")
     result = run(runtime, "implement-verify", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo),
-                 "--section", SECTION, "--", "forge-no-such-command")[1]
+                 "--section", SECTION, "--", "nicodeen-no-such-command")[1]
     assert result["exit_code"] == 127, result
     record_section(runtime, repo, red=False)
     finish(runtime, repo)
@@ -115,7 +115,7 @@ def test_collect_skips_unreadable_history(runtime, finished, copy):
 
 
 MALFORMED = {
-    "naive-red-time": ("forge-progress.json", lambda data: data["events"].append(
+    "naive-red-time": ("nicodeen-progress.json", lambda data: data["events"].append(
         {"section": SECTION, "stage": "red", "timestamp": "2026-12-03T10:00:00", "command": "x", "result": "failed"})),
     "numeric-start": ("verification/integration.json", lambda data: data.update(started_at=5)),
     "reversed-integration": ("verification/integration.json", lambda data: data.update(started_at=LATER)),
@@ -223,7 +223,8 @@ def test_statements_do_not_stale_receipts(runtime, tmp_path):
     (repo / STATEMENT).write_text("{}\n")
     git(repo, "add", "-A")
     assert snapshot() == before
-    for name in (".forge/evidence/fixtures.py", "src/fixture.intoto.json", ".forge/evidence-old/a.intoto.json"):
+    for name in (".nicodeen/evidence/fixtures.py", "src/fixture.intoto.json", ".nicodeen/evidence-old/a.intoto.json",
+                 ".forge/evidence/fixtures.py"):
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         baseline = snapshot()
         (repo / name).write_text("value = 2\n")

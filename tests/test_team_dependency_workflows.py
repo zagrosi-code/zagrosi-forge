@@ -37,8 +37,8 @@ def inputs(target, declaration):
 def join_second(forge, capsys, repositories):
     first, second, _ = repositories
     configure(forge, capsys, first)
-    (second / '.forge').mkdir()
-    (second / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+    (second / '.nicodeen').mkdir()
+    (second / '.nicodeen/team.json').write_bytes((first / '.nicodeen/team.json').read_bytes())
     team(forge, capsys, second, 'join', '--name', 'Blair')
     return first, second
 

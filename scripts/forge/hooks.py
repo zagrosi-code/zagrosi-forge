@@ -19,6 +19,7 @@ from typing import Any
 from . import CLI_PATH
 from . import command_args as _command_args
 from . import output as _output
+from . import policy as _policy
 from . import storage as _storage
 
 # Runs the helper by path. A missing helper (Forge updated, moved or removed) raises FileNotFoundError and
@@ -48,11 +49,11 @@ class HookError(ValueError):
 
 
 def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("hooks", help="Install, test or remove Forge's opt-in project hooks.")
+    parser = sub.add_parser("hooks", help=f"Install, test or remove {_policy.PRODUCT}'s opt-in project hooks.")
     actions = parser.add_subparsers(dest="hooks_action", required=True)
-    for action, help_text in (("install", "Merge Forge's hooks into the project's host settings."),
-                              ("uninstall", "Remove only Forge's hook entries."),
-                              ("self-test", "Run each installed Forge hook and check its answer.")):
+    for action, help_text in (("install", f"Merge {_policy.PRODUCT}'s hooks into the project's host settings."),
+                              ("uninstall", f"Remove only {_policy.PRODUCT}'s hook entries."),
+                              ("self-test", f"Run each installed {_policy.PRODUCT} hook and check its answer.")):
         command = actions.add_parser(action, help=help_text)
         command.add_argument("--host", choices=sorted(SETTINGS), required=True)
         command.add_argument("--target-dir", default=".", help="Project root that holds .claude/ or .codex/.")
@@ -60,7 +61,7 @@ def add_commands(sub, invoke_command) -> None:
         if action != "self-test":
             command.add_argument("--dry-run", action="store_true", help="Print the file without writing it.")
         if action == "install":
-            command.add_argument("--planning-dir", required=True, help="The Forge run the hooks read.")
+            command.add_argument("--planning-dir", required=True, help=f"The {_policy.PRODUCT} run the hooks read.")
             command.add_argument("--stop-gate", action="store_true",
                                  help="Also block stopping while sections are unrecorded or receipts are stale.")
     command = actions.add_parser("run", help="Answer one host event read from stdin; hosts call this.")
@@ -91,7 +92,7 @@ def resume(args: argparse.Namespace) -> int:
         return _output.print_json({"success": False, "error_code": "resume-failed", "error": str(exc)}, 1)
     if view is None:
         return _output.print_json({"success": False, "error_code": "no-forge-run",
-                                   "error": f"No Forge records in {planning}."}, 1)
+                                   "error": f"No {_policy.PRODUCT} records in {planning}."}, 1)
     return _output.print_json({"success": True, **view, "brief": brief_text(view)})
 
 
@@ -220,7 +221,7 @@ def brief_text(view: dict[str, Any]) -> str:
     stage = f" (stage {view['stage']})" if view["stage"] else ""
     rulings = [ruling if len(ruling) <= 600 else ruling[:597] + "..." for ruling in view["open_rulings"][:5]]
     status = _output.shell_command(_command_args.command("status", "--path", view["planning_dir"]))
-    lines = [f"Forge records for {view['planning_dir']} ({view['mode']}):",
+    lines = [f"{_policy.PRODUCT} records for {view['planning_dir']} ({view['mode']}):",
              f"- Section: {section}{stage}",
              f"- Next action: {view['next_action']}",
              f"- Owned files: {_listed(view['owned_files'], 40) or 'none recorded'}",
@@ -237,7 +238,7 @@ def scope_line(view: dict[str, Any]) -> str | None:
     owned = _listed(view["owned_files"], 20) or "no files recorded"
     entry = view["unproven_sections"].get(section)
     state = f", {entry.get('outcome')} and unproven until the user rules" if entry else ""
-    return f"Forge scope: {section} owns {owned} (run {view['planning_dir']}){state}."
+    return f"{_policy.PRODUCT} scope: {section} owns {owned} (run {view['planning_dir']}){state}."
 
 
 def stop_check(planning: Path) -> tuple[str | None, str | None]:
@@ -252,12 +253,12 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     target = mutable_inputs.target_directory(planning)
     recording = state.implementation_recording_status(planning, target_dir=target)
     unproven = recording["unproven_sections"]
-    note = ("Forge: unproven sections wait for the user's ruling: "
+    note = (f"{_policy.PRODUCT}: unproven sections wait for the user's ruling: "
             + ", ".join(f"{section} ({entry.get('outcome')})" for section, entry in unproven.items()) + "."
             if unproven else None)
     # Pending records, completions status no longer counts, progress events and receipts all show work.
     worked = {*recording["pending_sections"], *recording["invalid_completed_sections"]}
-    progress = planning / "implementation" / "forge-progress.json"
+    progress = _storage.progress_path(planning / "implementation")
     if progress.is_file():
         events = state.validate_implementation_progress(_storage.load_json(progress), progress).get("events", [])
         worked.update(event.get("section") for event in events if isinstance(event, dict))
@@ -287,7 +288,7 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
              *(["no final integration receipt"] if missing else []),
              *([f"whole-change rulings must declare Reviewed: {', '.join(uncovered)}"] if uncovered else [])]
     postflight = actions.implementation_commands(planning, target_dir=target)["commands"]["postflight"]
-    return (f"Forge run {planning} is not finished ({'; '.join(found)}). Record each finished section, refresh "
+    return (f"{_policy.PRODUCT} run {planning} is not finished ({'; '.join(found)}). Record each finished section, refresh "
             f"stale receipts, then run postflight: {_output.shell_command(postflight)}"), note
 
 
@@ -328,7 +329,7 @@ def _answer_event(args: argparse.Namespace) -> int:
         planning = _storage.absolute_path_no_follow(args.planning_dir) if args.planning_dir else None
         result = answer(args.hook, event, planning)
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        print(f"Forge {args.hook} hook: {exc}", file=sys.stderr)
+        print(f"{_policy.PRODUCT} {args.hook} hook: {exc}", file=sys.stderr)
         return 1
     if result is not None:
         print(json.dumps(result))
@@ -361,7 +362,7 @@ def _settings_path(args: argparse.Namespace) -> Path:
 
 def _require_run(planning: Path, next_action: str) -> None:
     if run_view(planning) is None:
-        raise HookError("no-forge-run", f"No Forge run at {planning}, so the context hooks would stay silent.",
+        raise HookError("no-forge-run", f"No {_policy.PRODUCT} run at {planning}, so the context hooks would stay silent.",
                         next_action=next_action)
 
 
@@ -381,7 +382,7 @@ def _user_config_dirs(host: str) -> set[Path]:
 def _load(path: Path, host: str) -> tuple[dict[str, Any], str | None]:
     """The project file and its text; refuses user config and anything but a JSON object of hook lists."""
     if path.parent.resolve() in _user_config_dirs(host):
-        raise ValueError(f"{path} is your user {host} configuration; Forge hooks go only in project files.")
+        raise ValueError(f"{path} is your user {host} configuration; {_policy.PRODUCT} hooks go only in project files.")
     if not path.exists():
         return {}, None
     text = path.read_text(encoding="utf-8-sig")
@@ -504,18 +505,19 @@ def _probe(args: argparse.Namespace, target: Path, entry: tuple[str, Any, dict[s
     if (event, matcher) != (HOOKS[hook][0], HOOKS[hook][1 if args.host == "claude" else 2]):
         report["problems"].append(f"registered on {event} {matcher!r}, not {HOOKS[hook][0]}")
     if handler != expected_handler or (hook != "permission" and planning is None):
-        report["problems"].append("differs from what this Forge installs (moved, updated or edited); run hooks install again")
+        report["problems"].append(f"differs from what this {_policy.PRODUCT} installs (moved, updated or edited); "
+                                  "run hooks install again")
         return {**report, "passed": False}
     helper = f'{_command_args.INTERPRETER} "{CLI_PATH}"'
     cases = {
         "permission": [{"tool_name": "Bash", "tool_input": {"command": f'{helper} status --path "{target}"'}},
                        {"tool_name": "Bash", "tool_input": {"command": f'{helper} status --path "{target}" && rm -r x'}}],
         "compact": [{"source": "compact"}, {"source": "startup"}],
-        "scope": [{"prompt": "Forge hooks self-test"}],
+        "scope": [{"prompt": f"{_policy.PRODUCT} hooks self-test"}],
         "stop": [{"stop_hook_active": False}, {"stop_hook_active": True}],
     }[hook]
     for case in cases:
-        payload = {"session_id": "forge-self-test", "cwd": str(target), "hook_event_name": event, **case}
+        payload = {"session_id": f"{_policy.PRODUCT}-self-test", "cwd": str(target), "hook_event_name": event, **case}
         expected = answer(hook, payload, planning)
         result = child_process.execute(hook_argv(hook, planning or Path()), target, prompt=json.dumps(payload),
                                        timeout=HOOKS[hook][3])

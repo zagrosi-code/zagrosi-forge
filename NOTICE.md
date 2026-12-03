@@ -2,7 +2,7 @@
 
 ## Attribution
 
-Zagrosi Forge provides shared workflows for Codex and Claude Code, inspired by
+nicodeen provides shared workflows for Codex and Claude Code, inspired by
 Pierce Lamb's MIT-licensed Deep Trilogy Claude Code plugins:
 
 | Upstream Project | Repository |
@@ -21,7 +21,7 @@ The following high-level ideas informed this package:
 - encouraging test-first implementation and code review
 - preserving durable workflow artifacts on disk
 
-## Zagrosi Forge Changes
+## nicodeen Changes
 
 This package adapts those ideas into shared skills and a verified Python runtime:
 
@@ -29,11 +29,11 @@ This package adapts those ideas into shared skills and a verified Python runtime
 - compact plans at every depth, with review performed by the active agent
 - resumable state inferred from files on disk
 - deterministic Python helper commands in `scripts/zagrosi_skills.py`
-- Forge metadata via `FORGE_META`
+- plan metadata via `NICODEEN_META`; Forge-era `FORGE_META` is still read
 - quality profiles, strict gates, SARIF/JSONL export, trace exports, and
   dependency-aware section helpers
 - backward-compatible parsing and helper aliases for migrated `deep-*` artifacts
 
 ## License
 
-Zagrosi Forge is distributed under the MIT License. See [LICENSE](LICENSE).
+nicodeen is distributed under the MIT License. See [LICENSE](LICENSE).

@@ -25,6 +25,7 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 import coding_trials  # noqa: E402
+import plugin_layout  # noqa: E402
 from coding_trial_comparison import packets, reviews  # noqa: E402
 from coding_trial_evidence import evaluator_files, files, plugin_files  # noqa: E402
 from coding_trial_outcomes import known_total  # noqa: E402
@@ -38,13 +39,13 @@ from trial_matrix import read, schedule  # noqa: E402
 PROTOCOL = "session-break/v1"
 CHECKS = ROOT / "tools/session_break_checks.py"
 # Every module whose bytes shape an attempt or its analysis, besides the shared trial harness.
-SOURCES = (Path(__file__).resolve(), CHECKS, *(ROOT / "tools" / f"session_break_{name}.py" for name in ("evidence", "report")))
+SOURCES = (Path(__file__).resolve(), CHECKS, ROOT / "tools/plugin_layout.py",
+           *(ROOT / "tools" / f"session_break_{name}.py" for name in ("evidence", "report")))
 POLL_SECONDS = 0.5
 NOTES = ("Keep `.planning/NOTES.md` as your durable working notes: the plan, each section's status, decisions and "
          "clarifications, verification results and the next step. Update it whenever one of these changes. When "
          "continuing work, read it before acting.")
 STATE_FIRST = "Use Forge's opt-in state-first lean mode: pass `--state-first` to `plan-setup` and follow {reference}."
-STATE_REFERENCE = "skills/zagrosi-implement/references/state-first.md"
 # Each Forge arm loads its own frozen snapshot, recorded under this identity part.
 FORGE_ARMS = {"forge-lean": "plugin", "forge-state": "state_plugin"}
 # Under --probe a Forge prompt points at its snapshot, so the tree must hold no evaluator files or history.
@@ -94,11 +95,16 @@ def last_json(text: str):
         return None
 
 
+def state_reference(root: Path) -> str:
+    """The state-first reference, relative to a plugin root of any release."""
+    return plugin_layout.skill_path(root, "implement", "references/state-first.md").relative_to(root).as_posix()
+
+
 def standing_instruction(arm: str, roots: dict) -> str | None:
     """Arm text at the start of both session prompts, as a repository instruction file would be."""
     if arm == "notes":
         return NOTES
-    return STATE_FIRST.format(reference=roots["state_plugin"] / STATE_REFERENCE) if arm == "forge-state" else None
+    return STATE_FIRST.format(reference=roots["state_plugin"] / state_reference(roots["state_plugin"])) if arm == "forge-state" else None
 
 
 def session_prompt(standing: str | None, prompt: str, case: str, session: int, clauses=()) -> str:
@@ -473,9 +479,9 @@ def prepare(directory: Path, *, cases, arms, repeats: int, host: str, model: str
              **({"state_plugin": (state_plugin_root or plugin_root).resolve()} if "forge-state" in arms else {})}
     if not (roots["plugin"] / "scripts/zagrosi_skills.py").is_file():
         raise ValueError("The plugin root must contain scripts/zagrosi_skills.py")
-    if "state_plugin" in roots and not all((roots["state_plugin"] / name).is_file()
-                                           for name in ("scripts/zagrosi_skills.py", STATE_REFERENCE)):
-        raise ValueError(f"The state plugin root must contain scripts/zagrosi_skills.py and {STATE_REFERENCE}")
+    reference = state_reference(roots["state_plugin"]) if "state_plugin" in roots else None
+    if reference and not all((roots["state_plugin"] / name).is_file() for name in ("scripts/zagrosi_skills.py", reference)):
+        raise ValueError(f"The state plugin root must contain scripts/zagrosi_skills.py and {reference}")
     if probe and (leak := evaluator_leak(roots, arms)):
         raise ValueError(leak)
     executables = {"codex": codex, "claude": claude}
@@ -596,9 +602,9 @@ def main() -> int:
     parser.add_argument("--resume-model")
     parser.add_argument("--effort", choices=EFFORT_CHOICES)
     parser.add_argument("--resume-effort", choices=EFFORT_CHOICES)
-    parser.add_argument("--plugin-root", type=Path, default=ROOT, help="Frozen Forge snapshot for the forge-lean arm")
+    parser.add_argument("--plugin-root", type=Path, default=ROOT, help="Frozen plugin snapshot for the forge-lean arm")
     parser.add_argument("--state-plugin-root", type=Path,
-                        help="Frozen Forge snapshot with the state-first mode for the forge-state arm; defaults to --plugin-root")
+                        help="Frozen plugin snapshot with the state-first mode for the forge-state arm; defaults to --plugin-root")
     parser.add_argument("--timeout", type=int, default=1800, help="Seconds per session")
     parser.add_argument("--probe", action="store_true", help="Withhold decision clauses from the brief; give them in session 1")
     parser.add_argument("--seed", type=int, default=0, help="Blind packet ordering")

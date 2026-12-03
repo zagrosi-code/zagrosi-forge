@@ -190,7 +190,11 @@ def implement_progress(args: argparse.Namespace) -> int:
         return state_first.failure(planning_dir, "section-unproven", error)
     state_dir = planning_dir / "implementation"
     state_dir.mkdir(parents=True, exist_ok=True)
-    path = state_dir / "forge-progress.json"
+    try:
+        path = _storage.progress_path(state_dir)
+    except _models.AmbiguousProgressError as exc:
+        return _output.print_json({"success": False, "planning_dir": str(planning_dir), "state_path": str(state_dir),
+                                   **_output.error_fields(exc)}, 1)
     event = {
         "timestamp": _storage.now_iso(),
         "section": args.section,

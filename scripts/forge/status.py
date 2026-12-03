@@ -14,6 +14,7 @@ from . import debugging as _debugging
 from . import mutable_inputs as _mutable_inputs
 from . import models as _models
 from . import planning_contract as _planning_contract
+from . import policy as _policy
 from . import output as _output
 from . import resume as _resume
 from . import sections as _sections
@@ -78,7 +79,7 @@ def _locate(path_text: str) -> tuple[Path, Path, Path | None]:
     raw_path = _storage.absolute_path_no_follow(path_text)
     # Saved implementation files, the debug record included, name their planning directory, even once moved aside.
     debug_record = raw_path == _debugging.record_path(raw_path.parent.parent)
-    candidate = raw_path.parent if debug_record or raw_path.name in {"zagrosi_implement_config.json", "zagrosi_implement_state.json", "forge-progress.json"} else raw_path
+    candidate = raw_path.parent if debug_record or raw_path.name in {"zagrosi_implement_config.json", "zagrosi_implement_state.json", *_policy.PROGRESS_FILES} else raw_path
     mutable_root = candidate.parent if candidate.name == "implementation" and (
         debug_record or (candidate.parent / "sections/index.md").is_file() or _debugging.record_path(candidate.parent).is_file()) else None
     return raw_path, candidate, mutable_root
@@ -141,7 +142,7 @@ def status_payload(path_text: str) -> dict[str, Any]:
     plan_config_payload = _storage.load_json(plan_config) if plan_config.exists() else {}
     if not isinstance(plan_config_payload, dict):
         raise ValueError(f"Planning configuration must be an object: {plan_config}")
-    next_action = "start zagrosi-project or zagrosi-plan"
+    next_action = f"start {_policy.skill_ref('project')} or {_policy.skill_ref('plan')}"
     details: dict[str, Any] = {}
     if has_plan:
         next_action = _artifacts.next_plan_action(plan_artifacts or {}, section_progress, plan_config_payload)

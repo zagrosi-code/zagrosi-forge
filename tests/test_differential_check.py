@@ -250,7 +250,7 @@ def test_stale_tampered_and_dropped_records_fail_the_final_gate(forge, capsys, c
 def test_evidence_statements_and_hidden_index_state_never_pass_as_a_change(forge, capsys, cleanup):
     declare(cleanup, {"id": "normalize", "callable": "src.labels:normalize", "examples": [[" a "]]})
     (cleanup.target / "src/labels.py").write_text(TYPED, encoding="utf-8")
-    statement = cleanup.target / ".forge/evidence/change.intoto.json"
+    statement = cleanup.target / ".nicodeen/evidence/change.intoto.json"
     statement.parent.mkdir(parents=True)
     statement.write_text("{}\n", encoding="utf-8")
     code, result = check(forge, capsys, cleanup)

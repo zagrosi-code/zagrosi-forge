@@ -9,10 +9,12 @@ from pathlib import Path
 import re
 import uuid
 
+from . import policy as _policy
 from .child_process import execute
-from .team_state import TeamError, validate_board
+from .team_state import STOP_VERSION, TeamError, stop_marker, validate_board
 
-TEAM_REF = "refs/heads/forge/team"
+# Checkout-private refs (fetch temporaries, pending writes) always take the current namespace.
+_PRIVATE_REFS = _policy.REF_NAMESPACES[0]
 BOARD_LIMIT = 1024 * 1024
 _OID = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})\Z")
 _REPOSITORY_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
@@ -23,8 +25,8 @@ def _run(root, *args, prompt=None, check=True, timeout=30, identity=False):
     env = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV}
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never", GIT_NO_REPLACE_OBJECTS="1")
     if identity:
-        env.update(GIT_AUTHOR_NAME="Forge", GIT_AUTHOR_EMAIL="forge@example.invalid",
-                   GIT_COMMITTER_NAME="Forge", GIT_COMMITTER_EMAIL="forge@example.invalid")
+        env.update(GIT_AUTHOR_NAME="nicodeen", GIT_AUTHOR_EMAIL="nicodeen@example.invalid",
+                   GIT_COMMITTER_NAME="nicodeen", GIT_COMMITTER_EMAIL="nicodeen@example.invalid")
     result = execute(["git", *args], Path(root), prompt=prompt, timeout=timeout,
                      env=env, inherit_env=False, output_limit=BOARD_LIMIT + 4096)
     if check and (result["returncode"] or result.get("stdout_truncated") or result.get("stderr_truncated")):
@@ -45,6 +47,12 @@ def _oid(value):
     if not isinstance(value, str) or not _OID.fullmatch(value):
         raise TeamError("team-invalid-revision", "Team revision must be a complete Git object ID.")
     return value
+
+
+def _rejected(result):
+    """Git refused the push itself, so the remote never applied it."""
+    return any(line.startswith("!\t") and ("\t[rejected]" in line or "\t[remote rejected]" in line)
+               for line in result["stdout"].splitlines())
 
 
 def _object(pairs):
@@ -97,10 +105,12 @@ class Snapshot:
 
 
 class GitBoard:
-    def __init__(self, repo: Repository, remote="origin", pin=None):
+    def __init__(self, repo: Repository, remote="origin", pin=None, ref=_policy.TEAM_REFS[0]):
         if not isinstance(remote, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,127}", remote):
             raise TeamError("team-remote", "Choose an existing named Git remote.")
-        self.repo, self.remote, self._pin = repo, remote, pin
+        if ref not in _policy.TEAM_REFS:
+            raise TeamError("team-marker", "Team board reference is unsupported.")
+        self.repo, self.remote, self._pin, self.ref = repo, remote, pin, ref
 
     def pin(self):
         fetch = _output(self.repo.root, "remote", "get-url", "--all", self.remote).splitlines()
@@ -156,6 +166,10 @@ class GitBoard:
         return settings
 
     def _push(self, receipt):
+        return self._send([f"--force-with-lease={self.ref}:{receipt.get('expected') or ''}"],
+                          [f"{receipt['revision']}:{self.ref}"])
+
+    def _send(self, flags, refspecs):
         # Git push updates a named remote's tracking refs even with negative fetch
         # mappings. A command-local alias has no mappings and preserves raw URL
         # rewriting semantics; hooks still run, receiving this temporary name.
@@ -172,12 +186,11 @@ class GitBoard:
         if self._endpoint_digest(resolved) != self._pin["endpoint_digest"]:
             raise TeamError("team-destination-changed", "The team transport destination changed; inspect it and join again.")
         return _run(self.repo.root, *options, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
-                    f"--force-with-lease={TEAM_REF}:{receipt.get('expected') or ''}", alias,
-                    f"{receipt['revision']}:{TEAM_REF}", check=False)
+                    *flags, alias, *refspecs, check=False)
 
-    def read(self, board_id=None, allow_missing=False):
+    def read(self, board_id=None, allow_missing=False, allow_moved=False):
         self.pin()
-        listing = self._git("ls-remote", "--quiet", "--exit-code", "--refs", self.remote, TEAM_REF, check=False)
+        listing = self._git("ls-remote", "--quiet", "--exit-code", "--refs", self.remote, self.ref, check=False)
         if listing["returncode"] == 2 and not listing["stdout"]:
             if allow_missing:
                 return Snapshot(None, None)
@@ -185,17 +198,17 @@ class GitBoard:
         if listing["returncode"] or listing.get("stdout_truncated"):
             raise TeamError("team-unavailable", "Could not read the team board; teammate visibility is unknown.")
         rows = [line.split("\t") for line in listing["stdout"].splitlines()]
-        if len(rows) != 1 or len(rows[0]) != 2 or rows[0][1] != TEAM_REF:
+        if len(rows) != 1 or len(rows[0]) != 2 or rows[0][1] != self.ref:
             raise TeamError("team-invalid-data", "The remote returned an ambiguous team reference.")
         _oid(rows[0][0])
-        temporary = "refs/forge/team-fetch/" + uuid.uuid4().hex
+        temporary = _PRIVATE_REFS + "team-fetch/" + uuid.uuid4().hex
         revision = None
         try:
             self._git("fetch", "--quiet", "--no-tags", "--no-prune", "--no-prune-tags",
                       "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
-                      "--no-write-commit-graph", "--refmap=", self.remote, f"{TEAM_REF}:{temporary}")
+                      "--no-write-commit-graph", "--refmap=", self.remote, f"{self.ref}:{temporary}")
             revision = _oid(_output(self.repo.root, "rev-parse", "--verify", temporary))
-            board = self._board_at(revision)
+            board = self._board_at(revision, allow_moved)
             if board_id is not None and board["board_id"] != board_id:
                 raise TeamError("team-board-replaced", "The team board identity changed; inspect it and join again.")
             return Snapshot(revision, board)
@@ -208,7 +221,7 @@ class GitBoard:
                 if found["returncode"] == 0 and _OID.fullmatch(found["stdout"].strip()):
                     _run(self.repo.root, "update-ref", "-d", temporary, found["stdout"].strip(), check=False)
 
-    def _board_at(self, revision):
+    def _board_at(self, revision, allow_moved=False):
         tree = _output(self.repo.root, "ls-tree", _oid(revision))
         match = re.fullmatch(r"100644 blob ([a-f0-9]{40}|[a-f0-9]{64})\tboard\.json", tree)
         if not match:
@@ -219,7 +232,12 @@ class GitBoard:
         raw = _output(self.repo.root, "cat-file", "blob", blob)
         if "\ufffd" in raw:
             raise TeamError("team-invalid-data", "Team metadata must use valid UTF-8.")
-        return validate_board(decode_json(raw))
+        value = decode_json(raw)
+        # DEC-008: only a caller inspecting a move reads a stop marker as data.
+        return value if allow_moved and stop_marker(value) is not None else validate_board(value)
+
+    def _parents(self, revision):
+        return _output(self.repo.root, "rev-list", "--parents", "-n", "1", _oid(revision)).split()[1:]
 
     def _ancestor(self, older, newer):
         result = _run(self.repo.root, "merge-base", "--is-ancestor", _oid(older), _oid(newer), check=False)
@@ -235,11 +253,12 @@ class GitBoard:
         return current if applied else None
 
     def release(self, receipt):
-        """Drop only this attempt's unchanged private ref after confirmation or discard."""
+        """Drop only this attempt's unchanged private ref, in either namespace, after confirmation or discard."""
         self._validate_receipt(receipt)
         revision = receipt["revision"]
-        _run(self.repo.root, "update-ref", "--no-deref", "-d",
-             f"refs/forge/team-pending/{revision}", revision, check=False)
+        for namespace in _policy.REF_NAMESPACES:
+            _run(self.repo.root, "update-ref", "--no-deref", "-d",
+                 f"{namespace}team-pending/{revision}", revision, check=False)
 
     def _reconcile(self, receipt):
         self._validate_receipt(receipt)
@@ -279,33 +298,94 @@ class GitBoard:
         if current.revision != receipt.get("expected"):
             raise TeamError("team-contention", "The team board changed; the pending publication was not applied.")
         board = self._board_at(receipt["revision"])
-        parents = _output(self.repo.root, "rev-list", "--parents", "-n", "1", receipt["revision"]).split()[1:]
+        parents = self._parents(receipt["revision"])
         if board["board_id"] != receipt["board_id"] or parents != ([receipt["expected"]] if receipt.get("expected") else []):
             raise TeamError("team-write-unknown", "The retained team commit does not match its receipt; preserve it before recovery.")
         return self._publish(receipt, board)
 
-    def write(self, board, expected, remember, message="Forge team update"):
-        board = validate_board(board)
-        self.pin()
-        raw = json.dumps(board, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")) + "\n"
+    def _commit(self, value, parent, message):
+        """A commit whose tree holds only board.json."""
+        raw = json.dumps(value, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")) + "\n"
         if len(raw.encode()) > BOARD_LIMIT:
             raise TeamError("team-invalid-data", "Team metadata exceeds the supported size limit.")
         blob = _oid(_output(self.repo.root, "hash-object", "-w", "--stdin", prompt=raw))
         tree = _oid(_output(self.repo.root, "mktree", prompt=f"100644 blob {blob}\tboard.json\n"))
         args = ["commit-tree", tree]
-        if expected is not None:
-            args += ["-p", _oid(expected)]
+        if parent is not None:
+            args += ["-p", _oid(parent)]
         signing = _run(self.repo.root, "config", "--bool", "--get", "commit.gpgSign", check=False)
         if signing["returncode"] == 0 and signing["stdout"].strip() == "true":
             args.append("-S")
-        revision = _oid(_output(self.repo.root, *args,
-                               prompt=message + "\n\nForge operation: " + uuid.uuid4().hex + "\n", identity=True))
+        return _oid(_output(self.repo.root, *args,
+                            prompt=message + f"\n\n{_policy.PRODUCT} operation: " + uuid.uuid4().hex + "\n", identity=True))
+
+    def write(self, board, expected, remember, message=f"{_policy.PRODUCT} team update"):
+        board = validate_board(board)
+        self.pin()
+        revision = self._commit(board, expected, message)
         receipt = {"revision": revision, "expected": expected, "board_id": board["board_id"]}
         # The receipt alone does not keep its commit alive through Git cleanup.
         # Retain it even if remember raises after persisting the receipt.
-        _run(self.repo.root, "update-ref", "--no-deref", f"refs/forge/team-pending/{revision}", revision, "")
+        _run(self.repo.root, "update-ref", "--no-deref", f"{_PRIVATE_REFS}team-pending/{revision}", revision, "")
         remember(receipt)
         return self._publish(receipt, board)
+
+    def move(self, board_id, expect, message):
+        """DEC-008: one atomic push starts the current ref at `expect` and leaves a stop marker on this Forge-era ref.
+
+        Returns whether this call pushed and the revision the board moved from. Once any push moved
+        this board, whoever sent it, a rerun sends nothing, so it only finishes the local steps."""
+        target = _policy.TEAM_REFS[0]
+        if self.ref == target:
+            raise TeamError("team-marker", "Only a Forge-era team board can move to the current ref.")
+        _oid(expect)
+        moved = self._moved(board_id, expect, target)
+        if moved is not None:
+            return {"pushed": False, "moved_from": moved[1]}
+        stop = self._commit({"version": STOP_VERSION, "board_id": board_id, "moved_to": target}, expect, message)
+        # Leases: the current ref must not exist yet, and this ref must still be at the reviewed revision.
+        flags = ["--atomic", f"--force-with-lease={target}:", f"--force-with-lease={self.ref}:{expect}"]
+        refspecs = [f"{expect}:{target}", f"{stop}:{self.ref}"]
+        # A dry run sends nothing; Git fails it when the remote cannot push atomically or a lease is stale.
+        if self._send(["--dry-run", *flags], refspecs)["returncode"]:
+            moved = self._moved(board_id, expect, target)
+            if moved is not None:
+                return {"pushed": False, "moved_from": moved[1]}
+            raise TeamError("team-unavailable", "A dry run of the move failed, so nothing was sent: the remote must accept atomic pushes, and access and hooks must allow the push.")
+        result = self._send(flags, refspecs)
+        if result["returncode"] == 0:
+            return {"pushed": True, "moved_from": expect}
+        unconfirmed = "The board move was not confirmed; rerun team migrate with the same --expect to finish or retry it."
+        try:
+            moved = self._moved(board_id, expect, target)
+        except TeamError as exc:
+            if exc.code in ("team-upgrade-changed", "team-already-initialized"):
+                raise  # Another write won a lease before this push could land, so it changed neither ref.
+            raise TeamError("team-write-unknown", unconfirmed) from exc
+        if moved is not None:
+            return {"pushed": moved[0] == stop, "moved_from": moved[1]}
+        if result.get("timed_out") or result.get("termination_error") or not _rejected(result):
+            raise TeamError("team-write-unknown", unconfirmed)
+        raise TeamError("team-unavailable", "Git rejected the move, so neither ref changed; check repository access, hooks and branch policies.")
+
+    def _moved(self, board_id, expect, target):
+        """None while this board still waits at `expect`; once it moved, its stop revision and the revision it moved from.
+
+        The current ref is read first, so a move landing between the two reads shows its stop marker."""
+        following = GitBoard(self.repo, self.remote, pin=self._pin, ref=target)
+        existing = following.read(allow_missing=True, allow_moved=True).revision
+        observed = self.read(board_id, allow_moved=True)
+        if stop_marker(observed.board) is None:
+            if existing is not None:
+                raise TeamError("team-already-initialized", f"{target} already exists, so this board cannot move there; inspect that ref first.")
+            if observed.revision != expect:
+                raise TeamError("team-upgrade-changed", "The board changed; review its current revision before consenting to the move again.")
+            return None
+        parents = self._parents(observed.revision)
+        if (observed.board["moved_to"] == target and len(parents) == 1
+                and self._ancestor(parents[0], following.read(board_id).revision)):
+            return observed.revision, parents[0]
+        raise TeamError("team-marker", "The board's stop marker does not continue on the current ref; inspect both refs before continuing.")
 
     def _publish(self, receipt, board):
         revision, expected = receipt["revision"], receipt.get("expected")
@@ -323,10 +403,7 @@ class GitBoard:
             return current
         if current.revision != expected:
             raise TeamError("team-contention", "The team board changed; the pending publication was not applied.")
-        rejected = any(line.startswith("!\t") and
-                       ("\t[rejected]" in line or "\t[remote rejected]" in line)
-                       for line in result["stdout"].splitlines())
-        if result.get("timed_out") or result.get("termination_error") or not rejected:
+        if result.get("timed_out") or result.get("termination_error") or not _rejected(result):
             raise TeamError("team-write-unknown", "Team publication was not confirmed; retain the pending operation until its result can be reconciled.")
         if any(reason in result["stdout"] for reason in ("stale info", "fetch first", "non-fast-forward")):
             raise TeamError("team-contention", "The team board changed; refresh ownership before retrying.")

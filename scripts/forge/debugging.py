@@ -291,7 +291,7 @@ def _capture(planning: Path, command: list[str], target: Path, timeout: float,
             allowance.settle(result)
             tree_after = _tree(planning, target)
     except TimeoutError as exc:
-        raise ValueError(f"{exc}. Another Forge command is using this plan; retry once it finishes. "
+        raise ValueError(f"{exc}. Another {policy.PRODUCT} command is using this plan; retry once it finishes. "
                          "Nothing was recorded.") from exc
     # execute counts output for every process it starts, so a command that never started has no count.
     if "stdout_bytes" not in result:
