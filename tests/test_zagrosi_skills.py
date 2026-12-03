@@ -110,31 +110,42 @@ def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
 def test_trigger_evals_fire_and_stay_quiet() -> None:
     """`claude plugin eval` cases: each grades whether a request starts a Forge skill."""
     skills = sorted(path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md"))
+    # The runner reads no file that holds several cases, so one `case.yaml` per case is the fewest files.
+    assert not [*(ROOT / "evals").rglob("prompt.md"), *(ROOT / "evals").rglob("graders")]
     fired, quiet = [], 0
-    for prompt in sorted((ROOT / "evals").rglob("prompt.md")):
-        frontmatter, body = skill_parts(prompt)
-        tools, tags = (re.search(rf"^{key}: \[(.+)\]$", frontmatter, re.MULTILINE) for key in ("allowed_tools", "tags"))
+    for path in sorted((ROOT / "evals").rglob("case.yaml")):
+        # CI has no YAML parser, so every case keeps one layout: fields, then `execution:` ending with the
+        # prompt's block scalar, then `graders:`.
+        case, graders = path.read_text().split("\ngraders:\n")
+        head, prompt = case.split("\n  prompt: |\n")
+        fields = dict(re.findall(r"^ *(\w+): (.+)$", head, re.MULTILINE))
+        assert fields["schema_version"] == '"1.1"' and fields["name"] == path.parent.name, path
+        # A block scalar takes its indent from its first line and ends at the first line indented less.
+        lines = prompt.split("\n")
+        assert lines[0][:4] == "    " and not lines[0][4].isspace(), path
+        assert all(not line or line.startswith("    ") for line in lines), path
         # The documented run filters on this tag, so the runner skips the coding trial prompts, which have no graders.
-        assert body.strip() and tools and tags and "Skill" in tools[1].split(", ") and "triggers" in tags[1].split(", "), prompt
-        graders = [dict(re.findall(r"^(\w+): (.+)$", skill_parts(path)[0], re.MULTILINE))
-                   for path in sorted((prompt.parent / "graders").glob("*.md"))]
-        [trigger] = [grader for grader in graders if grader.get("type") == "tool_used" and grader.get("tool") == "Skill"]
+        tools, tags = (fields[key][1:-1].split(", ") for key in ("allowed_tools", "tags"))
+        assert "Skill" in tools and "triggers" in tags, path
+        entries = [dict(re.findall(r"^ *(\w+): (.+)$", entry, re.MULTILINE))
+                   for entry in re.split(r"^  - ", graders, flags=re.MULTILINE)[1:]]
+        [trigger] = [grader for grader in entries if grader.get("type") == "tool_used" and grader.get("tool") == "Skill"]
         # Single quotes keep the regex's backslashes literal in YAML; the runner matches it against the
         # JSON-encoded Skill input, where the name may carry the plugin prefix.
-        assert trigger["input_match"][0] == trigger["input_match"][-1] == "'", prompt
+        assert trigger["input_match"][0] == trigger["input_match"][-1] == "'", path
         # The runner compiles a JavaScript regex, which has no inline flags such as `(?i)`.
-        assert "(?" not in trigger["input_match"].replace("(?:", ""), prompt
+        assert "(?" not in trigger["input_match"].replace("(?:", ""), path
         pattern = re.compile(trigger["input_match"][1:-1])
         hits = {name: [bool(pattern.search(json.dumps({"skill": call}))) for call in (name, f"zagrosi-forge:{name}")]
                 for name in skills}
         if trigger.get("max") == "0":
             # A stay-quiet case forbids every Forge skill and counts in both arms of a baseline run.
-            assert all(all(hit) for hit in hits.values()), prompt
-            assert trigger.get("min") == "0" and trigger.get("arm") == "both", prompt
+            assert all(all(hit) for hit in hits.values()), path
+            assert trigger.get("min") == "0" and trigger.get("arm") == "both", path
             quiet += 1
         else:
             [name] = [name for name, hit in hits.items() if any(hit)]
-            assert all(hits[name]) and "min" not in trigger and "max" not in trigger, prompt
+            assert all(hits[name]) and "min" not in trigger and "max" not in trigger, path
             fired.append(name)
     assert {"zagrosi-forge", "zagrosi-debug"} <= set(fired) and quiet, (fired, quiet)
     assert "evals/results/" in (ROOT / ".gitignore").read_text().splitlines()
