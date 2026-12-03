@@ -136,7 +136,14 @@ def execute(argv: list[str], workspace: Path, *, prompt: str | None = None,
                     cancelled = True
                     termination_error = _terminate(process)
                     break
-                time.sleep(min(remaining, .01))
+                open_reader = next((reader for reader in readers if reader.is_alive()), None)
+                if open_reader is not None:
+                    # A reader ends at EOF when the last writer exits, so the join wakes at once;
+                    # short slices keep cancellation, signals and Windows Ctrl-C responsive.
+                    open_reader.join(min(remaining, .01))
+                else:
+                    # Exit follows EOF almost at once unless the leader closed its own pipes.
+                    time.sleep(min(remaining, .001))
             if not timed_out and not cancelled and os.name == "posix":
                 # A child can close or redirect both streams and outlive the leader.
                 # Close the owned group before returning, even when its leader passed.

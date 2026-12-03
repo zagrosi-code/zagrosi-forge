@@ -9,6 +9,15 @@
 
 Runtime changes are limited to the doctor's skill list and regenerated manifests. No model trials were run for this release.
 
+## 0.6.1 — faster CI and child exit detection
+
+- Bounded commands notice a finished child as soon as its output pipes close. Forge joins the pipe readers in 10 ms slices instead of sleeping 10 ms between polls, which saves 6–9 ms per command for children running 0–200 ms on macOS. Cancellation, signal handlers and Ctrl-C still interrupt within 10 ms.
+- The detached global lock accepts a test-only anchor, `ZAGROSI_TEST_DETACHED_LOCK_ANCHOR`: an absolute directory owned by the current user with no group or other access. Unset, it locks `/` as before; an unsafe value fails closed. The test suite gives each test its own anchor, so parallel workers and concurrent suites no longer contend on the machine-wide lock.
+- CI runs the suite with pytest-xdist, splits macOS and Windows into duration-balanced shards and cancels superseded pull-request runs. Every test module now runs on Linux, macOS and Windows, where detached tests skip because Windows lacks POSIX `fcntl`. The coverage test fails when a module runs nowhere or twice on one platform. Every job has a timeout, and pytest dumps tracebacks for a test running past five minutes.
+- sha256 repositories are exercised only by the team Git tests; the other team suites use sha1.
+
+No model trials were run for this release.
+
 ## 0.6.0 — PR handoffs and delivery evidence
 
 - [Section groups](section-groups.md) let a team reserve multiple sections of one plan, run a check in a clean checkout of a specific commit, and give another worktree the selection, Git identities and prior results.

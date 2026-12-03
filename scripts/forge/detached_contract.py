@@ -44,6 +44,10 @@ SECTION_RECORD_STAGED_PINNER_PATH = f"{SECTION_RECORD_TRANSACTION_DIR}/pinner.js
 DETACHED_GLOBAL_LOCK_PATH = Path(os.sep)
 
 
+# Test-only: suites name a private directory here so concurrent runs never contend on the machine-wide lock.
+DETACHED_GLOBAL_LOCK_ANCHOR_ENV = "ZAGROSI_TEST_DETACHED_LOCK_ANCHOR"
+
+
 DETACHED_LOCK_TIMEOUT_SECONDS = 5.0
 
 

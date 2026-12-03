@@ -15,9 +15,12 @@ from detached_test_support import (
     replace_file,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     load_zagrosi_module,
     run_script_raw,
 )
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 def test_implement_evidence_handoff_failure_writes_only_safe_canonical_stdout(tmp_path: Path) -> None:
