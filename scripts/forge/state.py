@@ -115,21 +115,6 @@ def reopen_error(planning_dir: Path, section: str) -> str | None:
     return None
 
 
-def unproven_summary(section: str, entry: dict[str, Any]) -> str:
-    """One line: the section, its outcome and reason, then the requirement or failing check it cites."""
-    evidence = entry.get("evidence") if isinstance(entry.get("evidence"), dict) else {}
-    cited = [str(evidence["requirement"])] if evidence.get("requirement") else []
-    receipt = evidence.get("receipt")
-    if isinstance(receipt, dict):
-        command = receipt.get("command")
-        if not (isinstance(command, list) and all(isinstance(part, str) for part in command)):
-            command = "check"
-        verdict = (f"timed out after {receipt.get('seconds')} s" if receipt.get("outcome") == "timed_out"
-                   else f"exited {receipt.get('exit_code')}")
-        cited.append(f"`{_output.pretty_command(command)}` {verdict}")
-    return f"{section} {entry.get('outcome')}: {entry.get('reason')}" + (f" [{'; '.join(cited)}]" if cited else "")
-
-
 def unproven_outcome(planning_dir: Path, section: str, *, reason: str | None, receipt: str | None,
                      requirement: str | None) -> dict[str, Any]:
     """The reason and evidence that end a section blocked or disputed instead of done: this section's current

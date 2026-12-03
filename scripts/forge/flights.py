@@ -379,7 +379,7 @@ def _implement_postflight_report(
     if final and recording_status["unproven_sections"]:
         progress_path = planning_dir / "implementation" / "forge-progress.json"
         gates.append(_gates.direct_gate("unproven-sections", False, {
-            "findings": [_quality.finding("high", f"section-{entry['outcome']}", _state.unproven_summary(section, entry),
+            "findings": [_quality.finding("high", f"section-{entry['outcome']}", _output.unproven_summary(section, entry),
                                           progress_path, f"Ask the user to rule: {_state.RULING}.").to_dict()
                          for section, entry in recording_status["unproven_sections"].items()],
             "message": "Blocked and disputed sections are unproven: report them first and claim only recorded sections done.",

@@ -61,3 +61,27 @@ Ordinary verification preserves superseded receipt bytes under
 bounded output tails. Identical bytes are stored once per scope; archives cannot
 establish run counts or cumulative execution time. Only current receipts determine
 completion. Archives are never pruned automatically.
+
+## Blocked or disputed
+
+When a section cannot be done as written, end it with evidence instead of
+weakening a check or claiming done. Ordinary plans only:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage blocked --reason "{one line}" --receipt "{receipt}"
+```
+
+Use `blocked` when something the section needs is missing and `disputed` when
+its contract is wrong. `--reason` is one printable line. Cite `--receipt`, this
+section's current `implement-verify --section` capture that failed with the
+check's own nonzero exit or timed out against current inputs; `--requirement`, a
+`REQ-*` the section names; or both. Activate a required
+[compatibility](compatibility.md) section first.
+
+The outcome stands, even after inputs change, until `--stage started` reopens
+the section; meanwhile it takes no other stage or record. Status, `next-section`
+and records list `unproven_sections`, which never count complete; final
+postflight fails `unproven-sections` and still runs the test-integrity scan. At
+Finish, list unproven sections first with their reasons and evidence, claim only
+recorded sections done, and ask the user to rule: amend the contract, supply what
+is missing, or drop the requirement.

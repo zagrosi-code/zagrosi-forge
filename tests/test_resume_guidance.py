@@ -325,3 +325,20 @@ def test_unproven_stop_still_faces_the_test_integrity_scan(tmp_path, capsys, rep
                "--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")[0] == 0
     code, payload = run("postflight", "--phase", "implement", "--planning-dir", str(planning), "--target-dir", str(repo))
     assert code == 1 and {"unproven-sections", "test-integrity"} <= set(payload["blocking_gates"]), payload["blocking_gates"]
+
+
+def test_unproven_sections_print_apart(tmp_path, capsys):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning, target = make_plan(tmp_path / "plan"), tmp_path / "repo"
+    target.mkdir()
+    reason = "REQ-001 contradicts the caller contract."
+    for command in (("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(target), "--flight", "off"),
+                    ("implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "disputed",
+                     "--reason", reason, "--requirement", "REQ-001")):
+        assert forge.entrypoint.main(list(command)) == 0
+    capsys.readouterr()
+    for command in (("status", "--path", str(planning)),
+                    ("postflight", "--phase", "implement", "--planning-dir", str(planning), "--target-dir", str(target))):
+        forge.entrypoint.main([*command, "--pretty"])
+        lines = capsys.readouterr().out.splitlines()
+        assert lines.count(f"Unproven: {SECTION} disputed: {reason} [REQ-001]") == 1, lines

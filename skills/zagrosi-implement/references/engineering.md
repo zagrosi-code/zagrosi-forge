@@ -77,6 +77,8 @@ red/green tests. Reuse adequate coverage. When it cannot distinguish a plausible
 broken implementation, add a focused characterization test. For an uncertain,
 high-risk check, demonstrate that it rejects the suspected mistake in an isolated
 scratch copy; never mutate user work or weaken checks to manufacture evidence.
+When a section cannot be done as written, end it
+[blocked or disputed](verification.md#blocked-or-disputed) with evidence instead.
 
 Choose only probes needed for changed or uncertain contracts:
 - **Resources:** in an isolated fixture, fail an operation after allocation and
