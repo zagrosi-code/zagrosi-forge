@@ -37,7 +37,7 @@ TEST_MANIFEST = {
     "test_coding_trials.py": "b4a88823bf51083f405eadb368a7e72033243d36b0f87d4b990348db607a3663",
     "test_compact_evaluations.py": "0b6c8c448711a03e7a6586fece8c99f18fd4ff902c6399af6977511f7346f9d1",
     "test_compact_helpers.py": "cd01296d153b48d035cc31b4a95b9ca5536f963abe8e9e8cdbdd5438e214d1a8",
-    "test_compact_plan.py": "4489517893c39c1a1f7b30e122caba491e2d95cdc2d23bb0a16ce7d39ae3a8cc",
+    "test_compact_plan.py": "6285b488daacebec203c5bbc39ff43a9b04352a0765ab87079bb6c5592599776",
     "test_compatibility_admission.py": "3cc85bdcc14f67bce7a8fe55fa6578d33ee611d3189f543cd3ebe1f43da56822",
     "test_compatibility_checks.py": "505263e673fab463d613118fde612d1c380c750e08104cf16224260b87105c1e",
     "test_compatibility_workflows.py": "6abc4f6f95cdd56d72f1e3dd196924c5a322a5493074cd18c5d769696d705648",

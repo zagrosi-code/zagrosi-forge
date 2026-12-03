@@ -153,12 +153,14 @@ def unfinished_plan(path: Path) -> tuple[Path, Path]:
     return planning, plan
 
 
-def resume_label_without_sections(forge, capsys, planning: Path) -> str:
-    shutil.rmtree(planning / "sections")  # With no section index yet, plan-setup resumes from the review too.
+def resume_without_sections(forge, capsys, planning: Path) -> tuple[str, str]:
+    """What status and plan-setup say with no section index yet, where a review is first recorded."""
+    shutil.rmtree(planning / "sections")
     code, setup = invoke(forge, capsys, "plan-setup", "--file", str(planning / "spec.md"), "--plugin-root", str(ROOT),
                          "--flight", "off", "--depth", "deep")
     assert code == 0, setup
-    return setup["resume_label"]
+    # Setup writes the plan config that makes status treat the directory as a plan in progress.
+    return invoke(forge, capsys, "status", "--path", str(planning))[1]["next_action"], setup["resume_label"]
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fixed"])
@@ -173,7 +175,7 @@ def test_recorded_embedded_review_is_honored_before_the_sections_are_complete(fo
     assert [found["plan_artifacts"][name] for name in ("spec", "research", "tdd", "integration_notes")] == [None] * 4
     code, payload = invoke(forge, capsys, "lint-plan-artifacts", "--planning-dir", str(planning), "--strict")
     assert code == 1 and "invalid-compact-plan" in {item["code"] for item in payload["findings"]}, payload
-    assert resume_label_without_sections(forge, capsys, planning) == "create_section_index"
+    assert resume_without_sections(forge, capsys, planning) == ("create concise sections/index.md", "create_section_index")
 
 
 @pytest.mark.parametrize("edit", [
@@ -187,7 +189,7 @@ def test_embedded_review_is_asked_for_again_unless_it_passes_without_other_error
 
     asked = invoke(forge, capsys, "status", "--path", str(planning))[1]
     assert asked["next_action"] == "review plan and record the verdict" and asked["plan_artifacts"]["review"] is None
-    assert resume_label_without_sections(forge, capsys, planning) == "review_plan"
+    assert resume_without_sections(forge, capsys, planning) == ("review plan and record the verdict", "review_plan")
 
 
 def test_detached_artifact_gate_does_not_admit_the_new_compact_shape(forge, tmp_path):
