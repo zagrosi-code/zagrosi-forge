@@ -109,7 +109,7 @@ TEST_MANIFEST = {
     "test_providers.py": "937617e1400a89957435aafe669ee1a2b39107c7abad012182df4e847b344306",
     "test_quality_gates.py": "4b6bdb5dc9b982bc30a73c6e3354ae62b5e623bb196e4eff7b7513b97510a147",
     "test_release.py": "d3298284c19b74fa3061a35aadffc813ddab41135d061b6c4c3ac849e1c80af1",
-    "test_release_bump.py": "2c45fabd1c2c52762b72e2f000e546d04fa830ad958ce333a6674401104ff930",
+    "test_release_bump.py": "a00ef4639d1998c715fd8f40d80cb36b70e8c2131226506881bc1549bb93e7ac",
     "test_release_example.py": "cfecbf42d04298d829b9c11931808abecdb5f8ce1b9863f57ab155570a1d6b2a",
     "test_release_handoff.py": "55e94f2fba503e0b19313f5b78b40457a17293c64d236390675c0b96b468bb4b",
     "test_release_identity.py": "2a2bbbd03bc07e7ece8b6c5f1f4c6ae7d271b7bfa41a0f8fe218da14c2e232db",
@@ -162,9 +162,9 @@ TEST_MANIFEST = {
     "test_verification_symlinks.py": "c722812b7b97b365765a0e33789d3c0c767ae6d2faf9785741fce66dbbb0a3a2",
     "test_workflow_admission.py": "a02a13a709a13c8553891a8431a0b7c11063cf72d9bb321f397d5e121b111cba",
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
-    "test_workflow_handoff.py": "11659872b1b2ca6a2a158aff237dff110423b0f6522bc399d7922152049c2683",
+    "test_workflow_handoff.py": "6474f2739c18ee2da1cc746accc0330fd57ad94456401eb3f311462993cb5f47",
     "test_workflow_sequences.py": "7a9fd3be2278fc3f3f97739aa438cf73380fc92261ca42fa59a4d8dd72353672",
-    "test_zagrosi_skills.py": "3ebdefc86defb4a7e55e94f4a4348138c0b86d7148863b6a3bddaa80944f210f"
+    "test_zagrosi_skills.py": "6d633a1b80a43e014f7a61bc76db2b637217970009779297db0716165bc90b23"
 }
 # END TEST MANIFEST
 

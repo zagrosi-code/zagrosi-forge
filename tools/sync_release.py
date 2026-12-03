@@ -3,12 +3,19 @@
 import argparse
 import json
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import tomllib
+from urllib.parse import unquote, urlsplit
 
 # Hosts that pin a manifest version (Claude Code) only refresh installs when it changes.
 RUNTIME_PREFIXES = ("agents/", "skills/", "scripts/")
+# Agents and skills load what their relative Markdown links reach; linked docs/ Markdown is followed further.
+LINK_ROOTS = ("agents/", "skills/")
+FOLLOWED_LINKS = (*LINK_ROOTS, "docs/")
+# Forge's own link grammar (scripts/forge/context_links.py; a test keeps them equal). Code spans count too.
+MARKDOWN_LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["\'][^\n]*?["\'])?\s*\)')
 # Generated hash manifests change with every test edit but ship no new behavior.
 GENERATED_MANIFESTS = {"scripts/forge/sources.py": "TEST", "scripts/zagrosi_skills.py": "RUNTIME"}
 
@@ -21,7 +28,7 @@ def project_version(text: str) -> str:
 
 
 def unreleased_changes(root: Path, base: str) -> list[str]:
-    """Runtime paths changed since base while the release version stayed the same."""
+    """Runtime and skill-linked paths changed since base while the release version stayed the same."""
     def git(*args: str) -> bytes:
         result = subprocess.run(["git", *args], cwd=root, capture_output=True, check=False)
         if result.returncode:
@@ -34,14 +41,37 @@ def unreleased_changes(root: Path, base: str) -> list[str]:
                            re.DOTALL | re.MULTILINE)
         return block.sub(b"", git("show", f"{merge_base}:{path}")) == block.sub(b"", git("show", f"HEAD:{path}"))
 
+    def linked_files(rev: str) -> set[str]:
+        """Tracked files that rev's agent and skill Markdown reaches through relative links."""
+        tracked = set(git("ls-tree", "-r", "--name-only", "-z", rev).decode("utf-8", "surrogateescape").split("\0"))
+        pending = [path for path in tracked if path.startswith(LINK_ROOTS) and path.endswith(".md")]
+        reached = set(pending)
+        while pending:
+            path = pending.pop()
+            for angle, bare in MARKDOWN_LINK.findall(git("show", f"{rev}:{path}").decode("utf-8", "replace")):
+                target = urlsplit(angle or bare)
+                if target.scheme or target.netloc or not target.path:
+                    continue
+                name = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(target.path)))
+                if name in tracked and name not in reached:
+                    reached.add(name)
+                    if name.endswith(".md") and name.startswith(FOLLOWED_LINKS):
+                        pending.append(name)
+        return reached
+
     merge_base = git("merge-base", base, "HEAD").decode().strip()
     # Without rename detection, moving a file out of a runtime directory still counts; -z keeps
     # non-ASCII paths unquoted. Additions, deletions and mode changes always count.
-    entries = git("diff", "--raw", "--no-renames", "-z", f"{merge_base}..HEAD").decode().split("\0")
-    changed = []
+    raw = git("diff", "--raw", "--no-renames", "-z", f"{merge_base}..HEAD")
+    entries = raw.decode("utf-8", "surrogateescape").split("\0")
+    changed, loaded = [], None
     for meta, path in zip(entries[0::2], entries[1::2]):
         if not path.startswith(RUNTIME_PREFIXES):
-            continue
+            # Links at the base count too, so deleting or unlinking a loaded doc still needs a release.
+            if loaded is None:
+                loaded = linked_files(merge_base) | linked_files("HEAD")
+            if path not in loaded:
+                continue
         old_mode, new_mode, *_, status = meta.lstrip(":").split()
         kind = GENERATED_MANIFESTS.get(path)
         if status != "M" or old_mode != new_mode or kind is None or not manifest_only(path, kind):
@@ -72,7 +102,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plugin-root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--base", help="Git ref to release against; skills/ or scripts/ changes since it need a new version.")
+    parser.add_argument("--base", help="Git ref to release against; changes since it to agents/, skills/, scripts/ "
+                        "or files that agents/ and skills/ Markdown links reach need a new version.")
     args = parser.parse_args()
     try:
         changed = synchronize(args.plugin_root, args.check)
@@ -81,8 +112,9 @@ def main() -> int:
             report["unreleased"] = unreleased_changes(args.plugin_root, args.base)
             if report["unreleased"]:
                 version = project_version((args.plugin_root / "pyproject.toml").read_text())
-                report.update(success=False, error=f"Runtime files changed since {args.base} under release {version}; "
-                                                   "raise project.version and run tools/sync_release.py.")
+                report.update(success=False, error=f"Runtime or skill-linked files changed since {args.base} "
+                                                   f"under release {version}; raise project.version and run "
+                                                   "tools/sync_release.py.")
         print(json.dumps(report))
         return 0 if report["success"] else 1
     except (OSError, ValueError, KeyError, TypeError) as exc:
