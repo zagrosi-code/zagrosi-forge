@@ -315,6 +315,17 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Explicit argument vector after --; never read from the plan.")
     p.set_defaults(func=invoke_command, handler=('verification', 'implement_verify'))
 
+    p = sub.add_parser("review-map", help="Classify changed lines as proven, weak or unproven against the integration receipt.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir")
+    p.add_argument("--base", required=True, help="Commit to measure from, through its merge base with HEAD.")
+    p.add_argument("--coverage", action="append", default=[], help="coverage.py JSON, Istanbul JSON or lcov report; repeat to merge.")
+    p.add_argument("--mutations", help="Mutation results; default implementation/verification/mutation.json when present.")
+    p.add_argument("--timeout", type=float, default=540, help="Seconds before a coverage command stops.")
+    p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this plan's checks, as implement-verify takes it.")
+    p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Coverage command after --; {coverage_dir} names its report folder.")
+    p.set_defaults(func=invoke_command, handler=('review_map', 'run'))
+
     p = sub.add_parser("next-section", help=command_help("next-section"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")

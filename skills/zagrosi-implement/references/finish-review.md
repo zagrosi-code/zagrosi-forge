@@ -190,3 +190,12 @@ Retire each entry whose `retire_when` holds, and merge overlapping entries
 before adding: keep the file to 30 entries and 12,000 bytes. The final
 postflight's `lessons` gate fails on a missing field or an exceeded cap.
 Report what you added and retired with the Finish summary.
+
+## Review map
+
+After Learn, build the [review map](review-map.md) once from the last
+integration capture; never capture again for it. Build it again after a later
+capture, and a resumed session builds it again before postflight: it is cheap,
+and mutation results may have arrived since. When you write a PR body under
+existing authorization, add the map's PR snippet. The map reports proof; it
+never gates completion.
