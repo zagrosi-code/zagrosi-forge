@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -105,6 +106,36 @@ def test_skills_describe_state_first() -> None:
         content = (ROOT / "skills" / skill / "SKILL.md").read_text()
         assert f"]({link})" in content and "state-first" in content, skill
         assert len(content.split()) < 1000, skill
+
+
+def test_skills_describe_direct() -> None:
+    forge = load_zagrosi_module()
+    commands = next(action for action in forge.cli.build_parser()._actions
+                    if isinstance(action, argparse._SubParsersAction)).choices
+    stages = next(action for action in commands["direct"]._actions if action.dest == "stage").choices
+    reference = " ".join((ROOT / "skills/zagrosi-implement/references/direct.md").read_text().split())
+    # Every stage the helper accepts is documented, and a new session resumes through status.
+    for stage in stages:
+        assert f"--stage {stage}" in reference, stage
+    for given in ("status --path", "`direct-scope`", f"at most {forge.direct.LINE_LIMIT} changed lines",
+                  "`{planning_dir}/implementation/code_review/whole-change.diff`",
+                  "--stage review --notes 'Whole-change rulings: {model}: {rulings}'", "`Not reviewed: {reason}`",
+                  "[whole-change review](finish-review.md)", "[state-first](state-first.md)"):
+        assert given in reference, given
+    # The router names why a change fits Direct but keeps the default route until the user opts in.
+    router = " ".join((ROOT / "skills/zagrosi-forge/SKILL.md").read_text().split())
+    assert "Direct `status.json` | [Direct](../zagrosi-implement/references/direct.md);" in router
+    for given in ("is opt-in too", "a Git work tree", f"about {forge.direct.LINE_LIMIT} changed lines or fewer",
+                  "no binary files",
+                  "none of its risk triggers, such as a public contract, schema, migration, auth or payments; one owner",
+                  "say so in one line, naming each", "keep the default route unless the user opts in"):
+        assert given in router, given
+    implement = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text().split())
+    # The helper routes a status.json by its mode key, so the skill does too.
+    assert "A `status.json` follows its mode: [state-first](references/state-first.md) or [Direct](references/direct.md)." in implement
+    assert "[Direct](direct.md) follows this review" in (
+        ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text()
+    assert "](skills/zagrosi-implement/references/direct.md)" in (ROOT / "README.md").read_text()
 
 
 # Pre-approved helper commands only read Forge state; commands that write caller-chosen
@@ -293,6 +324,25 @@ def test_finish_reviews_whole_change_once() -> None:
     assert "the section or plan contract, or cleanup scope" in providers
 
 
+def test_finish_scans_for_weakened_tests() -> None:
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    scan = 'integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"'
+    # The scan reads the change the reviewer reads, runs without a review too, and its flags reach the reviewer.
+    assert review.index("whole-change.diff") < review.index(scan) < review.index("Give the reviewer")
+    for rule in ("even when the review is skipped", "`integrity-no-base`", "the integrity scan's flags",
+                 "A flagged loosening the reviewer rejects is a finding", "the commit the saved diff starts from",
+                 "blocking `base-moved` flag"):
+        assert rule in review, rule
+    # Kept flags need a reason before the final postflight; quoting rules cover the reason.
+    rulings = review.split("## Rulings", 1)[1]
+    for rule in (f"{scan} --justify \"{{id}}\" '{{reason}}'", "`test-integrity` gate", "a reverted flag needs none",
+                 "Report each justified flag and its reason with the Finish summary"):
+        assert rule in rulings, rule
+    assert "`--result`, `--notes` and `--justify` values" in review
+    reviewer = " ".join((ROOT / "agents/forge-reviewer.md").read_text().split())
+    assert "For each integrity-scan flag" in reviewer
+
+
 def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
     # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
     _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
@@ -304,7 +354,7 @@ def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
         assert phrase in rule, phrase
     for path in ("zagrosi-implement/SKILL.md", "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md",
                  "zagrosi-implement/references/state-first.md", "zagrosi-implement/references/finish-review.md",
-                 "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
+                 "zagrosi-implement/references/direct.md", "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
         text, link = delegation_text(path)
         assert f"In Claude Code, run {link} in the foreground when offered." in text, path
     text, link = delegation_text("zagrosi-implement/references/compatibility.md")
