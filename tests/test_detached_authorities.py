@@ -454,6 +454,8 @@ def test_detached_contract_reference_is_transitively_tool_pinned(tmp_path: Path)
     assert module.detached_contract.DETACHED_CONTRACT_SHA256.removeprefix("sha256:") in (
         ROOT / IMPLEMENTATION_SOURCE_RELATIVE_PATHS["skill"]
     ).read_text()
+    protocol = contract.with_name("detached-protocol.md")
+    assert file_sha256(protocol).removeprefix("sha256:") in contract.read_text(encoding="utf-8")
 
     planning = tmp_path / "planning"
     sections = write_non_topological_section_fixture(planning)

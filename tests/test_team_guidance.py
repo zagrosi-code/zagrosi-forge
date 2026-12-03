@@ -11,7 +11,7 @@ from test_team_git import git, repositories
 from test_team_plans import commit_plan
 
 
-SKILLS = ('zagrosi-forge', 'zagrosi-project', 'zagrosi-plan', 'zagrosi-implement', 'zagrosi-cleanup')
+SKILLS = sorted(path.parent.name for path in (ROOT / 'skills').glob('*/SKILL.md'))
 REFERENCE = ROOT / 'skills/zagrosi-forge/references/collaboration.md'
 GUIDE = ROOT / 'docs/collaboration.md'
 

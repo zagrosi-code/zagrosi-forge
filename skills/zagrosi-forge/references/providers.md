@@ -29,8 +29,8 @@ Claude or Gemini from Codex.
 
 ## Delegated agents
 
-In Claude Code, run every delegated agent (same-host review, check derivation or
-research) in the foreground when `Agent` offers `run_in_background`: pass
+In Claude Code, run every delegated agent (same-host review, check derivation,
+research or user tests) in the foreground when `Agent` offers `run_in_background`: pass
 `run_in_background: false` and use the agent's result in the same turn; several
 calls in one message still run concurrently. Headless `claude -p` offers it and
 by default stops background agents still running 10 minutes after the last turn,

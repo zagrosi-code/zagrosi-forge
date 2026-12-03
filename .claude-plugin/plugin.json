@@ -1,7 +1,8 @@
 {
   "name": "zagrosi-forge",
-  "version": "0.6.2",
-  "description": "Lean project decomposition, planning, and test-first implementation.",
+  "displayName": "Zagrosi Forge",
+  "version": "0.7.4",
+  "description": "Test-first planning, implementation and behavior-preserving cleanup for Claude Code and Codex, with optional cross-model review.",
   "author": {
     "name": "Zagrosi",
     "url": "https://github.com/zagrosi-code"
@@ -10,10 +11,15 @@
   "repository": "https://github.com/zagrosi-code/zagrosi-forge",
   "license": "MIT",
   "keywords": [
+    "claude-code",
+    "codex",
     "planning",
     "tdd",
     "implementation",
+    "refactoring",
+    "cleanup",
     "code-review",
+    "spec-driven-development",
     "skills"
   ]
 }
