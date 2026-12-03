@@ -1,6 +1,6 @@
 ---
 name: zagrosi-debug
-description: Find and fix the root cause of a bug, failing test, crash, regression or flaky behavior whose cause is unknown, with a captured reproduction, falsifiable hypotheses and evidence before any fix. Use when a failure or stack trace lacks a proven root cause, however plain its error. Not for failures with a proven root cause.
+description: Find and fix the root cause of a bug, failing test, crash, regression or flaky behavior whose cause is unknown, with a captured reproduction, falsifiable hypotheses and evidence before any fix. Use when asked to debug, diagnose or root-cause a failure. Not for a fix whose cause is already known.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
