@@ -367,6 +367,18 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
                    help="Record why a flagged loosening is right.")
     p.set_defaults(func=invoke_command, handler=('integrity', 'integrity_scan'))
 
+    p = sub.add_parser("direct", help="Run a small change as one record: red, green, integration and review.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--stage", choices=["start", "red", "baseline", "green", "integration", "review", "convert"], required=True)
+    p.add_argument("--request", help="start: the change, verbatim.")
+    p.add_argument("--target-dir", help="start: the Git target; defaults to the current directory.")
+    p.add_argument("--notes", help="review: 'Whole-change rulings: <model>: <rulings>' or 'Not reviewed: <reason>'; "
+                   "captured stages: an optional note.")
+    p.add_argument("--timeout", type=float, default=540, help="Seconds before a check stops.")
+    p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this record's checks; persists across calls.")
+    p.add_argument("command_argv", nargs=argparse.REMAINDER, help="red, baseline, green and integration: the check after --.")
+    p.set_defaults(func=invoke_command, handler=('direct', 'run'))
+
 
 def add_debug_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("debug-record", help=command_help("debug-record"))

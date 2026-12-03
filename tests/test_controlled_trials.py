@@ -40,7 +40,7 @@ def test_resume_protocol_failure_still_blocks_delivery_but_not_common_code_quali
     trial = tmp_path / "trial"
     trials.prepare(trial, "cleanup")
     write_cleanup(trial)
-    monkeypatch.setattr(trials, "workflow_verdict", lambda *args: {"success": True})
+    monkeypatch.setattr(trials, "workflow_verdict", lambda *args, **options: {"success": True})
     monkeypatch.setattr(trials, "resume_verdict", lambda *args: {"success": False})
     result = trials.check(trial, review=write_review(trial))
     assert not result["success"]
