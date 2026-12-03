@@ -23,6 +23,8 @@ RECORDS = ("implementation", "code_review")
 SAVED = {"review_map": "review-map.json", "markdown": "review-map.md", "pr_snippet": "review-map-pr.md"}
 REPORT_SLACK_SECONDS = 2.0  # filesystem timestamps can trail the receipt clock
 COVERAGE_SOURCES = ("integration", "captured", "supplied", "none")
+# Lines that open a block without a statement of their own: coverage tools never measure them.
+BLOCK_OPENER = re.compile(r"\s*(?:\}\s*)?(?:else|finally|try|do)\b[^;]*[:{]\s*$")
 
 PROSE_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".adoc", ".org"}
 PROSE_NAMES = {"LICENSE", "NOTICE", "COPYING", "AUTHORS", "CHANGELOG", "CONTRIBUTORS"}
@@ -158,7 +160,7 @@ def _noncode(path: str, lines: list[str]) -> set[int]:
     return skipped | _docstrings(lines) if path.endswith((".py", ".pyi")) else skipped
 
 
-def _coverage_lookup(entry: dict | None) -> Callable[[int], bool]:
+def _coverage_lookup(entry: dict | None, lines: list[str]) -> Callable[[int], bool]:
     if entry is None:
         return lambda _: False
     executed = entry["executed"]
@@ -167,14 +169,17 @@ def _coverage_lookup(entry: dict | None) -> Callable[[int], bool]:
     def covered(number: int) -> bool:
         if number in executed or number in entry["missing"]:
             return number in executed
-        # Continuation lines of a multi-line statement take the status of the statement's first line.
         index = bisect_left(instrumented, number)
+        if BLOCK_OPENER.match(lines[number - 1]):
+            # An else, finally, try or do line runs when the block it opens runs.
+            return index < len(instrumented) and instrumented[index] in executed
+        # Continuation lines of a multi-line statement take the status of the statement's first line.
         return index > 0 and instrumented[index - 1] in executed
     return covered
 
 
 def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], current_digest: str | None):
-    """Current mutants by line, lines whose mutants are stale or errored, the files mutated in full, and of those
+    """Current mutants by line, lines whose mutants are stale, errored or skipped, the files mutated in full, and of those
     the files whose mutation run saw this exact source: there a line with no mutant had nothing to mutate."""
     stats = {"stale": 0, "ignored": 0}
     evidence = {"by_line": {}, "tainted": set(), "listed": set(), "tested": set(), "credited": set()}
@@ -222,7 +227,7 @@ def _reason(group: dict, unproven: str, path: str, evidence: dict) -> str:
     if group["survived"]:
         return _plural(len(group["survived"]), "surviving mutant")
     if group["status"] == "weak":
-        return ("executed; mutants here are stale or errored" if group["tainted"] else
+        return ("executed; mutants here are stale, errored or skipped" if group["tainted"] else
                 "executed; mutation results not bound to this source" if path in evidence["tested"] else
                 "executed; no mutant at these lines" if path in evidence["listed"] else
                 "executed, never mutation-tested")
@@ -237,7 +242,7 @@ def _survivor(item: dict) -> dict:
 
 
 def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, unproven: str):
-    path, noncode, covered = item["path"], _noncode(item["path"], lines), _coverage_lookup(entry)
+    path, noncode, covered = item["path"], _noncode(item["path"], lines), _coverage_lookup(entry, lines)
     tainted = evidence["tainted"]
     groups: list[dict[str, Any]] = []
     for number in sorted(set(item["added"])):
@@ -375,8 +380,8 @@ def render_markdown(result: dict) -> str:
         out.append("No changed code lines to prove.")
     out += ["", _sources(result)]
     if result["coverage"]["source"] == "none":
-        out += ["", "> No coverage source: every changed code line is unproven. Pass `--coverage` reports or a "
-                    "coverage command after `--`."]
+        out += ["", "> No coverage source: changed code lines are unproven unless a detected mutant proves them. Pass "
+                    "`--coverage` reports or a coverage command after `--`."]
     elif result["files"] and not result["coverage"]["matched_files"]:
         out += ["", "> No changed code file appears in the coverage reports: check that report paths are relative "
                     "to the target directory or absolute inside it."]
@@ -510,8 +515,9 @@ def _captured(planning: Path, target: Path, command: list[str], timeout: float,
         errors.append(f"Coverage command {failure}" + (f": {detail}" if detail else ""))
     current = verification.integration_report(planning, target)
     if not current["success"]:
-        errors.append(f"Coverage command changed source inputs ({', '.join(current['changed_components'])}); write "
-                      "reports and data under {coverage_dir} or ignored paths, then capture integration again"
+        errors.append(f"Coverage command changed source inputs ({', '.join(current['changed_components'])}); delete "
+                      "or revert what it wrote, and the receipt is current again once the sources match. Write "
+                      "reports and data only under {coverage_dir}"
                       if current["changed_components"] else f"Integration receipt is no longer current: {current['error']}")
     if errors:
         raise ValueError("; ".join(errors))

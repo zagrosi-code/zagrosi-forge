@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import sys
 
 import pytest
@@ -159,7 +161,7 @@ def test_stale_or_ignored_evidence_never_proves_a_line(forge):
     assert ranges(mapped(edited), "src/app.py") == [(2, 3, "weak", 2)]  # stale text: the file changed after the run
     errored = mapped(mutant("M1", 2, "    return x + 2", "    return x - 2", "ignored", path="src/app.py"))
     assert ranges(errored, "src/app.py") == [(2, 2, "weak", 1), (3, 3, "proven", 1)]
-    assert "stale or errored" in errored["files"][0]["ranges"][0]["reason"]
+    assert "stale, errored or skipped" in errored["files"][0]["ranges"][0]["reason"]
     killed = mutant("M1", 2, "    return x + 2", "    return x - 2", "detected", path="src/app.py")
     assert ranges(mapped(killed), "src/app.py") == [(2, 3, "proven", 2)]
     # Without a snapshot, nothing shows line 3 existed when the tool ran: no "nothing to mutate" credit.
@@ -315,6 +317,16 @@ def test_markdown_json_and_snippet(forge):
     assert "61% proven" in snippet and "1 surviving mutant" in snippet and "`src/billing.py:12`" in snippet
 
 
+def test_block_opening_lines_take_the_next_measured_line(forge):
+    """coverage.py never measures else or finally lines: they run when the block they open runs."""
+    texts = {"src/app.py": ["if x:", "    return 1", "else:", "    return 2", "total = (", "    1)",
+                            "try:", "    go()", "finally:", "    stop()"]}
+    coverage = {"src/app.py": {"executed": {1, 4, 10}, "missing": {2, 5, 8}, "contexts": {}}}
+    result = build(forge, changes=[change("src/app.py", range(1, 11))], texts=texts, coverage=coverage, mutations=None)
+    assert ranges(result, "src/app.py") == [(1, 1, "weak", 1), (2, 2, "unproven", 1), (3, 4, "weak", 2),
+                                            (5, 8, "unproven", 4), (9, 10, "weak", 2)]
+
+
 def test_described_survivors_render_without_a_diff(forge):
     """Tools such as PIT name the edit without its text; the map must not invent a replacement."""
     texts = {"src/app.py": ["if a < b:", "    run()", "done = True"]}
@@ -447,7 +459,9 @@ def test_coverage_command_capture(forge, capsys, project):
     code, result = review(forge, capsys, project, "--", sys.executable, "-c", "pass")
     assert code == 1 and "wrote no coverage.py JSON, Istanbul JSON or lcov report" in result["error"]
     code, result = review(forge, capsys, project, "--", sys.executable, "-c", "open('stray.py', 'w').write('x = 1')")
-    assert code == 1 and "changed source inputs" in result["error"]
+    assert code == 1 and "changed source inputs" in result["error"] and "delete or revert" in result["error"]
+    (target / "stray.py").unlink()  # removing what the run wrote restores the receipt without another capture
+    assert forge.verification.integration_report(planning, target)["success"]
 
 
 def test_configured_coverage_command_is_offered_never_run(forge, capsys, project, tmp_path):
@@ -572,3 +586,25 @@ def test_summaries_keep_the_top_three_hotspots(forge, capsys, project):
     expected = [{key: spot[key] for key in ("path", "start", "end", "status", "tags")} for spot in saved["hotspots"][:3]]
     assert result["hotspots"] == saved["hotspots"][:3]
     assert forge.review_map.attestation_summary(planning, target)["hotspots"] == expected
+
+
+def test_review_map_docs_link_and_parse(forge):
+    """The Finish step follows the rulings, links resolve, and every documented command parses."""
+    docs = ROOT / "skills/zagrosi-implement/references"
+    finish = (docs / "finish-review.md").read_text()
+    assert finish.index("\n## Rulings\n") < finish.index("\n## Review map\n") and "[review map](review-map.md)" in finish
+    for doc in (docs / "review-map.md", docs / "finish-review.md", ROOT / "skills/zagrosi-plan/references/section-format.md"):
+        for link, anchor in re.findall(r"\]\(([^)#\s]+\.md)(?:#([^)\s]+))?\)", doc.read_text()):
+            linked = (doc.parent / link).resolve()
+            assert linked.is_file(), (doc.name, link)
+            headings = re.findall(r"^#+ (.+)$", linked.read_text(), re.M)
+            assert not anchor or anchor in {re.sub(r"[^a-z0-9 -]", "", head.lower()).replace(" ", "-")
+                                            for head in headings}, (doc.name, link, anchor)
+    parser = forge.cli.build_parser()
+    blocks = re.findall(r"```bash\n(.*?)\n\s*```", (docs / "review-map.md").read_text(), re.S)
+    assert len(blocks) == 3
+    for block in blocks:
+        argv = shlex.split(block.replace("{test command}", "pytest"))
+        start = next(index for index, arg in enumerate(argv) if arg.endswith("scripts/zagrosi_skills.py"))
+        args = parser.parse_args(argv[start + 1:])
+        assert args.planning_dir == "{planning_dir}" and args.target_dir == "{target_dir}", block
