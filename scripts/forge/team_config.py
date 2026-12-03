@@ -6,7 +6,6 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import re
 import stat
 import tempfile
@@ -350,43 +349,54 @@ class LocalTeam:
             self.admit_checkout(state, value)
         return value
 
-    def marker_ref(self):
-        """DEC-003: the board ref whose discovery marker the repository already has, else the current one."""
-        for ref in policy.TEAM_REFS:
-            path = self.repo.root / marker_file(ref)
-            if path.parent.is_symlink():
-                raise TeamError("team-marker", "Team discovery directory cannot be a symbolic link.")
-            if os.path.lexists(path):
-                return ref
-        return policy.TEAM_REFS[0]
-
-    def marker(self):
-        ref = self.marker_ref()
-        marker = _read(self.repo.root / marker_file(ref), limit=4096)
+    def _discovery(self, ref):
+        """One family's discovery file; a Forge-era one may be DEC-008's tombstone, read as the new ref's marker."""
+        path = self.repo.root / marker_file(ref)
+        if not os.path.lexists(path):
+            return None  # Including a regular file where the family's directory would be.
+        if path.parent.is_symlink():
+            raise TeamError("team-marker", "Team discovery directory cannot be a symbolic link.")
+        marker = _read(path, limit=4096)
         if marker is None:
             return None
-        if (not isinstance(marker, dict) or set(marker) != {"version", "board_id", "ref"} or
-                type(marker["version"]) is not int or marker["version"] != 1 or
-                not isinstance(marker["board_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", marker["board_id"]) or
-                marker["ref"] != ref):
-            raise TeamError("team-marker", "Team discovery marker is invalid or unsupported.")
-        return marker
+        keys = set(marker) if isinstance(marker, dict) else set()
+        if keys in ({"version", "board_id", "ref"}, {"version", "board_id", "moved_to"}) and _hex(marker["board_id"]):
+            if marker["version"] == 1 and type(marker["version"]) is int and marker.get("ref") == ref:
+                return marker
+            if (marker["version"] == 2 and type(marker["version"]) is int and ref != policy.TEAM_REFS[0]
+                    and marker.get("moved_to") == policy.TEAM_REFS[0]):
+                return {"version": 1, "board_id": marker["board_id"], "ref": marker["moved_to"]}
+        raise TeamError("team-marker", "Team discovery marker is invalid or unsupported.")
+
+    def marker(self):
+        """DEC-003 and DEC-008: the current family's marker wins, and both families must name one board."""
+        found = [marker for marker in map(self._discovery, policy.TEAM_REFS) if marker is not None]
+        if len({marker["board_id"] for marker in found}) > 1:
+            raise TeamError("team-marker", "Team discovery files name different boards; inspect them before continuing.")
+        return found[0] if found else None
 
     @staticmethod
     def marker_digest(marker):
         return hashlib.sha256(json.dumps(marker, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+    @classmethod
+    def marker_digests(cls, marker):
+        """A moved board keeps its identity: its marker in either family names the same team (DEC-008)."""
+        return {cls.marker_digest({**marker, "ref": ref}) for ref in policy.TEAM_REFS}
+
     def write_marker(self, board_id, ref=policy.TEAM_REFS[0]):
-        """Discovery for a board under `ref`, written in that ref's name family."""
+        """Discovery for a board under `ref`, written in that ref's name family.
+
+        A moved board's tombstone already names the current ref, so its missing current marker is still written."""
         if not isinstance(board_id, str) or not re.fullmatch(r"[a-f0-9]{32}", board_id):
             raise TeamError("team-marker", "Team board identity is invalid.")
         if ref not in policy.TEAM_REFS:
             raise TeamError("team-marker", "Team board reference is unsupported.")
         wanted = {"version": 1, "board_id": board_id, "ref": ref}
         existing = self.marker()
-        if existing is not None:
-            if existing != wanted:
-                raise TeamError("team-marker", "An unrelated team marker exists; it will not be replaced.")
+        if existing is not None and existing != wanted:
+            raise TeamError("team-marker", "An unrelated team marker exists; it will not be replaced.")
+        if self._discovery(ref) is not None:
             return
         parent = (self.repo.root / marker_file(ref)).parent
         _directory(parent)

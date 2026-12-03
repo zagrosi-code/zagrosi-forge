@@ -56,9 +56,26 @@ def _transport(context):
             {"remote", "endpoint_digest", "board_id", "marker_digest", "name"}):
         raise TeamError("team-local-state", "Local team connection is malformed; preserve it before recovery.")
     if (marker is None or marker["board_id"] != connection["board_id"]
-            or local.marker_digest(marker) != connection["marker_digest"]):
+            or connection["marker_digest"] not in local.marker_digests(marker)):
         raise TeamError("team-config-changed", "Team discovery changed; inspect it and explicitly join again.")
-    return GitBoard(context["repo"], connection["remote"], pin=connection, ref=marker["ref"])
+    # DEC-008 is one-way: a client that joined under the current ref never reads a Forge-era one again.
+    current = policy.TEAM_REFS[0]
+    joined_current = connection["marker_digest"] == local.marker_digest({**marker, "ref": current})
+    return GitBoard(context["repo"], connection["remote"], pin=connection, ref=current if joined_current else marker["ref"])
+
+
+def _following(context, transport, board_id, pin):
+    """DEC-008: a Forge-era ref's stop marker names the current ref; follow that one-way move for the same board only."""
+    current = policy.TEAM_REFS[0]
+    try:
+        return transport, transport.read(board_id)
+    except TeamError as exc:
+        if exc.code != "team-board-moved":
+            raise
+        if exc.details["board_id"] != board_id or exc.details["moved_to"] != current or transport.ref == current:
+            raise TeamError("team-marker", "The team board's stop marker names another board or ref; inspect it before continuing.") from exc
+    # A stop marker on the current ref is invalid, so following ends after one hop.
+    return _following(context, GitBoard(context["repo"], transport.remote, pin=pin, ref=current), board_id, pin)
 
 
 def _cache(context, snapshot):
@@ -115,14 +132,16 @@ def _observe(context, *, offline=False):
     transport = _transport(context)
     if transport is None:
         return None
-    context["transport"] = transport
     if offline:
+        context["transport"] = transport
         cached = context["state"].get("cache")
         context["snapshot"] = Snapshot(cached["revision"], cached["board"]) if cached else Snapshot(None, None)
         context["observed_at"] = cached["observed_at"] if cached else None
         context["offline"] = True
         return context
-    snapshot = transport.read(context["state"]["connection"]["board_id"])
+    connection = context["state"]["connection"]
+    transport, snapshot = _following(context, transport, connection["board_id"], connection)
+    context["transport"] = transport
     pending = context["checkout"].get("pending")
     if pending:
         applied = transport.reconcile(pending)
@@ -405,7 +424,7 @@ def onboard(context, action, remote, name):
     else:
         if marker is None:
             raise TeamError("team-marker-missing", "Obtain the repository's team discovery file (.nicodeen/team.json, or .forge/team.json for a Forge-era team) before joining.")
-        observed = transport.read(marker["board_id"])
+        transport, observed = _following(context, transport, marker["board_id"], pin)
     state["connection"] = {**pin, "board_id": marker["board_id"],
                            "marker_digest": local.marker_digest(marker), "name": name}
     pending_init = state["pending_init"]
