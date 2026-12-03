@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.5 — decide by examples
+## 0.7.6 — decide by examples
 
 - Plan can settle a requirement with several plausible meanings through concrete examples instead of an abstract question ([guide](../skills/zagrosi-forge/references/examples.md)). The agent writes 2–3 interpretations and candidate inputs with each interpretation's predicted outcome; `examples-round` picks one round of 5–12 examples:
   - every pair of interpretations disagrees on at least one example; outcomes that differ only in case, spacing or a final period agree
@@ -13,6 +13,23 @@
 - When `examples.json` exists, the plan postflight `traceability` gate requires recorded answers (`examples-unanswered`), an unedited round (`invalid-examples-round`), a ruling for each ambiguity (`ambiguity-unruled`) and every binding (`example-test-gap`, `example-clarification-gap`, `example-decision-gap`). Plans without the file are unaffected.
 
 No model trials were run for this release.
+
+## 0.7.5 — debug route
+
+- New [`zagrosi-debug`](../skills/zagrosi-debug/SKILL.md) skill. Forge routes a bug, failing test, crash or regression whose cause is unknown to it: no fix without a proven root cause. A known cause still goes to Plan.
+- New `debug-record` command keeps `implementation/debug.json` beside the plan records, so a case survives session breaks:
+  - a symptom with a captured failing reproduction; it can be corrected while it is the case's only entry, and after that only following an escalation routed to the user
+  - ranked hypotheses, each with a falsifier
+  - append-only evidence that supports or refutes them, with captured runs when a command is given
+  - a root cause that cites its evidence, required before any fix or lesson
+  - fixes that pass only when their captured check and the symptom's reproduction both exit 0; a later failed fix, such as one that broke a wider check, reopens the case
+
+  A command that cannot start is refused, never recorded. Entries form a digest chain with a saved head, so a hand-edited, reordered or removed entry is refused.
+- After three failed fixes, Forge refuses another until an escalation records its route: question the design, use a stronger model, or ask the user.
+- A lesson records what would have caught the bug and when it applies, the hook for a future learning loop.
+- `status` shows the case. Its next action leads when the planning directory has no plan, while the cause is unknown, or when fixes must stop. Forge routes an unresolved case back to Debug, so its fix is still recorded.
+- Receipts ignore `implementation/debug.json` and its lock, so debug entries never stale them.
+- Doctor, Codex install verification and native trials expect seven skills.
 
 ## 0.7.4 — whole-change review at Finish
 

@@ -84,6 +84,7 @@ Try the [first task](examples/first-task/README.md).
 /zagrosi-forge:zagrosi-forge Add this feature and finish verification.
 /zagrosi-forge:zagrosi-cleanup Simplify this subsystem while preserving behavior.
 /zagrosi-forge:zagrosi-usertest User-test this app.
+/zagrosi-forge:zagrosi-debug Debug this failing test.
 ```
 
 **Codex**
@@ -92,6 +93,7 @@ Try the [first task](examples/first-task/README.md).
 Use $zagrosi-forge:zagrosi-forge to add this feature and finish verification.
 Use $zagrosi-forge:zagrosi-cleanup to simplify this subsystem while preserving behavior.
 Use $zagrosi-forge:zagrosi-usertest to user-test this app.
+Use $zagrosi-forge:zagrosi-debug to debug this failing test.
 ```
 
 The router picks the phases (`zagrosi-project`, `zagrosi-plan`, `zagrosi-implement`);
@@ -138,6 +140,7 @@ stacked PRs, checks and deployment ([example](examples/release-handoff/README.md
 | Implement | Code, tests and machine-readable section records |
 | Cleanup | Simpler code, preserved behavior and regression evidence |
 | User test | Task outcomes and findings |
+| Debug | Root cause and tested fix |
 
 | Depth | Use |
 |---|---|
@@ -153,8 +156,7 @@ Depth changes research and review, never acceptance or verification. See
 ### Resume and compatibility
 
 Resume in either host; changed code or contracts need fresh verification. Run
-helpers from the target project; `status` reads the working directory until
-setup saves the target:
+helpers from the target project:
 
 ```bash
 cd "/absolute/path/to/target project"
@@ -200,13 +202,9 @@ Support: [GitHub issues](https://github.com/zagrosi-code/zagrosi-forge/issues).
 
 ## Contribute
 
-Layout: `skills/`, `agents/`, `scripts/forge/`, `tests/`, `examples/`,
-`.codex-plugin/`, `.claude-plugin/`.
-
 Runtime/test edits: run `python3 tools/update_runtime_manifest.py`.
 Package membership changes: stage intended files, then run
 `python3 tools/update_package_manifest.py`.
-Native validators require their CLIs.
 
 ```bash
 python3 tools/update_runtime_manifest.py --check
