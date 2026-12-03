@@ -1,5 +1,13 @@
 # Releases
 
+## 0.7.6 — learning loop
+
+- Implement's Finish adds a [Learn](../skills/zagrosi-implement/references/finish-review.md#learn) step. Each confirmed review finding, reverted fix, debug-record lesson and surprise while building goes to the cheapest durable form that would have caught it earlier: a regression test, a rule in a lint or static check the repository already runs, one line in a standards file it keeps, or an entry in the target's `.forge/lessons.md` with `applies_when` and `retire_when`.
+- Plan's research reads `.forge/lessons.md` first, carries entries whose `applies_when` matches into the plan as evidence, and notes entries whose `retire_when` now holds so Finish can retire them.
+- The file stays small: 30 entries and 12,000 bytes. When the target keeps one, the final implement postflight adds a required `lessons` gate that fails on an entry missing either field or on an exceeded cap. Receipts ignore the file, so lessons written after the last integration capture keep that receipt current.
+
+No model trials were run for this release.
+
 ## 0.7.5 — debug route
 
 - New [`zagrosi-debug`](../skills/zagrosi-debug/SKILL.md) skill. Forge routes a bug, failing test, crash or regression whose cause is unknown to it: no fix without a proven root cause. A known cause still goes to Plan.

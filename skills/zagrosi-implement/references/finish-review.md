@@ -61,6 +61,33 @@ marks, apostrophes, `$` and backticks.
 Start no further round. Other re-review findings are disputed or deferred,
 never fixed.
 
+## Learn
+
+Route what the run taught to the cheapest durable form that would have caught
+it earlier: each confirmed finding, each fix the wave reverted, each lesson in
+this plan's debug record, and each surprise while building, such as a check that
+failed for an unexpected reason or an assumption the source contradicted. Skip
+what an existing check already catches. Take the first form that fits:
+
+1. a regression test; a fix's red check usually is one already
+2. a rule in a lint or static check the repository already runs
+3. one line in a standards file the repository already keeps, such as `AGENTS.md`
+4. an entry in `{target_dir}/.forge/lessons.md`:
+
+   ```markdown
+   ## Retry jobs must be idempotent
+   applies_when: changing jobs/ or the retry queue
+   retire_when: the queue deduplicates deliveries itself
+   ```
+
+The first three change the target, so make them before the last integration
+capture: with the fix wave, whose re-review then sees them, or, without one,
+followed by one capture. A reverted fix teaches only through a lessons entry.
+Receipts ignore the lessons file, so entries may follow the rulings. Keep it to
+30 entries and 12,000 bytes: before adding, retire entries whose `retire_when`
+holds and merge overlapping ones. The final postflight's `lessons` gate fails on
+a missing field or an exceeded cap. Report what you added with the Finish summary.
+
 ## Rulings
 
 Give each finding one ruling: fixed, disputed with evidence, or deferred with a

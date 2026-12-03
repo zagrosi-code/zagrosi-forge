@@ -261,6 +261,25 @@ def test_finish_reviews_whole_change_once() -> None:
     assert "the section or plan contract, or cleanup scope" in providers
 
 
+def test_finish_learns_from_the_run() -> None:
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    assert review.index("## Fix once") < review.index("## Learn") < review.index("## Rulings")
+    learn = review.split("## Learn", 1)[1].split("## Rulings", 1)[0]
+    for source in ("confirmed finding", "reverted", "debug record", "surprise"):
+        assert source in learn, source
+    forms = ("regression test", "lint or static check", "standards file", "`{target_dir}/.forge/lessons.md`")
+    assert [learn.index(form) for form in forms] == sorted(learn.index(form) for form in forms)
+    # Target edits must reach the last integration capture; lessons entries never stale receipts.
+    for rule in ("applies_when:", "retire_when:", "before the last integration capture", "Receipts ignore the lessons file",
+                 "`lessons` gate"):
+        assert rule in learn, rule
+    lessons = load_zagrosi_module().lessons
+    assert f"{lessons.MAX_ENTRIES} entries and {lessons.MAX_BYTES:,} bytes" in learn
+    research = " ".join((ROOT / "skills/zagrosi-plan/references/research.md").read_text().split())
+    for rule in ("`.forge/lessons.md`", "`applies_when` matches", "`retire_when`"):
+        assert rule in research, rule
+
+
 def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
     # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
     _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
