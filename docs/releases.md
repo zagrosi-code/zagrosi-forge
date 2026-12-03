@@ -1,13 +1,30 @@
 # Releases
 
-## 0.7.5 — skill trigger evals
+## 0.7.6 — skill trigger evals
 
 - Every skill description now says when to use the skill and what it is not for, so a host picks Forge for features, fixes and plans and leaves typo fixes, one-line edits and questions alone. Implement shortens four sentences, keeping their rules, to stay under its 1,000-word budget.
-- [`evals/`](../evals) holds the first trigger pair for `claude plugin eval`: a new multi-file service should start the router, and a typo fix should start no Forge skill. Run it with `--tag triggers`, as [the eval guide](../examples/evals/README.md#trigger-evals) shows; a pasted-stack-trace pair follows the debug route.
+- [`evals/`](../evals) holds trigger cases for `claude plugin eval`: a new multi-file service should start the router, a pasted stack trace should start Debug, and a typo fix should start no Forge skill. Run them with `--tag triggers`, as [the eval guide](../examples/evals/README.md#trigger-evals) shows.
 - A test checks each description's clauses, 1,024-character limit and plain YAML form, and that each case's Skill grader names one real skill or forbids them all. Run results stay out of Git.
 - Routing still rests on descriptions alone: no SessionStart hook routes requests.
 
 No model trials were run for this release: eval runs could not authenticate from the release session.
+
+## 0.7.5 — debug route
+
+- New [`zagrosi-debug`](../skills/zagrosi-debug/SKILL.md) skill. Forge routes a bug, failing test, crash or regression whose cause is unknown to it: no fix without a proven root cause. A known cause still goes to Plan.
+- New `debug-record` command keeps `implementation/debug.json` beside the plan records, so a case survives session breaks:
+  - a symptom with a captured failing reproduction; it can be corrected while it is the case's only entry, and after that only following an escalation routed to the user
+  - ranked hypotheses, each with a falsifier
+  - append-only evidence that supports or refutes them, with captured runs when a command is given
+  - a root cause that cites its evidence, required before any fix or lesson
+  - fixes that pass only when their captured check and the symptom's reproduction both exit 0; a later failed fix, such as one that broke a wider check, reopens the case
+
+  A command that cannot start is refused, never recorded. Entries form a digest chain with a saved head, so a hand-edited, reordered or removed entry is refused.
+- After three failed fixes, Forge refuses another until an escalation records its route: question the design, use a stronger model, or ask the user.
+- A lesson records what would have caught the bug and when it applies, the hook for a future learning loop.
+- `status` shows the case. Its next action leads when the planning directory has no plan, while the cause is unknown, or when fixes must stop. Forge routes an unresolved case back to Debug, so its fix is still recorded.
+- Receipts ignore `implementation/debug.json` and its lock, so debug entries never stale them.
+- Doctor, Codex install verification and native trials expect seven skills.
 
 ## 0.7.4 — whole-change review at Finish
 

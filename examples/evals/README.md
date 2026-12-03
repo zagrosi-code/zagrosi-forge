@@ -66,8 +66,8 @@ kept notes on their own, so the probe could not separate them from `notes`.
 
 [`evals/`](../../evals) holds `claude plugin eval` cases that check whether skill
 descriptions start the right workflow. A new multi-file service should start the
-`zagrosi-forge` router; a typo fix should start no Forge skill. Run them from the
-repository root:
+`zagrosi-forge` router, a pasted stack trace should start `zagrosi-debug`, and a
+typo fix should start no Forge skill. Run them from the repository root:
 
 ```bash
 claude plugin eval . --tag triggers --ablation none --runs 5 --threshold 0.8 --no-publish
