@@ -1,0 +1,268 @@
+"""The evidence predicate is lifted from Forge's own records and validated by its checked-in schema."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+from attestation_support import (LATER, PLAN, STATEMENT, check, finish, finished_repository, forge, git,
+                                 new_repository, record_section, run)
+from forge_test_helpers import ROOT
+from test_compact_plan import SECTION
+from test_verification_symlinks import symlink
+
+SCHEMA = ROOT / "scripts/forge/schemas/forge-evidence-v1.schema.json"
+
+
+@pytest.fixture(scope="module")
+def runtime():
+    return forge()
+
+
+@pytest.fixture(scope="module")
+def finished(runtime, tmp_path_factory):
+    return finished_repository(runtime, tmp_path_factory.mktemp("finished") / "repo", late_red=True)
+
+
+@pytest.fixture
+def copy(finished, tmp_path):
+    return Path(shutil.copytree(finished, tmp_path / "copy", symlinks=True))
+
+
+def test_collect_lifts_runs_rulings_and_record_hashes(runtime, finished):
+    # No background maintenance runs while the copy fixture copies `.git`.
+    assert [git(finished, "config", key) for key in ("maintenance.auto", "gc.auto")] == ["false", "0"]
+    planning = finished / PLAN
+    collected = runtime.attestation_records.collect(planning, finished)
+
+    assert set(collected) == {"plan", "sections", "integration", "finish_review", "records"}
+    assert collected["plan"] == {"depth": "lean", "requirements": ["REQ-001"], "sections": [SECTION]}
+    entry = collected["sections"][SECTION]
+    assert entry["requirements"] == ["REQ-001"] and entry["review"] == "pass"
+    assert entry["notes"] == "Deferred: Unicode labels." and entry["compatibility"] is None and entry["journeys"] == []
+    reds = {red["kind"]: red for red in entry["red"]}  # Progress events keep whole seconds, so pick by kind.
+    assert len(entry["red"]) == 2 and reds["captured"]["exit_code"] == 1 and reds["captured"]["outcome"] == "failed"
+    assert reds["declared"] == {"kind": "declared", "command": "pytest tests/test_labels.py", "result": "1 failed",
+                                "recorded_at": reds["declared"]["recorded_at"]}
+    [late] = entry["late_red"]
+    assert late["command"] == "pytest tests/test_review_fix.py"
+    green = entry["green"]
+    assert green["kind"] == "captured" and green["exit_code"] == 0 and green["outcome"] == "passed"
+    assert set(green) == {"kind", "command", "exit_code", "outcome", "started_at", "finished_at",
+                          "output_digest", "source_digest"}
+    assert collected["integration"]["exit_code"] == 0
+    assert collected["finish_review"] == {"reviewed": True, "model": "test-model", "rulings": "No findings.",
+                                          "recorded_at": collected["finish_review"]["recorded_at"]}
+    implementation = f"{PLAN}/implementation"
+    expected = {f"{PLAN}/spec.md", f"{PLAN}/sections/index.md", f"{PLAN}/sections/{SECTION}.md",
+                f"{implementation}/zagrosi_implement_state.json", f"{implementation}/forge-progress.json",
+                f"{implementation}/verification/integration.json"}
+    archives = {name for name in collected["records"] if "/history/" in name}
+    assert set(collected["records"]) == expected | archives and len(archives) == 1
+    for name, digest in collected["records"].items():
+        assert hashlib.sha256((finished / name).read_bytes()).hexdigest() == digest
+    assert str(finished) not in json.dumps(collected["records"]) + json.dumps(collected["plan"])
+
+
+def test_collect_keeps_a_failed_section_capture_left_in_place(runtime, tmp_path):
+    repo = new_repository(tmp_path / "repo")
+    record_section(runtime, repo, red=False)
+    check(runtime, repo, 1, "--section", SECTION)  # A Finish fix's failing check, never replaced by a section capture.
+    finish(runtime, repo)
+    collected = runtime.attestation_records.collect(repo / PLAN, repo)
+    entry = collected["sections"][SECTION]
+    [late] = entry["late_red"]
+    assert entry["red"] == [] and late["kind"] == "captured" and late["exit_code"] == 1
+    assert f"{PLAN}/implementation/verification/{SECTION}.json" in collected["records"]
+
+
+def test_collect_ignores_checks_that_never_ran(runtime, tmp_path):
+    """A command that cannot start exits 126 or 127 and proves nothing, as in Direct."""
+    repo = new_repository(tmp_path / "repo")
+    result = run(runtime, "implement-verify", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo),
+                 "--section", SECTION, "--", "forge-no-such-command")[1]
+    assert result["exit_code"] == 127, result
+    record_section(runtime, repo, red=False)
+    finish(runtime, repo)
+    assert runtime.attestation_records.collect(repo / PLAN, repo)["sections"][SECTION]["red"] == []
+
+
+def test_collect_refuses_a_failed_capture_after_integration(runtime, copy):
+    check(runtime, copy, 1, "--section", SECTION)  # Such as a flaky rerun once the integration run passed.
+    with pytest.raises(runtime.attestation_records.EvidenceError) as raised:
+        runtime.attestation_records.collect(copy / PLAN, copy)
+    assert raised.value.code == "stale-integration" and "after the integration run" in str(raised.value)
+
+
+def test_collect_skips_unreadable_history(runtime, finished, copy):
+    history = copy / PLAN / "implementation/verification/history" / SECTION
+    [red] = history.glob("*.json")
+    reversed_red = json.loads(red.read_text()) | {"started_at": LATER}  # It finishes before it starts.
+    (history / "reversed.json").write_text(json.dumps(reversed_red))
+    (history / "empty.json").write_bytes(b"")
+    (history / "legacy.json").write_text("[]\n")
+    partial = {"version": 1, "source": "captured", "outcome": "failed", "exit_code": 1, "command": ["x"],
+               "started_at": "2026-12-03T00:00:00+00:00", "finished_at": "2026-12-03T00:00:01+00:00"}
+    (history / "partial.json").write_text(json.dumps(partial))  # Without a snapshot it binds no source.
+    collected = runtime.attestation_records.collect(copy / PLAN, copy)
+    assert collected == runtime.attestation_records.collect(finished / PLAN, finished)
+
+
+MALFORMED = {
+    "naive-red-time": ("forge-progress.json", lambda data: data["events"].append(
+        {"section": SECTION, "stage": "red", "timestamp": "2026-12-03T10:00:00", "command": "x", "result": "failed"})),
+    "numeric-start": ("verification/integration.json", lambda data: data.update(started_at=5)),
+    "reversed-integration": ("verification/integration.json", lambda data: data.update(started_at=LATER)),
+    "reversed-green": ("zagrosi_implement_state.json",
+                       lambda data: data["completed_sections"][SECTION]["verification_result"].update(started_at=LATER)),
+    "journeys": ("zagrosi_implement_state.json", lambda data: data["completed_sections"][SECTION].update(journeys=5)),
+}
+
+
+@pytest.mark.parametrize("case", [*MALFORMED, "folder-record"])
+def test_collect_refuses_malformed_records_with_a_code(runtime, copy, case):
+    implementation = copy / PLAN / "implementation"
+    if case == "folder-record":
+        (implementation / "verification/integration.json").unlink()
+        (implementation / "verification/integration.json").mkdir()
+    else:
+        name, change = MALFORMED[case]
+        data = json.loads((implementation / name).read_text())
+        change(data)
+        (implementation / name).write_text(json.dumps(data))
+    with pytest.raises(runtime.attestation_records.EvidenceError) as raised:
+        runtime.attestation_records.collect(copy / PLAN, copy)
+    assert raised.value.code == "invalid-record"
+
+
+@pytest.mark.parametrize(("notes", "expected"), [
+    ("Whole-change rulings: m-1: 1 fixed: label: kept", (True, "m-1", "1 fixed: label: kept")),
+    ("Whole-change rulings: No findings.", (True, None, "No findings.")),
+    ("Whole-change rulings: 1 fixed: label", (True, None, "1 fixed: label")),
+    ("Whole-change rulings: Not reviewed: reviewer unavailable", (False, None, "reviewer unavailable")),
+    ("Not reviewed: one section, reviewed fresh", None),  # Finish's status needs the prefix too.
+])
+def test_rulings_forms(runtime, notes, expected):
+    events = [{"stage": "review", "notes": notes, "timestamp": "2026-12-03T00:00:00+00:00"},
+              {"stage": "green", "notes": "Whole-change rulings: other: ignored"}, {"stage": "review", "notes": "Done."}]
+    review = runtime.attestation_records._rulings(events)
+    assert (review and (review["reviewed"], review["model"], review["rulings"])) == expected
+    assert runtime.attestation_records._rulings(events[1:]) is None
+
+
+def test_latest_rulings_without_text_are_missing(runtime):
+    valid = {"stage": "review", "notes": "Whole-change rulings: m-1: No findings."}
+    for empty in ("Whole-change rulings:", "Whole-change rulings: m-1: ", "Whole-change rulings: Not reviewed: "):
+        assert runtime.attestation_records._rulings([valid, {"stage": "review", "notes": empty}]) is None
+
+
+def test_manual_results_and_compatibility_modes(runtime):
+    records = runtime.attestation_records
+    manual = {"source": "attestation", "outcome": "passed", "evidence": "CI run 12 passed"}
+    assert records._run(manual, "manual") == {"kind": "attestation", "outcome": "passed",
+                                               "evidence": "CI run 12 passed", "completed_at": None}
+    with pytest.raises(records.EvidenceError):
+        records._run({"source": "captured", "outcome": "passed"}, "partial")
+    assert [records._compatibility(value) for value in (None, {"mode": "not_required"}, {"mode": "required"})] == [
+        None, "not_required", "required"]
+
+
+def test_collected_predicate_matches_schema(runtime, finished):
+    records = runtime.attestation_records
+    predicate = {"builder": {"id": records.BUILDER_ID, "version": "0.7.5"}, "built_at": "2026-12-03T00:00:00+00:00",
+                 "source": {"tree": "a" * 40, "planning_path": PLAN}, **records.collect(finished / PLAN, finished)}
+    assert records.predicate_errors(predicate) == []
+    assert records.predicate_errors({**predicate, "review_map": {"version": 1}}) == []
+    captured = next(red for red in predicate["sections"][SECTION]["red"] if red["kind"] == "captured")
+    captured["command"] = [*captured["command"], ""]  # An empty argument, as in `pytest -k ""`, is still argv.
+    assert records.predicate_errors(predicate) == []
+    for path in ("/abs", "a/../b", "a//b", "a\\b", "a\nb", "a/", "a\x7fb", "a\x9bb", "x\u2028/../y"):
+        assert records.predicate_errors({**predicate, "records": {path: "0" * 64}}) == [
+            f"/records/{path.replace('/', '~1')}: invalid name"]
+
+
+def test_schema_validator_reports_paths_and_rejects_bool_integers(runtime):
+    errors = runtime.json_schema.errors
+    schema = {"type": "object", "required": ["count"], "properties": {"count": {"type": "integer"},
+              "items": {"type": "array", "items": {"enum": ["a"]}}}, "additionalProperties": False}
+    assert errors({"count": 1, "items": ["a"]}, schema) == []
+    assert errors({"count": True, "items": ["b"], "x/y": 1}, schema) == [
+        "/count: expected integer", "/items/0: must be one of 'a'", "/x~1y: unexpected property"]
+    assert errors({}, schema) == ["/: missing count"]
+    digest = {"type": "string", "pattern": "^[0-9a-f]{2}$"}
+    assert errors("ab", digest) == []
+    assert errors("ab\n", digest) == ["/: does not match ^[0-9a-f]{2}$"]  # ECMA-262 `$` ends the input.
+    assert errors("١", {"type": "string", "pattern": "^\\d$"}) == ["/: does not match ^\\d$"]
+    for unsupported in ({"format": "date-time"}, {"type": "string", "$defs": {"unused": {"format": "date-time"}}}):
+        with pytest.raises(ValueError, match="Unsupported schema keywords: format"):
+            errors("x", unsupported)
+
+
+def test_schema_file_matches_pinned_digest(runtime, monkeypatch):
+    records = runtime.attestation_records
+    assert hashlib.sha256(SCHEMA.read_bytes()).hexdigest() == records.SCHEMA_SHA256
+    schema = json.loads(SCHEMA.read_text())
+    assert schema["$id"].startswith(records.PREDICATE_TYPE + "/")
+    monkeypatch.setattr(records, "SCHEMA_SHA256", "0" * 64)
+    with pytest.raises(records.EvidenceError) as raised:
+        records.predicate_errors({})
+    assert raised.value.code == "invalid-schema"
+
+
+def test_statements_do_not_stale_receipts(runtime, tmp_path):
+    repo = new_repository(tmp_path / "repo")
+    snapshot = lambda: runtime.mutable_inputs.verification_snapshot(repo / PLAN, repo)["source_digest"]
+    before = snapshot()
+    (repo / STATEMENT).parent.mkdir(parents=True)
+    (repo / STATEMENT).write_text("{}\n")
+    git(repo, "add", "-A")
+    assert snapshot() == before
+    for name in (".forge/evidence/fixtures.py", "src/fixture.intoto.json", ".forge/evidence-old/a.intoto.json"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        baseline = snapshot()
+        (repo / name).write_text("value = 2\n")
+        assert snapshot() != baseline, name
+
+
+@pytest.mark.parametrize("case", ["source", "link", "folder-link"])
+def test_collect_refuses_plan_files_outside_the_target(runtime, tmp_path, case):
+    repo = new_repository(tmp_path / "repo")
+    planning = repo / PLAN
+    outside = tmp_path / "brief.md"
+    outside.write_text((planning / "spec.md").read_text())
+    if case == "source":
+        index = planning / "sections/index.md"
+        index.write_text(index.read_text().replace('"source": "spec.md"', '"source": "../../../brief.md"'))
+    elif case == "link":
+        symlink(planning / "notes.md", outside, directory=False)
+    else:  # Inside the target, but a walk cannot vouch for what lies behind a folder link.
+        (repo / "docs").mkdir()
+        symlink(planning / "docs", repo / "docs")
+    with pytest.raises(runtime.attestation_records.EvidenceError) as raised:
+        runtime.attestation_records.collect(planning, repo)
+    assert raised.value.code == "external-plan-file"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Junctions are Windows folder links that need no privilege")
+def test_junctions_count_as_links(runtime, tmp_path):
+    folder, junction = tmp_path / "folder", tmp_path / "junction"
+    folder.mkdir()
+    made = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(junction), str(folder)],
+                          capture_output=True, text=True, timeout=10, check=False)
+    assert made.returncode == 0, made.stdout + made.stderr
+    assert runtime.attestation_records.is_link(junction) and not runtime.attestation_records.is_link(folder)
+
+
+def test_collect_refuses_a_plan_that_fails_its_checks(runtime, tmp_path):
+    repo = new_repository(tmp_path / "repo")
+    section = repo / PLAN / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text().replace("Verdict: pass", "Verdict: blocked"))
+    with pytest.raises(runtime.attestation_records.EvidenceError) as raised:
+        runtime.attestation_records.collect(repo / PLAN, repo)
+    assert raised.value.code == "unsupported-plan" and "review" in str(raised.value)

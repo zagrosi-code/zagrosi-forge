@@ -513,14 +513,15 @@ def test_lean_sections_defer_to_the_whole_change_review() -> None:
                  f"the contracts of `{status}` sections, which no section review saw",
                  "When `whole_change_review.deferred_sections` lists sections, start the rulings with `Reviewed: ` "
                  f"and each of them, comma-separated, such as `{example}`",
-                 "The final postflight's `whole-change-review` gate counts only that declaration, holding nothing but "
-                 "section IDs, and fails until one from a review that ran lists each; a section named elsewhere, or "
-                 "under `Not reviewed`, stays uncovered."):
+                 "The final postflight's `whole-change-review` gate and the attestation count only that declaration, "
+                 "holding nothing but section IDs, in the latest rulings, and fail until rulings from a review that "
+                 "ran after the deferred records list each; a section named elsewhere, or under `Not reviewed`, stays "
+                 "uncovered."):
         assert rule in review, rule
     # The documented declaration is the one the gate counts.
-    ruling = f"{forge.actions.WHOLE_CHANGE_RULINGS} {example.format(model='claude-opus-5-5')}"
-    deferred = {"deferred_sections": ["section-01-api", "section-02-ui"], "notes": [ruling]}
-    assert forge.actions.uncovered_deferrals(deferred) == []
+    recorded = "2026-12-03T10:00:00+00:00"
+    deferred = {"section-01-api": recorded, "section-02-ui": recorded}
+    assert forge.actions.uncovered_deferrals(deferred, example.format(model="claude-opus-5-5"), recorded) == []
 
 
 def test_finish_learns_from_the_run() -> None:

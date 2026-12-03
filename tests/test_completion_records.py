@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import itertools
 import json
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -763,6 +765,8 @@ def test_only_lean_plans_with_several_sections_defer_reviews(tmp_path: Path, cap
     (("deferred", "deferred"), (RULED.replace(SECTION, SECTION + "s"),), [SECTION]),
     (("deferred", "deferred"), (f"{RULINGS}Reviewed: {SECOND}. Not reviewed: {SECTION}.",), [SECTION]),
     (("deferred", "deferred"), (f"Whole-change findings: claude-opus-5-5: {SECTION} drops case.", RULED), []),
+    # As in the attestation, the latest rulings count.
+    (("deferred", "deferred"), (RULED, f"{RULINGS}Reviewed: {SECOND}. Fixed one."), [SECTION]),
     # A model ID may hold a colon, and two reviewers' models share the declaration.
     (("deferred", "deferred"),
      (f"Whole-change rulings: us.anthropic.claude-opus-5-5-v1:0 and gpt-6.2-astra: Reviewed: {SECTION}, {SECOND}.",), []),
@@ -802,3 +806,44 @@ def test_final_postflight_needs_rulings_declaring_each_deferred_section(
         assert gate["payload"]["uncovered_sections"] == uncovered
         assert ("--stage review --notes 'Whole-change rulings: <model>: Reviewed: <section>, <section>. <rulings>'"
                 in gate["payload"]["message"]), gate["payload"]["message"]
+
+
+def test_unproven_sections_are_never_covered_by_the_whole_change_review(tmp_path: Path, capsys, monkeypatch) -> None:
+    forge = load_zagrosi_module()
+    # Every saved time is a second later than the one before, so rulings saved before a record predate it.
+    start, ticks = datetime.now(timezone.utc).replace(microsecond=0), itertools.count()
+    monkeypatch.setattr(forge.storage, "now_iso", lambda: (start + timedelta(seconds=next(ticks))).isoformat())
+    planning = two_sections(tmp_path / "plan")
+
+    def run(*args: str) -> dict:
+        code, result = invoke(forge, capsys, *args)
+        assert code == 0, result
+        return result
+
+    def finish(rulings: str | None) -> tuple[int, list[str], dict]:
+        run("implement-verify", "--planning-dir", str(planning), "--target-dir", str(tmp_path), "--source",
+            "attestation", "--outcome", "passed", "--evidence", "Suite passed")
+        if rulings:
+            run("implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "review",
+                "--notes", rulings)
+        code, result = invoke(forge, capsys, "postflight", "--phase", "implement", "--planning-dir", str(planning),
+                              "--sections-dir", str(planning / "sections"), "--target-dir", str(tmp_path), "--full-output")
+        return code, [gate["name"] for gate in result["gates"]], result
+
+    run("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(tmp_path), "--flight", "off")
+    assert record_attested(forge, capsys, planning, SECTION, "deferred")[0] == 0
+    run("implement-progress", "--planning-dir", str(planning), "--section", SECOND, "--stage", "disputed",
+        "--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")
+    # Rulings declaring the disputed section never make it reviewed or done: the run stops on unproven-sections,
+    # and the whole-change-review gate waits until every section is recorded, so the two never meet.
+    code, names, result = finish(RULED)
+    assert code == 1 and "unproven-sections" in names and "whole-change-review" not in names, names
+    # Reopened and recorded after those rulings, the section stays uncovered until rulings saved since declare it.
+    run("implement-progress", "--planning-dir", str(planning), "--section", SECOND, "--stage", "started")
+    assert record_attested(forge, capsys, planning, SECOND, "deferred")[0] == 0
+    code, names, result = finish(None)
+    assert code == 1 and "unproven-sections" not in names, names
+    gate = next(gate for gate in result["gates"] if gate["name"] == "whole-change-review")
+    assert gate["payload"]["uncovered_sections"] == [SECOND], gate
+    code, names, result = finish(RULED)
+    assert code == 0 and "whole-change-review" in names and "unproven-sections" not in names, result

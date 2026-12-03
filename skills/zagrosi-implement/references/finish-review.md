@@ -150,9 +150,10 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-
 - When `whole_change_review.deferred_sections` lists sections, start the
   rulings with `Reviewed: ` and each of them, comma-separated, such as
   `{model}: Reviewed: section-01-api, section-02-ui. No findings.` The final
-  postflight's `whole-change-review` gate counts only that declaration, holding
-  nothing but section IDs, and fails until one from a review that ran lists
-  each; a section named elsewhere, or under `Not reviewed`, stays uncovered.
+  postflight's `whole-change-review` gate and the attestation count only that
+  declaration, holding nothing but section IDs, in the latest rulings, and fail
+  until rulings from a review that ran after the deferred records list each; a
+  section named elsewhere, or under `Not reviewed`, stays uncovered.
 
 Give each blocking flag you keep a reason before the final postflight:
 
@@ -208,3 +209,19 @@ capture, and a resumed session builds it again before postflight: it is cheap,
 and mutation results may have arrived since. When you write a PR body under
 existing authorization, add the map's PR snippet. The map reports proof; it
 never gates completion.
+
+## Attest
+
+Compact plans only. Once the final postflight succeeds and the user has
+authorized commits, commit the change, then build and verify its
+[attestation](../../../docs/attestations.md) and commit the statement it writes:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir "{planning_dir}" --target-dir "{target_dir}"
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --target-dir "{target_dir}" --statement "{statement_path}"
+```
+
+Report build refusals by `error_code`; each names its next step. Never edit
+records or statements to pass. After a base merge, capture integration again
+without `--section`, commit changed records, then rebuild, verify and commit
+the statement.

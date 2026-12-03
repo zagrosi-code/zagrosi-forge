@@ -19,7 +19,8 @@ never the reverse.
 Preserve observable behavior and safety invariants. Derive preservation checks
 from unchanged source and callers; keep intended changes in separate red/green
 tests. A refactor or change to existing behavior needs [compatibility checks](compatibility.md).
-Never weaken a check or mutate user work to manufacture evidence.
+Never weaken a check or mutate user work to manufacture evidence:
+[say blocked](verification.md#blocked-or-disputed).
 
 Repair encountered bad code, duplication and mixed responsibilities in the task's
 execution path: characterize uncertain behavior, fix the shared cause once, and

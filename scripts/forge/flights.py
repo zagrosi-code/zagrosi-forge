@@ -367,18 +367,18 @@ def _implement_postflight_report(
             gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
         from . import actions, mutation, sealed
 
+        # Every section is recorded here, so none is unproven: this gate and unproven-sections never meet.
         review = actions.whole_change_review(planning_dir)
         if review.get("deferred_sections"):
             # No section review saw these sections, so only whole-change rulings that declare each close them.
-            uncovered = actions.uncovered_deferrals(review)
+            uncovered = review["uncovered_sections"]
             gates.append(_gates.direct_gate("whole-change-review", not uncovered, {
-                **{key: review[key] for key in ("state", "deferred_sections", "error") if key in review},
-                "uncovered_sections": uncovered,
-                "message": ("Sections recorded with review status deferred need rulings from a whole-change review that "
-                            "ran, declaring each uncovered section right after the model: implement-progress --stage "
-                            "review --notes 'Whole-change rulings: <model>: Reviewed: <section>, <section>. <rulings>'. "
-                            "The declaration holds section IDs only; a section named elsewhere, or under Not reviewed, "
-                            "stays uncovered."),
+                **{key: review[key] for key in ("state", "deferred_sections", "uncovered_sections", "error") if key in review},
+                "message": ("Sections recorded with review status deferred need the latest whole-change rulings, from "
+                            "a review that ran after their records, to declare each uncovered section right after the "
+                            "model: implement-progress --stage review --notes 'Whole-change rulings: <model>: "
+                            "Reviewed: <section>, <section>. <rulings>'. The declaration holds section IDs only; a "
+                            "section named elsewhere, or under Not reviewed, stays uncovered."),
             }))
 
         gates.extend(gate for gate in (sealed.gate(planning_dir, target_dir, final=True),
@@ -390,6 +390,17 @@ def _implement_postflight_report(
             "pending_sections": recording_status["pending_sections"],
             "message": "Retry completion recording to resolve pending or failed postflight checks.",
         }))
+    if final and recording_status["unproven_sections"]:
+        progress_path = planning_dir / "implementation" / "forge-progress.json"
+        gates.append(_gates.direct_gate("unproven-sections", False, {
+            "findings": [_quality.finding("high", f"section-{entry['outcome']}", _output.unproven_summary(section, entry),
+                                          progress_path, f"Ask the user to rule: {_state.RULING}.").to_dict()
+                         for section, entry in recording_status["unproven_sections"].items()],
+            "message": "Blocked and disputed sections are unproven: report them first and claim only recorded sections done.",
+        }))
+        # An unproven plan never reaches Finish, so its recorded work still faces Finish's test-integrity scan.
+        if (scan := integrity.postflight_report(planning_dir, target_dir)) is not None:
+            gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
     return _gates.flight_payload(
         phase="implement",
         stage="postflight",
