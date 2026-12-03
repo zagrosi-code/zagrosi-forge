@@ -10,6 +10,7 @@
   - **Stop gate** (opt-in): blocks a stop once while a section is unrecorded, a receipt is stale or the final integration receipt is missing, and names the exact postflight command. Blocked and disputed sections wait for the user's ruling, so they never block; a one-line warning names them.
 - Only the Stop gate blocks. Without a run, hooks print nothing. On errors they exit 1, which both hosts report without blocking, including when Forge has moved and the helper is gone.
 - `hooks self-test` runs every installed entry with sample events and compares its answers with what Forge computes from the same records. It refuses entries whose run is gone.
+- Shorter `commands` summaries keep the catalog under its size cap; `hooks` and `resume` are listed in `--help`.
 
 No model trials were run for this release.
 
