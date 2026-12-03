@@ -97,14 +97,14 @@ once, after every clone has upgraded.
 
 ## Undo
 
-Forge 0.7.4, the last tagged Forge release, stays installable:
+Forge 0.7.34, the last Forge release, stays installable from its tag:
 
 ```bash
 claude plugin uninstall nicodeen@zagrosi
 claude plugin marketplace remove zagrosi
-claude plugin marketplace add 'zagrosi-code/nicodeen#v0.7.4'
+claude plugin marketplace add 'zagrosi-code/nicodeen#v0.7.34'
 claude plugin install zagrosi-forge@zagrosi
 ```
 
-In Codex, add the marketplace with `--ref v0.7.4` and run
+In Codex, add the marketplace with `--ref v0.7.34` and run
 `codex plugin add zagrosi-forge@zagrosi`.
