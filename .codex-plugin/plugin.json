@@ -41,7 +41,7 @@
       "Use $nicodeen:nicodeen to take this task through the appropriate nicodeen workflow",
       "Use $nicodeen:cleanup to simplify this code while preserving behavior"
     ],
-    "brandColor": "#0F766E",
+    "brandColor": "#E8551E",
     "screenshots": [
       "./assets/readme-hero.svg",
       "./assets/readme-workflow.svg"

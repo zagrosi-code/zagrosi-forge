@@ -83,6 +83,23 @@ def test_listing_metadata_meets_directory_limits() -> None:
     assert codex["description"] == claude["description"] == claude_market["plugins"][0]["description"]
 
 
+def relative_luminance(colour: str) -> float:
+    channels = [int(colour[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    red, green, blue = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def test_every_skill_listing_shares_the_plugin_brand_colour() -> None:
+    brand = json.loads((ROOT / ".codex-plugin/plugin.json").read_text())["interface"]["brandColor"]
+    assert re.fullmatch(r"#[0-9A-Fa-f]{6}", brand), brand
+    # Directory cards draw the colour on white, so it keeps at least 2:1 contrast there.
+    assert 1.05 / (relative_luminance(brand) + 0.05) >= 2
+    listings = sorted((ROOT / "skills").glob("*/agents/openai.yaml"))
+    assert listings
+    for path in listings:
+        assert re.findall(r'^\s*brand_color:\s*"([^"]*)"\s*$', path.read_text(), re.MULTILINE) == [brand], path
+
+
 def test_validate_workflow_mentions_snapshot_eval() -> None:
     workflow = (ROOT / ".github" / "workflows" / "validate.yml").read_text()
     assert "eval-suite --examples-dir examples --check-snapshots" in workflow
