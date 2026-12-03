@@ -149,17 +149,43 @@ def _forge_plan_md(marker: Path) -> bool:
     return "<!-- NICODEEN_META" in text or "<!-- FORGE_META" in text
 
 
+def _direct_record(marker: Path) -> bool:
+    """A status.json marks a planning root only in Direct mode; a converted record is found by its plan.md."""
+    try:
+        record = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("mode") == "direct"
+
+
+def _route(planning: Path) -> str:
+    """The route the planning root records: direct, converted (from Direct), state-first or standard."""
+    path = planning / "status.json"
+    if not path.is_file():
+        return "standard"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unknown"
+    if not isinstance(record, dict):
+        return "unknown"
+    if record.get("converted_from") == "direct":
+        return "converted"
+    return str(record.get("mode") or "unknown")
+
+
 def planning_root(workspace: Path) -> Path:
     """Find the single plan permitted beneath .planning without selecting among rivals."""
     root = workspace / ".planning"
     if root.is_symlink() or not root.resolve().is_relative_to(workspace.resolve()):
         raise ValueError("Trial planning must stay within the workspace without a root symlink")
     candidates = set()
-    for pattern in ("codex-plan.md", "claude-plan.md", "plan.md", "sections/index.md"):
+    forge_marker = {"plan.md": _forge_plan_md, "status.json": _direct_record}
+    for pattern in ("codex-plan.md", "claude-plan.md", "plan.md", "sections/index.md", "status.json"):
         for marker in root.rglob(pattern):
             if marker.is_symlink() or not marker.resolve().is_relative_to(root.resolve()):
                 raise ValueError("Trial plan markers must be regular files inside .planning")
-            if marker.is_file() and (pattern != "plan.md" or _forge_plan_md(marker)):
+            if marker.is_file() and forge_marker.get(pattern, lambda _: True)(marker):
                 candidates.add(marker.parent.parent if pattern.startswith("sections/") else marker.parent)
     if len(candidates) > 1:
         raise ValueError("Trial contains multiple planning roots; cannot choose a completion result")
@@ -235,7 +261,7 @@ def workflow_summary(plugin_root: Path, workspace: Path, depth: str) -> int:
             if phase == "plan":
                 admitted = True
         report.update(admission_success=admitted, selected_depth=depth, planning_depth=resolved_depth,
-                      planning_dir=str(planning))
+                      planning_dir=str(planning), route=_route(planning))
         return original_print(report, 0 if report.get("success") is True else 1)
     finally:
         output.print_json = original_print

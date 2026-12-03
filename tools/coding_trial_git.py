@@ -24,13 +24,15 @@ def initialize_repository(workspace: Path, baseline: dict[str, str]) -> None:
         git("init", "--quiet", "--template=", "--initial-branch=trial")
         hooks = metadata / "disabled-hooks"
         hooks.mkdir()
+        (metadata / "info").mkdir(exist_ok=True)
+        empty = metadata / "info/empty"  # Not the null device, which Windows Git refuses as an exclude file.
+        empty.write_bytes(b"")
         for name, value in (("user.name", "Forge Trial"), ("user.email", "forge-trial@example.invalid"),
                             ("core.hooksPath", hooks.as_posix()), ("commit.gpgSign", "false"),
                             ("maintenance.auto", "false"), ("gc.auto", "0"),
-                            ("core.autocrlf", "false"), ("core.excludesFile", os.devnull),
-                            ("core.attributesFile", os.devnull)):
+                            ("core.autocrlf", "false"), ("core.excludesFile", empty.as_posix()),
+                            ("core.attributesFile", empty.as_posix())):
             git("config", "--local", name, value)
-        (metadata / "info").mkdir(exist_ok=True)
         (metadata / "info/exclude").write_text("/.planning/\n__pycache__/\n.pytest_cache/\n*.pyc\n*.pyo\n")
         paths = [name for name in sorted(baseline) if not name.startswith(".planning/")]
         if paths:
