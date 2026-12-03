@@ -1,6 +1,6 @@
 # Releases
 
-## 0.6.3 — renamed privileged handoff paths
+## 0.7.1 — renamed privileged handoff paths
 
 - The detached privileged APFS evidence handoff now uses `/var/db/unit12/dec075` as its evidence root, `/usr/local/share/unit12-prereqs/` for its receipts, `/usr/local/libexec/unit12-prereqs/` for the pinned Python and Git, and `/usr/local/libexec/unit12-gates/` for the S26 and S28 gate runners. The frozen root and verifier command digests, the [detached protocol](../skills/zagrosi-implement/references/detached-protocol.md) and the contract that pins it change with these paths.
 - Hosts provisioned for these handoffs need the following with the upgrade: prerequisites and gate runners installed at the new paths, sudo rules naming the new Python and runner paths, and re-issued receipts wherever a receipt records an old path. Each installed runner must still match its protected source byte for byte, so runner sources that reference the old paths need the same change.
@@ -9,6 +9,15 @@
 - New tests check that the frozen detached contract pins the current protocol file, and that the fixed command literals match the adapter's constants and the protocol.
 
 No model trials were run for this release.
+
+## 0.7.0 — user tests
+
+- [User tests](../skills/zagrosi-usertest/SKILL.md) (`zagrosi-forge:zagrosi-usertest`) exercise a running project the way its users would. Personas attempt goal-based tasks through the product's interface, CLI, HTTP API or simulator, built from the tree under test, in scratch directories and signed-out browser profiles. Findings are reproduced as untrusted reports and triaged; when implementation is authorized, each confirmed in-scope bug gets a failing user-visible check before its fix. `report.md` and redacted evidence stay outside the repository and record task outcomes (`passed`, `friction`, `failed`, `blocked`), findings and limits.
+- The packaged `forge-user-tester` agent runs each persona black-box from user-facing material only. In Claude Code it has no file-editing, nested-agent, skill or Claude in Chrome tools and starts without the project's `CLAUDE.md`; the shell and other browser and simulator tools remain, so its black-box and safety rules, including creating files only in its scratch and evidence directories, rest on instructions. Other hosts give a fresh subagent its instructions; without subagents the writer follows them itself and labels the report `self-run`.
+- Forge routes user-test requests to the new skill. Implement runs one user test before its final review and verification when asked, or at `standard` and `deep` for runnable user-facing changes, and reports user-facing changes no user test exercised. An agent user test never counts as delivery `acceptance` or verification evidence.
+- Doctor, Codex install verification and native trials expect six skills. Receipt history moved from Implement to the [verification reference](../skills/zagrosi-implement/references/verification.md#receipt-history).
+
+Runtime changes are limited to the doctor's skill list and regenerated manifests. No model trials were run for this release.
 
 ## 0.6.2 — smaller plugin package
 

@@ -218,7 +218,7 @@ def test_copied_package_preserves_codex_configuration_and_is_idempotent(package,
     assert unrelated in config.read_bytes()
     cache = Path(installed["cache"]["path"])
     for name in [*CLAUDE_FILES, ".codex-plugin/plugin.json", ".agents/plugins/marketplace.json",
-                 *(f"skills/zagrosi-{skill}/SKILL.md" for skill in ("forge", "project", "plan", "implement", "cleanup"))]:
+                 *(path.relative_to(package).as_posix() for path in (package / "skills").glob("*/SKILL.md"))]:
         assert (cache / name).read_bytes() == (package / name).read_bytes()
     before = config.read_bytes()
     assert run(command, tmp_path)["changed"] is False

@@ -112,17 +112,15 @@ hooks. Do not push, open PRs, deploy, or watch without existing authorization.
 
 ## Finish
 
-Review the diff and affected callers for justified cleanup. Reuse a fresh
-integration receipt from the last section; otherwise capture the full
-`test_command` once with `implement-verify` **without** `--section`. Run one final
-postflight without `--run-tests`. The receipt must match final code and contracts;
-later edits require refreshed verification.
-
-Ordinary verification preserves superseded receipt bytes under
-`implementation/verification/history/<receipt-stem>/<sha256>.json`, including
-bounded output tails. Identical bytes are stored once per scope; archives cannot
-establish run counts or cumulative execution time. Only current receipts determine
-completion. Archives are never pruned automatically.
+Before the returned postflight action, run one
+[user test](../zagrosi-usertest/SKILL.md) when asked, or at `standard` or `deep`
+for runnable user-facing changes. Review the diff and affected callers for
+justified cleanup. Reuse a fresh integration receipt from the last section;
+otherwise capture the full `test_command` once with `implement-verify`
+**without** `--section`. Run one final postflight without `--run-tests`. The
+receipt must match final code and contracts; later edits require refreshed
+verification. Only current receipts determine completion; superseded ones stay in
+[receipt history](references/verification.md#receipt-history).
 
 For externally run checks or inspection-only changes, explicitly label the source
 and outcome (`attestation` or `inspection`, `passed`) with actual evidence;
@@ -134,4 +132,5 @@ pair. Failed, skipped, or unknown checks block completion.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" postflight --phase implement --planning-dir "{planning_dir}" --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth "{depth}"
 ```
 
-Require success; report changes, verification, and residual risks.
+Require success; report changes, verification, residual risks, and user-facing
+changes no user test exercised.
