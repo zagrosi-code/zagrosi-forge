@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.5 — opt-in Direct route
+## 0.7.7 — opt-in Direct route
 
 - [Direct](../skills/zagrosi-implement/references/direct.md) runs a small change as one record: `status.json` with mode `direct` beside `notes.md`, with no plan contract, `sections/index.md` or per-section postflight. `direct --stage start` refuses, naming each reason, unless the target is a Git work tree with one owner and the request names no risk trigger (such as auth, payments, migration or a public interface), `risk:` tag, REQ ID, schema or public contract, camelCase names included.
 - Its stages leave red-to-green proof:
@@ -18,6 +18,30 @@
 - `tools/trial_matrix.py compare --direct` adds a Direct arm beside current lean and plain on the `summary` and `retry-queue` cases. The arm's prompt starts Direct with the case request, and its verdict counts only a Direct record or one converted from Direct. Direct stays opt-in until a run meets the [default bar](../examples/evals/coding/README.md#direct-arm).
 
 No model trials were run for this release.
+
+## 0.7.6 — exact Git paths and handoff routing
+
+- `patch-scope` and `implementation-drift` read Git's changed-file lists with `-z`, so non-ASCII, spaced and quoted names reach ownership checks exactly as Git stores them. Each byte of invalid UTF-8 or of a control character, such as a newline or a terminal escape, comes back as `\xNN` text and a backslash as `\\`, so names never print raw and two names never read alike. Before, an owned `src/café.py` came back C-quoted as `"src/caf\303\251.py"`: out of scope, with the owned path reported missing. `--diff-file` also decodes Git's quoting and reads spaced names whole from `diff --git`, `+++` and `rename to`/`copy to` header lines.
+- Only an argv that selects `implement-evidence-handoff` must match the handoff's exact shape. Before, any argument equal to that name, such as `status --path implement-evidence-handoff`, exited 2 with no output. Global options and `--` still select the handoff, so those forms stay refused.
+
+No model trials were run for this release.
+
+## 0.7.5 — debug route
+
+- New [`zagrosi-debug`](../skills/zagrosi-debug/SKILL.md) skill. Forge routes a bug, failing test, crash or regression whose cause is unknown to it: no fix without a proven root cause. A known cause still goes to Plan.
+- New `debug-record` command keeps `implementation/debug.json` beside the plan records, so a case survives session breaks:
+  - a symptom with a captured failing reproduction; it can be corrected while it is the case's only entry, and after that only following an escalation routed to the user
+  - ranked hypotheses, each with a falsifier
+  - append-only evidence that supports or refutes them, with captured runs when a command is given
+  - a root cause that cites its evidence, required before any fix or lesson
+  - fixes that pass only when their captured check and the symptom's reproduction both exit 0; a later failed fix, such as one that broke a wider check, reopens the case
+
+  A command that cannot start is refused, never recorded. Entries form a digest chain with a saved head, so a hand-edited, reordered or removed entry is refused.
+- After three failed fixes, Forge refuses another until an escalation records its route: question the design, use a stronger model, or ask the user.
+- A lesson records what would have caught the bug and when it applies, the hook for a future learning loop.
+- `status` shows the case. Its next action leads when the planning directory has no plan, while the cause is unknown, or when fixes must stop. Forge routes an unresolved case back to Debug, so its fix is still recorded.
+- Receipts ignore `implementation/debug.json` and its lock, so debug entries never stale them.
+- Doctor, Codex install verification and native trials expect seven skills.
 
 ## 0.7.4 — whole-change review at Finish
 
