@@ -82,6 +82,17 @@ def test_start_saves_one_record_and_says_why_direct_fits(run, workspace):
     assert len(saved["base_tree"]) in (40, 64) and saved["scope"]["lines"] == 0
     assert REQUEST in (planning / "notes.md").read_text()
     assert sorted(path.name for path in planning.iterdir()) == ["implementation", "notes.md", "status.json"]
+    assert any("public contract" in item for item in payload["criteria"])
+    # Git never reads the record's own files, including the lock held while it runs.
+    assert ".planning" not in git(workspace, "ls-tree", "-r", "--name-only", saved["base_tree"])
+
+
+@pytest.mark.parametrize("ignored", [".planning/", "implementation/", "*.json"])
+def test_git_skips_the_record_however_it_is_ignored(run, workspace, ignored):
+    (workspace / ".gitignore").write_text(f"__pycache__/\n{ignored}\n")
+    planning = started(run, workspace)
+    assert ".planning" not in git(workspace, "ls-tree", "-r", "--name-only", record(planning)["base_tree"])
+    assert step(run, planning, "red", *CHECK)[0] == 0
 
 
 @pytest.mark.parametrize(("text", "reason"), [
@@ -299,9 +310,23 @@ def test_a_later_red_reopens_proof_and_integration(run, workspace):
 def test_completion_needs_a_change_since_start(run, workspace):
     planning = started(run, workspace)
     assert step(run, planning, "baseline", *SUITE)[0] == 0
-    assert step(run, planning, "green", *SUITE)[0] == 0
+    code, payload = step(run, planning, "green", *SUITE)
+    assert code == 1 and payload["error_code"] == "direct-green" and "since start" in payload["error"]
     code, payload = step(run, planning, "integration", *SUITE)
     assert code == 1 and payload["error_code"] == "direct-integration"
+
+
+def test_every_red_needs_its_own_green(run, workspace):
+    planning = started(run, workspace)
+    assert step(run, planning, "red", *CHECK)[0] == 0
+    assert step(run, planning, "red", *EDGE)[0] == 0
+    (workspace / "src/labels.py").write_text("def trim(value):\n    return value.strip(' _')\n")
+    assert step(run, planning, "green", *EDGE)[0] == 0
+    code, payload = step(run, planning, "integration", *SUITE)
+    assert code == 1 and payload["error_code"] == "direct-integration"
+    assert run("status", "--path", str(planning))[1]["commands"]["next"][-len(CHECK):] == CHECK
+    assert step(run, planning, "green", *CHECK)[0] == 0
+    assert step(run, planning, "integration", *SUITE)[0] == 0
 
 
 def test_convert_keeps_unproven_work_open_and_flags_risk(run, workspace):
@@ -338,8 +363,10 @@ def test_convert_survives_a_pruned_starting_tree(run, workspace):
     git(workspace, "prune", "--expire=now")
     code, payload = step(run, planning, "integration", *SUITE)
     assert code == 1 and payload["error_code"] == "direct-record" and "pruned" in payload["error"]
-    assert step(run, planning, "convert")[0] == 0
-    assert record(planning)["sections"]["section-01-direct"]["files"] == ["src/labels.py"]
+    code, payload = step(run, planning, "convert")
+    assert code == 0 and "last stage measured" in payload["warning"]
+    entry = record(planning)["sections"]["section-01-direct"]
+    assert entry["files"] == ["src/labels.py"] and entry["state"] == "done" and entry["completed_at"]
 
 
 def test_a_failed_convert_can_be_retried(forge, run, workspace, monkeypatch):
@@ -359,7 +386,10 @@ def test_a_failed_convert_can_be_retried(forge, run, workspace, monkeypatch):
 def test_a_hand_edited_record_reports_its_shape(run, workspace, tmp_path):
     planning = started(run, workspace)
     saved = record(planning)
-    for change in ({"reds": [{"outcome": "failed"}]}, {"base_tree": f"--output={tmp_path / 'written'}"}):
+    red = {"command": ["x"], "tree": "t", "tree_after": "u", "outcome": "failed", "result": "", "at": "now"}
+    for change in ({"reds": [{"outcome": "failed"}]}, {"base_tree": f"--output={tmp_path / 'written'}"},
+                   {"reds": [{key: red[key] for key in ("command", "tree", "tree_after")}]},
+                   {"reds": [{**red, "command": [1]}]}):
         (planning / "status.json").write_text(json.dumps({**saved, **change}))
         code, payload = step(run, planning, "red", *CHECK)
         assert code == 1 and payload["error_code"] == "direct-record", change
@@ -378,6 +408,7 @@ def test_notes_belong_to_stages_that_record_them(run, workspace):
 
 def test_a_subdirectory_target_with_planning_outside_it(run, workspace, tmp_path):
     planning, target = tmp_path / "plans/direct", workspace / "src"
+    git(workspace, "config", "diff.noprefix", "true")  # The saved diff keeps a/ and b/ prefixes.
     code, payload = run("direct", "--planning-dir", str(planning), "--stage", "start", "--request", REQUEST,
                         "--target-dir", str(target))
     assert code == 0, payload

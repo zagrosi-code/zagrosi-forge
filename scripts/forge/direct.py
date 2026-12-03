@@ -28,15 +28,16 @@ DIFF = "implementation/code_review/whole-change.diff"
 ARCHIVE = "implementation/direct-record.json"
 CAPTURED = ("red", "baseline", "green", "integration")
 RULINGS = ("Whole-change rulings: ", "Not reviewed: ")
-UNRUNNABLE = (126, 127)  # Shells, and Forge when a command cannot spawn, report a check that never ran.
+UNRUNNABLE = (126, 127)  # POSIX shells, and Forge when a command cannot spawn, report a check that never ran.
 # Beyond state-first's triggers, Direct refuses these contract words.
 CONTRACT_RE = re.compile(r"\b(?:schemas?|public\s+contracts?)\b", re.I)
 OID_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # SHA-1 or SHA-256 object names
 CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 CRITERIA = [
-    "Git target: scope is measured against the tree Direct starts from",
+    "Git work tree: scope is measured against the tree Direct starts from",
     "one owner: no team coordination is configured",
-    "the request names no risk term, schema, public interface, risk: tag or REQ ID",
+    ("the request names no risk term, schema, public contract or interface, risk: tag or REQ ID; camelCase names "
+     "count word by word"),
     f"at most {LINE_LIMIT} changed lines and no risk-term path, checked at every stage",
 ]
 
@@ -46,7 +47,10 @@ def active(planning_dir: Path) -> bool:
 
 
 def _captured(value: Any) -> bool:
-    return isinstance(value, dict) and isinstance(value.get("command"), list) and isinstance(value.get("tree"), str)
+    """A check as Direct captured it: its argv, outcome, last output line, time and tree."""
+    return (isinstance(value, dict) and isinstance(value.get("command"), list)
+            and all(isinstance(part, str) for part in value["command"])
+            and all(isinstance(value.get(key), str) for key in ("outcome", "result", "at", "tree")))
 
 
 def load(planning_dir: Path) -> dict[str, Any]:
@@ -57,11 +61,13 @@ def load(planning_dir: Path) -> dict[str, Any]:
                        for key in ("request", "target_dir", "base_tree", "created_at"))
             or not OID_RE.fullmatch(record["base_tree"])  # It reaches git diff's argv.
             or not isinstance(record.get("scope"), dict) or not isinstance(record.get("reds"), list)
-            or not all(_captured(red) and isinstance(red.get("tree_after"), str) for red in record["reds"])
+            or not all(_captured(red) and isinstance(red.get("tree_after"), str)
+                       and isinstance(red.get("proven", False), bool) for red in record["reds"])
             or not all(_captured(record[key]) for key in ("baseline", "green", "final") if key in record)
             or not isinstance(record.get("review", {}), dict)):
         raise ValueError(f'{path} must be a regular file with version 1, mode "direct", request, target_dir, a Git '
-                         "object name as base_tree, created_at, reds and scope, whose checks keep their command and tree.")
+                         "object name as base_tree, created_at, reds and scope, whose checks keep the fields Direct "
+                         "captured.")
     return record
 
 
@@ -85,37 +91,46 @@ def _path_risks(path: str) -> list[str]:
     return sorted({*sections.risk_terms(words), *_contract_terms(words)})
 
 
-def _git(target: Path, *args: str, index: Path | None = None) -> str:
+def _git(target: Path, *args: str, index: Path | None = None, codes: tuple[int, ...] = (0,),
+         stdin: str | None = None) -> str:
     env = {**os.environ, "GIT_INDEX_FILE": str(index)} if index else None
-    result = subprocess.run(["git", *args], cwd=target, capture_output=True, encoding="utf-8",
+    result = subprocess.run(["git", *args], cwd=target, input=stdin, capture_output=True, encoding="utf-8",
                             errors="surrogateescape", env=env, timeout=120)
-    if result.returncode:
+    if result.returncode not in codes:
         raise ValueError(f"git {args[0]} failed: {(result.stderr or result.stdout).strip()}")
     return result.stdout
 
 
 def _own_files(planning_dir: Path, target: Path) -> list[str]:
-    """Pathspecs that leave this record's bookkeeping out of every diff; Git refuses them in add when ignored."""
+    """Pathspecs that keep this record's bookkeeping, and the lock held while it runs, out of Git's reads and diffs.
+
+    Git never reads an ignored path but refuses one even as an exclusion, so only the others are named.
+    """
     if not planning_dir.is_relative_to(target):
         return []
-    return [f":(exclude){(planning_dir / name).relative_to(target).as_posix()}" for name in state_first.BOOKKEEPING]
+    paths = [(planning_dir / name).relative_to(target).as_posix() for name in state_first.BOOKKEEPING]
+    ignored = _git(target, "check-ignore", "--stdin", "-z", codes=(0, 1),
+                   stdin="".join(f"{path}\0" for path in paths)).split("\0")
+    return [f":(exclude){path}" for path in paths if path not in ignored]
 
 
-def tree(target: Path) -> str:
-    """The working tree as a Git tree object, built in a scratch index; the real index, refs and files stay untouched."""
+def tree(planning_dir: Path, target: Path) -> str:
+    """The working tree without this record's own files, as a Git tree object built in a scratch index; the real
+    index, refs and files stay untouched."""
     index = Path(target, _git(target, "rev-parse", "--git-path", "index").strip())
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch) / "index"
         if index.is_file():
             shutil.copy2(index, copy)  # Its timestamp keeps Git's recheck of same-second edits.
-        _git(target, "add", "--all", "--", ".", index=copy)
+        _git(target, "add", "--all", "--", ".", *_own_files(planning_dir, target), index=copy)
         return _git(target, "write-tree", index=copy).strip()
 
 
 def _diff(planning_dir: Path, target: Path, base: str, current: str, *options: str) -> str:
     try:
         return _git(target, "diff", "--no-renames", "--relative", "--no-ext-diff", "--no-color", "--no-textconv",
-                    *options, base, current, "--", ".", *_own_files(planning_dir, target))
+                    "--src-prefix=a/", "--dst-prefix=b/", *options, base, current, "--", ".",
+                    *_own_files(planning_dir, target))
     except ValueError as exc:
         raise ValueError(f"Cannot compare with the starting tree {base}; Git may have pruned it ({exc}). "
                          "Convert with --stage convert, or start a new record.") from exc
@@ -123,7 +138,7 @@ def _diff(planning_dir: Path, target: Path, base: str, current: str, *options: s
 
 def scope(planning_dir: Path, target: Path, base: str) -> dict[str, Any]:
     """Lines and paths changed since start; edits that predate Direct and its own record never count."""
-    current = tree(target)
+    current = tree(planning_dir, target)
     files, lines = [], 0
     for row in filter(None, _diff(planning_dir, target, base, current, "--numstat", "-z").split("\0")):
         added, deleted, path = row.split("\t", 2)
@@ -153,15 +168,23 @@ def _step(value: Any, digest: str) -> dict[str, Any] | None:
     return {**shown, "fresh": value.get("tree") == digest}
 
 
+def _pending(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """Reds no passing green has rerun yet."""
+    return [red for red in record["reds"] if not red.get("proven")]
+
+
 def _source(record: dict[str, Any]) -> dict[str, Any] | None:
-    """The check green reruns: the latest red, else a passing baseline."""
-    return record["reds"][-1] if record["reds"] else _passed(record.get("baseline"))
+    """The check green reruns next: the latest pending red, else the latest red, else a passing baseline."""
+    reds = _pending(record) or record["reds"]
+    return reds[-1] if reds else _passed(record.get("baseline"))
 
 
 def _proven(record: dict[str, Any], files: list[str]) -> bool:
-    """A passing green reran its source check on a change since start; each red drops the green before it."""
-    green, source = _passed(record.get("green")), _source(record)
-    return bool(green and source and files and green["command"] == source["command"])
+    """On a change since start, a passing green reran every red, or the baseline when no red ran."""
+    green, baseline = _passed(record.get("green")), _passed(record.get("baseline"))
+    if not (green and files):
+        return False
+    return not _pending(record) if record["reds"] else bool(baseline and green["command"] == baseline["command"])
 
 
 def _next(planning_dir: Path, record: dict[str, Any], current: dict[str, str]) -> tuple[str, list[str] | None]:
@@ -169,8 +192,8 @@ def _next(planning_dir: Path, record: dict[str, Any], current: dict[str, str]) -
         return command("direct", "--planning-dir", str(planning_dir), "--stage", stage, *extra)
 
     if not record["scope"].get("within", True):
-        return ("the change outgrew Direct: convert in place, or undo the growth and rerun the stage, which measures "
-                "scope again", direct("convert"))
+        return (("the change outgrew Direct: convert in place, or undo the growth and rerun the stage, which "
+                 "measures scope again"), direct("convert"))
     if not _proven(record, record["scope"].get("files", [])):
         if source := _source(record):
             return "make the change, then rerun the check as green", direct("green", "--", *source["command"])
@@ -233,7 +256,7 @@ def postflight_report(planning_dir: Path, phase: str) -> dict[str, Any]:
         reviewed = isinstance(record.get("review"), dict)
         checks.extend([
             gates.direct_gate("direct-proof", proof, {"message": "Capture a failing red (or a passing baseline), make the "
-                              "change, then a passing green that reruns it."}),
+                              "change, then rerun each as a passing green."}),
             gates.direct_gate("final-verification", final is None, {"error": final, "final": record.get("final")}),
             gates.direct_gate("whole-change-review", reviewed, {"review": record.get("review"),
                               "message": "Record the whole-change rulings after the last integration run."})])
@@ -312,7 +335,7 @@ def _start(args: argparse.Namespace, planning_dir: Path) -> int:
         with verification._verification_lock(planning_dir):
             record = {"version": 1, "mode": MODE, "request": request,
                       "target_dir": state_first.stored_target(planning_dir, target),
-                      "base_tree": tree(target), "created_at": storage.now_iso(), "reds": [],
+                      "base_tree": tree(planning_dir, target), "created_at": storage.now_iso(), "reds": [],
                       "scope": {"lines": 0, "limit": LINE_LIMIT, "files": [], "risky_paths": [], "within": True}}
             current = state_first.observe_tree(planning_dir, target)
             state_first.write_status(planning_dir, record, current)
@@ -334,14 +357,19 @@ def _gate(stage: str, record: dict[str, Any], measured: dict[str, Any], argv: li
         source = _source(record)
         if not source:
             return "Capture a failing red first, or a passing baseline before editing non-test files."
-        if argv != source["command"]:
-            return f"Green reruns the {'latest red' if record['reds'] else 'baseline'} check: -- {shlex.join(source['command'])}"
-        if record["reds"] and source["tree_after"] == digest:
+        reds = [red for red in record["reds"] if red["command"] == argv]
+        reruns = bool(reds) if record["reds"] else argv == source["command"]
+        if not reruns:
+            return (f"Green reruns {'a red' if record['reds'] else 'the baseline'} check; next: -- "
+                    f"{shlex.join(source['command'])}")
+        if not measured["files"]:
+            return "Nothing changed since start; make the change first."
+        if reds and all(red["tree_after"] == digest for red in reds):
             return "Nothing changed since the red check ran; make the change first."
         return None
     if stage == "integration" and not _proven(record, measured["files"]):
-        return ("Integration follows a passing green that reran the latest red, or the baseline, on a change since "
-                "start; capture it first.")
+        return ("Integration follows a passing green for every red, or for the baseline, on a change since start; "
+                "capture it first.")
     return None
 
 
@@ -371,9 +399,13 @@ def _capture(args: argparse.Namespace, planning_dir: Path, record: dict[str, Any
                                        f"{check['outcome']}{suffix}.", check=check, **tails)
         check["tree_after"] = mutable_inputs.digest(after)  # Green needs a change beyond what the red run wrote.
         record["reds"].append(check)
-        record.pop("green", None)  # Each red needs its own green.
+        record.pop("green", None)  # Proof waits for a green after this red.
     else:
         record[key] = check
+        if stage == "green" and check["outcome"] == "passed":
+            for red in record["reds"]:
+                if red["command"] == argv and red["tree_after"] != check["tree"]:
+                    red["proven"] = True  # Rerun on a change since that red ran.
     payload: dict[str, Any] = {}
     if stage == "integration":
         record.pop("review", None)  # Rulings must follow the latest integration run.

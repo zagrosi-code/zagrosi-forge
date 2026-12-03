@@ -55,9 +55,10 @@ more investigation. Explain a depth change briefly. Every depth preserves the
 same behavior, ownership, and verification obligations. [State-first](../zagrosi-implement/references/state-first.md)
 lean is opt-in: use it only when the user asks or a state-first `status.json` exists.
 [Direct](../zagrosi-implement/references/direct.md) is opt-in too. When a change
-meets all its criteria (about 100 changed lines or fewer; none of its risk triggers,
-such as a public contract, schema, migration, auth or payments; one owner), say so
-in one line, naming each, and keep the default route unless the user opts in.
+meets all its criteria (a Git work tree; about 100 changed lines or fewer; none of
+its risk triggers, such as a public contract, schema, migration, auth or payments;
+one owner), say so in one line, naming each, and keep the default route unless the
+user opts in.
 
 An implementation request authorizes moving through planning and implementation;
 continue without asking again at each phase. A plan, audit, or review-only request

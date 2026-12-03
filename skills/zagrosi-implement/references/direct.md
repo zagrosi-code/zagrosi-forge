@@ -34,10 +34,11 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" direct --planning-dir "{planni
   does not count. Capture each new failing test this way.
 - A behavior-preserving change with no failing test captures `--stage baseline --
   <check>` before any non-test edit instead.
-- `green` reruns the latest red, or the baseline, and must pass on a tree changed
-  since that red ran. Each new red needs its own green.
-- `integration` follows that green on a change since start, runs the full suite and
-  saves the whole change, new files included, as `{planning_dir}/implementation/code_review/whole-change.diff`.
+- `green` reruns a red, or the baseline, and must pass on a tree changed since that
+  red ran. Every red needs a passing green that reran it; status names the next one.
+- `integration` follows a passing green for every red, or for the baseline, on a
+  change since start. It runs the full suite and saves the whole change, new files
+  included, as `{planning_dir}/implementation/code_review/whole-change.diff`.
 
 Each capture binds the tree it ran on. A failing green or integration stays
 recorded; fix and rerun it. `--notes` on a stage that records a check, or on

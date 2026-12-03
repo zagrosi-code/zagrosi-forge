@@ -124,7 +124,7 @@ def test_skills_describe_direct() -> None:
     # The router names why a change fits Direct but keeps the default route until the user opts in.
     router = " ".join((ROOT / "skills/zagrosi-forge/SKILL.md").read_text().split())
     assert "Direct `status.json` | [Direct](../zagrosi-implement/references/direct.md);" in router
-    for given in ("is opt-in too", f"about {forge.direct.LINE_LIMIT} changed lines or fewer",
+    for given in ("is opt-in too", "a Git work tree", f"about {forge.direct.LINE_LIMIT} changed lines or fewer",
                   "none of its risk triggers, such as a public contract, schema, migration, auth or payments; one owner",
                   "say so in one line, naming each", "keep the default route unless the user opts in"):
         assert given in router, given
