@@ -1,5 +1,15 @@
 # Releases
 
+## 0.7.26 — differential check for behavior-preserving cleanup
+
+- New `differential-check` helper command. It runs the probes declared in `{planning_dir}/differential-probes.json` on the base and on the change and compares canonicalized results. The base is the merge base with `--base`, by default the default branch; an unchanged tree is refused as proving nothing. Both sides are copies made the way the mutation gate makes them, secrets dropped unless kept with `--keep-env`; in the base copy every path the change touched returns to the base commit. Plan text never runs unseen: the first call lists every probe in full and returns `next_command` with `--approve` and the probes' digest.
+- Two probe kinds: **command probes** (literal argv, stdin and input files; exit code, stdout and stderr compared after declared `paths`, `timestamps`, `addresses` or regex normalizations) and **Python callable probes** (`module:function` with examples or a corpus; without either, up to 100 inputs generated from type hints of primitive and container types, edge samples first, fixed seed). Each probe runs twice on the base, which must agree with itself; a callable loaded from outside the copy, a result with no comparable state and a probe file that would replace a copy's file are errors.
+- Divergences are findings with a reproducer: the probe and the input, with both results. The record under `implementation/verification/differential.json` claims equivalence only for the exercised inputs it lists, and binds the probes, the base commit and the current sources by digest.
+- When probes are declared, final `postflight --phase implement` adds a `differential-equivalence` gate that fails on a divergence, a probe error, a missing or stale record (probes, base or sources changed), an edited record, or a record whose probes file was deleted.
+- The [cleanup skill](../skills/zagrosi-cleanup/SKILL.md) points to the new [differential check reference](../skills/zagrosi-cleanup/references/differential.md).
+
+No model trials were run for this release.
+
 ## 0.7.22 — lean route card and gated references
 
 - A one-page [lean route](../skills/zagrosi-forge/references/lean-route.md) gives a one-section `lean` run its command sequence, a section skeleton that passes the strict lean plan gates, and when to read each longer reference. Its one review runs on the [most capable tier](../skills/zagrosi-forge/references/providers.md#model-tiers), and its commands record the models that planned, wrote and reviewed. At `lean`, Forge's router sends a feature or a fix with a known cause there first; the card turns away state-first, Direct, detached and sealed runs. Plan and Implement send one lean section there instead of the plan and section formats and, when its fresh review saw the final diff and the integrity scan flags nothing, the whole-change review; a lean run builds the [review map](../skills/zagrosi-implement/references/review-map.md) only for a PR body. Cleanup's route now excludes any request with a new feature, bug fix or intended behavior change.

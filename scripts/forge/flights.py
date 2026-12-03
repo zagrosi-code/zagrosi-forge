@@ -365,10 +365,11 @@ def _implement_postflight_report(
         gates.append(_gates.direct_gate("integration-verification", integration["success"], integration))
         if (scan := integrity.postflight_report(planning_dir, target_dir)) is not None:
             gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
-        from . import mutation, sealed
+        from . import differential, mutation, sealed
 
         gates.extend(gate for gate in (sealed.gate(planning_dir, target_dir, final=True),
-                                       mutation.gate(planning_dir, target_dir)) if gate)
+                                       mutation.gate(planning_dir, target_dir),
+                                       differential.gate(planning_dir, target_dir)) if gate)
         if (lessons_report := lessons.check(target_dir)) is not None:
             gates.append(_gates.direct_gate("lessons", lessons_report["success"], lessons_report))
     if final and recording_status["pending_sections"]:
