@@ -169,6 +169,21 @@ def format_direct(payload: dict[str, Any]) -> list[str]:
     return lines
 
 
+def unproven_summary(section: str, entry: dict[str, Any]) -> str:
+    """One line: the section, its outcome and reason, then the requirement or failing check it cites."""
+    evidence = entry.get("evidence") if isinstance(entry.get("evidence"), dict) else {}
+    cited = [str(evidence["requirement"])] if evidence.get("requirement") else []
+    receipt = evidence.get("receipt")
+    if isinstance(receipt, dict):
+        command = receipt.get("command")
+        if not (isinstance(command, list) and all(isinstance(part, str) for part in command)):
+            command = "check"
+        verdict = (f"timed out after {receipt.get('seconds')} s" if receipt.get("outcome") == "timed_out"
+                   else f"exited {receipt.get('exit_code')}")
+        cited.append(f"`{pretty_command(command)}` {verdict}")
+    return f"{section} {entry.get('outcome')}: {entry.get('reason')}" + (f" [{'; '.join(cited)}]" if cited else "")
+
+
 def format_attestation(payload: dict[str, Any]) -> list[str]:
     lines = ["ZAGROSI FORGE ATTESTATION", f"Status: {plain_status(payload.get('success'))}"]
     if payload.get("statement_path"):
@@ -187,7 +202,8 @@ def format_attestation(payload: dict[str, Any]) -> list[str]:
 
 
 def format_workflow_details(payload: dict[str, Any]) -> list[str]:
-    lines = []
+    # Unproven sections lead, so the reader sees what is not done before any progress.
+    lines = [f"Unproven: {unproven_summary(section, entry)}" for section, entry in (payload.get("unproven_sections") or {}).items()]
     if "recorded" in payload:
         lines.append(f"Recorded: {'yes' if payload['recorded'] else 'no'}")
     if payload.get("section"):

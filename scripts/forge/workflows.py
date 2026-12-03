@@ -324,7 +324,8 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
                                                 progress=progress, admission=admission, target_dir=target_dir)
     readiness.pop("admission")
     selected = getattr(args, "section", None) or readiness["next_section"]
-    if selected and selected not in readiness["ready_sections"]:
+    # An unproven next_section is selected only to return its stop guidance.
+    if selected and selected not in readiness["ready_sections"] and selected != readiness["next_section"]:
         return _output.print_json({"success": False, "error": "Select a known, incomplete section whose predecessors are complete.",
                                    "section": selected, "ready_sections": readiness["ready_sections"]}, 1)
 
@@ -488,6 +489,8 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
             },
             1,
         )
+    if error := _state.reopen_error(planning_dir, args.section):
+        return _output.print_json({"success": False, "error_code": "section-unproven", "error": error, "section": args.section}, 1)
     compact = _markdown.is_lean_depth(_artifacts.planning_depth(planning_dir))
     verification = _markdown.normalize_repeated(args.verification)
     verification_result = verification_evidence.section_result(args, planning_dir, target_dir)
@@ -567,6 +570,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
         progress,
         dependencies,
         _state.completed_sections(planning_dir, state, target_dir=target_dir),
+        planning_dir=planning_dir,
     )
     payload = {
         "success": postflight is None or postflight["success"],
