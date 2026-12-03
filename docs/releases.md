@@ -2,7 +2,7 @@
 
 ## 0.7.28 — examples in the elicitation guide
 
-- The [elicitation](../skills/zagrosi-forge/references/elicitation.md) guide's Ask step sends a requirement with 2–3 plausible meanings to [examples](../skills/zagrosi-forge/references/examples.md), and the examples round counts as one question. The examples guide now puts its decision rows in the same `## Decisions` log.
+- In Plan, lean route included, the [elicitation](../skills/zagrosi-forge/references/elicitation.md) guide's Ask step sends a requirement with 2–3 plausible meanings to [examples](../skills/zagrosi-forge/references/examples.md), and the examples round counts as one question. Only Plan postflight checks a round, so Project notes such meanings in the split spec for Plan to settle, and other routes ask a plain question. The examples guide now puts its decision rows in the same `## Decisions` log.
 
 Runtime code is unchanged. No model trials were run for this release.
 
