@@ -77,7 +77,7 @@ def test_packet_rejects_invalid_source_mapping_without_writing(forge, tmp_path, 
     assert not (planning / ".forge/packets").exists()
 
 
-@pytest.mark.parametrize("mutation", ["missing-source", "wrong-source", "invalid-line", "hidden-source", "uncovered-source", "hidden-contract", "fenced-contract", "duplicate-id", "missing-expected", "unfinished", "explicit-id", "missing-owned", "blocked-review"])
+@pytest.mark.parametrize("mutation", ["missing-source", "wrong-source", "invalid-line", "hidden-source", "uncovered-source", "uncovered-code-span-line", "hidden-contract", "fenced-contract", "duplicate-id", "missing-expected", "unfinished", "explicit-id", "missing-owned", "blocked-review"])
 def test_invalid_mapping_cannot_admit(forge, tmp_path, capsys, mutation):
     planning = contract_plan(tmp_path / "plan")
     section = planning / "sections" / f"{SECTION}.md"
@@ -94,6 +94,8 @@ def test_invalid_mapping_cannot_admit(forge, tmp_path, capsys, mutation):
         source.write_text("<!-- Hidden implementation permission -->\n")
     elif mutation == "uncovered-source":
         source.write_text(source.read_text() + "Preserve empty input behavior.\n")
+    elif mutation == "uncovered-code-span-line":
+        source.write_text(source.read_text() + "```make check``` must stay green.\n")
     elif mutation == "hidden-contract":
         text = text.replace("## Contract", "<!--\n## Contract").replace("## Owned files", "-->\n## Owned files")
     elif mutation == "fenced-contract":
@@ -114,6 +116,14 @@ def test_invalid_mapping_cannot_admit(forge, tmp_path, capsys, mutation):
     for gate in ("lint-plan-artifacts", "traceability"):
         code, payload = invoke(forge, capsys, gate, "--planning-dir", str(planning), "--strict")
         assert code == 1, (mutation, gate, payload)
+
+
+def test_brief_line_starting_with_a_code_span_is_content(forge, tmp_path, capsys):
+    planning = contract_plan(tmp_path / "plan")
+    (planning / "spec.md").write_text("```normalize``` strips label edges (REQ-001).\n")
+    for gate in ("lint-plan-artifacts", "traceability"):
+        code, payload = invoke(forge, capsys, gate, "--planning-dir", str(planning), "--strict")
+        assert code == 0, (gate, payload)
 
 
 def test_source_code_example_ids_do_not_become_requirements(forge, tmp_path, capsys):

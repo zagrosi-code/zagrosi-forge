@@ -40,7 +40,7 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
     errors = ["Contract must have one heading and closed fences."] if len(contracts) != 1 or any(not closed for _, _, closed in blocks) else []
     rows = re.split(r"(?m)^###\s+(REQ-[A-Z0-9][A-Z0-9-]*)\s*$", "\n".join(prose))
     source_lines, source_ids = visible_source(_storage.read_text(source))
-    meaningful = {number for number, line in enumerate(source_lines, 1) if line.strip() and not line.lstrip().startswith(("```", "~~~"))}
+    meaningful = {number for number, line in enumerate(source_lines, 1) if line.strip() and not _markdown.markdown_fence_opening(line)}
     covered: set[int] = set()
     ids: list[str] = []
     source_spans: dict[str, tuple[int, int]] = {}
