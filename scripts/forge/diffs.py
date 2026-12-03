@@ -19,12 +19,19 @@ from . import storage as _storage
 _QUOTED_NAME = re.compile(r'"(?:[^"\\]|\\.)*"')
 _ESCAPE = re.compile(rb'\\([0-3][0-7]{2}|[abtnvfr"\\])')
 _ESCAPES = dict(zip(b'abtnvfr"\\', b'\a\b\t\n\v\f\r"\\'))
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# A backslash, control characters and undecodable bytes; each is escaped so no two names render alike.
+_UNPRINTABLE = re.compile(r"[\\\x00-\x1f\x7f-\x9f\udc80-\udcff]")
+
+
+def _escape(match: re.Match) -> str:
+    if match[0] == "\\":
+        return "\\\\"
+    return "".join(f"\\x{byte:02x}" for byte in match[0].encode("utf-8", "surrogateescape"))
 
 
 def _decoded(raw: bytes) -> str:
-    """UTF-8 name; undecodable bytes and control characters stay visible as escapes, never raw."""
-    return _CONTROL.sub(lambda match: f"\\x{ord(match[0]):02x}", raw.decode("utf-8", "backslashreplace"))
+    """UTF-8 name; a backslash reads `\\\\` and each byte of a control character or invalid UTF-8 `\\xNN`."""
+    return _UNPRINTABLE.sub(_escape, raw.decode("utf-8", "surrogateescape"))
 
 
 def git_name(name: str) -> str:

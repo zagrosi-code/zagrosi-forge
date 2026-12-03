@@ -91,7 +91,7 @@ TEST_MANIFEST = {
     "test_packet_coverage_output.py": "cfa377f0148f1794a2afef2b5cf8176c63ba77c55640f791952cba5cf2b864d5",
     "test_parallel_ownership.py": "e0265620b989847bb0dc8cf60d8d5d12f62941a357c145d8da7e21cb0b2a1224",
     "test_parsed_plan_reuse.py": "75e505429caf271a7c5ea536bd5be20fe3e10d0cd84f179bc3c81cd6e7f9dd88",
-    "test_patch_scope.py": "69430fa080751fd1e6ed2a2ffeb6cc5d502f84183e2206b1c0b3c1b2ff0d3a3c",
+    "test_patch_scope.py": "3e8e0e9086ecb757f920bcb6a466e31fc7cf016200ae69e6b68707957e6bbf5c",
     "test_pinner_reads.py": "0cff8d5a22643e517d26c84dde1b9d5b7efdad6e100c530f8205d76896ad9498",
     "test_plan_modes.py": "4640b7d2af1ee79398a27a41e117f23c6bf12cc0acdcc3eae3e92d7450b8c1ce",
     "test_plan_names.py": "f21e5d069e19c2d107e970b4d4413a43078985086bfb1df43c2c61082c04c4b2",

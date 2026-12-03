@@ -245,10 +245,14 @@ def test_implementation_drift_staged_excludes_unstaged_worktree_changes(tmp_path
     assert drift["out_of_scope"] == []
 
 
-# Windows forbids quotes and newlines in file names; Git C-quotes both, and every non-ASCII byte.
-# Control characters come back escaped, so no name can rewrite a terminal or forge a report line.
-UNUSUAL_NAMES = ["src/my file.py"] + ([] if os.name == "nt" else ['src/qu"ote.py', "src/new\nline.py"])
-REPORTED_NAMES = [name.replace("\n", "\\x0a") for name in UNUSUAL_NAMES]
+# Windows forbids quotes, backslashes and newlines in file names; Git C-quotes them, and every non-ASCII byte.
+# Control characters come back escaped, so no name can rewrite a terminal or forge a report line; a backslash
+# is escaped too, so a real newline and the literal text `\x0a` stay two names.
+UNUSUAL = {"src/my file.py": "src/my file.py"} | ({} if os.name == "nt" else {
+    'src/qu"ote.py': 'src/qu"ote.py', "src/new\nline.py": "src/new\\x0aline.py",
+    "src/new\\x0aline.py": "src/new\\\\x0aline.py"})
+UNUSUAL_NAMES = list(UNUSUAL)
+REPORTED_NAMES = list(UNUSUAL.values())
 OWNED_NAMES = "# Section\n\n## Owned files\n- src/café.py\n- src/naïve.py\n"
 # Default Git settings: a user's quotePath, diff prefixes or external diff must not change these results.
 GIT_ENV = {**{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
@@ -326,7 +330,7 @@ def test_patch_scope_reads_diff_file_paths_exactly(tmp_path: Path) -> None:
     git(repo, "mv", "src/a b.py", "src/c d.py")
     git(repo, "mv", "src/resume.py", "src/résumé.py")  # unquoted old name, quoted new name
     git(repo, "add", "-A")
-    expected = sorted(name.replace("\n", "\\x0a") for name in [
+    expected = sorted(UNUSUAL.get(name, name) for name in [
         *edited, "docs/new file.md", "old name.py", "src/c d.py", "src/copy of base.py", "src/résumé.py"])
     section_file = tmp_path / "section-01-names.md"
     section_file.write_text(OWNED_NAMES, encoding="utf-8")
@@ -341,8 +345,12 @@ def test_patch_scope_reads_diff_file_paths_exactly(tmp_path: Path) -> None:
 
 def test_diff_file_names_stay_printable(tmp_path: Path) -> None:
     # A Latin-1 byte and a terminal title escape, as Git C-quotes them; neither may reach output raw.
+    # Escapes name raw bytes and a backslash is escaped, so U+0085 and a lone 0x85 byte stay distinct.
     diff_file = tmp_path / "names.diff"
     diff_file.write_text('diff --git "a/caf\\351.py" "b/caf\\351.py"\n'
+                         'diff --git "a/back\\\\slash.py" "b/back\\\\slash.py"\n'
+                         'diff --git "a/nel\\302\\205.py" "b/nel\\302\\205.py"\n'
+                         'diff --git "a/raw\\205.py" "b/raw\\205.py"\n'
                          'diff --git "a/x\\033]0;t\\a.py" "b/x\\033]0;t\\a.py"\n'
                          'diff --git a/gone.py b/gone.py \n'
                          "deleted file mode 100644\n", encoding="utf-8")
@@ -350,7 +358,8 @@ def test_diff_file_names_stay_printable(tmp_path: Path) -> None:
     section_file.write_text(OWNED_NAMES, encoding="utf-8")
     args = ("patch-scope", "--section-file", str(section_file), "--diff-file", str(diff_file))
 
-    assert forge(*args)["changed_files"] == ["caf\\xe9.py", "gone.py", "x\\x1b]0;t\\x07.py"]
+    assert forge(*args)["changed_files"] == ["back\\\\slash.py", "caf\\xe9.py", "gone.py", "nel\\xc2\\x85.py",
+                                             "raw\\x85.py", "x\\x1b]0;t\\x07.py"]
     pretty = run_raw("--pretty", *args, env=GIT_ENV)
     assert "Traceback" not in pretty.stderr and "\x1b" not in pretty.stdout and "caf\\xe9.py" in pretty.stdout
 
