@@ -72,8 +72,8 @@ When the user requests multiple providers/models, or another provider's perspect
 addresses a concrete risk, use [provider reviews](references/providers.md).
 Keep one primary writer and consolidate findings into the existing review.
 Never substitute another provider/model silently or treat reviewer agreement as
-proof that tests pass. Run delegated agents, and any fix attempt after a failed
-one, on the [model tier](references/providers.md#model-tiers) their role sets.
+proof that tests pass. Run delegated agents on the
+[model tier](references/providers.md#model-tiers) their role sets.
 
 For a PR that delivers part of a larger plan, use [section groups](../../docs/section-groups.md)
 to reserve and verify its sections. For stacked PRs or environment handoffs, use

@@ -102,33 +102,40 @@ def test_delegated_agents_pick_models_by_role() -> None:
     for rule in ("| Locating code and bounded research questions | Fast |",
                  "| Section review, unless the plan has one section | Mid |",
                  ("| The whole-change review and its re-review; the section review of a one-section plan, which "
-                  "replaces it; Debug's `model` escalation; a fix attempt after a failed one | Most capable |"),
+                  "replaces it; Debug's `model` escalation; a Debug fix attempt after a failed one | Most capable |"),
                  "The session doing the work keeps the model the user chose, and so do roles the table does not name.",
-                 "to a fresh subagent on the most capable tier, unless this session already runs on it.",
+                 ("When a Debug fix fails, give the next attempt, with its check and what was tried, to a fresh "
+                  "subagent on the most capable tier, unless this session already runs on it."),
                  "`provider-review --model` takes only an exact model ID, never an alias.", "replaces the default",
-                 # The brief: an unavailable tier fails visibly, and no step falls back to another model unasked.
-                 ("Never swap models silently. If a tier's model is unavailable or refused, keep the error, tell the "
-                  "user which tier failed, and ask before running that step on another model."),
-                 "run on its default, but ask first if the user named a model for that tier.",
+                 # The brief: fail visibly, matching the provider rule, which asks only when the user required
+                 # that provider and otherwise goes on with the gap noted.
+                 ("Never swap models silently. A tier's default is Forge's choice: if that model is unavailable or "
+                  "refused, run the step on the host default, say which tier was missing, and record the model that ran."),
+                 ("A model the user names is their selection: if it is unavailable or refused, or the host cannot "
+                  "choose a subagent's model, keep the error and ask before running the step on another, as for a "
+                  "required provider below. Otherwise, where the host cannot choose, run on its default."),
+                 "in the request or in agent instructions such as `CLAUDE.md` or `AGENTS.md`, replaces the default.",
                  # Claude Code's Agent result names no model, so the model passed is the next best record.
                  "Record the model that ran: the ID the host reports, else the model you passed, else `host default`.",
                  "`plan-setup --model` for a new plan's planner", "`implement-record-section --model`",
-                 "naming each if several wrote it", "`--review-model`", "the whole-change findings and rulings",
+                 "repeated for each if several wrote it", "`--review-model`", "the whole-change findings and rulings",
                  "`--escalation` for Debug's `model` route",
-                 "State-first plans and detached implementation records keep fixed formats and refuse the model flags."):
+                 ("State-first plans and detached implementation records keep fixed formats: `plan-setup "
+                  "--state-first` and a detached `implement-record-section` refuse the model flags.")):
         assert rule in tiers, rule
     assert "Pick its model by [tier](#model-tiers)." in providers
     # Each role reaches its tier from where it runs: research, the rulings, a failed Debug fix and its
-    # escalation, and any fix the router starts.
+    # escalation, and the delegated agents the router starts.
     link = "references/providers.md#model-tiers)"
     for path, phrase in (("skills/zagrosi-plan/references/research.md", "Run them on the Fast [model tier](../../zagrosi-forge/"),
                          ("skills/zagrosi-implement/references/finish-review.md",
                           "with the reviewer's model as [model tiers](../../zagrosi-forge/"),
                          ("skills/zagrosi-debug/SKILL.md",
-                          "Record `--failed` when a fix fails or breaks other checks; retry on the [most capable tier](../zagrosi-forge/"),
-                         ("skills/zagrosi-debug/SKILL.md", "`model`: give the record to a fresh subagent on the [most capable model](../zagrosi-forge/"),
-                         ("skills/zagrosi-forge/SKILL.md",
-                          "Run delegated agents, and any fix attempt after a failed one, on the [model tier](")):
+                          # One failed attempt is one entry: a check that fails records it already.
+                          ("Record `--failed` instead when a fix does not hold or later breaks other checks; retry on "
+                           "the [most capable tier](../zagrosi-forge/")),
+                         ("skills/zagrosi-debug/SKILL.md", "`model`: hand the record to a fresh [most capable](../zagrosi-forge/"),
+                         ("skills/zagrosi-forge/SKILL.md", "Run delegated agents on the [model tier](")):
         assert phrase + link in " ".join((ROOT / path).read_text().split()), path
     plan = (ROOT / "skills/zagrosi-plan/SKILL.md").read_text()
     assert '--depth "{depth}" --model "{model}"' in plan and "`{model}` is your own model ID, as the host reports it, or `host default`." in plan
@@ -274,7 +281,8 @@ def test_finish_reviews_whole_change_once() -> None:
     assert "review the whole change once" in review
     assert "../../zagrosi-forge/references/providers.md#same-host-review" in review and "most capable" in review
     # A single section's fresh review already saw the whole change.
-    assert ("Skip it for a plan with one section whose fresh-context review saw the final diff, and save "
+    assert ("Skip it for a plan with one section whose fresh-context review, on this review's [model tier]"
+            "(../../zagrosi-forge/references/providers.md#model-tiers), saw the final diff, and save "
             "`Not reviewed: one section, reviewed fresh` and that section's deferrals as its rulings.") in review
     # Saved events, not capture times, decide where a resumed session continues.
     for resume in ("`whole_change_review.state`", "`whole_change_review.notes` holds them",

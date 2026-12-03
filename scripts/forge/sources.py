@@ -115,7 +115,7 @@ TEST_MANIFEST = {
     "test_release_identity.py": "2a2bbbd03bc07e7ece8b6c5f1f4c6ae7d271b7bfa41a0f8fe218da14c2e232db",
     "test_repository_paths.py": "3d8e63aa6ab85c4a5b7db1c0de6c3409a81f3f5ab831122333ebceeb2deece68",
     "test_required_delivery.py": "7a38db0eb7d4031e2686ca73d8f9e40900943c3618df73fad6ebc45028e45789",
-    "test_resume_context.py": "e2c9684172c54b132cd84dd6521e7745775d0b685bf4bbdfd93a028d308cb379",
+    "test_resume_context.py": "8b170248ccb2f798e67c925b68a44b00540bc370d763c07f0c585f3163f042db",
     "test_resume_guidance.py": "47b7dec34868ecff68296b11db9becaefa682f920a024a3308ad1a3ea17851d1",
     "test_retry_trial.py": "7dc38231f6157837bf5c4f6c428bb974c84971415cd55d2de751077559194a74",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
@@ -164,7 +164,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "6474f2739c18ee2da1cc746accc0330fd57ad94456401eb3f311462993cb5f47",
     "test_workflow_sequences.py": "7a9fd3be2278fc3f3f97739aa438cf73380fc92261ca42fa59a4d8dd72353672",
-    "test_zagrosi_skills.py": "bdc382516d6384c9abe2037a6010457fb8c20de615e327d0369cd549ef2ff634"
+    "test_zagrosi_skills.py": "ae5b7952c4296584c2647ed2ff988e6f47ef4d825bb62c2370be91aa50676106"
 }
 # END TEST MANIFEST
 

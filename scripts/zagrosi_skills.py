@@ -158,13 +158,13 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 # BEGIN RUNTIME MANIFEST
 RUNTIME_MANIFEST = {
     "forge/__init__.py": "f6b2a10e6ee7118cac49c823f53216f5952058d206db18bf681db53864afa73f",
-    "forge/actions.py": "95262b36b7f89cf5168e554ea0cc10158c6412cfaf0a25a322ea319e2a7af416",
+    "forge/actions.py": "a38f40fd5aa157288db460f36e8ec7196f3f3388c90aaaa2f0fc4d640e30e2d7",
     "forge/artifacts.py": "a3aa143c22b20418a312343adacc9de5b898b01ce30c07fd745a708ad96eb4b3",
     "forge/authority.py": "dc3b592eeb2deba8e5778887f68c1435c4b04a7b215bc6b7f028c8a995563b41",
     "forge/build_measurements.py": "6ff2d3ac787003271ddfdc51e29d17836498d75947663bbd05ebd77299e76fa8",
     "forge/capabilities.py": "ebef1571dc7a3c2a2ea5a2559270e4fda63effc0aedfcd69e732332df1d1b10a",
     "forge/child_process.py": "eb9d2fc2a5b629a6d6fab96940e5c0baa935c78eb5dc2f53effe77eec7dfaf95",
-    "forge/cli.py": "122a096297374d68dbb1a987dc10d57661a28086587ad9c1f79790d0ac32242e",
+    "forge/cli.py": "a9e1f6fd42c6836880ccf6eed34119f7aa7418c75a51d71b6584f465c53db2da",
     "forge/codex_config.py": "9df770ee4f828c1664aa9a66beb2ec8ea73da8923ba84257350acfd031414ae9",
     "forge/command_args.py": "46ec41dc6480f0a0ba5220cc4d73044c5f6ddd70d80b5b7af1c0016c9c7fa8d7",
     "forge/compatibility.py": "c9c7159f6605d5f79378db7f3694cda7fbce9020abc6a773483c7aa632b58d4b",
@@ -224,7 +224,7 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "f236e0929ae1da8ebbca485e4298dc25595b51d97ebdf261ca69611fa6d72959",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "d33001257077a68ce944f4b075fd662c68b8ef20a98aa6aa0faf2be8e51fb83d",
+    "forge/sources.py": "7edd0161686daf2ef38191859861b988d573192420ce8bc9c3d26f2311922361",
     "forge/state.py": "4c47e323d0465be6462d2c7428267cfbdacd07670eed1f4405081ce97db55a2f",
     "forge/state_first.py": "59b50fbb8eb5918b4dae6c125b56947404963f2fdcf3a293957adc1b0c12b7d3",
     "forge/status.py": "126e385d1d9bf0281409c181f08fb4ebafd0fb613b12f392786c9bebd95357b7",
@@ -244,7 +244,7 @@ RUNTIME_MANIFEST = {
     "forge/validation.py": "cf7e01e88c9b563dbc2f4f753c06e10c0f1b865f6b64ec2849db9f3d201c8224",
     "forge/verification.py": "3219445b580dde839e1e5b8febf314f383bbe406383d9258de1088e5100fa586",
     "forge/verification_allowance.py": "a380e9271095e919b98ecd24d77e68e01e252897e613190810db6e09ef050c28",
-    "forge/workflows.py": "e3748f2bd213ce5d9c91100573aea09581c162ec2236660b31d7e1c060076613"
+    "forge/workflows.py": "c428c7abe1cfe35d80d5f0d6432fa50687736d274ee547476eecc381cafbec15"
 }
 # END RUNTIME MANIFEST
 

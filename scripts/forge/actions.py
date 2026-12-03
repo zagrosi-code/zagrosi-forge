@@ -99,7 +99,7 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
             "--file", "<changed-file>", "--model", "<model>", "--review-model", "<review-model>",
             "--flight", "strict" if pending else "off",
         )
-        payload["record_inputs"] = "Capture the authorized targeted checks with verify_section, then replace record placeholders with actual pass/fixed review, changed files, and the models that wrote and reviewed the section as the host reports them, or host default. The receipt must still match current inputs."
+        payload["record_inputs"] = "Capture the authorized targeted checks with verify_section, then replace record placeholders with actual pass/fixed review, changed files, and the models that wrote and reviewed the section: the ID the host reports, else the model passed, else host default. The receipt must still match current inputs."
         commands["verify_section"] = command("implement-verify", "--planning-dir", str(planning_dir),
                                              "--target-dir", target, "--section", section, "--", "<command>", "<argument>")
         payload["record_options"] = {"--test-file": "Repeat for actual changed test files.",

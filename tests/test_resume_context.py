@@ -159,7 +159,7 @@ def test_returned_record_command_preserves_paths_depth_and_evidence(forge, tmp_p
     values = {"<review-status>": "pass", "<changed-file>": "src/labels.py", "<model>": "claude-opus-5-5",
               "<review-model>": "host default"}
     args = forge.cli.build_parser().parse_args([values.get(arg, arg) for arg in command[2:]])
-    assert (args.model, args.review_model) == ("claude-opus-5-5", "host default")
+    assert (args.model, args.review_model) == (["claude-opus-5-5"], ["host default"])
     assert args.sections_dir == str(planning / "sections")
     assert args.target_dir == str(root)
     assert args.depth == depth
@@ -364,18 +364,30 @@ def test_unfilled_models_are_refused_before_recording(forge, workspace, capsys, 
     root, planning = workspace
     code, result = record(forge, capsys, root, planning, flag, value)
     assert code == 1 and result["error_code"] == "invalid-model", result
-    assert flag in result["error"]
+    assert flag in result["error"] and "the ID the host reports, else the model passed, else host default" in result["error"]
     state = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())
     assert state["completed_sections"] == {}
 
 
-def test_model_refusals_come_first_and_name_every_flag(forge, tmp_path, capsys):
+def test_records_name_each_model_when_several_ran(forge, workspace, capsys):
+    root, planning = workspace
+    code, result = record(forge, capsys, root, planning, "--model", "claude-sonnet-5-5", "--model", "<model>")
+    assert code == 1 and result["error_code"] == "invalid-model", result
+    code, result = record(forge, capsys, root, planning, "--model", "claude-sonnet-5-5", "--model", " claude-opus-5-5",
+                          "--review-model", "claude-opus-5-5")
+    assert code == 0, result
+    saved = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"][SECTION]
+    assert (saved["model"], saved["review_model"]) == ("claude-sonnet-5-5, claude-opus-5-5", "claude-opus-5-5")
+
+
+def test_model_refusals_come_first_and_name_every_flag(forge, tmp_path, capsys, monkeypatch):
     planning = make_plan(tmp_path / ".planning")
     code, result = record(forge, capsys, tmp_path, planning, "--model", "<model>", "--review-model", "<review-model>")
     assert code == 1 and result["error_code"] == "invalid-model", result
     assert "--model" in result["error"] and "--review-model" in result["error"]
     assert not (planning / "implementation").exists()  # refused before the state lock
-    # Detached records keep their pinned format, so they refuse even a filled model.
+    # Detached records keep their pinned format, so they refuse even a filled model on a host that runs them.
+    simulate_detached_host(monkeypatch, forge, "posix")
     code, result = invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
                           "--implementation-root", str(tmp_path / "missing"), "--section", SECTION,
                           "--model", "claude-opus-5-5")

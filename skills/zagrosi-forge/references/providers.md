@@ -46,9 +46,9 @@ keeps the model the user chose, and so do roles the table does not name.
 |---|---|
 | Locating code and bounded research questions | Fast |
 | Section review, unless the plan has one section | Mid |
-| The whole-change review and its re-review; the section review of a one-section plan, which replaces it; Debug's `model` escalation; a fix attempt after a failed one | Most capable |
+| The whole-change review and its re-review; the section review of a one-section plan, which replaces it; Debug's `model` escalation; a Debug fix attempt after a failed one | Most capable |
 
-When a fix fails its check, give the next attempt, with that check and what was
+When a Debug fix fails, give the next attempt, with its check and what was
 tried, to a fresh subagent on the most capable tier, unless this session already
 runs on it.
 
@@ -56,21 +56,25 @@ Where the host lets you choose a subagent's model, map each tier to one it
 offers. In Claude Code, pass `Agent` a `model`: `haiku` for Fast, `sonnet` for
 Mid, and the most capable it lists, such as `opus`. `provider-review --model`
 takes only an exact model ID, never an alias. A model the user names for a tier,
-in the request or in the repository's agent instructions such as `CLAUDE.md` or
-`AGENTS.md`, replaces the default.
+in the request or in agent instructions such as `CLAUDE.md` or `AGENTS.md`,
+replaces the default.
 
-Never swap models silently. If a tier's model is unavailable or refused, keep
-the error, tell the user which tier failed, and ask before running that step on
-another model. Where the host cannot choose a subagent's model, run on its
-default, but ask first if the user named a model for that tier.
+Never swap models silently. A tier's default is Forge's choice: if that model is
+unavailable or refused, run the step on the host default, say which tier was
+missing, and record the model that ran. A model the user names is their
+selection: if it is unavailable or refused, or the host cannot choose a
+subagent's model, keep the error and ask before running the step on another, as
+for a required provider below. Otherwise, where the host cannot choose, run on
+its default.
 
 Record the model that ran: the ID the host reports, else the model you passed,
 else `host default`. Use `plan-setup --model` for a new plan's planner,
-`implement-record-section --model` for a section's writer, naming each if
+`implement-record-section --model` for a section's writer, repeated for each if
 several wrote it, and `--review-model` for its reviewer, the whole-change
 findings and rulings for their reviewer, and `--escalation` for Debug's `model`
-route. State-first plans and detached implementation records keep fixed formats
-and refuse the model flags.
+route. State-first plans and detached implementation records keep fixed formats:
+`plan-setup --state-first` and a detached `implement-record-section` refuse the
+model flags.
 
 ## Native authentication
 
