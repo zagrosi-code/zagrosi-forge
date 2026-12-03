@@ -1,6 +1,6 @@
 # Build measurements
 
-Use `build-report` to see what Forge measured while a plan was being implemented. It reads the selected plan and any observations you explicitly supply. It does not run a check, contact a provider, or inspect your chat history.
+Use `build-report` to see what nicodeen measured while a plan was being implemented. It reads the selected plan and any observations you explicitly supply. It does not run a check, contact a provider, or inspect your chat history.
 
 ```sh
 python3 scripts/zagrosi_skills.py build-report --planning-dir plans/import
@@ -28,6 +28,6 @@ python3 scripts/zagrosi_skills.py build-report --planning-dir plans/import \
   --review section-01-parse provider-review.json
 ```
 
-Supported files include Forge's `provider-review` JSON, native Codex execution JSONL with a thread ID and turn results, Codex rollout JSONL with session metadata, cumulative token usage and task completion, and Claude JSON or stream JSONL with a session ID. Claude result totals use per-model usage when available, including cache reads and writes. Codex input tokens already include cached inputs. Cached inputs are a subset of `input_tokens`. Aggregate context usage expresses tokens processed across requests, not peak context-window occupancy.
+Supported files include nicodeen's `provider-review` JSON, native Codex execution JSONL with a thread ID and turn results, Codex rollout JSONL with session metadata, cumulative token usage and task completion, and Claude JSON or stream JSONL with a session ID. Claude result totals use per-model usage when available, including cache reads and writes. Codex input tokens already include cached inputs. Cached inputs are a subset of `input_tokens`. Aggregate context usage expresses tokens processed across requests, not peak context-window occupancy.
 
-Repeated copies of a native session, cumulative checkpoints, or streaming updates to one Claude message count once. A provider review with a native session ID can be paired with its original transcript. Contradictory session totals, interrupted runs, missing provider fields or missing section attribution leave complete totals unknown. The same session cannot be charged to two sections. Older Forge review files without a unique execution ID can establish an observed review, while their exact round count stays unknown. The report never includes conversation text or provider output.
+Repeated copies of a native session, cumulative checkpoints, or streaming updates to one Claude message count once. A provider review with a native session ID can be paired with its original transcript. Contradictory session totals, interrupted runs, missing provider fields or missing section attribution leave complete totals unknown. The same session cannot be charged to two sections. Older nicodeen review files without a unique execution ID can establish an observed review, while their exact round count stays unknown. The report never includes conversation text or provider output.
