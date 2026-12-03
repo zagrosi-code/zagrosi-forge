@@ -258,7 +258,8 @@ def mutable_admitted_readiness(planning_dir: Path, *, state=None, profile=None, 
 
     state = load_implementation_state(planning_dir) if state is None else validate_implementation_state(state, implementation_state_path(planning_dir))
     progress = _sections.check_section_progress(planning_dir) if progress is None else progress
-    admission = flights.plan_admission_report(planning_dir, profile=actions.implementation_profile(planning_dir, profile)) if admission is None else admission
+    admission = flights.plan_admission_report(planning_dir, profile=actions.implementation_profile(planning_dir, profile),
+                                              target_dir=target_dir) if admission is None else admission
     readiness = mutable_readiness_snapshot(
         {**progress, "sections": progress.get("sections", [])},
         _sections.dependency_graph(planning_dir, progress), completed_sections(planning_dir, state, target_dir=target_dir),

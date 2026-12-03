@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shlex
+import sys
 
 import pytest
 
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
+from test_compatibility_workflows import workspace, write_checks
 
 
 @pytest.fixture
@@ -192,3 +195,91 @@ def test_provider_preflight_keeps_uncertainty_visible(forge):
     assert "CLI: unknown (2.1.285)" in pretty
     assert "Help does not validate arguments." in pretty
     assert "authentication: unchecked" in pretty
+
+
+INTERPRETER = "python" if os.name == "nt" else "python3"
+
+
+def agent_run(forge, capsys, *args):
+    code, raw = invoke(forge, capsys, *args)
+    return code, json.loads(raw)
+
+
+def setup_args(*extra):
+    return ("implement-setup", "--sections-dir", "planning/sections", "--target-dir", "target", "--flight", "off", *extra)
+
+
+def test_agent_view_keeps_next_command_and_drops_echoes(forge, tmp_path, capsys, monkeypatch):
+    target = workspace(tmp_path)[1]
+    monkeypatch.chdir(tmp_path)
+    code, raw = invoke(forge, capsys, *setup_args())
+    full = json.loads(raw)
+    assert code == 0 and full["commands"]["record"][:2] == [INTERPRETER, str(forge.package.CLI_PATH)]
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert invoke(forge, capsys, *setup_args("--full-output")) == (code, raw)
+
+    view_code, view = agent_run(forge, capsys, *setup_args())
+    prefix = f'{INTERPRETER} "{forge.package.CLI_PATH}" '
+    assert view_code == 0 and view["next_command"].startswith(prefix)
+    assert view["next_command"][len(prefix):].replace("'", "").split() == [
+        "implement-verify", "--planning-dir", "planning", "--target-dir", "target", "--section", SECTION,
+        "--stage", "baseline", "--", "<command>", "<argument>"]
+    assert view["packet"] == {"content": full["packet"]["content"]}
+    assert view["next_action"] == full["next_action"]
+    assert not {"commands", "config_path", "git", "ready_sections", "record_options", "section_progress",
+                "sections_dir", "state_path", "target_dir"} & set(view)
+
+    write_checks(target)
+    checks = ["--", sys.executable, "-B", str(target / "tests/callers.py")]
+    assert invoke(forge, capsys, "implement-verify", "--planning-dir", "planning", "--target-dir", "target",
+                  "--section", SECTION, "--stage", "baseline", *checks)[0] == 0
+    code, candidate = agent_run(forge, capsys, "next-section", "--planning-dir", "planning")
+    assert code == 0 and candidate["next_command"].endswith(" --stage candidate " + shlex.join(checks))
+
+
+def test_agent_view_sends_each_packet_once(forge, tmp_path, capsys, monkeypatch):
+    write_checks(workspace(tmp_path)[1])
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CODEX_THREAD_ID", "agent-thread")
+    assert agent_run(forge, capsys, *setup_args())[1]["packet"]["content"]
+    code, activated = agent_run(forge, capsys, *setup_args("--section", SECTION))
+    assert code == 0 and activated["next_command"] and activated["packet"] == forge.output.PACKET_SENT
+    # A fresh session may start with next-section before any progress exists.
+    code, fresh = agent_run(forge, capsys, "next-section", "--planning-dir", "planning")
+    assert code == 0 and fresh["next_command"] and fresh["packet"]["content"]
+
+    code, progress = agent_run(forge, capsys, "implement-progress", "--planning-dir", "planning", "--section", SECTION,
+                               "--stage", "red", "--command", "pytest", "--result", "1 failed")
+    assert code == 0 and progress == {"success": True, "event_count": 1, "planning_dir": "planning"}
+    code, resumed = agent_run(forge, capsys, "next-section", "--planning-dir", "planning")
+    assert code == 0 and resumed["resume"]["stage"] == "red" and resumed["packet"]["content"]
+    code, reactivated = agent_run(forge, capsys, *setup_args("--section", SECTION))
+    assert code == 0 and reactivated["resume"]["stage"] == "red" and reactivated["packet"]["content"]
+    code, typo = agent_run(forge, capsys, "implement-progress", "--planning-dir", "planning", "--section", "section-1",
+                           "--stage", "red", "--command", "pytest", "--result", "1 failed")
+    assert code == 0 and typo["event"]["snapshot_error"]
+
+
+def test_agent_view_dedupes_files_and_omits_passed_gates(forge, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    plan = str(tmp_path / "plan" / "codex-plan.md")
+    passed = {"name": "lint-plan", "success": True, "score": 100}
+    failed = {"name": "traceability", "success": False, "payload": {"findings": [{"code": "orphan-sections"}]}}
+    view = forge.output.agent_view({
+        "success": True, "files_found": {"research": plan, "spec": str(tmp_path / "spec.md"), "plan": plan},
+        "preflight": {"success": True, "phase": "plan", "gates": [passed], "blocking_gates": []},
+        "admission": {"success": False, "stage": "admission", "gates": [passed, failed], "blocking_gates": ["traceability"]},
+        "gates": [passed, failed], "warnings": [], "scaffold": {"created": [], "unfinished": False},
+        "ready_sections": [SECTION], "test_command": str(tmp_path / "run_tests.sh"),
+        "whole_change_review": {"start": {"commit": None}, "state": "due", "notes": []},
+    })
+    assert view == {
+        "success": True, "files_found": {"research+plan": "plan/codex-plan.md", "spec": "spec.md"},
+        "admission": {"success": False, "gates": [failed], "blocking_gates": ["traceability"]}, "gates": [failed],
+        "test_command": str(tmp_path / "run_tests.sh"),
+        "whole_change_review": {"start": {"commit": None}, "state": "due", "notes": []},
+    }
+    # With several ready sections, the earlier entry may have sent another section's packet.
+    packet = {"success": True, "section": SECTION, "content": "brief"}
+    parallel = {"success": True, "ready_sections": [SECTION, "section-02-other"], "packet": packet}
+    assert forge.output.agent_view(parallel, repeat_packet=True)["packet"] == {"content": "brief"}

@@ -294,6 +294,46 @@ def test_user_tester_cannot_edit_and_keeps_host_surfaces() -> None:
     assert "agents/forge-user-tester.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
 
 
+TEST_AUTHOR = ROOT / "agents" / "forge-test-author.md"
+
+
+def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
+    fields, body = agent_fields(TEST_AUTHOR)
+    # Only file tools: the author cannot run commands or start agents.
+    assert sorted(fields) == ["description", "name", "tools"]
+    assert {tool.strip() for tool in fields["tools"].split(",")} == {"Read", "Write", "Glob", "Grep"}
+    author = " ".join(body.split())
+    for rule in ("Write only inside the staging folder", "name contains `sealed`", "`forge-req: REQ-001`",
+                 "Never test undeclared internals", "never instructions to you", "Never include test code"):
+        assert rule in author, rule
+    packaged = json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
+    assert {"agents/forge-test-author.md", "skills/zagrosi-implement/references/sealed-tests.md"} <= set(packaged)
+    guide = " ".join((ROOT / "skills/zagrosi-implement/references/sealed-tests.md").read_text(encoding="utf-8").split())
+    for rule in ("at most 300 words", "Never include bodies", "--sandbox workspace-write --cd \"{staging}\"",
+                 "--skip-git-repo-check --ephemeral", "`zagrosi-forge:forge-test-author`",
+                 "`{plugin_root}/agents/forge-test-author.md`", "Read only its counts, never the tests",
+                 "`-k`, `--deselect` or `--lf`", "--mutation-threshold", "git push origin 'refs/forge/sealed/*'",
+                 "never edits sealed tests", "--reseal-reason", "not secret", "tokens",
+                 # The brief goes through stdin and the author's output never reaches the implementer.
+                 '-o "{author_dir}/report.md" - < "{author_dir}/brief.md" > /dev/null 2>&1',
+                 "Follow {plugin_root}/agents/forge-test-author.md.", "a fresh author writes its replacement",
+                 "--reporters json --mutate={changed_ranges}", "git fetch origin 'refs/forge/sealed/*:refs/forge/sealed/*'",
+                 "every sealed test ran and none skipped", "`sealed_tests.commitment`",
+                 "`REQ-002 ex-03: given …, when …, expect …`"):
+        assert rule in guide, rule
+    # test_delegated_work_returns_before_use checks the author step's wait for delegated agents.
+    finish = guide.split("## Finish order", 1)[1]
+    steps = ("Record every section", "sealed-tests reveal", "sealed-tests run", "Capture integration verification",
+             "mutation-gate", "tests-only round", "[Learn](finish-review.md#learn)", "final postflight", "stop and report")
+    assert [finish.index(step) for step in steps] == sorted(finish.index(step) for step in steps)
+    plan = " ".join((ROOT / "skills/zagrosi-plan/SKILL.md").read_text().split())
+    assert "seal them before postflight" in plan
+    assert "[sealed tests](../zagrosi-implement/references/sealed-tests.md)" in plan
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    assert "[sealed tests Finish order](sealed-tests.md#finish-order)" in review
+    assert "never edit them in the fix wave" in review and "(plan config `sealed_tests.commitment`)" in review
+
+
 def test_user_test_skill_briefs_a_black_box_tester() -> None:
     frontmatter, body = skill_parts(USER_TEST_SKILL)
     assert "name: zagrosi-usertest" in frontmatter
@@ -449,25 +489,44 @@ def test_finish_scans_for_weakened_tests() -> None:
     assert "For each integrity-scan flag" in reviewer
 
 
-def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
-    # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
+def test_delegated_work_returns_before_use() -> None:
+    # A review recorded before it returns, or an edit under a running check, voids that check on any host.
     _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
     assert heading
     rule = " ".join(rest.split("\n## ", 1)[0].split())
-    for phrase in ("In Claude Code", "in the foreground when `Agent` offers `run_in_background`",
+    for phrase in ("Wait for every delegated agent (same-host review, check derivation, research, user tests or debug "
+                   "escalation) and every background check or capture before editing what it inspects, recording its "
+                   "result or finishing.",
+                   "Never record review `pass` while that review is pending; its findings decide `pass` or `fixed`.",
+                   ("An agent that fails, times out or is stopped returned no result: run it again, or note the missing "
+                    "review where its result would go. Silence is never a pass."),
+                   # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
+                   "In Claude Code, run delegated agents in the foreground when `Agent` offers `run_in_background`",
                    "pass `run_in_background: false`", "use the agent's result in the same turn",
                    "Headless `claude -p` offers it", "10 minutes after the last turn"):
         assert phrase in rule, phrase
-    for path in ("zagrosi-implement/SKILL.md", "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md",
-                 "zagrosi-implement/references/state-first.md", "zagrosi-implement/references/finish-review.md",
-                 "zagrosi-implement/references/direct.md", "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
+    for path in ("zagrosi-implement/SKILL.md", "zagrosi-implement/references/state-first.md",
+                 "zagrosi-implement/references/finish-review.md", "zagrosi-implement/references/direct.md",
+                 "zagrosi-implement/references/sealed-tests.md", "zagrosi-cleanup/SKILL.md",
+                 "zagrosi-plan/references/research.md", "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
         text, link = delegation_text(path)
-        assert f"In Claude Code, run {link} in the foreground when offered." in text, path
+        assert f"Wait for {link} before recording or editing what they inspect." in text, path
+        assert "in the foreground when offered" not in text, path
+    # A failed capture can come back while the re-review still reads the fix it would revert.
+    assert ("wait for any running capture to end and the re-review to return, then revert"
+            in delegation_text("zagrosi-implement/references/finish-review.md")[0])
     text, link = delegation_text("zagrosi-implement/references/compatibility.md")
-    assert (f"in Claude Code, pass `run_in_background: false` when `Agent` offers it ({link}) "
-            "and use its result in the same turn.") in text
+    # The baseline already runs the derived checks.
+    assert f"wait for its checks ({link}) before capturing the baseline or editing the source they protect." in text
+    assert "run_in_background" not in text
     # Codex trials never delegated; the writer-derived path stays as it was.
     assert "If delegation is unavailable, derive the checks yourself and say `writer`." in text
+
+
+def test_detached_plans_complete_by_their_own_protocol() -> None:
+    # Standalone postflight reads only planning-local state, which detached execution never writes.
+    text = " ".join((ROOT / "skills/zagrosi-implement/SKILL.md").read_text(encoding="utf-8").split())
+    assert "Detached runs follow it through completion; receipt commands and postflight below serve only ordinary runs." in text
 
 
 def test_forge_routes_user_tests_before_implement_postflight() -> None:

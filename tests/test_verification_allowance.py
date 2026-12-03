@@ -9,7 +9,7 @@ import pytest
 
 from test_compact_plan import SECTION
 from test_compatibility_checks import COMMAND
-from test_verification_diagnostics import compatibility_inputs, fake_executor, saved_receipt
+from test_verification_diagnostics import compatibility_inputs, declared_command, fake_executor, saved_receipt  # declared_command is autouse
 from test_verification_receipts import invoke, record_args, serialization_lock, verify_args, workspace
 
 
