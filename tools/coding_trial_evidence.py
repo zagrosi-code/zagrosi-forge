@@ -146,17 +146,27 @@ def _forge_plan_md(marker: Path) -> bool:
     return (marker.parent / "status.json").is_file() or "<!-- FORGE_META" in marker.read_text(encoding="utf-8", errors="replace")
 
 
+def _direct_record(marker: Path) -> bool:
+    """A Direct record is a status.json naming that mode, with no plan beside it."""
+    try:
+        record = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("mode") == "direct"
+
+
 def planning_root(workspace: Path) -> Path:
     """Find the single plan permitted beneath .planning without selecting among rivals."""
     root = workspace / ".planning"
     if root.is_symlink() or not root.resolve().is_relative_to(workspace.resolve()):
         raise ValueError("Trial planning must stay within the workspace without a root symlink")
     candidates = set()
-    for pattern in ("codex-plan.md", "claude-plan.md", "plan.md", "sections/index.md"):
+    forge_marker = {"plan.md": _forge_plan_md, "status.json": _direct_record}
+    for pattern in ("codex-plan.md", "claude-plan.md", "plan.md", "sections/index.md", "status.json"):
         for marker in root.rglob(pattern):
             if marker.is_symlink() or not marker.resolve().is_relative_to(root.resolve()):
                 raise ValueError("Trial plan markers must be regular files inside .planning")
-            if marker.is_file() and (pattern != "plan.md" or _forge_plan_md(marker)):
+            if marker.is_file() and forge_marker.get(pattern, lambda _: True)(marker):
                 candidates.add(marker.parent.parent if pattern.startswith("sections/") else marker.parent)
     if len(candidates) > 1:
         raise ValueError("Trial contains multiple planning roots; cannot choose a completion result")

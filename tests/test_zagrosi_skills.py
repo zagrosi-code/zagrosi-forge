@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -7,6 +8,7 @@ from pathlib import Path
 
 from forge_test_helpers import (
     ROOT,
+    load_zagrosi_module,
     run_cmd,
 )
 
@@ -103,6 +105,33 @@ def test_skills_describe_state_first() -> None:
         content = (ROOT / "skills" / skill / "SKILL.md").read_text()
         assert f"]({link})" in content and "state-first" in content, skill
         assert len(content.split()) < 1000, skill
+
+
+def test_skills_describe_direct() -> None:
+    forge = load_zagrosi_module()
+    commands = next(action for action in forge.cli.build_parser()._actions
+                    if isinstance(action, argparse._SubParsersAction)).choices
+    stages = next(action for action in commands["direct"]._actions if action.dest == "stage").choices
+    reference = " ".join((ROOT / "skills/zagrosi-implement/references/direct.md").read_text().split())
+    # Every stage the helper accepts is documented, and a new session resumes through status.
+    for stage in stages:
+        assert f"--stage {stage}" in reference, stage
+    for given in ("status --path", "`direct-scope`", f"at most {forge.direct.LINE_LIMIT} changed lines",
+                  "`{planning_dir}/implementation/code_review/whole-change.diff`",
+                  "--stage review --notes 'Whole-change rulings: {model}: {rulings}'", "`Not reviewed: {reason}`",
+                  "[whole-change review](finish-review.md)", "[state-first](state-first.md)"):
+        assert given in reference, given
+    # The router names why a change fits Direct but keeps the default route until the user opts in.
+    router = " ".join((ROOT / "skills/zagrosi-forge/SKILL.md").read_text().split())
+    assert "Direct `status.json` | [Direct](../zagrosi-implement/references/direct.md);" in router
+    for given in ("is opt-in too", f"about {forge.direct.LINE_LIMIT} changed lines or fewer",
+                  "no public contract, schema, migration, auth or payments; one owner",
+                  "say so in one line, naming each", "keep the default route unless the user opts in"):
+        assert given in router, given
+    assert "[Direct](references/direct.md)" in (ROOT / "skills/zagrosi-implement/SKILL.md").read_text()
+    assert "[Direct](direct.md) follows this review" in (
+        ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text()
+    assert "](skills/zagrosi-implement/references/direct.md)" in (ROOT / "README.md").read_text()
 
 
 # Pre-approved helper commands only read Forge state; commands that write caller-chosen
@@ -269,7 +298,7 @@ def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
         assert phrase in rule, phrase
     for path in ("zagrosi-implement/SKILL.md", "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md",
                  "zagrosi-implement/references/state-first.md", "zagrosi-implement/references/finish-review.md",
-                 "zagrosi-usertest/SKILL.md"):
+                 "zagrosi-implement/references/direct.md", "zagrosi-usertest/SKILL.md"):
         text, link = delegation_text(path)
         assert f"In Claude Code, run {link} in the foreground when offered." in text, path
     text, link = delegation_text("zagrosi-implement/references/compatibility.md")

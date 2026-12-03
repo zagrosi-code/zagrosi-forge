@@ -7,6 +7,7 @@ choices and the last verification more than per-section assurance records.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -21,7 +22,7 @@ PLAN = "plan.md"
 STATUS = "status.json"
 NOTES = "notes.md"
 SNAPSHOT = "implementation/state-snapshot.json"
-MODE_MARKER = '"state-first"'
+MODE_RE = re.compile(r'"mode"\s*:\s*"(state-first|direct)"')
 STATES = ("pending", "active", "done")
 FILE_COLUMNS = {"files", "owns", "owned files"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD)\b")
@@ -39,16 +40,28 @@ CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 FINISH_ACTION = "capture the full suite with implement-verify, which also runs postflight"
 
 
-def active(planning_dir: Path) -> bool:
-    """A status.json naming this mode routes every later command; nothing converts in place.
+def record_mode(planning_dir: Path) -> str | None:
+    """The mode status.json names, state-first or direct; it routes every later command.
 
-    The marker survives hand edits that break the JSON, so load errors stay visible.
+    Broken JSON still routes by its mode key, so load errors stay visible; other values never count.
     """
     path = planning_dir / STATUS
     try:
-        return path.is_file() and not path.is_symlink() and MODE_MARKER in storage.read_text(path)
+        text = storage.read_text(path) if path.is_file() and not path.is_symlink() else ""
     except (OSError, UnicodeDecodeError):
-        return False
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        match = MODE_RE.search(text)
+        return match[1] if match else None
+    mode = data.get("mode") if isinstance(data, dict) else None
+    return mode if mode in ("state-first", "direct") else None
+
+
+def active(planning_dir: Path) -> bool:
+    """Only a Direct record converts in place, into this mode."""
+    return record_mode(planning_dir) == "state-first"
 
 
 def host() -> str:
@@ -342,9 +355,11 @@ def final_error(status: dict[str, Any], current: dict[str, str]) -> str | None:
 
 def capture(planning_dir: Path, target: Path, argv: list[str], timeout: float,
             allowance_seconds: float | None, before: dict[str, str] | None = None,
-            *, section: str | None = None) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+            *, section: str | None = None,
+            previous: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     """Run one explicit check under the state lock; edits during the run fail it, as receipts do.
 
+    `previous` holds the records this check replaces; omitted, they come from the saved status.
     Returns the record, output tails and the tree observed afterwards.
     """
     from . import verification_allowance
@@ -370,10 +385,11 @@ def capture(planning_dir: Path, target: Path, argv: list[str], timeout: float,
         record.update({key: result[key] for key in ("run_id", "started_at", "finished_at") if key in result})
         # Status replaces the previous check. Keep its small measurement separately.
         folder = planning_dir / "implementation/verification/measurements"
-        saved = load_status(planning_dir)
-        entry = saved["sections"].get(section, {}) if section else {"final": saved.get("final")}
+        if previous is None:
+            saved = load_status(planning_dir)
+            previous = saved["sections"].get(section, {}) if section else {"final": saved.get("final")}
         if any(isinstance(old, dict) and old.get("source") == "captured" and not old.get("run_id")
-               for old in entry.values()):
+               for old in previous.values()):
             # Older status retained only its latest attempt. Its unknown history stays visible after a retry.
             legacy = folder / f"legacy-{section or 'integration'}.json"
             verification._check_managed_path(planning_dir, legacy, single_link=True)

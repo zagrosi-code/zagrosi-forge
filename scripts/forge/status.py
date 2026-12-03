@@ -74,8 +74,10 @@ def _status(args: argparse.Namespace) -> int:
     else:
         planning_dir = path
 
-    from . import state_first
+    from . import direct, state_first
 
+    if direct.active(planning_dir):
+        return _output.print_json(direct.status_payload(planning_dir))
     if state_first.active(planning_dir):
         return _output.print_json(state_first.status_payload(planning_dir))
     project_state = planning_dir / ".zagrosi-project" / "session.json"
