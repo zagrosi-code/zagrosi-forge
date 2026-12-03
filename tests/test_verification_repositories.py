@@ -1,5 +1,6 @@
 """Verification follows real repository boundaries and observes their source changes."""
 
+import json
 from pathlib import Path
 import os
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import pytest
 
 from forge_test_helpers import declare_test_command, without_user_excludes
+from test_compact_plan import SECTION
 from test_verification_receipts import invoke, verify_args, workspace
 from test_verification_symlinks import symlink, verify
 
@@ -207,22 +209,30 @@ def test_metadata_looking_filenames_remain_source_files(workspace, capsys, track
     assert not forge.verification.integration_report(planning, target)["success"]
 
 
-def test_bytecode_from_a_python_capture_keeps_its_git_receipt(workspace, capsys, monkeypatch):
+@pytest.mark.parametrize("passing", [True, False])
+def test_bytecode_from_a_python_capture_keeps_its_git_receipt(workspace, capsys, monkeypatch, passing):
     forge, planning, target = workspace
     # Python writes __pycache__ beside what it imports unless the environment says otherwise.
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
     monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
     (target / "test_source.py").write_text(
         "import unittest\n\nfrom source import value\n\n\n"
-        "class SourceTest(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(value, 1)\n",
-        encoding="utf-8")
+        "class SourceTest(unittest.TestCase):\n    def test_value(self):\n"
+        f"        self.assertEqual(value, {1 if passing else 2})\n", encoding="utf-8")
     ignoring_nothing(target)  # So Git lists the bytecode as untracked source.
     argv = [sys.executable, "-m", "unittest"]
     declare_test_command(planning, *argv)
-    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", *argv))
+    # A blocked section cites its failing section receipt, which binds the same inputs.
+    selector = () if passing else ("--section", SECTION)
+    code, result = invoke(workspace, capsys, *verify_args(workspace, *selector, "--", *argv))
     assert sorted(path.name.split(".")[0] for path in (target / "__pycache__").glob("*.pyc")) == ["source", "test_source"]
-    assert code == 0 and result["outcome"] == "passed", result
-    assert forge.verification.integration_report(planning, target)["success"]
+    if passing:
+        assert code == 0 and result["outcome"] == "passed", result
+        assert forge.verification.integration_report(planning, target)["success"]
+    else:
+        assert result["outcome"] == "failed", result
+        receipt = json.loads(Path(result["receipt_path"]).read_text(encoding="utf-8"))
+        assert forge.verification.failing_receipt_error(receipt, planning, target, SECTION) is None
 
 
 @pytest.mark.parametrize(("name", "index", "observed"), [
