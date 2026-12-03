@@ -648,6 +648,8 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
     (target / "src").mkdir(parents=True)
     (target / "tests").mkdir()
     (target / "src/labels.py").write_text("def normalize(value):\n    return value\n")
+    # Like a real Python repository, ignore bytecode: captures bind untracked files, and the check writes some.
+    (target / ".gitignore").write_text("__pycache__/\n")
     for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "Start")):
         git(target, *args)
     planning.mkdir()
@@ -683,7 +685,8 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
                 source.write("\n\ndef trim_label(value):\n    return value.strip()\n")
         code = forge.entrypoint.main(argv)
         payload = json.loads(capsys.readouterr().out)
-        assert code == 0 and payload["success"], (argv, payload)
+        # A string message keeps the whole payload; pytest truncates a tuple's repr and hides the reason.
+        assert code == 0 and payload["success"], f"{shlex.join(argv)}\n{json.dumps(payload, indent=1)}"
         if argv[0] == "implement-verify":
             values["receipt"] = payload["receipt_path"]
     assert called == ["team status", "plan-setup", "postflight", "implement-setup", "implement-progress",
