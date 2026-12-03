@@ -1,0 +1,98 @@
+# Decide by examples
+
+When a requirement can mean two or three different things, ask with concrete
+examples instead of an abstract question. The user judges results, not wording:
+one round of 5–12 examples, each pre-filled with your recommended answer.
+Examples are one question type of the plan's questions; ask other open choices
+as ordinary questions.
+
+## Write candidates
+
+Name each ambiguity `AMB-1`, `AMB-2`… against an existing requirement ID. Give it
+2–3 interpretations (capital letters), the one you recommend and a one-line reason.
+Then write candidate inputs, each with the outcome every interpretation predicts.
+Search for inputs where the interpretations disagree, and cover each edge kind:
+`empty`, `boundary`, `error` and `concurrency`. Waive a kind only with a reason.
+Write enough candidates for five examples; keep text on one line without `|`.
+
+```json
+{
+  "actor": "contact importer",
+  "test": {"check": "tests/test_contacts.py::test_{slug}", "argv": ["python", "-m", "pytest", "{check}"]},
+  "waive": {"concurrency": "Deduplication is a pure function over one list."},
+  "ambiguities": [{
+    "id": "AMB-1", "requirement": "REQ-001", "question": "Which contacts count as duplicates?",
+    "interpretations": {"A": "Emails match ignoring case", "B": "Emails match byte for byte"},
+    "recommended": "A", "reason": "The importer already lowercases emails.",
+    "candidates": [
+      {"kind": "ordinary", "given": "A@x.com and a@x.com", "when": "dedupe runs",
+       "outcomes": {"A": "one contact", "B": "two contacts"}},
+      {"kind": "empty", "given": "no contacts", "when": "dedupe runs",
+       "outcomes": {"A": "no contacts", "B": "no contacts"}}
+    ]
+  }]
+}
+```
+
+`test` turns each example into an acceptance journey check: `{slug}` becomes
+`ex_01`, and `{check}` must be one whole `argv` element.
+
+## Run one round
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" examples-round --planning-dir "{planning_dir}" --candidates candidates.json
+```
+
+The helper picks examples whose results separate every pair of interpretations,
+adds one per unwaived edge kind, and fills to five. Outcomes differing only in case,
+spacing or a final period agree. It refuses interpretations no candidate separates,
+missing edge kinds, more than 12 examples and a second round, and saves the round in
+`examples.json`. Do not edit that file.
+
+Show the result in one batch:
+
+- **Claude Code:** ask each returned page with the structured question tool, as given:
+  the recommended result comes first; alternatives name their interpretation.
+- **Codex:** show the returned checklist; every box starts checked.
+
+## Record the answers
+
+Save one answer per example ID: a page's option label, or a verdict object.
+
+| User says | Answer |
+|---|---|
+| ✓ recommended | `{"verdict": "approve"}` |
+| Another listed result | `{"verdict": "choose", "choice": "B"}` |
+| ✗ none of the shown results | `{"verdict": "reject"}` |
+| Their own result (Other) | `{"verdict": "edit", "expected": "…"}`, plus `"choice"` when it refines one interpretation |
+
+Add `"quote"` with the user's words when they explain. Then run:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" examples-record --planning-dir "{planning_dir}" --answers answers.json
+```
+
+On an example where interpretations disagree, ✓, a choice or an edit rejects every
+interpretation it contradicts; ✗ rejects all of them. Examples where every
+interpretation agrees check shared behavior and rule nothing out. Rerecord to fix a
+transcription; the round itself stays fixed.
+
+## Bind the rulings
+
+Add what `examples-record` returns, unchanged:
+
+- `journeys`: rows for the owning section's [acceptance journeys](../../zagrosi-plan/references/section-format.md#acceptance-journeys);
+  Implement captures each one before recording the section. When a sealed acceptance
+  test mechanism is available, hand it these rows; otherwise they are the plan's
+  acceptance tests.
+- `clarifications`: one `REQ-… clarified by examples` line under each requirement.
+- `decisions`: rows for the decision log table
+  (`| ID | REQ | Decision | Reversibility | Decided by | Rationale |`). IDs continue
+  after the highest `DEC-<n>` in the planning records and reuse rows already added.
+
+Plan postflight then requires answers (`examples-unanswered`), an unedited round
+(`invalid-examples-round`) and every binding (`example-test-gap`,
+`example-clarification-gap`, `example-decision-gap`). It reports
+`ambiguity-unruled` when the user rejected every result of a distinguishing example:
+ask for the right result and record it as an edit. Plans without `examples.json`
+are unaffected.

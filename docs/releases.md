@@ -1,5 +1,19 @@
 # Releases
 
+## 0.7.5 — decide by examples
+
+- Plan can settle a requirement with several plausible meanings through concrete examples instead of an abstract question ([guide](../skills/zagrosi-forge/references/examples.md)). The agent writes 2–3 interpretations and candidate inputs with each interpretation's predicted outcome; `examples-round` picks one round of 5–12 examples:
+  - every pair of interpretations disagrees on at least one example; outcomes that differ only in case, spacing or a final period agree
+  - one example per edge kind (`empty`, `boundary`, `error`, `concurrency`) unless the round waives it with a reason
+  - each pre-filled with the recommended result
+
+  It refuses interpretations no candidate separates, a missing edge kind, more than 12 examples and a second round. The round is saved in `examples.json` with a digest of what the user saw.
+- Claude Code asks the examples as structured question pages, four per page with the recommended result first; Codex shows a pre-checked Markdown checklist. The user approves (✓), picks another result, rejects every shown result (✗) or gives their own.
+- `examples-record` turns the answers into acceptance journey rows that Implement captures before recording a section, one `REQ-… clarified by examples` line per requirement, and decision log rows such as `| DEC-002 | REQ-001 | Reject AMB-1 interpretation B: … | costly | user | EX-01 answer: … |`, numbered after the plan's highest `DEC-n`. Examples where every interpretation agrees check shared behavior and rule nothing out.
+- When `examples.json` exists, the plan postflight `traceability` gate requires recorded answers (`examples-unanswered`), an unedited round (`invalid-examples-round`), a ruling for each ambiguity (`ambiguity-unruled`) and every binding (`example-test-gap`, `example-clarification-gap`, `example-decision-gap`). Plans without the file are unaffected.
+
+No model trials were run for this release.
+
 ## 0.7.4 — whole-change review at Finish
 
 - For ordinary plans, Implement's Finish runs one [whole-change review](../skills/zagrosi-implement/references/finish-review.md) once the integration receipt is current, before the final postflight. A fresh-context reviewer, on the most capable model the host lets you choose, receives:

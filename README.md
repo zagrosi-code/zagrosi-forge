@@ -14,7 +14,7 @@
 Forge is a Claude Code and Codex plugin that takes a task from brief to tested,
 reviewed change.
 
-- **Plans first:** requirements, owned files and the tests that prove them.
+- **Plans first:** requirements, owned files and proving tests; [examples](skills/zagrosi-forge/references/examples.md) settle ambiguity.
 - **Builds test-first** and saves progress to disk; another session or host resumes it.
 - **Behavior-preserving cleanup:** passing checks run before the edit and replay unchanged after.
 - **Optional second opinions:** Codex, Claude or Gemini review one packet; one agent writes.

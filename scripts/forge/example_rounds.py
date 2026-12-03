@@ -1,0 +1,660 @@
+"""Decide by examples: one capped round of concrete examples rules ambiguous requirements.
+
+The agent proposes 2-3 interpretations per ambiguity and candidate inputs that predict an
+outcome per interpretation. The helper picks the examples the user judges, renders them
+for the host, turns the rulings into acceptance journeys, requirement clarifications and
+decision log rows, and lets the plan postflight check that each was added.
+"""
+from __future__ import annotations
+
+from itertools import combinations
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from typing import NamedTuple
+
+from . import journeys, markdown, mutable_inputs, output, planning_contract, storage
+
+ROUND_FILE = "examples.json"
+EDGE_KINDS = ("empty", "boundary", "error", "concurrency")
+KINDS = ("ordinary", *EDGE_KINDS)
+MIN_EXAMPLES, MAX_EXAMPLES, PAGE_SIZE = 5, 12, 4
+REJECT_ALL, REJECT_ONE = "None of these", "Not this"
+# Folded answer labels of this helper and the host; an outcome must not read as one.
+RESERVED = {"none of these", "not this", "other"}
+# Required and optional keys of each answer, besides "verdict".
+VERDICTS = {
+    "approve": (set(), {"quote"}),
+    "reject": (set(), {"quote"}),
+    "choose": ({"choice"}, {"quote"}),
+    "edit": ({"expected"}, {"choice", "quote"}),
+}
+AMBIGUITY_KEYS = {"id", "requirement", "question", "interpretations", "recommended", "reason", "candidates"}
+ROUND_KEYS = {"version", "round", "digest", "answers"}
+EXISTS = "This plan already has its examples round; show it with --show, record its answers, or ask an ordinary question."
+NO_ROUND = f"No {ROUND_FILE} in this plan; run examples-round first."
+ANSWER_SHAPES = ('Save answers as JSON keyed by example ID: an option label, or {"verdict": "approve"}, '
+                 '{"verdict": "reject"}, {"verdict": "choose", "choice": "B"} or {"verdict": "edit", "expected": '
+                 '"...", "choice": "A"} (choice optional), each with an optional "quote". Then run examples-record.')
+
+
+class RoundError(ValueError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def fold(text: str) -> str:
+    """Case, spacing and a final period never make two outcomes disagree."""
+    return " ".join(text.casefold().split()).rstrip(". ")
+
+
+def _text(value, where: str, problems: list[str]) -> str:
+    """One line that stays one table cell and visible Markdown."""
+    if (isinstance(value, str) and value.strip() and value.splitlines() == [value]
+            and not any(mark in value for mark in ("|", "<!--", "-->"))):
+        return value.strip()
+    problems.append(f"{where} needs one line of text without '|' or HTML comment marks.")
+    return ""
+
+
+def _shape(value, required: set[str], optional: set[str], where: str, problems: list[str]) -> bool:
+    if isinstance(value, dict) and required <= set(value) <= required | optional:
+        return True
+    extra = f" (optional {', '.join(sorted(optional))})" if optional else ""
+    problems.append(f"{where} needs exactly the keys {', '.join(sorted(required))}{extra}.")
+    return False
+
+
+def _read_json(path: Path, code: str):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RoundError(code, f"Cannot read {path}: {exc}") from exc
+
+
+def _groups(outcomes: dict[str, str]) -> dict[str, list[str]]:
+    """Interpretations that predict the same outcome, keyed by the folded outcome."""
+    groups: dict[str, list[str]] = {}
+    for letter in sorted(outcomes):
+        groups.setdefault(fold(outcomes[letter]), []).append(letter)
+    return groups
+
+
+def _pairs(outcomes: dict[str, str]) -> set[tuple[str, str]]:
+    return {(a, b) for a, b in combinations(sorted(outcomes), 2) if fold(outcomes[a]) != fold(outcomes[b])}
+
+
+def _splits(example: dict) -> bool:
+    return len(_groups(example["outcomes"])) > 1
+
+
+def _ambiguity(item, where: str, requirements: set[str], problems: list[str]) -> dict | None:
+    if not _shape(item, AMBIGUITY_KEYS, set(), where, problems):
+        return None
+    if isinstance(item["id"], str) and re.fullmatch(r"AMB-[1-9]\d{0,3}", item["id"]):
+        where = item["id"]
+    else:
+        problems.append(f"{where} id must look like AMB-1.")
+    if not isinstance(item["requirement"], str) or item["requirement"] not in requirements:
+        problems.append(f"{where} names {item['requirement']!r}, which is not a requirement of this plan.")
+    readings = item["interpretations"]
+    if not (isinstance(readings, dict) and 2 <= len(readings) <= 3 and all(re.fullmatch(r"[A-Z]", key) for key in readings)):
+        problems.append(f"{where} needs 2-3 interpretations keyed by capital letters such as A, B and C.")
+        return None
+    interpretations = {key: _text(readings[key], f"{where} interpretation {key}", problems) for key in sorted(readings)}
+    if not isinstance(item["recommended"], str) or item["recommended"] not in interpretations:
+        problems.append(f"{where} recommended must name one of its interpretations.")
+    rows = item["candidates"] if isinstance(item["candidates"], list) else []
+    if not rows:
+        problems.append(f"{where} needs a list of candidates.")
+    candidates, inputs = [], set()
+    for number, row in enumerate(rows, 1):
+        label = f"{where} candidate {number}"
+        if not _shape(row, {"kind", "given", "when", "outcomes"}, set(), label, problems):
+            continue
+        if row["kind"] not in KINDS:
+            problems.append(f"{label} kind must be one of {', '.join(KINDS)}.")
+        outcomes = row["outcomes"]
+        if not isinstance(outcomes, dict) or set(outcomes) != set(interpretations):
+            problems.append(f"{label} needs one outcome per interpretation ({', '.join(interpretations)}).")
+            continue
+        candidate = {"kind": row["kind"], "given": _text(row["given"], f"{label} given", problems),
+                     "when": _text(row["when"], f"{label} when", problems),
+                     "outcomes": {key: _text(outcomes[key], f"{label} outcome {key}", problems) for key in interpretations}}
+        folded = {fold(text) for text in candidate["outcomes"].values()}
+        if folded & RESERVED or any(text.endswith("(recommended)") for text in folded):
+            problems.append(f"{label} outcome reads as an answer label ({REJECT_ALL}, {REJECT_ONE}, Other or "
+                            "a recommendation).")
+        if (candidate["given"], candidate["when"]) in inputs:
+            problems.append(f"{label} repeats an earlier input.")
+        inputs.add((candidate["given"], candidate["when"]))
+        candidates.append(candidate)
+    return {"id": item["id"], "requirement": item["requirement"],
+            "question": _text(item["question"], f"{where} question", problems),
+            "interpretations": interpretations, "recommended": item["recommended"],
+            "reason": _text(item["reason"], f"{where} reason", problems), "candidates": candidates}
+
+
+def _pool(data, requirements: set[str]) -> dict:
+    problems: list[str] = []
+    if not _shape(data, {"test", "actor", "ambiguities"}, {"waive"}, "The candidates file", problems):
+        raise RoundError("invalid-candidates", problems[0])
+    test = data["test"]
+    argv = test.get("argv") if isinstance(test, dict) else None
+    if not (isinstance(test, dict) and set(test) == {"check", "argv"} and isinstance(test["check"], str)
+            and "{slug}" in test["check"] and isinstance(argv, list) and argv.count("{check}") == 1
+            and all(isinstance(arg, str) and arg and (arg == "{check}" or "{check}" not in arg) for arg in argv)):
+        problems.append('test needs a "check" containing {slug} and an "argv" list with one "{check}" element.')
+    waive = data.get("waive", {})
+    if not isinstance(waive, dict) or not set(waive) <= set(EDGE_KINDS):
+        problems.append(f"waive maps edge kinds ({', '.join(EDGE_KINDS)}) to a reason.")
+        waive = {}
+    items = data["ambiguities"] if isinstance(data["ambiguities"], list) else []
+    if not items:
+        problems.append("ambiguities needs at least one ambiguity.")
+    ambiguities = [_ambiguity(item, f"ambiguity {number}", requirements, problems) for number, item in enumerate(items, 1)]
+    ids = [item["id"] for item in ambiguities if item]
+    if len(set(map(str, ids))) != len(ids):
+        problems.append("Each ambiguity needs its own id.")
+    pool = {"test": test, "actor": _text(data["actor"], "actor", problems),
+            "waive": {kind: _text(reason, f"waive {kind}", problems) for kind, reason in waive.items()},
+            "ambiguities": [item for item in ambiguities if item]}
+    if problems:
+        raise RoundError("invalid-candidates", " ".join(problems))
+    return pool
+
+
+class _Entry(NamedTuple):
+    position: int
+    ambiguity: dict
+    candidate: dict
+    pairs: set[tuple[str, str]]
+
+    @property
+    def kind(self) -> str:
+        return self.candidate["kind"]
+
+
+def _select(pool: dict) -> list[dict]:
+    """Cover every interpretation pair, then every unwaived edge kind, then fill to the minimum."""
+    entries = [_Entry(position, ambiguity, candidate, _pairs(candidate["outcomes"]))
+               for position, ambiguity in enumerate(pool["ambiguities"]) for candidate in ambiguity["candidates"]]
+    chosen: list[int] = []
+
+    def kinds() -> set[str]:
+        return {entries[index].kind for index in chosen}
+
+    def free() -> list[int]:
+        return [index for index in range(len(entries)) if index not in chosen]
+
+    for position, ambiguity in enumerate(pool["ambiguities"]):
+        own = [index for index, entry in enumerate(entries) if entry.position == position]
+        uncovered = set(combinations(sorted(ambiguity["interpretations"]), 2))
+        missing = uncovered.difference(*(entries[index].pairs for index in own))
+        if missing:
+            first, second = min(missing)
+            raise RoundError("indistinguishable-interpretations",
+                             f"{ambiguity['id']}: no candidate separates interpretations {first} and {second}; "
+                             "add an input where they disagree, or merge them.")
+        while uncovered:
+            edges = {kind for kind in EDGE_KINDS if kind not in pool["waive"]} - kinds()
+            best = max((index for index in own if index not in chosen), key=lambda index: (
+                len(entries[index].pairs & uncovered), entries[index].kind in edges, len(entries[index].pairs), -index))
+            chosen.append(best)
+            uncovered -= entries[best].pairs
+    missing_kinds = []
+    for kind in EDGE_KINDS:
+        if kind in pool["waive"] or kind in kinds():
+            continue
+        options = [index for index in free() if entries[index].kind == kind]
+        if options:
+            chosen.append(max(options, key=lambda index: (len(entries[index].pairs), -index)))
+        else:
+            missing_kinds.append(kind)
+    if missing_kinds:
+        raise RoundError("missing-edge-case", f"No candidate covers the {', '.join(missing_kinds)} edge case; "
+                         "add one, or waive it with a reason.")
+    if len(chosen) > MAX_EXAMPLES:
+        raise RoundError("round-over-cap", f"Separating every interpretation and covering the edge cases needs "
+                         f"{len(chosen)} examples; one round holds at most {MAX_EXAMPLES}. Split the plan, or rule "
+                         "some ambiguities with direct questions first.")
+    while len(chosen) < MIN_EXAMPLES:
+        if not free():
+            raise RoundError("too-few-examples", f"The candidates yield {len(chosen)} examples; a round needs "
+                             f"{MIN_EXAMPLES}. Add candidates.")
+        have = kinds()
+        chosen.append(max(free(), key=lambda index: (len(entries[index].pairs), entries[index].kind not in have, -index)))
+    # Group by ambiguity; within one, examples that split interpretations come first.
+    ordered = sorted(chosen, key=lambda index: (entries[index].position, not entries[index].pairs))
+    examples = []
+    for number, index in enumerate(ordered, 1):
+        ambiguity, candidate = entries[index].ambiguity, entries[index].candidate
+        examples.append({"id": f"EX-{number:02d}", "ambiguity": ambiguity["id"], "requirement": ambiguity["requirement"],
+                         "kind": candidate["kind"], "given": candidate["given"], "when": candidate["when"],
+                         "outcomes": candidate["outcomes"], "recommended": candidate["outcomes"][ambiguity["recommended"]]})
+    return examples
+
+
+def journey_row(round_: dict, example: dict, expected: str) -> dict:
+    check = round_["test"]["check"].replace("{slug}", example["id"].lower().replace("-", "_"))
+    return {"id": example["id"].lower(), "requirement": example["requirement"], "actor": round_["actor"],
+            "starting_state": example["given"], "action": example["when"], "expected": expected,
+            "check": check, "argv": [check if arg == "{check}" else arg for arg in round_["test"]["argv"]]}
+
+
+def _validate_journeys(rows: list[dict]) -> None:
+    """Acceptance journeys own the row rules; check rows the way a section declares them."""
+    owners = " ".join(sorted({row["requirement"] for row in rows}))
+    journeys.declarations(f"{owners}\n\n## Acceptance journeys\n```json\n{json.dumps(rows)}\n```\n")
+
+
+def _check_journeys(round_: dict) -> None:
+    """Every result the user can pick must make a valid acceptance journey."""
+    _validate_journeys([journey_row(round_, example, example["recommended"]) for example in round_["examples"]])
+    for example in round_["examples"]:
+        for outcome in example["outcomes"].values():
+            _validate_journeys([journey_row(round_, example, outcome)])
+
+
+def _options(example: dict, ambiguity: dict) -> list[tuple[str, str, dict]]:
+    groups = _groups(example["outcomes"])
+
+    def describe(letters: list[str]) -> str:
+        return "; ".join(f"{letter}: {ambiguity['interpretations'][letter].rstrip('.')}" for letter in letters)
+
+    options = [(f"{example['recommended']} (Recommended)",
+                f"{describe(groups[fold(example['recommended'])])}. Why: {ambiguity['reason']}", {"verdict": "approve"})]
+    options += [(example["outcomes"][letters[0]], f"{describe(letters)}.", {"verdict": "choose", "choice": letters[0]})
+                for letters in groups.values() if ambiguity["recommended"] not in letters]
+    if len(groups) > 1:
+        options.append((REJECT_ALL, "None of the shown results is right. Pick Other to give the right one.",
+                        {"verdict": "reject"}))
+    else:
+        options.append((REJECT_ONE, "This result is wrong. Pick Other to give the right one.", {"verdict": "reject"}))
+    return options
+
+
+def _host_shapes(round_: dict) -> tuple[list[dict], dict, str]:
+    """Claude Code question pages with their answer map, and a Markdown checklist for Codex."""
+    ambiguities = {item["id"]: item for item in round_["ambiguities"]}
+    questions, answer_map = [], {}
+    for example in round_["examples"]:
+        ambiguity = ambiguities[example["ambiguity"]]
+        options = _options(example, ambiguity)
+        questions.append({
+            "question": f"{ambiguity['question']} Given {example['given']}, when {example['when']}, which result is right?",
+            "header": example["id"], "multiSelect": False,
+            "options": [{"label": label, "description": description} for label, description, _ in options]})
+        answer_map[example["id"]] = {label: answer for label, _, answer in options}
+    pages = [{"questions": questions[start:start + PAGE_SIZE]} for start in range(0, len(questions), PAGE_SIZE)]
+    lines = ["# Decide by examples", "",
+             ("Keep [x] to accept the recommended result. Otherwise write an alternative's letter, write the right "
+              "result after →, or clear the box when none of the shown results is right.")]
+    for ambiguity in round_["ambiguities"]:
+        lines += ["", f"## {ambiguity['id']} · {ambiguity['requirement']}: {ambiguity['question']}", ""]
+        lines += [f"- {letter}{' (recommended)' if letter == ambiguity['recommended'] else ''}: {text}"
+                  for letter, text in ambiguity["interpretations"].items()]
+        lines += ["", f"Why recommended: {ambiguity['reason']}", ""]
+        for example in round_["examples"]:
+            if example["ambiguity"] != ambiguity["id"]:
+                continue
+            lines.append(f"- [x] {example['id']} given {example['given']}, when {example['when']} → {example['recommended']}")
+            others = [f"{', '.join(letters)}: {example['outcomes'][letters[0]]}"
+                      for letters in _groups(example["outcomes"]).values() if ambiguity["recommended"] not in letters]
+            if others:
+                lines.append(f"  Alternatives: {'; '.join(others)}")
+    return pages, answer_map, "\n".join(lines) + "\n"
+
+
+def _create(path: Path, payload: dict) -> None:
+    """Publish the round once: a complete file appears, or the existing round stays untouched."""
+    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(temporary, path)
+    except FileExistsError as exc:
+        raise RoundError("examples-round-exists", EXISTS) from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def load_round(planning: Path) -> dict | None:
+    """The saved round, or None without one; an edited round raises RoundError."""
+    path = planning / ROUND_FILE
+    if not path.is_file():
+        return None
+    try:
+        saved = json.loads(storage.read_text(path))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RoundError("invalid-examples-round", f"{ROUND_FILE} is not valid JSON: {exc}") from exc
+    if (not isinstance(saved, dict) or set(saved) != ROUND_KEYS or saved["version"] != 1
+            or not isinstance(saved["round"], dict) or saved["digest"] != mutable_inputs.digest(saved["round"])
+            or not (saved["answers"] is None or isinstance(saved["answers"], dict))):
+        raise RoundError("invalid-examples-round", f"{ROUND_FILE} no longer matches the round the user saw; "
+                         "restore it, or delete it to run a new round.")
+    return saved
+
+
+def _new_round(planning: Path, candidates: Path) -> dict:
+    path = planning / ROUND_FILE
+    if path.exists():
+        raise RoundError("examples-round-exists", EXISTS)
+    requirements, _ = planning_contract.requirements(planning)
+    pool = _pool(_read_json(candidates, "invalid-candidates"), set(requirements))
+    round_ = {"actor": pool["actor"], "test": pool["test"], "waive": pool["waive"],
+              "ambiguities": [{key: value for key, value in item.items() if key != "candidates"}
+                              for item in pool["ambiguities"]],
+              "examples": _select(pool)}
+    try:
+        _check_journeys(round_)
+    except ValueError as exc:
+        raise RoundError("invalid-candidates", f"The examples would not make valid acceptance journeys: {exc}") from exc
+    _create(path, {"version": 1, "round": round_, "digest": mutable_inputs.digest(round_), "answers": None})
+    return round_
+
+
+def _example_answer(example: dict, ambiguity: dict, value, problems: list[str]) -> dict | None:
+    key, outcomes = example["id"], example["outcomes"]
+    if isinstance(value, str):
+        answer = {label: answer for label, _, answer in _options(example, ambiguity)}.get(value)
+        if answer is None:
+            problems.append(f"{key}: {value!r} is not one of its answer labels.")
+        return answer
+    verdict = value.get("verdict") if isinstance(value, dict) else None
+    if not isinstance(verdict, str) or verdict not in VERDICTS:
+        problems.append(f"{key}: verdict must be approve, reject, choose or edit.")
+        return None
+    required, optional = VERDICTS[verdict]
+    if not _shape(value, {"verdict", *required}, optional, f"{key} ({verdict})", problems):
+        return None
+    answer = {"verdict": verdict}
+    if "choice" in value:
+        choice = value["choice"]
+        if not isinstance(choice, str) or choice not in outcomes:
+            problems.append(f"{key}: choice must be one of {', '.join(sorted(outcomes))}.")
+            return None
+        if verdict == "choose" and fold(outcomes[choice]) == fold(example["recommended"]):
+            problems.append(f"{key}: interpretation {choice} predicts the recommended result; approve it instead.")
+            return None
+        answer["choice"] = choice
+    if verdict == "edit":
+        answer["expected"] = _text(value["expected"], f"{key} expected", problems)
+        matches = sorted(letter for letter, text in outcomes.items() if answer["expected"] and fold(text) == fold(answer["expected"]))
+        if matches and answer.get("choice", matches[0]) not in matches:
+            problems.append(f"{key}: the edited result is interpretation {matches[0]}'s, not {answer['choice']}'s.")
+    if "quote" in value:
+        answer["quote"] = _text(value["quote"], f"{key} quote", problems)
+    return answer
+
+
+def _kept(example: dict, answer: dict) -> set[str]:
+    outcomes = example["outcomes"]
+    if not _splits(example):
+        return set(outcomes)  # Agreeing examples check shared behavior; they never rule out an interpretation.
+    if answer["verdict"] == "reject":
+        return set()
+    target = outcomes[answer["choice"]] if "choice" in answer else answer.get("expected", example["recommended"])
+    return {letter for letter, text in outcomes.items() if fold(text) == fold(target)}
+
+
+def unresolved(round_: dict, answers: dict) -> dict[str, list[str]]:
+    """Per open ambiguity, its splitting examples rejected without the right result."""
+    found: dict[str, list[str]] = {}
+    for example in round_["examples"]:
+        if _splits(example) and answers[example["id"]]["verdict"] == "reject":
+            found.setdefault(example["ambiguity"], []).append(example["id"])
+    return found
+
+
+def rulings(round_: dict, answers: dict) -> dict:
+    """Interpretations each ambiguity keeps; the first answer that contradicts one rejects it.
+
+    Every pair of interpretations disagrees on some shown example, so at most one survives.
+    None survives when the user's own results fit no interpretation, which still rules it.
+    """
+    open_ = unresolved(round_, answers)
+    result = {}
+    for ambiguity in round_["ambiguities"]:
+        letters = sorted(ambiguity["interpretations"])
+        rejected: dict[str, str] = {}
+        for example in round_["examples"]:
+            if example["ambiguity"] == ambiguity["id"]:
+                kept = _kept(example, answers[example["id"]])
+                for letter in letters:
+                    if letter not in kept:
+                        rejected.setdefault(letter, example["id"])
+        result[ambiguity["id"]] = {"requirement": ambiguity["requirement"], "ruled": ambiguity["id"] not in open_,
+                                   "survivors": [letter for letter in letters if letter not in rejected],
+                                   "rejected": rejected}
+    return result
+
+
+def validate_answers(round_: dict, raw) -> tuple[dict, dict]:
+    """Normalized answers and rulings; every example needs exactly one valid answer."""
+    if not isinstance(raw, dict):
+        raise RoundError("invalid-answers", "Answers must be a JSON object keyed by example ID.")
+    examples = {example["id"]: example for example in round_["examples"]}
+    ambiguities = {item["id"]: item for item in round_["ambiguities"]}
+    problems = [f"{key} is not an example of this round." for key in raw if key not in examples]
+    answers = {}
+    for key, example in examples.items():
+        if key not in raw:
+            problems.append(f"{key} has no answer.")
+        elif (answer := _example_answer(example, ambiguities[example["ambiguity"]], raw[key], problems)) is not None:
+            answers[key] = answer
+    if problems:
+        raise RoundError("invalid-answers", " ".join(problems))
+    return answers, rulings(round_, answers)
+
+
+def _record_lines(planning: Path) -> list[str]:
+    """Visible, unfenced lines of the planning records: brief, plan, decision log and sections."""
+    lines: list[str] = []
+    for path in sorted([*planning.glob("*.md"), *(planning / "sections").glob("*.md")]):
+        lines += markdown.split_markdown_fences_with_closure(markdown.visible_markdown(storage.read_text(path)))[1]
+    return lines
+
+
+def decision_records(lines: list[str]) -> tuple[int, list[tuple[str, str]]]:
+    """Highest DEC number mentioned, and each DEC table row with its ID."""
+    highest = max([0, *(int(number) for line in lines for number in re.findall(r"\bDEC-(\d+)\b", line))])
+    return highest, [(match.group(1), line) for line in lines if (match := re.match(r"\s*\|\s*(DEC-\d+)\s*\|", line))]
+
+
+def mentions(text: str, token: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(token)}(?![\w-])", text) is not None
+
+
+def _reason(source: str, answer: dict, example: dict) -> str:
+    if "quote" in answer:
+        return f'{source} answer: "{answer["quote"]}"'
+    verdict = answer["verdict"]
+    if verdict == "approve":
+        return f"{source} answer: ✓ {example['recommended']}"
+    if verdict == "choose":
+        return f"{source} answer: chose {example['outcomes'][answer['choice']]}"
+    if verdict == "edit":
+        return f'{source} answer: edited to "{answer["expected"]}"'
+    return f"{source} answer: ✗ not this result"  # Only agreeing examples are rejected in a ruled ambiguity.
+
+
+def decision_tokens(round_: dict, answers: dict, ruling_map: dict) -> list[tuple[str, str]]:
+    """(token, row body) per rejected interpretation, then per rejected agreeing result, of ruled ambiguities."""
+    examples = {example["id"]: example for example in round_["examples"]}
+    wanted = []
+    for ambiguity in round_["ambiguities"]:
+        amb, requirement = ambiguity["id"], ambiguity["requirement"]
+        if not ruling_map[amb]["ruled"]:
+            continue
+        for letter, source in sorted(ruling_map[amb]["rejected"].items()):
+            token = f"{amb} interpretation {letter}"
+            reason = _reason(source, answers[source], examples[source])
+            wanted.append((token, (f"{requirement} | Reject {token}: {ambiguity['interpretations'][letter]} "
+                                   f"| costly | user | {reason} |")))
+        for example in round_["examples"]:
+            answer = answers[example["id"]]
+            if example["ambiguity"] == amb and answer["verdict"] == "reject" and not _splits(example):
+                token = f"{example['id']} result"
+                shown = f"{example['recommended']} (given {example['given']}, when {example['when']})"
+                reason = _reason(example["id"], answer, example)
+                wanted.append((token, f"{requirement} | Reject {token}: {shown} | costly | user | {reason} |"))
+    return wanted
+
+
+def _expected(example: dict, answer: dict) -> str:
+    if answer["verdict"] == "edit":
+        return answer["expected"]
+    return example["outcomes"][answer["choice"]] if answer["verdict"] == "choose" else example["recommended"]
+
+
+def _journeys(round_: dict, answers: dict, ruling_map: dict) -> list[dict]:
+    return [journey_row(round_, example, _expected(example, answers[example["id"]])) for example in round_["examples"]
+            if ruling_map[example["ambiguity"]]["ruled"] and answers[example["id"]]["verdict"] != "reject"]
+
+
+def _clarification_parts(round_: dict, answers: dict, ruling_map: dict) -> list[tuple[str, str]]:
+    """(requirement, text) per ruled ambiguity: what it means and which examples show it."""
+    parts = []
+    for ambiguity in round_["ambiguities"]:
+        amb, ruling = ambiguity["id"], ruling_map[ambiguity["id"]]
+        if not ruling["ruled"]:
+            continue
+        if ruling["survivors"]:
+            letter = ruling["survivors"][0]
+            meaning = f"{amb} means interpretation {letter}: {ambiguity['interpretations'][letter]}"
+        else:
+            meaning = f"{amb} follows the user's own results, not a listed interpretation"
+        accepted = [example["id"] for example in round_["examples"]
+                    if example["ambiguity"] == amb and answers[example["id"]]["verdict"] != "reject"]
+        parts.append((ambiguity["requirement"], f"{meaning} ({', '.join(accepted)})"))
+    return parts
+
+
+def _clarifications(parts: list[tuple[str, str]]) -> dict[str, str]:
+    """One self-identifying line per requirement, to add under it in the Contract."""
+    lines: dict[str, list[str]] = {}
+    for requirement, text in parts:
+        lines.setdefault(requirement, []).append(text)
+    return {requirement: f"{requirement} clarified by examples: {'; '.join(items)}." for requirement, items in lines.items()}
+
+
+def ruling_findings(planning: Path, coverage: dict) -> list[tuple[str, str, Path]]:
+    """Plan admission: the round is answered, every ambiguity ruled and every ruling bound.
+
+    `coverage` is traceability's per-requirement record with declared acceptance journeys.
+    Plans without an examples round get no findings.
+    """
+    path = planning / ROUND_FILE
+    try:
+        saved = load_round(planning)
+        if saved is None:
+            return []
+        if saved["answers"] is None:
+            return [("examples-unanswered", "Ask the examples round and save the answers with examples-record.", path)]
+        round_ = saved["round"]
+        answers, ruling_map = validate_answers(round_, saved["answers"])
+    except RoundError as exc:
+        return [("invalid-examples-round", str(exc), path)]
+    unknown = sorted({item["requirement"] for item in round_["ambiguities"]} - set(coverage))
+    if unknown:
+        return [("invalid-examples-round", f"The round rules {', '.join(unknown)}, which the plan no longer has.", path)]
+    findings = [("ambiguity-unruled", (f"{ruling_map[amb]['requirement']} {amb}: {', '.join(ids)} rejected every "
+                                       "shown result; ask for the right result and record it as an edit."), path)
+                for amb, ids in unresolved(round_, answers).items()]
+    lines = _record_lines(planning)
+    prose = [line for line in lines if not line.lstrip().startswith("|")]
+    for requirement, text in _clarification_parts(round_, answers, ruling_map):
+        if not any(text in line and mentions(line, requirement) for line in prose):
+            findings.append(("example-clarification-gap",
+                             f"Add under {requirement}: {requirement} clarified by examples: {text}.", path))
+    declared = {case["id"]: case for item in coverage.values() for case in item.get("journeys", [])}
+    for row in _journeys(round_, answers, ruling_map):
+        case = declared.get(row["id"])
+        if case is None or any(case[key] != row[key] for key in ("requirement", "starting_state", "action", "expected")):
+            findings.append(("example-test-gap", (f"Declare acceptance journey {row['id']} for {row['requirement']}: "
+                                                  f"given {row['starting_state']}, when {row['action']}, "
+                                                  f"expect {row['expected']}."), path))
+    rows = decision_records(lines)[1]
+    wanted = decision_tokens(round_, answers, ruling_map)
+    for token, body in wanted:
+        if not any(mentions(row, token) for _, row in rows):
+            findings.append(("example-decision-gap", f"Add a decision row for {token}: | DEC-<n> | {body}", path))
+    ruled = {amb for amb, ruling in ruling_map.items() if ruling["ruled"]}
+    tokens = [f"{item['id']} interpretation {letter}" for item in round_["ambiguities"] if item["id"] in ruled
+              for letter in item["interpretations"]]
+    tokens += [f"{example['id']} result" for example in round_["examples"] if example["ambiguity"] in ruled]
+    current = {token for token, _ in wanted}
+    for dec, row in rows:
+        for token in tokens:
+            if token not in current and mentions(row, token):
+                findings.append(("example-decision-stale", (f"{dec} records {token}, which the recorded answers no "
+                                                            "longer reject; remove the row or replace it with the "
+                                                            "current one."), path))
+    return findings
+
+
+def _fail(exc: Exception) -> int:
+    code = exc.code if isinstance(exc, RoundError) else "examples-io-error"
+    return output.print_json({"success": False, "error_code": code, "error": str(exc)}, 1)
+
+
+def examples_round(args) -> int:
+    planning = storage.resolve_path(args.planning_dir)
+    try:
+        if args.show:
+            saved = load_round(planning)
+            if saved is None:
+                raise RoundError("no-examples-round", NO_ROUND)
+            round_ = saved["round"]
+        else:
+            round_ = _new_round(planning, Path(args.candidates))
+    except (RoundError, OSError, UnicodeDecodeError) as exc:
+        return _fail(exc)
+    pages, answer_map, checklist = _host_shapes(round_)
+    return output.print_json({
+        "success": True, "path": str(planning / ROUND_FILE), "examples": len(round_["examples"]),
+        "pages": pages, "answer_map": answer_map, "content": checklist,
+        "next": f"Ask each page with the host's question tool, or show the content checklist. {ANSWER_SHAPES}"})
+
+
+def examples_record(args) -> int:
+    planning = storage.resolve_path(args.planning_dir)
+    try:
+        saved = load_round(planning)
+        if saved is None:
+            raise RoundError("no-examples-round", NO_ROUND)
+        round_ = saved["round"]
+        answers, ruling_map = validate_answers(round_, _read_json(Path(args.answers), "invalid-answers"))
+        rows = _journeys(round_, answers, ruling_map)
+        try:
+            if rows:
+                _validate_journeys(rows)
+        except ValueError as exc:
+            raise RoundError("invalid-answers", f"The rulings would not make valid acceptance journeys: {exc}") from exc
+        highest, existing = decision_records(_record_lines(planning))
+        decisions = []
+        for token, body in decision_tokens(round_, answers, ruling_map):
+            number = next((dec for dec, row in existing if mentions(row, token)), None)
+            if number is None:
+                highest += 1
+                number = f"DEC-{highest:03d}"
+            decisions.append(f"| {number} | {body}")
+        storage.write_json(planning / ROUND_FILE, {**saved, "answers": answers})
+    except (RoundError, OSError, UnicodeDecodeError) as exc:
+        return _fail(exc)
+    open_ = unresolved(round_, answers)
+    steps = ["Add the journeys to the owning section's Acceptance journeys JSON array.",
+             "Add each clarification line under its requirement in the Contract.",
+             "Add the decision rows to the plan's decision log table, replacing a row that has the same ID."]
+    steps += [f"{amb} is unruled: ask again for the right result of {', '.join(ids)}, record it as an edit, then add "
+              "its bindings." for amb, ids in open_.items()]
+    return output.print_json({
+        "success": True, "journeys": rows, "clarifications": _clarifications(_clarification_parts(round_, answers, ruling_map)),
+        "decisions": decisions, "rulings": ruling_map, "unruled": open_, "next": steps})
