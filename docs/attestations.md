@@ -183,6 +183,56 @@ Pin `--signer-workflow` and `--source-ref`: any workflow can sign any predicate,
 runs execute the pull request's own workflow file. Add `--deny-self-hosted-runners` if you sign only
 on GitHub-hosted runners.
 
+## Delivery certificates
+
+A certificate turns a verified statement into one HTML page a client can read: what was delivered
+(the Git tree, plan, Forge version and dates), each requirement with the work items (sections)
+covering it, each work item's failing run before the change, passing run after it and late red
+runs, the integration run, the Finish rulings with the reviewer's model, the records' SHA-256, and
+what the certificate does not prove. A panel gives the statement's SHA-256 and the commands that
+recheck it. The page embeds the statement as inert JSON, so the one file is both the report and
+its proof.
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" certificate build .forge/evidence/planning/feature.intoto.json
+python3 "{plugin_root}/scripts/zagrosi_skills.py" certificate verify ../repo-feature.certificate.html
+```
+
+Build runs every check `attest-verify --require-records` runs, so the planning folder must be in
+the checkout, and refuses with an `error_code` and the next step: `not-git`, `invalid-statement`
+(it cannot be read), `invalid-evidence-path` (a planning path the commands could not name safely),
+`unverified-statement` (the checks failed; `errors` lists them), `non-canonical-statement` (the
+bytes differ from those `attest-build` writes, so the SHA-256 would not match the committed or
+signed file), `uncommitted-statement` (`HEAD` does not hold these bytes at
+`.forge/evidence/<planning path>.intoto.json`, where the certificate tells its reader to look),
+`certificate-too-large` or `invalid-output`. It writes beside the checkout, as
+`<checkout>-<plan>.certificate.html`, unless `--output` names another file, and refuses any path
+inside the work tree: there the certificate would dirty the checkout or get committed and change
+the tree its statement binds. Send the file; never commit it. Build repeats attest-build's
+`private-path` warnings and warns `records-not-committed` when the planning folder is not
+committed: a clone then needs a copy of it to recheck the certificate.
+
+The page is the same bytes for the same statement and Forge release, on any machine. It loads
+nothing: no fonts, images, links or network, and a content security policy forbids scripts. It
+prints on A4 and Letter and reads on a phone. Recorded strings are escaped as text; controls,
+bidirectional overrides and other invisible characters show as `[U+XXXX]`, and paths in home
+folders (`/Users/NAME`, `/home/NAME`, `/root`, `C:\Users\NAME`) show as `~/…/NAME`. The embedded
+statement keeps them whole: build warns, as attest-build does, so capture with relative argv.
+
+Verify reads the certificate (64 MiB at most), takes the embedded statement or the one
+`--statement` names, runs the statement checks against the checkout with records required,
+renders it again and compares bytes. Beside the statement's codes it reports
+`invalid-certificate` (missing, not a regular file, too large, or not exactly one embedded
+statement), `non-canonical-statement`, `invalid-evidence-path`, `renderer-mismatch` (another Forge
+release rendered it: verify with that release) and `certificate-mismatch` (any other edit,
+including converted line endings), with `first_difference` naming the line. It never runs a
+recorded command.
+
+A client who gets the certificate can check it without trusting the sender: clone the repository,
+check out the commit that last changed the statement, put the Forge release that built the
+statement beside it, and run the commands the certificate prints. Without a signature, the
+certificate shows only that the evidence is consistent with the repository, not who produced it.
+
 ## Limits
 
 - Private repositories need GitHub Enterprise Cloud for artifact attestations; public repositories

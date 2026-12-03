@@ -174,6 +174,21 @@ def _private_paths(value, roots: tuple[str, ...]) -> list[str]:
     return [pointer for pointer, text in _strings(value) if any(root in text for root in roots)]
 
 
+def private_path_warnings(value, target: Path) -> list[str]:
+    """A `private-path` warning per string of `value` naming `target` or the home folder."""
+    try:
+        homes = [Path.home()]
+    except RuntimeError:  # No home folder is known.
+        homes = []
+    roots = tuple(str(path) for path in (target, *homes) if len(path.parts) > 2)
+    return [f"private-path: {pointer}" for pointer in _private_paths(value, roots)]
+
+
+def statement_bytes(statement: dict) -> bytes:
+    """The one form statements are written in on every platform: sorted keys, two-space indent, ASCII, LF."""
+    return (json.dumps(statement, indent=2, sort_keys=True) + "\n").encode("ascii")
+
+
 def _refuse(code: str, message: str, **details) -> int:
     return output.print_json({"success": False, "error_code": code, "error": message, **details}, 1)
 
@@ -238,19 +253,14 @@ def build(args) -> int:
             return _refuse("converted-record", "Git converts these records on checkout, so CI would hash other bytes. "
                                                "Mark the planning folder -text in .gitattributes and check it out again.",
                            paths=converted)
-        storage.write_json(destination, statement)
+        storage.write_bytes(destination, statement_bytes(statement))
     except EvidenceError as exc:
         return _refuse(exc.code, str(exc))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return _refuse("invalid-record", str(exc))
-    try:
-        homes = [Path.home()]
-    except RuntimeError:  # No home folder is known.
-        homes = []
-    roots = tuple(str(path) for path in (target, *homes) if len(path.parts) > 2)
     return output.print_json({"success": True, "statement_path": str(destination), "tree": tree,
                               "sections": list(collected["sections"]),
-                              "warnings": [f"private-path: {pointer}" for pointer in _private_paths(predicate, roots)]})
+                              "warnings": private_path_warnings(predicate, target)})
 
 
 def _passed(run: dict) -> bool:
@@ -381,22 +391,36 @@ def _depth(value) -> int:
     return deepest
 
 
-def verify_statement(path: Path, target: Path, *, require_records: bool = False) -> tuple[dict, dict | None]:
+def read_regular(path: Path, limit: int) -> bytes:
+    """At most `limit` bytes of the regular file at `path`; a link, folder or larger file is refused unread."""
+    if not os.path.lexists(path):
+        raise ValueError("no such file")
+    if is_link(path) or not path.is_file():
+        raise ValueError("not a regular file")
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"larger than {limit} bytes")
+    return data
+
+
+def load_statement(data: bytes):
+    """Parse untrusted statement bytes within the size and nesting bounds."""
+    if len(data) > STATEMENT_LIMIT:
+        raise ValueError(f"larger than {STATEMENT_LIMIT} bytes")
+    # Repeated keys, NaN or 1e999 would let another parser read a statement other than the one checked here.
+    statement = json.loads(data, object_pairs_hook=_object, parse_constant=reject_json_constant, parse_float=_finite)
+    if _depth(statement) > STATEMENT_DEPTH:
+        raise ValueError(f"nested deeper than {STATEMENT_DEPTH} levels")
+    return statement
+
+
+def verify_statement(path: Path, target: Path, *, require_records: bool = False,
+                     data: bytes | None = None) -> tuple[dict, dict | None]:
+    """Verify the statement at `path`, or `data` already read for it, such as one a certificate embeds."""
     report = {"statement": str(path), "errors": [], "warnings": [], "records_checked": False}
     try:
-        if not os.path.lexists(path):
-            raise ValueError("no such file")
-        if is_link(path) or not path.is_file():
-            raise ValueError("not a regular file")
-        with path.open("rb") as handle:
-            data = handle.read(STATEMENT_LIMIT + 1)
-        if len(data) > STATEMENT_LIMIT:
-            raise ValueError(f"larger than {STATEMENT_LIMIT} bytes")
-        # Repeated keys, NaN or 1e999 would let another parser read a statement other than the one checked here.
-        statement = json.loads(data, object_pairs_hook=_object, parse_constant=reject_json_constant,
-                               parse_float=_finite)
-        if _depth(statement) > STATEMENT_DEPTH:
-            raise ValueError(f"nested deeper than {STATEMENT_DEPTH} levels")
+        statement = load_statement(read_regular(path, STATEMENT_LIMIT) if data is None else data)
     except (OSError, ValueError, RecursionError) as exc:
         report["errors"].append(f"invalid-statement: {exc}")
         return report, None
@@ -444,11 +468,16 @@ def _changed_statements(target: Path, revision: str) -> list[Path]:
     return [target / path for path in paths]
 
 
+def checkout(target_dir: str | None) -> Path:
+    """The work tree root named by `target_dir`, or holding the current directory; it must have a commit."""
+    target = (storage.resolve_path(target_dir) if target_dir else _toplevel(Path.cwd())).resolve()
+    _repository(target)
+    return target
+
+
 def verify(args) -> int:
     try:
-        target = (storage.resolve_path(args.target_dir) if getattr(args, "target_dir", None)
-                  else _toplevel(Path.cwd())).resolve()
-        _repository(target)
+        target = checkout(getattr(args, "target_dir", None))
         # A named statement is checked as given: a link there fails like a link from the tree.
         paths = ([storage.absolute_path_no_follow(args.statement)] if args.statement is not None
                  else _changed_statements(target, args.changed_since))

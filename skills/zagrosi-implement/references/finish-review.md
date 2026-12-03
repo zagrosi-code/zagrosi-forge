@@ -215,3 +215,5 @@ Report build refusals by `error_code`; each names its next step. Never edit
 records or statements to pass. After a base merge, capture integration again
 without `--section`, commit changed records, then rebuild, verify and commit
 the statement.
+
+Delivering to a client: `python3 "{plugin_root}/scripts/zagrosi_skills.py" certificate build "{statement_path}" --target-dir "{target_dir}"` writes a [delivery certificate](../../../docs/attestations.md#delivery-certificates) beside the checkout to send, never commit.
