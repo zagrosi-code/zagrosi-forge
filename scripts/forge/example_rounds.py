@@ -205,23 +205,63 @@ class _Entry(NamedTuple):
     def kind(self) -> str:
         return self.candidate["kind"]
 
+    def gives(self, kinds: set[str]) -> set:
+        """Its interpretation pairs, keyed by ambiguity, and its edge kind when the round needs one."""
+        return {(self.position, pair) for pair in self.pairs} | ({self.kind} & kinds)
 
-def _drop_redundant(entries: list[_Entry], chosen: list[int], kinds: set[str]) -> None:
+
+def _drop_redundant(gives: list[set], chosen: list[int]) -> None:
     """Later picks can cover an earlier one's pairs and edge kind; drop such picks, earliest first."""
-    def gives(index: int) -> set:
-        entry = entries[index]
-        return {(entry.position, pair) for pair in entry.pairs} | ({entry.kind} & kinds)
-
-    need = set().union(*map(gives, chosen))
+    need = set().union(*(gives[index] for index in chosen))
     for index in list(chosen):
-        if need <= set().union(*(gives(other) for other in chosen if other != index)):
+        if need <= set().union(*(gives[other] for other in chosen if other != index)):
             chosen.remove(index)
 
 
-def _select(pool: dict) -> list[dict]:
-    """Cover every interpretation pair, then every unwaived edge kind, then fill to the minimum."""
+def _cover(gives: list[set], kinds: set[str]) -> list[int] | None:
+    """At most MAX_EXAMPLES entries that together give all that any entry gives, or None when none do.
+
+    Exact depth-first search: branch on the uncovered item the fewest usable entries give, skip an
+    entry whose gain another one there contains, and leave each tried entry out of later branches,
+    since its own branch searched every cover that holds it. Prune once a branch cannot fit the cap.
+    """
+    order = sorted(set().union(*gives), key=lambda item: (isinstance(item, str), item))
+
+    def least(left: set, usable: list[int]) -> int:
+        """A floor on the entries still needed: each splits pairs of one ambiguity and shows one edge kind at most."""
+        pairs, shown = left - kinds, left & kinds
+        # A kind that no usable entry shows beside an uncovered pair takes an entry of its own.
+        count = sum(not any(gives[index] & pairs for index in usable if kind in gives[index]) for kind in shown)
+        for position in {position for position, _ in pairs}:
+            own = {item for item in pairs if item[0] == position}
+            most = max((len(gives[index] & own) for index in usable), default=0)
+            count += -(-len(own) // most) if most else MAX_EXAMPLES + 1
+        return max(count, len(shown))
+
+    def search(chosen: list[int], left: set, usable: list[int]) -> list[int] | None:
+        if not left:
+            return chosen
+        if len(chosen) + least(left, usable) > MAX_EXAMPLES:
+            return None
+        need = min((item for item in order if item in left),
+                   key=lambda item: sum(item in gives[index] for index in usable))
+        gains = {index: gives[index] & left for index in usable if need in gives[index]}
+        for index, gain in gains.items():
+            if any(gain < other or gain == other and rival < index for rival, other in gains.items()):
+                continue
+            usable = [rival for rival in usable if rival != index]
+            if (found := search([*chosen, index], left - gain, usable)) is not None:
+                return found
+        return None
+
+    return search([], set(order), list(range(len(gives))))
+
+
+def _select(pool: dict, start: int) -> list[dict]:
+    """Cover every interpretation pair, then every unwaived edge kind, then fill to the minimum; IDs from `start`."""
     entries = [_Entry(position, ambiguity, candidate, _pairs(candidate["outcomes"]))
                for position, ambiguity in enumerate(pool["ambiguities"]) for candidate in ambiguity["candidates"]]
+    needed = {kind for kind in EDGE_KINDS if kind not in pool["waive"]}
     chosen: list[int] = []
 
     def kinds() -> set[str]:
@@ -240,7 +280,7 @@ def _select(pool: dict) -> list[dict]:
                              f"{ambiguity['id']}: no candidate separates interpretations {first} and {second}; "
                              f"add an input where they disagree, or merge them. {SAME}")
         while uncovered:
-            edges = {kind for kind in EDGE_KINDS if kind not in pool["waive"]} - kinds()
+            edges = needed - kinds()
             best = max((index for index in own if index not in chosen), key=lambda index: (
                 len(entries[index].pairs & uncovered), entries[index].kind in edges, len(entries[index].pairs), -index))
             chosen.append(best)
@@ -258,7 +298,11 @@ def _select(pool: dict) -> list[dict]:
         raise RoundError("missing-edge-case", f"No candidate covers the {', '.join(missing_kinds)} edge case; "
                          "add one, or waive it with a reason.")
     if len(chosen) > MAX_EXAMPLES:
-        _drop_redundant(entries, chosen, {kind for kind in EDGE_KINDS if kind not in pool["waive"]})
+        gives = [entry.gives(needed) for entry in entries]
+        _drop_redundant(gives, chosen)
+        # A fitting round can need a pick the greedy passes over; only search when it is too long.
+        if len(chosen) > MAX_EXAMPLES and (cover := _cover(gives, needed)) is not None:
+            chosen[:] = sorted(cover)
     if len(chosen) > MAX_EXAMPLES:
         raise RoundError("round-over-cap", f"Separating every interpretation and covering the edge cases needs "
                          f"{len(chosen)} examples; one round holds at most {MAX_EXAMPLES}. Split the plan, or rule "
@@ -272,7 +316,7 @@ def _select(pool: dict) -> list[dict]:
     # Group by ambiguity; within one, examples that split interpretations come first.
     ordered = sorted(chosen, key=lambda index: (entries[index].position, not entries[index].pairs))
     examples = []
-    for number, index in enumerate(ordered, 1):
+    for number, index in enumerate(ordered, start):
         ambiguity, candidate = entries[index].ambiguity, entries[index].candidate
         examples.append({"id": f"EX-{number:02d}", "ambiguity": ambiguity["id"], "requirement": ambiguity["requirement"],
                          "kind": candidate["kind"], "given": candidate["given"], "when": candidate["when"],
@@ -388,16 +432,19 @@ def _well_formed(round_: dict) -> bool:
                 and item["recommended"] in item["interpretations"] and item["id"] not in readings):
             return False
         readings[item["id"]] = item
-    for number, example in enumerate(round_["examples"], 1):
-        if not (isinstance(example, dict) and set(example) == EXAMPLE_KEYS and _strings(example["ambiguity"])):
+    last = 0
+    for example in round_["examples"]:
+        if not (isinstance(example, dict) and set(example) == EXAMPLE_KEYS
+                and _strings(example["ambiguity"], example["id"]) and re.fullmatch(r"EX-\d{2,10}", example["id"])):
             return False
-        item = readings.get(example["ambiguity"])
-        if not (item and example["id"] == f"EX-{number:02d}"
+        item, number = readings.get(example["ambiguity"]), int(example["id"][3:])
+        if not (item and last < number and example["id"] == f"EX-{number:02d}"
                 and example["requirement"] == item["requirement"] and example["kind"] in KINDS
                 and _strings(example["given"], example["when"]) and isinstance(example["outcomes"], dict)
                 and set(example["outcomes"]) == set(item["interpretations"]) and _strings(*example["outcomes"].values())
                 and example["recommended"] == example["outcomes"][item["recommended"]]):
             return False
+        last = number
     return {example["ambiguity"] for example in round_["examples"]} == set(readings)
 
 
@@ -430,7 +477,8 @@ def _new_round(planning: Path, candidates: Path) -> dict:
     round_ = {"actor": pool["actor"], "test": pool["test"], "waive": pool["waive"],
               "ambiguities": [{key: value for key, value in item.items() if key != "candidates"}
                               for item in pool["ambiguities"]],
-              "examples": _select(pool)}
+              # Number past earlier example IDs and the journey IDs made from them, so no binding collides.
+              "examples": _select(pool, _highest(planning, "EX", "ex") + 1)}
     try:
         _check_journeys(round_)
     except ValueError as exc:
@@ -551,11 +599,12 @@ def _lines(paths: list[Path]) -> list[str]:
     return lines
 
 
-def _highest(planning: Path) -> int:
-    """The highest DEC number any planning Markdown mentions, so a new ID never collides."""
+def _highest(planning: Path, *prefixes: str) -> int:
+    """The highest `<prefix>-<n>` any planning Markdown mentions, so a new ID never collides."""
     paths = [*_record_paths(planning), *(path.resolve() for path in sorted(planning.glob("*.md")) if path.is_file())]
     texts = [storage.read_text(path) for path in dict.fromkeys(paths)]
-    return max([0, *(int(number) for text in texts for number in re.findall(r"\bDEC-(\d{1,9})\b", text))])
+    mention = re.compile(rf"\b(?:{'|'.join(prefixes)})-(\d{{1,9}})\b")
+    return max([0, *(int(number) for text in texts for number in mention.findall(text))])
 
 
 def _decision_rows(lines: list[str]) -> list[tuple[str, str, str]]:
@@ -792,7 +841,7 @@ def examples_record(args) -> int:
                 _validate_journeys(journeys_)
         except ValueError as exc:
             raise RoundError("invalid-answers", f"The rulings would not make valid acceptance journeys: {exc}") from exc
-        highest, existing = _highest(planning), _decision_rows(_lines(_record_paths(planning)))
+        highest, existing = _highest(planning, "DEC"), _decision_rows(_lines(_record_paths(planning)))
         rows = []
         for item in _decisions(round_, answers, ruling_map):
             number = next((dec for dec, requirement, decision in existing

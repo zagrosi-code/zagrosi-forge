@@ -41,8 +41,8 @@ never phrase an outcome like an answer label (`None of these`, `Not this`, `Othe
 
 The sample is abridged: a round needs at least five candidates. `actor` is who acts
 in every example. `test` (required) names the check that will prove each example:
-`{slug}` becomes `ex_01`, and `{check}` must be one whole `argv` element. `waive`
-is optional.
+`{slug}` becomes `ex_01` for `EX-01`, and `{check}` must be one whole `argv` element.
+`waive` is optional.
 
 ## Run one round
 
@@ -51,9 +51,11 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" examples-round --planning-dir 
 ```
 
 The helper picks examples whose results separate every pair of interpretations,
-adds one per unwaived edge kind, and fills to five. It refuses interpretations no
-candidate separates, missing edge kinds, more than 12 examples and a second round,
-and saves the round in `examples-round.json`. Do not edit that file. To show the
+adds one per unwaived edge kind, and fills to five. Example IDs continue after the
+highest `EX-<n>` or `ex-<n>` in the planning Markdown, so their journeys never reuse
+an acceptance journey ID. It refuses interpretations no candidate separates, missing
+edge kinds, a round that cannot fit in 12 examples and a second round, and saves
+the round in `examples-round.json`. Do not edit that file. To show the
 round again, run the same command with `--show` instead of `--candidates`. To start
 over, delete it and every binding it produced. Prepared team plans carry only
 Markdown and refuse both commands, so answer and bind the round before `team prepare`.

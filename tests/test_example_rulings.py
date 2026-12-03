@@ -25,7 +25,7 @@ def workspace(tmp_path):
 
 def examples(workspace, capsys, command, flag, data):
     path = workspace[1].parent / f"{command}.json"
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     return invoke(workspace, capsys, command, "--planning-dir", str(workspace[1]), flag, str(path))
 
 
@@ -57,10 +57,10 @@ def answered(workspace, capsys, answers=FULL, data=None):
 def paste(workspace, clarification, decisions, journeys):
     """Replace the section's example bindings, as the agent does after each record."""
     section = workspace[1] / "sections" / f"{SECTION}.md"
-    base = section.read_text().split("\n## Examples\n", 1)[0]
+    base = section.read_text(encoding="utf-8").split("\n## Examples\n", 1)[0]
     rows = "".join(f"{row}\n" for row in decisions)
     section.write_text(f"{base}\n## Examples\n{clarification}\n\n{DECISION_HEADER}{rows}\n"
-                       f"## Acceptance journeys\n\n```json\n{json.dumps(journeys, indent=1)}\n```\n")
+                       f"## Acceptance journeys\n\n```json\n{json.dumps(journeys, indent=1)}\n```\n", encoding="utf-8")
 
 
 def bind(recorded, **changes):
@@ -138,14 +138,14 @@ def changed_expected(recorded):
 
 def tamper_round(planning):
     path = planning / "examples-round.json"
-    path.write_text(path.read_text().replace("no contacts", "an empty list"))
+    path.write_text(path.read_text(encoding="utf-8").replace("no contacts", "an empty list"), encoding="utf-8")
 
 
 def tamper_answers(planning):
     path = planning / "examples-round.json"
-    saved = json.loads(path.read_text())
+    saved = json.loads(path.read_text(encoding="utf-8"))
     saved["answers"]["EX-02"] = {"verdict": "maybe"}
-    path.write_text(json.dumps(saved))
+    path.write_text(json.dumps(saved), encoding="utf-8")
 
 
 @pytest.mark.parametrize("finding, change, tamper", [
@@ -173,9 +173,10 @@ def test_gate_reads_only_plan_records(workspace, capsys):
     clarification = recorded["clarifications"]["REQ-001"]
     paste(workspace, **bind(recorded, clarification="Examples were reviewed."))
     # A generated report or a loose note may repeat the line; only the spec, plan and sections own requirements.
-    (workspace[1] / "traceability.md").write_text(f"- high: example-clarification-gap - Add under REQ-001: {clarification}\n")
-    (workspace[1] / "notes.md").write_text(f"{clarification}\n")
-    (workspace[1] / "sections" / "notes.md").write_text(f"{clarification}\n")
+    (workspace[1] / "traceability.md").write_text(
+        f"- high: example-clarification-gap - Add under REQ-001: {clarification}\n", encoding="utf-8")
+    (workspace[1] / "notes.md").write_text(f"{clarification}\n", encoding="utf-8")
+    (workspace[1] / "sections" / "notes.md").write_text(f"{clarification}\n", encoding="utf-8")
     code, found = findings(workspace, capsys)
     assert code == 1 and codes(found) == ["example-clarification-gap"], found
 
@@ -227,4 +228,16 @@ def test_bindings_outside_the_round_are_left_alone(workspace, capsys):
               "REQ-001 clarified by examples: AMB-3 means interpretation A: Imports run daily (EX-09).")
     paste(workspace, **bind(recorded, clarification=claims, decisions=[*recorded["decisions"], other],
                             journeys=[*recorded["journeys"], extra]))
+    assert findings(workspace, capsys) == (0, [])
+
+
+def test_examples_number_past_existing_journeys(workspace, capsys):
+    """The plan's own ex-01 journey keeps its ID; the round's examples and their journeys number past it."""
+    existing = {"id": "ex-01", "requirement": "REQ-001", "actor": "label editor", "starting_state": "a padded label",
+                "action": "normalize it", "expected": "edges are stripped", "check": "test_trim_edges",
+                "argv": [*TEST["argv"][:-1], "test_trim_edges"]}
+    paste(workspace, "", [], [existing])
+    recorded = answered(workspace, capsys, {f"EX-{int(key[3:]) + 1:02d}": answer for key, answer in FULL.items()})
+    assert [row["id"] for row in recorded["journeys"]] == ["ex-02", "ex-03", "ex-04", "ex-05", "ex-06"]
+    paste(workspace, **bind(recorded, journeys=[existing, *recorded["journeys"]]))
     assert findings(workspace, capsys) == (0, [])

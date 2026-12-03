@@ -49,18 +49,22 @@ def pool(**updates):
 
 def start(forge, capsys, planning, data):
     path = planning.parent / "candidates.json"
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     return invoke(forge, capsys, "examples-round", "--planning-dir", str(planning), "--candidates", str(path))
 
 
 def record(forge, capsys, planning, answers):
     path = planning.parent / "answers.json"
-    path.write_text(json.dumps(answers))
+    path.write_text(json.dumps(answers), encoding="utf-8")
     return invoke(forge, capsys, "examples-record", "--planning-dir", str(planning), "--answers", str(path))
 
 
 def show(forge, capsys, planning):
     return invoke(forge, capsys, "examples-round", "--planning-dir", str(planning), "--show")
+
+
+def saved_round(planning):
+    return json.loads((planning / "examples-round.json").read_text(encoding="utf-8"))
 
 
 def fold(text):
@@ -80,7 +84,7 @@ def planning(tmp_path):
 def test_search_separates_every_interpretation_pair(forge, capsys, planning):
     code, payload = start(forge, capsys, planning, pool())
     assert code == 0, payload
-    examples = json.loads((planning / "examples-round.json").read_text())["round"]["examples"]
+    examples = saved_round(planning)["round"]["examples"]
     assert 5 <= len(examples) <= 12 and [item["id"] for item in examples] == [f"EX-0{n}" for n in range(1, 6)]
     for pair in combinations("ABC", 2):
         assert any(fold(item["outcomes"][pair[0]]) != fold(item["outcomes"][pair[1]]) for item in examples), pair
@@ -137,7 +141,7 @@ def test_round_is_capped_and_single(forge, capsys, planning):
 
     code, payload = start(forge, capsys, planning, crowded(9))
     assert code == 0 and payload["examples"] == 12 and len(payload["pages"]) == 3, payload
-    examples = json.loads((planning / "examples-round.json").read_text())["round"]["examples"]
+    examples = saved_round(planning)["round"]["examples"]
     assert [item["ambiguity"] for item in examples] == ["AMB-1"] * 4 + [f"AMB-{number}" for number in range(2, 10)]
     saved = (planning / "examples-round.json").read_bytes()
     code, payload = start(forge, capsys, planning, pool())
@@ -156,8 +160,29 @@ def test_cap_drops_picks_that_later_examples_cover(forge, capsys, planning):
     data = pool(waive={}, ambiguities=[first, *(ambiguity(number) for number in range(2, 10))])
     code, payload = start(forge, capsys, planning, data)
     assert code == 0 and payload["examples"] == 12, payload
-    shown = [item["given"] for item in json.loads((planning / "examples-round.json").read_text())["round"]["examples"]]
+    shown = [item["given"] for item in saved_round(planning)["round"]["examples"]]
     assert "three addresses" not in shown and shown[:2] == ["an empty email", "a 254-character email"]
+
+
+def test_cap_searches_selections_the_greedy_passes_over(forge, capsys, planning):
+    """A fitting round can need a pick the greedy passes over.
+
+    The greedy takes the three-way split, then edge cases that all separate the same pairs: 13. The
+    boundary case that separates A and B instead makes the split redundant, so 12 examples fit.
+    """
+    first = {**pool()["ambiguities"][0], "candidates": [
+        candidate("ordinary", "three addresses", "one contact", "two contacts", "three contacts"),
+        candidate("empty", "an empty email", "skipped", "skipped", "error: empty email"),
+        candidate("boundary", "a 254-character email", "kept", "kept", "rejected"),
+        candidate("error", "a broken file", "error: unreadable", "error: unreadable", "skipped"),
+        candidate("concurrency", "two imports at once", "one import waits", "one import waits", "both run"),
+        candidate("boundary", "a 255-character email", "rejected", "kept", "kept")]}
+    data = pool(waive={}, ambiguities=[first, *(ambiguity(number) for number in range(2, 10))])
+    code, payload = start(forge, capsys, planning, data)
+    assert code == 0 and payload["examples"] == 12, payload
+    shown = [item["given"] for item in saved_round(planning)["round"]["examples"]]
+    assert shown == ["an empty email", "a broken file", "two imports at once", "a 255-character email",
+                     *(f"state {number}" for number in range(2, 10))]
 
 
 def only_one(data):
@@ -206,17 +231,21 @@ def test_invalid_candidates_are_refused(forge, capsys, planning, change):
 
 def reseal(path, change):
     """Edit a saved round and recompute its digest, as a careless repair would."""
-    saved = json.loads(path.read_text())
+    saved = json.loads(path.read_text(encoding="utf-8"))
     change(saved["round"])
     canonical = json.dumps(saved["round"], sort_keys=True, separators=(",", ":"))
     saved["digest"] = hashlib.sha256(canonical.encode()).hexdigest()
-    path.write_text(json.dumps(saved))
+    path.write_text(json.dumps(saved), encoding="utf-8")
 
 
-def test_saved_round_needs_its_shape(forge, capsys, planning):
+@pytest.mark.parametrize("change", [
+    lambda round_: round_["examples"][0].pop("outcomes"),
+    lambda round_: round_["examples"][1].update(id="EX-01"),
+])
+def test_saved_round_needs_its_shape(forge, capsys, planning, change):
     """A recomputed digest proves nothing about the shape: a malformed round is refused, never trusted."""
     assert start(forge, capsys, planning, pool())[0] == 0
-    reseal(planning / "examples-round.json", lambda round_: round_["examples"][0].pop("outcomes"))
+    reseal(planning / "examples-round.json", change)
     for code, payload in (show(forge, capsys, planning), record(forge, capsys, planning, FULL)):
         assert code == 1 and payload["error_code"] == "invalid-examples-round", payload
 
@@ -227,7 +256,7 @@ def test_round_renders_for_both_hosts(forge, capsys, planning):
     questions = [question for page in payload["pages"] for question in page["questions"]]
     assert all(len(page["questions"]) <= 4 for page in payload["pages"]) and len(payload["pages"]) == 2
     assert [question["header"] for question in questions] == [f"EX-0{n}" for n in range(1, 6)]
-    examples = {item["id"]: item for item in json.loads((planning / "examples-round.json").read_text())["round"]["examples"]}
+    examples = {item["id"]: item for item in saved_round(planning)["round"]["examples"]}
     for question in questions:
         assert set(question) == {"question", "header", "options", "multiSelect"} and not question["multiSelect"]
         assert question["question"].endswith("?") and len(question["header"]) <= 12
@@ -312,7 +341,7 @@ def test_record_turns_rulings_into_journeys(forge, capsys, planning):
     assert payload["unruled"] == {} and clarification in payload["content"] and '"id": "ex-04"' in payload["content"]
     assert payload["rulings"]["AMB-1"] == {"requirement": "REQ-001", "ruled": True, "survivors": ["A"],
                                            "rejected": {"B": "EX-01", "C": "EX-01"}}
-    saved = json.loads((planning / "examples-round.json").read_text())
+    saved = saved_round(planning)
     assert saved["answers"]["EX-05"] == {"verdict": "approve"}
 
 
@@ -321,7 +350,7 @@ DECISION_HEADER = "| ID | REQ | Decision | Reversibility | Decided by | Rational
 
 def test_rejected_interpretations_become_decision_rows(forge, capsys, planning):
     # Numbers too long to be real decision IDs never set the next one.
-    (planning / "notes.md").write_text("DEC-" + "9" * 5000 + "\n")
+    (planning / "notes.md").write_text("DEC-" + "9" * 5000 + "\n", encoding="utf-8")
     code, payload = answered(forge, capsys, planning)
     assert code == 0, payload
     assert payload["decisions"] == [
@@ -333,7 +362,8 @@ def test_rejected_interpretations_become_decision_rows(forge, capsys, planning):
          "| costly | user | EX-04 answer: edited to \"an empty contact list\" |"),
     ]
     section = planning / "sections" / "section-01-normalize.md"
-    section.write_text(section.read_text() + "\n" + DECISION_HEADER + payload["decisions"][1] + "\n")
+    section.write_text(section.read_text(encoding="utf-8") + "\n" + DECISION_HEADER + payload["decisions"][1] + "\n",
+                       encoding="utf-8")
     code, again = record(forge, capsys, planning, FULL)
     assert code == 0, again
     assert [row.split(" | ")[0] for row in again["decisions"]] == ["| DEC-004", "| DEC-003", "| DEC-005"]
@@ -355,17 +385,17 @@ def test_record_requires_every_answer(forge, capsys, planning, answers, message)
     assert start(forge, capsys, planning, pool())[0] == 0
     code, payload = record(forge, capsys, planning, answers)
     assert code == 1 and payload["error_code"] == "invalid-answers" and message in payload["error"], payload
-    assert json.loads((planning / "examples-round.json").read_text())["answers"] is None
+    assert saved_round(planning)["answers"] is None
 
 
 def test_repeated_answers_are_refused(forge, capsys, planning):
     """JSON keeps the last of two equal keys; a second answer must never silently replace the first."""
     assert start(forge, capsys, planning, pool())[0] == 0
     path = planning.parent / "answers.json"
-    path.write_text(json.dumps(FULL)[:-1] + ', "EX-01": {"verdict": "reject"}}')
+    path.write_text(json.dumps(FULL)[:-1] + ', "EX-01": {"verdict": "reject"}}', encoding="utf-8")
     code, payload = invoke(forge, capsys, "examples-record", "--planning-dir", str(planning), "--answers", str(path))
     assert code == 1 and payload["error_code"] == "invalid-answers" and "'EX-01' appears twice" in payload["error"], payload
-    assert json.loads((planning / "examples-round.json").read_text())["answers"] is None
+    assert saved_round(planning)["answers"] is None
 
 
 @pytest.mark.parametrize("example", ["EX-01", "EX-04"])
