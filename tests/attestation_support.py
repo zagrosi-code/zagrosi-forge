@@ -1,0 +1,97 @@
+"""Finished Forge runs in throwaway Git repositories, recorded with the real helpers."""
+
+from __future__ import annotations
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from forge_test_helpers import ROOT
+from runtime_support import load_runtime
+from test_compact_plan import SECTION, make_plan
+
+PLAN = "planning/feature"
+STATEMENT = f".forge/evidence/{PLAN}.intoto.json"
+RULINGS = "Whole-change rulings: test-model: No findings."
+
+
+def forge():
+    return load_runtime(ROOT / "scripts/zagrosi_skills.py")
+
+
+def run(runtime, *args: str) -> tuple[int, dict]:
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        code = runtime.entrypoint.main(list(args))
+    return code, json.loads(buffer.getvalue())
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def commit(repo: Path, message: str = "change") -> None:
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+
+
+def new_repository(repo: Path, *, ignore: str = "") -> Path:
+    """A Git work tree holding one source file and a compact single-section plan; `ignore` fills .gitignore."""
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.email", "forge@example.test")
+    git(repo, "config", "user.name", "Forge tests")
+    git(repo, "config", "commit.gpgsign", "false")
+    (repo / "source.py").write_text("value = 1\n")
+    if ignore:
+        (repo / ".gitignore").write_text(ignore)
+    make_plan(repo / PLAN)
+    commit(repo, "plan")
+    return repo
+
+
+def check(runtime, repo: Path, code: int, *section: str) -> dict:
+    planning = repo / PLAN
+    result = run(runtime, "implement-verify", "--planning-dir", str(planning), "--target-dir", str(repo), *section,
+                 "--", sys.executable, "-c", f"raise SystemExit({code})")[1]
+    assert result["exit_code"] == code, result
+    return result
+
+
+def declare_red(runtime, repo: Path, command: str) -> None:
+    run(runtime, "implement-progress", "--planning-dir", str(repo / PLAN), "--section", SECTION, "--stage", "red",
+        "--command", command, "--result", "1 failed")
+
+
+def record_section(runtime, repo: Path, *, red: bool = True) -> None:
+    """Red first (captured and declared) unless `red` is false, then green, then the section record."""
+    if red:
+        check(runtime, repo, 1, "--section", SECTION)
+        declare_red(runtime, repo, "pytest tests/test_labels.py")
+    green = check(runtime, repo, 0, "--section", SECTION)
+    code, result = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"),
+                       "--target-dir", str(repo), "--section", SECTION, "--review-status", "pass", "--flight", "off",
+                       "--notes", "Deferred: Unicode labels.", "--verification-receipt", green["receipt_path"])
+    assert code == 0, result
+
+
+def finish(runtime, repo: Path, rulings: str = RULINGS, *, late_red: bool = False) -> None:
+    """Integration capture, then the rulings; `late_red` first saves a Finish fix's red after the section green."""
+    if late_red:
+        time.sleep(1.05 - time.time() % 1)  # Progress events keep whole seconds; start a later one.
+        declare_red(runtime, repo, "pytest tests/test_review_fix.py")
+    check(runtime, repo, 0)
+    run(runtime, "implement-progress", "--planning-dir", str(repo / PLAN), "--section", SECTION, "--stage", "review",
+        "--notes", rulings)
+
+
+def finished_repository(runtime, repo: Path, *, ignore: str = "", late_red: bool = False) -> Path:
+    new_repository(repo, ignore=ignore)
+    record_section(runtime, repo)
+    finish(runtime, repo, late_red=late_red)
+    commit(repo, "implementation")
+    return repo
