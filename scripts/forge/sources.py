@@ -66,7 +66,7 @@ TEST_MANIFEST = {
     "test_evaluation_docs.py": "fc54351a1ee4a9328e452750aad8fe664202fbc14aa05a687217da4ec6b7f196",
     "test_evaluations.py": "7f1a9aae3de9d6fc8dcaebe218251af7641a787b9919a203befab6bf98c3b366",
     "test_evidence_discovery.py": "1e2671eacebdbadda57d9f87a4570d7e1eb633574b8a01c78690d75d7bbcf0ce",
-    "test_gate_diagnostics.py": "708b34d905dac51769c259e5f4ca18015ffb2ea1bf4bb5c46a4c67459f0cf6de",
+    "test_gate_diagnostics.py": "6af936a92447c4dbae96f9388e1cf5edd192f854cf0a4a81547eec5f95400fa4",
     "test_gate_reports.py": "ec66506cd61ee4c63e3715e412db372f089cc4d498f03f7343b8eed3e004426f",
     "test_group_binding.py": "e1d08381988dac690dee00bd95cc6cbf674d71bdc9b4b22bbdd62ed934d57b57",
     "test_handoff_authority.py": "573d47956e760666c8d0bcf8d86acc65f3e953947ba9ae1eecdb1d687d5aa4df",

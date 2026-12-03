@@ -117,7 +117,7 @@ def test_term_findings_teach_a_passing_line(forge, tmp_path, capsys):
 
     advice = findings()["missing-risk"]["recommendation"]
     assert "risk, security or failure" in advice, advice
-    example = re.search(r'e\.g\. "([^"]+)"', advice)[1]
+    [example] = re.findall(r'e\.g\. "([^"]+)"', advice)
     section.write_text(section.read_text().replace("## Review", f"{example}\n\n## Review"))
     assert {"missing-risk", "missing-risks"}.isdisjoint(findings())
 
@@ -253,6 +253,9 @@ def test_budget_findings_explain_counting(forge, tmp_path, capsys):
     advice = finding["recommendation"]
     assert advice.startswith('Shorten the paragraph starting "Execution order: manifest order..." first (')
     assert "letters, digits or underscores" in advice
+    # October's index ran its config and manifest comments into the table; the table is the part to shorten.
+    index = (planning / "sections/index.md").read_text().split("\n\n")[0] + "\n| section-02-second | more | rows | here | too |" * 9
+    assert forge.markdown.largest_part(index)[0] == 'the paragraph starting "| Section | Depends on | REQ | Owns |..."'
 
 
 def test_budget_findings_name_the_part(forge, tmp_path, capsys):
@@ -304,7 +307,7 @@ def test_filled_templates_pass_first_time(forge, tmp_path, capsys):
     (planning / "spec.md").write_text(SPEC)
     (planning / "sections/index.md").write_text(
         meta + index.replace("<runtime>", FACTS["runtime"]).replace("<command>", FACTS["test_command"]))
-    name = re.search(r"section-01-[\w-]+", index)[0]
+    name = re.findall(r"section-01-[\w-]+", index)[0]
     (planning / "sections" / f"{name}.md").write_text(fill_section(section))
     code, payload = plan_postflight(forge, capsys, planning)
     assert code == 0, payload

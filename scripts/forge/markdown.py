@@ -184,13 +184,22 @@ def largest_part(text: str) -> tuple[str, int] | None:
     lines = text.splitlines(keepends=True)
     starts: dict[str, list[int]] = {"##": [], "###": [], "": []}
     fence: tuple[str, int] | None = None
+    comment = False
     blank = True
     for index, line in enumerate(lines):
         if fence:
             fence = None if markdown_fence_closes(line, *fence) else fence
             continue
-        if blank and line.strip():
+        if comment:
+            comment, blank = "-->" not in line, True
+            continue
+        opens_comment = line.lstrip().startswith("<!--")
+        if line.strip() and (blank or opens_comment):
             starts[""].append(index)
+        if opens_comment:
+            # A comment block, such as PROJECT_CONFIG, is a paragraph of its own, even without blank lines around it.
+            comment, blank = "-->" not in line.lstrip()[4:], True
+            continue
         blank = not line.strip()
         if opening := markdown_fence_opening(line):
             fence = opening[:2]
