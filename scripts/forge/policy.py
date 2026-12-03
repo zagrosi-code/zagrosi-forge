@@ -63,6 +63,10 @@ SCAFFOLD_MARKERS = ("<!-- NICODEEN_SCAFFOLD -->", "<!-- FORGE_SCAFFOLD -->")
 STATE_DIRS = (".nicodeen", ".forge")
 
 
+# attest-build writes statements under the first; a plan whose statement sits in a Forge-era folder keeps it there.
+EVIDENCE_DIRS = tuple(f"{name}/evidence" for name in STATE_DIRS)
+
+
 # What plan commands write under a state directory. A plan at a repository root shares its state directories
 # with repository markers such as team.json, so only these decide which name holds the plan's outputs.
 PLAN_OUTPUTS = ("packets", "tdd-skeletons", "scores", "report.html", "trials")

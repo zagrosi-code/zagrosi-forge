@@ -21,11 +21,28 @@
   From a checkout, Codex `install` and `self-update` disable the old `zagrosi-forge@zagrosi` entry and never delete it.
 - Commands: `/zagrosi-forge:zagrosi-forge` is now `/nicodeen:nicodeen`, and `/zagrosi-forge:zagrosi-<skill>` is `/nicodeen:<skill>` for `project`, `plan`, `implement`, `cleanup`, `usertest` and `debug`. In Codex, `$zagrosi-forge:zagrosi-forge` is `$nicodeen:nicodeen` and `$zagrosi-forge:zagrosi-<skill>` is `$nicodeen:<skill>`. The agents `zagrosi-forge:forge-reviewer` and `zagrosi-forge:forge-user-tester` are `nicodeen:reviewer` and `nicodeen:user-tester`. The helper's `forge-score` is now `score`; the old name still works.
 - New plans and runs write `.nicodeen/`, `NICODEEN_META`, `NICODEEN_SCAFFOLD`, `nicodeen-progress.json`, `refs/heads/nicodeen/team` and `refs/nicodeen/*`. Forge-era `.forge/`, `FORGE_META`, `FORGE_SCAFFOLD`, `forge-progress.json`, `refs/heads/forge/team` and `refs/forge/*` still load, and existing state keeps its names, including a root plan's outputs beside the `.nicodeen/team.json` that `team migrate` adds; a run with both progress files, or plan outputs in both state directories, fails closed.
+- [Attestations](attestations.md): `attest-build` writes new statements under `.nicodeen/evidence/`, and a plan whose statement sits under `.forge/evidence/` keeps it there; receipts and the attested tree leave out both folders. The predicate type and builder id keep their `zagrosi-code/zagrosi-forge` URLs, so 0.7.23 statements still verify.
 - Sealed tests: the `zagrosi-forge:forge-test-author` agent is `nicodeen:test-author`. New seals write `refs/nicodeen/sealed/`, `nicodeen-req:` comments and `nicodeen-canary-` canaries; Forge-era seals keep `refs/forge/sealed/`, `forge-req:` and `forge-canary-` and still verify. Mutation tools get `NICODEEN_CHANGED_FILES` and `NICODEEN_CHANGED_RANGES`, and `review-map` coverage commands `NICODEEN_COVERAGE_DIR`; each `FORGE_` name is still set.
 - [`team migrate --expect`](collaboration.md#move-a-forge-era-board) moves a Forge-era team board to `refs/heads/nicodeen/team` in one atomic push, one way. Upgrade every clone first: Forge clients halt on a moved board.
 - SARIF exports name their tool `nicodeen` instead of `Zagrosi Forge`; update code-scanning filters that match the tool name.
 - New ember graphics, brand colour `#E8551E` and a parody notice in the README and Codex listing.
 - Unchanged: the `scripts/zagrosi_skills.py` helper and its other commands, the `lean` depth, evaluation and gate names such as `forge_score`, and earlier tags.
+
+No model trials were run for this release.
+
+## 0.7.23 — proof-carrying pull requests
+
+- `attest-build` writes an [in-toto Statement v1](attestations.md) for a finished compact plan to `.forge/evidence/<planning path>.intoto.json`. Its subject is the Git tree without statements, so committing the statement keeps it valid. Its predicate, `https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1` ([schema](../scripts/forge/schemas/forge-evidence-v1.schema.json)), lists:
+  - the requirements and the sections covering each
+  - each section's red runs before its green run, late red runs before integration, green run, review, notes and compatibility mode
+  - the integration run and the Finish rulings with the reviewer's model
+  - the SHA-256 of every planning file and receipt it was lifted from
+
+  Build refuses, each with an error code and the next step, a dirty tree, unfinished sections, a failed or stale integration run, a capture that failed after it, missing rulings, partly committed records, records Git converts on checkout, runs that finish before they start, statement paths Git ignores, planning paths that signing would split, and plans another checkout could not resolve. It warns when a recorded string names the checkout or home folder.
+- `attest-verify` rechecks statements offline: the tree as the only subject, a clean checkout, the schema, real dates and runs that finish after they start, every section built and every requirement covered with none unknown, passing runs, and red runs that failed in order; a capture that never ran (exit 126 or 127) is not red. Where the planning folder is present it rehashes every record and, under the Forge release that built the statement, recollects the predicate. It reads statements as data, refuses repeated keys, `NaN`, out-of-range numbers, nesting past 64 levels and files over 16 MiB, and never runs a recorded command. `--changed-since`, `--predicate-output` and `--require-records` serve CI; `--pretty` lists each statement with its problems, and refusals with their dirty paths or remaining sections.
+- [Attestations](attestations.md) gives a GitHub Actions recipe: pull requests and pushes run the same strict checks, one changed statement each, and print the report on failure; pushes to the default branch sign keylessly with `actions/attest@v4`; consumers check with `gh attestation verify` pinned to the signing workflow and `refs/heads/main`. This repository does not sign its own statements yet.
+- Implement's [Finish](../skills/implement/references/finish-review.md) ends with an attest step when commits are authorized: build, verify and commit the statement after the final postflight.
+- Receipts ignore statements under `.forge/evidence/`, so a statement committed after the integration capture keeps them current.
 
 No model trials were run for this release.
 

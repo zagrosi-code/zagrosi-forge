@@ -153,7 +153,7 @@ def format_state_first(payload: dict[str, Any]) -> list[str]:
 
 
 def format_direct(payload: dict[str, Any]) -> list[str]:
-    lines = ["ZAGROSI FORGE DIRECT", f"Status: {plain_status(payload.get('success'))}",
+    lines = [f"{_policy.PRODUCT} DIRECT", f"Status: {plain_status(payload.get('success'))}",
              f"Planning dir: {payload.get('planning_dir')}"]
     if payload.get("request"):
         lines.append(f"Request: {payload['request']}")
@@ -167,6 +167,23 @@ def format_direct(payload: dict[str, Any]) -> list[str]:
     lines.extend(f"Note {note['heading'] or ''}: {note['text']}" for note in payload.get("notes") or [])
     if blocking := (payload.get("postflight") or {}).get("blocking_gates"):
         lines.append(f"Blocking: {', '.join(blocking)}")
+    return lines
+
+
+def format_attestation(payload: dict[str, Any]) -> list[str]:
+    lines = [f"{_policy.PRODUCT} ATTESTATION", f"Status: {plain_status(payload.get('success'))}"]
+    if payload.get("statement_path"):
+        lines += [f"Statement: {payload['statement_path']}", f"Tree: {payload.get('tree')}",
+                  f"Sections: {', '.join(payload.get('sections') or [])}"]
+    lines.extend(f"Warning: {warning}" for warning in payload.get("warnings") or [])
+    reports = payload.get("statements")
+    if isinstance(reports, list):
+        lines.append(f"Statements: {len(reports) or 'none'}")
+        for report in reports:
+            checked = "records rechecked" if report.get("records_checked") else "records not rechecked"
+            lines.append(f"  [{plain_status(not report.get('errors'))}] {report.get('statement')} ({checked})")
+            lines.extend(f"    error: {error}" for error in report.get("errors") or [])
+            lines.extend(f"    warning: {warning}" for warning in report.get("warnings") or [])
     return lines
 
 
@@ -530,6 +547,10 @@ def format_pretty(payload: dict[str, Any]) -> str:
         ]
         for result in payload.get("results", []):
             lines.append(f"  [{plain_status(result.get('returncode') == 0)}] {result.get('command')}")
+    elif "statement_path" in payload or "statements" in payload:
+        lines = format_attestation(payload)
+        # Each statement's problems are listed under it; diagnostics keep only the command's own refusal.
+        payload = {key: value for key, value in payload.items() if key != "statements"}
     elif payload.get("mode") == "state-first":
         lines = format_state_first(payload)
     elif payload.get("mode") == "direct":
@@ -550,9 +571,11 @@ def format_pretty(payload: dict[str, Any]) -> str:
                 lines.append(f"Sections: {progress.get('progress', 'n/a')} ({progress.get('state', 'unknown')})")
     else:
         lines = [_policy.PRODUCT, f"Status: {plain_status(payload.get('success', True))}"]
-        for key in ("planning_dir", "output", "state_path", "path"):
-            if payload.get(key):
-                lines.append(f"{key.replace('_', ' ').title()}: {payload[key]}")
+        # Refusals list what to act on, such as dirty paths or sections still to record.
+        for key in ("planning_dir", "output", "state_path", "path", "paths", "remaining_sections", "pending_sections"):
+            if value := payload.get(key):
+                shown = ", ".join(map(str, value)) if isinstance(value, list) else value
+                lines.append(f"{key.replace('_', ' ').title()}: {shown}")
     lines.extend(format_workflow_details(payload))
     if "required_words" in payload and "max_words" in payload:
         lines.append(f"Context words: {payload['required_words']} required; {payload['max_words']} budget")

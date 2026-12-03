@@ -200,3 +200,19 @@ capture, and a resumed session builds it again before postflight: it is cheap,
 and mutation results may have arrived since. When you write a PR body under
 existing authorization, add the map's PR snippet. The map reports proof; it
 never gates completion.
+
+## Attest
+
+Compact plans only. Once the final postflight succeeds and the user has
+authorized commits, commit the change, then build and verify its
+[attestation](../../../docs/attestations.md) and commit the statement it writes:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir "{planning_dir}" --target-dir "{target_dir}"
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --target-dir "{target_dir}" --statement "{statement_path}"
+```
+
+Report build refusals by `error_code`; each names its next step. Never edit
+records or statements to pass. After a base merge, capture integration again
+without `--section`, commit changed records, then rebuild, verify and commit
+the statement.
