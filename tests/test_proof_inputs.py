@@ -118,7 +118,8 @@ def mutation_results(**overrides):
          "status": "survived", "suite": None, "killed_by": []},
         {"id": "M3", "path": "src/app.py", "line": 4, "original": "y", "mutated": "z", "status": "timeout",
          "suite": "sealed", "killed_by": []},
-        {"id": "M4", "path": "src/app.py", "line": 4, "original": "y", "mutated": "w", "status": "no_coverage"},
+        {"id": "M4", "path": "src/app.py", "line": 4, "original": "y", "mutated": None, "status": "no_coverage",
+         "description": "comparison -> <="},
         {"id": "M5", "path": "src/app.py", "line": 5, "original": "q", "mutated": "r", "status": "error"},
         {"id": "M6", "path": "src/app.py", "line": 5, "original": "q", "mutated": "s", "status": "skipped"},
     ]
@@ -138,12 +139,16 @@ def test_mutation_results_validate(inputs, tmp_path):
     first = results["mutants"][0]
     assert (first["end_line"], first["suite"], first["killed_by"]) == (2, "normal", ["tests/test_app.py::test_less"])
     assert results["mutants"][1]["end_line"] == 3
+    described = results["mutants"][3]
+    assert (described["mutated"], described["description"]) == (None, "comparison -> <=")
 
 
 @pytest.mark.parametrize(("change", "message"), [
     (lambda data: data["mutants"][1].update(line="3"), r"mutants\[1\]\.line"),
     (lambda data: data["mutants"][1].update(end_line=1), r"mutants\[1\]\.line"),
     (lambda data: data["mutants"][1].pop("original"), r"mutants\[1\]\.original"),
+    (lambda data: data["mutants"][1].update(mutated=3), r"mutants\[1\]\.mutated must be a string or null"),
+    (lambda data: data["mutants"][1].update(description=["x"]), r"mutants\[1\]\.description must be a string"),
     (lambda data: data["mutants"][1].update(status="lived"), r"mutants\[1\]\.status"),
     (lambda data: data["mutants"][1].update(killed_by="tests"), r"mutants\[1\]\.killed_by"),
     (lambda data: data["mutants"][1].update(path="../outside.py"), r"mutants\[1\]\.path"),

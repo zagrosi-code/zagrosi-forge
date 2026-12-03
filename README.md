@@ -108,7 +108,7 @@ Ask for independent Codex, Claude or Gemini reviews:
 Implement this feature with independent Codex and Claude reviews. Keep one writer.
 ```
 
-Forge uses each CLI's own login and default model, or one you name; missing
+Forge uses each CLI's login and default model, or one you name; missing
 access is reported, never silently replaced. See [provider setup](skills/zagrosi-forge/references/providers.md).
 Check CLIs (`{plugin_root}` holds `scripts/zagrosi_skills.py`; `--check-auth` adds login status):
 
@@ -137,7 +137,7 @@ stacked PRs, checks and deployment ([example](examples/release-handoff/README.md
 |---|---|
 | Project | `project-manifest.md` and child `spec.md` files |
 | Plan | `sections/index.md` and ordered sections with tests, evidence, risks and review |
-| Implement | Code, tests and machine-readable section records |
+| Implement | Code, tests, section records and a [review map](skills/zagrosi-implement/references/review-map.md) |
 | Cleanup | Simpler code, preserved behavior and regression evidence |
 | User test | Task outcomes and findings |
 | Debug | Root cause and tested fix |
@@ -164,7 +164,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" status --path "/absolute/path/
 python3 "{plugin_root}/scripts/zagrosi_skills.py" next-section --planning-dir "/absolute/path/to/planning/01-auth" --target-dir "/absolute/path/to/target project" --pretty
 ```
 
-Older Forge artifacts and aliases still load.
+Older artifacts and aliases still load.
 [Detached execution](skills/zagrosi-implement/references/detached-frozen.md) needs
 Darwin/arm64 and APFS for privileged handoff.
 

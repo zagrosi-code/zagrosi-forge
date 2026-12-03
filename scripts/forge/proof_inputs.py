@@ -69,7 +69,7 @@ def _lines(text: str) -> list[str]:
     lines = text.split("\n")
     if lines[-1] == "":
         lines.pop()
-    return [line[:-1] if line.endswith("\r") else line for line in lines]
+    return [line.removesuffix("\r") for line in lines]
 
 
 def file_lines(target: Path, path: str) -> list[str] | None:
@@ -282,9 +282,12 @@ def _mutant(item, index: int) -> dict:
     where = f"Malformed mutation results: mutants[{index}]"
     if not isinstance(item, dict):
         raise ValueError(f"{where} must be an object.")
-    for key in ("path", "original", "mutated", "status"):
+    for key in ("path", "original", "status"):
         if not isinstance(item.get(key), str):
             raise ValueError(f"{where}.{key} must be a string.")
+    for key in ("mutated", "description"):  # some tools describe an edit without giving its text
+        if not isinstance(item.get(key), (str, type(None))):
+            raise ValueError(f"{where}.{key} must be a string or null.")
     path = PurePosixPath(item["path"])
     if path.is_absolute() or ".." in path.parts or "\\" in item["path"] or not path.parts:
         raise ValueError(f"{where}.path must be a target-relative POSIX path.")
@@ -304,8 +307,8 @@ def _mutant(item, index: int) -> dict:
         raise ValueError(f"{where}.suite must be normal, sealed or null.")
     return {"id": str(item.get("id") or f"M{index + 1}"), "path": path.as_posix(), "line": line,
             "end_line": end_line, "operator": str(item.get("operator") or ""), "original": item["original"],
-            "mutated": item["mutated"], "status": status, "outcome": outcome, "suite": suite,
-            "killed_by": killed_by}
+            "mutated": item.get("mutated"), "description": item.get("description"), "status": status,
+            "outcome": outcome, "suite": suite, "killed_by": killed_by}
 
 
 def load_mutations(path: Path) -> dict:

@@ -81,3 +81,11 @@ Rulings newer than the integration receipt, whose `completed_at` is in
 `implementation/verification/integration.json`, mean the review is done: a
 resumed session goes straight to postflight. Report the rulings with the Finish
 summary.
+
+## Review map
+
+After the rulings, build the [review map](review-map.md) once from the last
+integration capture and add its PR snippet to the PR body. A resumed session
+whose rulings are current builds it before postflight when
+`implementation/code_review/review-map.json` is missing or older than the
+rulings. The map reports proof; it never blocks postflight.

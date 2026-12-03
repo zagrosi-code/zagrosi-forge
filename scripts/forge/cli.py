@@ -308,6 +308,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--coverage", action="append", default=[], help="coverage.py JSON, Istanbul JSON or lcov report; repeat to merge.")
     p.add_argument("--mutations", help="Mutation results; default implementation/verification/mutation.json when present.")
     p.add_argument("--timeout", type=float, default=540, help="Seconds before a coverage command stops.")
+    p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this plan's checks, as implement-verify takes it.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Coverage command after --; {coverage_dir} names its report folder.")
     p.set_defaults(func=invoke_command, handler=('review_map', 'run'))
 

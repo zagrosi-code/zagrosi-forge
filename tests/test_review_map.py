@@ -1,8 +1,10 @@
 """Proof-weighted review map: line status, ranges, hotspots and rendered forms."""
 
+from datetime import datetime
 import hashlib
 import json
 import os
+from pathlib import Path
 import sys
 
 import pytest
@@ -70,7 +72,7 @@ CHANGES = [
 
 def mutant(mutant_id, line, original, mutated, outcome, suite=None, killed_by=(), path="src/billing.py"):
     return {"id": mutant_id, "path": path, "line": line, "end_line": line, "operator": "fixture",
-            "original": original, "mutated": mutated, "status": outcome, "outcome": outcome,
+            "original": original, "mutated": mutated, "description": None, "status": outcome, "outcome": outcome,
             "suite": suite, "killed_by": list(killed_by)}
 
 
@@ -313,6 +315,21 @@ def test_markdown_json_and_snippet(forge):
     assert "61% proven" in snippet and "1 surviving mutant" in snippet and "`src/billing.py:12`" in snippet
 
 
+def test_described_survivors_render_without_a_diff(forge):
+    """Tools such as PIT name the edit without its text; the map must not invent a replacement."""
+    texts = {"src/app.py": ["if a < b:", "    run()", "done = True"]}
+    described = {**mutant("M1", 1, "if a < b:", None, "undetected", path="src/app.py"),
+                 "description": "comparison -> <="}
+    result = build(forge, changes=[change("src/app.py", [1, 2, 3])], texts=texts,
+                   coverage={"src/app.py": {"executed": {1, 3}, "missing": {2}, "contexts": {}}},
+                   mutations={"tool": "pit", "paths": set(), "snapshot_digest": DIGEST, "mutants": [described]})
+    assert ranges(result, "src/app.py") == [(1, 1, "weak", 1), (2, 2, "unproven", 1), (3, 3, "weak", 1)]
+    # Modified files are mutated on changed lines only, so a line without a mutant is not proven.
+    assert result["files"][0]["ranges"][2]["reason"] == "executed; no mutant at these lines"
+    text = forge.review_map.render_markdown(result)
+    assert "Mutant M1 at `src/app.py:1`: comparison -> <=." in text and "```diff" not in text
+
+
 def test_markdown_fences_survive_backticks_in_mutants(forge):
     texts = {"src/app.py": ["s = '```'"]}
     mutations = {"tool": None, "paths": None, "snapshot_digest": None,
@@ -324,16 +341,16 @@ def test_markdown_fences_survive_backticks_in_mutants(forge):
 
 
 LCOV = "TN:test_refund\nSF:src/billing.py\nDA:1,1\nDA:2,1\nDA:3,0\nDA:4,1\nend_of_record\n"
-# A coverage command that checks its environment and that stale reports are gone, then writes lcov.
+# A coverage command that checks its environment and that stale reports are gone, then writes lcov. Its copy in
+# .coverage proves coverage.py data files are never read as reports.
 COVER = ("import os, pathlib, sys; folder = pathlib.Path(sys.argv[1]); "
          "assert os.environ['FORGE_COVERAGE_DIR'] == str(folder); "
          "assert os.environ['COVERAGE_FILE'] == str(folder / '.coverage'); "
-         "assert not any(folder.iterdir()); (folder / 'lcov.info').write_text(sys.argv[2])")
+         "assert not any(folder.iterdir()); (folder / 'lcov.info').write_text(sys.argv[2]); "
+         "(folder / '.coverage').write_text(sys.argv[2])")
 
 
-@pytest.fixture
-def project(tmp_path):
-    planning = make_plan(tmp_path / "plan")
+def make_project(tmp_path, inside=False):
     target = tmp_path / "repo"
     target.mkdir()
     git(target, "init", "-q")
@@ -342,7 +359,13 @@ def project(tmp_path):
     git(target, "commit", "-qm", "base")
     write(target, "src/billing.py", "def refund(amount):\n    if amount < 0:\n        raise ValueError(amount)\n"
                                     "    return amount\n")
+    planning = make_plan(target / ".planning" if inside else tmp_path / "plan")
     return planning, target, git(target, "rev-parse", "HEAD").strip()
+
+
+@pytest.fixture
+def project(tmp_path):
+    return make_project(tmp_path)
 
 
 def cli(forge, capsys, *args):
@@ -362,6 +385,10 @@ def review(forge, capsys, project, *args):
     return cli(forge, capsys, "review-map", "--planning-dir", planning, "--target-dir", target, "--base", base, *args)
 
 
+def saved_map(planning):
+    return json.loads((planning / "implementation/code_review/review-map.json").read_text())
+
+
 def test_command_saves_records_and_keeps_receipts_current(forge, capsys, project, tmp_path):
     planning, target, _ = project
     report = tmp_path / "reports/lcov.info"
@@ -377,40 +404,103 @@ def test_command_saves_records_and_keeps_receipts_current(forge, capsys, project
     assert result["coverage"] == "integration"
     assert result["summary"] == {"score": 50, "proven": 1, "weak": 0, "unproven": 1, "measured": 2, "survivors": 0}
     folder = planning / "implementation/code_review"
-    saved = json.loads((folder / "review-map.json").read_text())
+    saved = saved_map(planning)
     assert saved["summary"] == result["summary"] and saved["base"] == project[2]
     assert saved["coverage"]["matched_files"] == 1 and [item["format"] for item in saved["coverage"]["reports"]] == ["lcov"]
+    assert saved["coverage"]["reports"][0]["sha256"] == hashlib.sha256(report.read_bytes()).hexdigest()
     assert saved["mutation"]["source"].endswith("mutation.json") and saved["mutation"]["detected"] == 1
+    receipt = planning / "implementation/verification/integration.json"
+    assert saved["integration"] == {"receipt_sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+                                    **{key: json.loads(receipt.read_text())[key]
+                                       for key in ("run_id", "started_at", "finished_at")}}
     assert "**Proof score: 50%**" in (folder / "review-map.md").read_text()
     assert len((folder / "review-map-pr.md").read_text().splitlines()) <= 10
     assert forge.verification.integration_report(planning, target)["success"]
     os.utime(report, (0, 0))  # a report from before the capture proves nothing about that run
     assert review(forge, capsys, project, "--coverage", report)[1]["coverage"] == "supplied"
+    later = datetime.fromisoformat(saved["integration"]["finished_at"]).timestamp() + 10
+    os.utime(report, (later, later))  # nor does one written after it
+    assert review(forge, capsys, project, "--coverage", report)[1]["coverage"] == "supplied"
 
 
 def test_coverage_command_capture(forge, capsys, project):
     planning, target, _ = project
-    index = planning / "sections/index.md"
-    command = json.dumps([sys.executable, "-c", COVER, "{coverage_dir}", LCOV])
-    index.write_text(index.read_text().replace("END_PROJECT_CONFIG", f"coverage_command: {command}\nEND_PROJECT_CONFIG"))
     integrate(forge, capsys, project, "pass", "--allowance-seconds", "600")
-    allowance = planning / "implementation/verification/allowance.json"
-    spent = json.loads(allowance.read_text())["measured_seconds"]
+    spent = json.loads((planning / "implementation/verification/allowance.json").read_text())["measured_seconds"]
     stale = planning / "implementation/code_review/coverage/old.info"
     stale.parent.mkdir(parents=True)
     stale.write_text(LCOV.replace("DA:3,0", "DA:3,1"))
-    code, result = review(forge, capsys, project)
+    code, result = review(forge, capsys, project, "--", sys.executable, "-c", COVER, "{coverage_dir}", LCOV)
     assert code == 0, result
     assert result["coverage"] == "captured" and result["summary"]["unproven"] == 1  # the stale report claimed line 3
-    coverage = json.loads((planning / "implementation/code_review/review-map.json").read_text())["coverage"]
+    assert result["allowance"]["measured_seconds"] > spent and result["allowance"]["pending_seconds"] == 0
+    coverage = saved_map(planning)["coverage"]
     assert coverage["exit_code"] == 0 and coverage["seconds"] >= 0
-    assert coverage["command"][3].endswith("implementation/code_review/coverage")
+    assert Path(coverage["command"][3]).parts[-3:] == ("implementation", "code_review", "coverage")
     assert [item["format"] for item in coverage["reports"]] == ["lcov"]
-    assert json.loads(allowance.read_text())["measured_seconds"] > spent  # the coverage run is charged
+    assert forge.verification.integration_report(planning, target)["success"]
     code, result = review(forge, capsys, project, "--", sys.executable, "-c", "raise SystemExit(1)")
-    assert code == 1 and "exit code 1" in result["error"]
+    assert code == 1 and "failed with exit code 1" in result["error"] and result["allowance"]["pending_seconds"] == 0
+    code, result = review(forge, capsys, project, "--timeout", "0.5", "--", sys.executable, "-c",
+                          "import time; time.sleep(30)")
+    assert code == 1 and "timed out after 0.5 seconds" in result["error"], result
+    code, result = review(forge, capsys, project, "--", sys.executable, "-c", "pass")
+    assert code == 1 and "wrote no coverage.py JSON, Istanbul JSON or lcov report" in result["error"]
     code, result = review(forge, capsys, project, "--", sys.executable, "-c", "open('stray.py', 'w').write('x = 1')")
     assert code == 1 and "changed source inputs" in result["error"]
+
+
+def test_configured_coverage_command_is_offered_never_run(forge, capsys, project, tmp_path):
+    planning, _, _ = project
+    ran = tmp_path / "ran"
+    configured = [sys.executable, "-c", f"import pathlib; pathlib.Path({str(ran)!r}).touch(); {COVER}",
+                  "{coverage_dir}", LCOV]
+    index = planning / "sections/index.md"
+    index.write_text(index.read_text().replace(
+        "END_PROJECT_CONFIG", f"coverage_command: {json.dumps(configured)}\nEND_PROJECT_CONFIG"))
+    integrate(forge, capsys, project)
+    code, result = review(forge, capsys, project)
+    assert code == 1 and "plan text never runs" in result["error"] and not ran.exists(), result
+    suggested = result["next_command"]
+    assert suggested[2] == "review-map" and suggested[-len(configured) - 1:] == ["--", *configured]
+    code, result = cli(forge, capsys, *suggested[2:])
+    assert code == 0 and result["coverage"] == "captured" and ran.exists(), result
+    assert review(forge, capsys, project, "--coverage", planning / "implementation/code_review/coverage/lcov.info")[0] == 0
+
+
+@pytest.mark.parametrize("link", ["code_review", "code_review/coverage"])
+def test_captured_run_never_follows_linked_records(forge, capsys, project, tmp_path, link):
+    planning, _, _ = project
+    integrate(forge, capsys, project, "pass", "--allowance-seconds", "600")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    linked = planning / "implementation" / link
+    linked.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        linked.symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"Host cannot create this link: {exc}")
+    code, result = review(forge, capsys, project, "--", sys.executable, "-c", COVER, "{coverage_dir}", LCOV)
+    assert code == 1 and "Unsafe verification path" in result["error"], result
+    assert [path.name for path in outside.iterdir()] == ["keep.txt"]
+    assert result["allowance"]["pending_seconds"] == 0
+
+
+def test_plan_inside_target_stays_out_of_map_and_receipts(forge, capsys, tmp_path):
+    project = make_project(tmp_path, inside=True)
+    planning, target, _ = project
+    folder = planning / "implementation/code_review/coverage"
+    integrate(forge, capsys, project, f"import pathlib; folder = pathlib.Path({str(folder)!r}); "
+                                      f"folder.mkdir(parents=True); (folder / 'lcov.info').write_text({LCOV!r})")
+    code, result = review(forge, capsys, project, "--coverage", folder / "lcov.info")
+    assert code == 0 and result["coverage"] == "integration", result
+    assert forge.verification.integration_report(planning, target)["success"]
+    code, result = review(forge, capsys, project, "--", sys.executable, "-c", COVER, "{coverage_dir}", LCOV)
+    assert code == 0 and result["coverage"] == "captured", result
+    assert forge.verification.integration_report(planning, target)["success"]
+    saved = saved_map(planning)
+    assert [entry["path"] for entry in saved["files"]] == ["src/billing.py"] and not saved["unscored"]
 
 
 def test_command_refusals(forge, capsys, project, tmp_path):
@@ -421,13 +511,20 @@ def test_command_refusals(forge, capsys, project, tmp_path):
                             "--base", base, *args) if base else review(forge, capsys, project, *args))
         assert code == 1 and result["success"] is False and message in result["error"], result
 
-    refused(message="needs a current passing integration receipt")
+    refused(message="needs a current passing integration receipt: none found; capture integration first")
+    code, _ = cli(forge, capsys, "implement-verify", "--planning-dir", planning, "--target-dir", target,
+                  "--", sys.executable, "-c", "raise SystemExit(3)")
+    assert code == 1
+    refused(message="Verification outcome is failed, not passed")
     integrate(forge, capsys, project)
     refused(base="no-such-ref", message="Unknown base commit")
     refused("--coverage", tmp_path / "lcov.info", "--", "true", message="not both")
     refused("pytest", message="Separate the coverage command with --")
+    refused("--", "", message="must be non-empty")
+    refused("--allowance-seconds", "60", message="requires a coverage command after --")
+    refused("--timeout", "0", "--", "true", message="Coverage timeout must be positive")
     write(target, "src/billing.py", "changed = True\n")
-    refused(message="needs a current passing integration receipt")
+    refused(message="Verification inputs changed")
     index = planning / "sections/index.md"
     index.write_text(index.read_text().replace("END_PROJECT_CONFIG", "coverage_command: pytest --cov\nEND_PROJECT_CONFIG"))
     refused(message="coverage_command must be a JSON array")
@@ -441,14 +538,37 @@ def test_attestation_summary_binds_current_map(forge, capsys, project):
     integrate(forge, capsys, project)
     assert review(forge, capsys, project)[0] == 0
     path = planning / "implementation/code_review/review-map.json"
+    raw = path.read_bytes()
     assert forge.review_map.attestation_summary(planning, target) == {
-        "version": 1, "kind": "forge-review-map-summary", "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "base": base, "source_digest": json.loads(path.read_text())["source_digest"], "score": 0,
+        "version": 1, "kind": "forge-review-map-summary", "sha256": hashlib.sha256(raw).hexdigest(),
+        "base": base, "source_digest": json.loads(raw)["source_digest"], "score": 0,
         "lines": {"proven": 0, "weak": 0, "unproven": 2, "measured": 2}, "mutants": {"detected": 0, "survived": 0},
         "coverage": "none",
         "hotspots": [{"path": "src/billing.py", "start": 2, "end": 3, "status": "unproven", "tags": ["money"]}]}
+    tampered = json.loads(raw)
+    tampered["summary"]["score"] = 99
+    path.write_text(json.dumps(tampered))
+    with pytest.raises(ValueError, match="Malformed review map"):
+        forge.review_map.attestation_summary(planning, target)
+    path.write_bytes(raw)
+    integrate(forge, capsys, project)  # a newer capture of the same sources is another receipt
+    assert forge.review_map.attestation_summary(planning, target) is None
+    assert review(forge, capsys, project)[0] == 0 and forge.review_map.attestation_summary(planning, target)
     write(target, "src/billing.py", "def refund(amount):\n    return abs(amount)\n")
     assert forge.review_map.attestation_summary(planning, target) is None
     path.write_text("{}")
     with pytest.raises(ValueError, match="Malformed review map"):
         forge.review_map.attestation_summary(planning, target)
+
+
+def test_summaries_keep_the_top_three_hotspots(forge, capsys, project):
+    planning, target, _ = project
+    for name in "abcd":
+        write(target, f"src/{name}.py", "def go(flag):\n    return flag\n")
+    integrate(forge, capsys, project)
+    code, result = review(forge, capsys, project)
+    saved = saved_map(planning)
+    assert code == 0 and len(saved["hotspots"]) == 5
+    expected = [{key: spot[key] for key in ("path", "start", "end", "status", "tags")} for spot in saved["hotspots"][:3]]
+    assert result["hotspots"] == saved["hotspots"][:3]
+    assert forge.review_map.attestation_summary(planning, target)["hotspots"] == expected

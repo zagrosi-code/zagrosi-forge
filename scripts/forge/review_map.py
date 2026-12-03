@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import ast
 from bisect import bisect_left
-from datetime import datetime
+from collections.abc import Callable
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -12,15 +13,16 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
-from typing import Any, Callable
+from typing import Any
 
-from . import mutable_inputs, output, proof_inputs, sections, storage, verification, verification_allowance
+from . import command_args, mutable_inputs, output, proof_inputs, sections, storage, verification, verification_allowance
 from .markdown import is_test_path
 
 STATUSES = ("proven", "weak", "unproven")
 RECORDS = ("implementation", "code_review")
 SAVED = {"review_map": "review-map.json", "markdown": "review-map.md", "pr_snippet": "review-map-pr.md"}
 REPORT_SLACK_SECONDS = 2.0  # filesystem timestamps can trail the receipt clock
+COVERAGE_SOURCES = ("integration", "captured", "supplied", "none")
 
 PROSE_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".adoc", ".org"}
 PROSE_NAMES = {"LICENSE", "NOTICE", "COPYING", "AUTHORS", "CHANGELOG", "CONTRIBUTORS"}
@@ -175,7 +177,7 @@ def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], current_
     """Current mutants by line, lines whose mutants are stale or errored, the files mutated in full, and of those
     the files whose mutation run saw this exact source: there a line with no mutant had nothing to mutate."""
     stats = {"stale": 0, "ignored": 0}
-    evidence = {"by_line": {}, "tainted": set(), "tested": set(), "credited": set()}
+    evidence = {"by_line": {}, "tainted": set(), "listed": set(), "tested": set(), "credited": set()}
     if mutations is None:
         return evidence, stats
     digest = mutations["snapshot_digest"]
@@ -198,6 +200,7 @@ def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], current_
         else:
             for key in span:
                 by_line.setdefault(key, []).append(mutant)
+    evidence["listed"] = {item["path"] for item in mutations["mutants"]}
     evidence["tested"] = tested
     evidence["credited"] = tested - changed if digest is not None and digest == current_digest else set()
     return evidence, stats
@@ -213,14 +216,16 @@ def _classify(number: int, covered: bool, mutants: list[dict], tainted: bool, cr
     return "proven" if detected or credit else "weak"
 
 
-def _reason(group: dict, unproven: str, tested: bool) -> str:
+def _reason(group: dict, unproven: str, path: str, evidence: dict) -> str:
     if group["status"] == "unproven":
         return unproven
     if group["survived"]:
         return _plural(len(group["survived"]), "surviving mutant")
     if group["status"] == "weak":
         return ("executed; mutants here are stale or errored" if group["tainted"] else
-                "executed; mutation results not bound to this source" if tested else "executed, never mutation-tested")
+                "executed; mutation results not bound to this source" if path in evidence["tested"] else
+                "executed; no mutant at these lines" if path in evidence["listed"] else
+                "executed, never mutation-tested")
     sealed = sum(item["suite"] == "sealed" for item in group["detected"].values())
     detected = _plural(len(group["detected"]), "mutant") + " detected"
     return (f"{detected} ({sealed} by sealed tests)" if sealed else detected) if group["detected"] else (
@@ -228,7 +233,7 @@ def _reason(group: dict, unproven: str, tested: bool) -> str:
 
 
 def _survivor(item: dict) -> dict:
-    return {key: item[key] for key in ("id", "line", "end_line", "operator", "original", "mutated")}
+    return {key: item[key] for key in ("id", "line", "end_line", "operator", "original", "mutated", "description")}
 
 
 def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, unproven: str):
@@ -258,7 +263,7 @@ def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, 
             tests = sorted({test for number in group["numbers"] for test in entry["contexts"].get(number, ())})
         survivors = sorted(group["survived"].values(), key=lambda mutant: (mutant["line"], mutant["id"]))
         ranges.append({"start": group["start"], "end": group["end"], "status": group["status"],
-                       "lines": len(group["numbers"]), "reason": _reason(group, unproven, path in evidence["tested"]),
+                       "lines": len(group["numbers"]), "reason": _reason(group, unproven, path, evidence),
                        "tests": tests[:5],
                        "tests_total": len(tests), "detected": len(group["detected"]),
                        "survivors": [_survivor(mutant) for mutant in survivors]})
@@ -327,7 +332,11 @@ def _cell(text: str) -> str:
 
 
 def _diff(path: str, survivor: dict) -> list[str]:
-    body = [f"--- {path}:{_span(survivor['line'], survivor['end_line'])}", f"+++ mutant {survivor['id']}",
+    where = f"{path}:{_span(survivor['line'], survivor['end_line'])}"
+    if survivor["mutated"] is None:  # the tool described the edit without giving its text
+        what = " ".join((survivor["description"] or survivor["operator"] or "unnamed edit").split())
+        return [f"Mutant {survivor['id']} at `{where}`: {what}."]
+    body = [f"--- {where}", f"+++ mutant {survivor['id']}",
             *(f"-{line}" for line in survivor["original"].split("\n")),
             *(f"+{line}" for line in survivor["mutated"].split("\n") if survivor["mutated"])]
     fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", "\n".join(body))), default=0))
@@ -366,8 +375,8 @@ def render_markdown(result: dict) -> str:
         out.append("No changed code lines to prove.")
     out += ["", _sources(result)]
     if result["coverage"]["source"] == "none":
-        out += ["", "> No coverage source: every changed code line is unproven. Pass `--coverage` or declare "
-                    "`coverage_command`."]
+        out += ["", "> No coverage source: every changed code line is unproven. Pass `--coverage` reports or a "
+                    "coverage command after `--`."]
     elif result["files"] and not result["coverage"]["matched_files"]:
         out += ["", "> No changed code file appears in the coverage reports: check that report paths are relative "
                     "to the target directory or absolute inside it."]
@@ -420,15 +429,23 @@ def _records(planning: Path) -> Path:
     return planning.joinpath(*RECORDS)
 
 
-def _coverage_command(args, planning: Path) -> list[str] | None:
-    """The argv after --, else PROJECT_CONFIG coverage_command, unless reports were named."""
+def _explicit_command(args) -> list[str] | None:
+    """The coverage argv after --; nothing else ever runs."""
     argv = args.command_argv
     if argv and argv[0] != "--":
         raise ValueError("Separate the coverage command with --.")
-    if argv[1:] and args.coverage:
+    command = argv[1:]
+    if command and args.coverage:
         raise ValueError("Use --coverage reports or a coverage command after --, not both.")
-    if argv[1:] or args.coverage:
-        return argv[1:] or None
+    if not all(command):
+        raise ValueError("Coverage command arguments must be non-empty.")
+    if args.allowance_seconds is not None and not command:
+        raise ValueError("Verification allowance requires a coverage command after --.")
+    return command or None
+
+
+def _configured_command(planning: Path) -> list[str] | None:
+    """PROJECT_CONFIG coverage_command, offered as explicit argv: plan text never runs."""
     configured = sections.check_section_progress(planning).get("project_config", {}).get("coverage_command")
     if configured is None:
         return None
@@ -450,41 +467,59 @@ def _written_during(paths: list[Path], receipt: dict) -> bool:
     return all(start - REPORT_SLACK_SECONDS <= path.stat().st_mtime <= end + REPORT_SLACK_SECONDS for path in paths)
 
 
+def _described(used: list[dict]) -> list[dict]:
+    """Each report used, with its digest and modification time, so the map shows which files it read."""
+    described = []
+    for item in used:
+        path = Path(item["path"])
+        modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+        described.append({**item, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "modified_at": modified})
+    return described
+
+
 def _reports(folder: Path) -> list[Path]:
     found = []
     for root, _, names in os.walk(folder):
-        found += [path for name in names if not (path := Path(root, name)).is_symlink() and path.is_file()]
+        # .coverage* are coverage.py data files, never reports; reading them would decode whole databases.
+        found += [path for name in names if not name.startswith(".coverage")
+                  and not (path := Path(root, name)).is_symlink() and path.is_file()]
     return sorted(found)
 
 
-def _captured(planning: Path, target: Path, command: list[str], timeout: float) -> tuple[dict, dict]:
+def _captured(planning: Path, target: Path, command: list[str], timeout: float,
+              allowance: verification_allowance.Allowance) -> tuple[dict, dict]:
     """Run the coverage command under the plan's verification allowance; it may not change source inputs."""
     folder = _records(planning) / "coverage"
     argv = [part.replace("{coverage_dir}", str(folder)) for part in command]
-    allowance = verification_allowance.Allowance(planning, target)
     timeout = allowance.reserve(timeout)
     with allowance.preparation():
         # Reports left by an earlier run would claim coverage this run never measured.
         if verification._check_managed_path(planning, folder, directory=True):
             shutil.rmtree(folder)
         folder.mkdir(parents=True)
+        mutable_inputs.prepared_contract(planning, target)
     result = verification._capture(argv, target, timeout,
                                    env={"COVERAGE_FILE": str(folder / ".coverage"), "FORGE_COVERAGE_DIR": str(folder)})
     allowance.settle(result)
+    errors = []
     if result["outcome"] != "passed":
-        detail = (result["stderr_tail"] or result["stdout_tail"]).strip()[-400:]
-        raise ValueError(f"Coverage command {result['outcome'].replace('_', ' ')} with exit code "
-                         f"{result['exit_code']}" + (f": {detail}" if detail else "."))
+        detail = " ".join(part for part in (result.get("termination_error"),
+                                            (result["stderr_tail"] or result["stdout_tail"]).strip()[-400:]) if part)
+        failure = (f"timed out after {timeout:g} seconds" if result["outcome"] == "timed_out"
+                   else f"failed with exit code {result['exit_code']}")
+        errors.append(f"Coverage command {failure}" + (f": {detail}" if detail else ""))
     current = verification.integration_report(planning, target)
     if not current["success"]:
-        changed = ", ".join(current["changed_components"] or ["snapshot"])
-        raise ValueError(f"Coverage command changed source inputs ({changed}); write reports and data under "
-                         "{coverage_dir} or ignored paths, then capture integration again.")
+        errors.append(f"Coverage command changed source inputs ({', '.join(current['changed_components'])}); write "
+                      "reports and data under {coverage_dir} or ignored paths, then capture integration again"
+                      if current["changed_components"] else f"Integration receipt is no longer current: {current['error']}")
+    if errors:
+        raise ValueError("; ".join(errors))
     coverage, used = proof_inputs.load_coverage(_reports(folder), target, strict=False)
     if not used:
         raise ValueError(f"Coverage command wrote no coverage.py JSON, Istanbul JSON or lcov report to {folder}.")
-    return coverage, {"source": "captured", "reports": used, "command": argv, "exit_code": result["exit_code"],
-                      "seconds": result.get("seconds")}
+    return coverage, {"source": "captured", "reports": _described(used), "command": argv,
+                      "exit_code": result["exit_code"], "seconds": result.get("seconds")}
 
 
 def _mutation_results(planning: Path, supplied: str | None) -> tuple[dict | None, str | None]:
@@ -494,21 +529,34 @@ def _mutation_results(planning: Path, supplied: str | None) -> tuple[dict | None
     return proof_inputs.load_mutations(path), str(path)
 
 
+def _receipt_binding(path: Path) -> dict:
+    """The integration receipt the map was built from: the summary attests only while it stays current."""
+    raw = path.read_bytes()
+    receipt = json.loads(raw)
+    return {"receipt_sha256": hashlib.sha256(raw).hexdigest(),
+            **{key: receipt[key] for key in ("run_id", "started_at", "finished_at") if key in receipt}}
+
+
 def _save(planning: Path, result: dict) -> dict:
     paths = {key: _records(planning) / name for key, name in SAVED.items()}
     for path in paths.values():
         verification._check_managed_path(planning, path, single_link=True)
+    # Git names may carry undecodable bytes; render both texts before writing anything, and the JSON last,
+    # since attestation reads it.
+    texts = {key: render(result).encode("utf-8", "backslashreplace")
+             for key, render in (("markdown", render_markdown), ("pr_snippet", pr_snippet))}
+    for key, data in texts.items():
+        storage.write_bytes(paths[key], data)
     storage.write_json(paths["review_map"], result)
-    storage.write_bytes(paths["markdown"], render_markdown(result).encode("utf-8"))
-    storage.write_bytes(paths["pr_snippet"], pr_snippet(result).encode("utf-8"))
     return {f"{key}_path": str(path) for key, path in paths.items()}
 
 
 def run(args) -> int:
     """review-map: classify the change against the current passing integration receipt and save the records."""
-    from . import state_first
+    from . import state_first, team_workflow
 
     planning = storage.resolve_path(args.planning_dir)
+    allowance = None
     try:
         if state_first.active(planning):
             raise ValueError("Review map needs a section plan's integration receipt; state-first runs keep their "
@@ -516,22 +564,34 @@ def run(args) -> int:
         target = mutable_inputs.target_directory(planning, getattr(args, "target_dir", None))
         if not 0 < args.timeout <= 86400:
             raise ValueError("Coverage timeout must be positive and at most 86400 seconds.")
-        command = _coverage_command(args, planning)
+        command = _explicit_command(args)
+        if command is None and not args.coverage and (configured := _configured_command(planning)):
+            return output.print_json({
+                "success": False, "next_command": command_args.command(
+                    "review-map", "--planning-dir", str(planning), "--target-dir", str(target), "--base", args.base,
+                    "--", *configured),
+                "error": "PROJECT_CONFIG declares coverage_command, and plan text never runs: pass it after --."}, 1)
+        team = team_workflow.guard(planning, target, None)
+        if team is not None and not team["success"]:
+            return output.print_json({**team, "team": team}, 1)
         with verification._verification_lock(planning):
             current = verification.integration_report(planning, target)
             if not current["success"]:
-                raise ValueError(f"Review map needs a current passing integration receipt: {current['error']}")
+                reason = "none found; capture integration first" if current["outcome"] == "missing" else current["error"]
+                raise ValueError(f"Review map needs a current passing integration receipt: {reason}")
+            binding = _receipt_binding(Path(current["receipt_path"]))
             receipt = storage.load_json(Path(current["receipt_path"]))
             excluded = [planning.relative_to(target).as_posix()] if planning.is_relative_to(target) else []
             base, files = proof_inputs.changed_files(target, args.base, exclude=excluded)
             mutations, mutation_source = _mutation_results(planning, args.mutations)
             if command:
-                coverage, provenance = _captured(planning, target, command, args.timeout)
+                allowance = verification_allowance.Allowance(planning, target, args.allowance_seconds)
+                coverage, provenance = _captured(planning, target, command, args.timeout, allowance)
             elif args.coverage:
                 paths = [storage.resolve_path(path) for path in args.coverage]
                 coverage, used = proof_inputs.load_coverage(paths, target)
                 provenance = {"source": "integration" if _written_during(paths, receipt) else "supplied",
-                              "reports": used}
+                              "reports": _described(used)}
             else:
                 coverage, provenance = None, {"source": "none"}
             digest = receipt["snapshot"]["source_digest"]
@@ -539,16 +599,45 @@ def run(args) -> int:
                            coverage_source=provenance["source"], current_digest=digest)
             result["coverage"].update(provenance)
             result["mutation"]["source"] = mutation_source
-            result["source_digest"] = digest
+            result.update(source_digest=digest, integration=binding)
             saved = _save(planning, result)
         return output.print_json({"success": True, **saved, "coverage": provenance["source"],
-                                  "summary": result["summary"], "hotspots": result["hotspots"][:3]})
+                                  "summary": result["summary"], "hotspots": result["hotspots"][:3],
+                                  **(allowance.report() if allowance else {})})
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return output.print_json({"success": False, "error": str(exc)}, 1)
+        return output.print_json({"success": False, "error": str(exc), **(allowance.report() if allowance else {})}, 1)
+
+
+def _valid_hotspot(spot: dict) -> bool:
+    path = PurePosixPath(spot["path"]) if isinstance(spot["path"], str) else None
+    return (path is not None and bool(path.parts) and not path.is_absolute() and ".." not in path.parts
+            and all(type(spot[key]) is int for key in ("start", "end")) and 1 <= spot["start"] <= spot["end"]
+            and spot["status"] in STATUSES[1:]
+            and isinstance(spot["tags"], list) and all(isinstance(tag, str) and tag in SENSITIVE for tag in spot["tags"]))
+
+
+def _summary(result: dict, raw: bytes) -> dict:
+    """The attestation fields of a saved map; ValueError when any is missing, mistyped or inconsistent."""
+    summary, mutation = result["summary"], result["mutation"]
+    lines = {key: summary[key] for key in ("proven", "weak", "unproven", "measured")}
+    mutants = {key: mutation[key] for key in ("detected", "survived")}
+    hotspots = [{key: spot[key] for key in ("path", "start", "end", "status", "tags")} for spot in result["hotspots"][:3]]
+    if (result["version"] != 1 or result["kind"] != "forge-review-map"
+            or not (isinstance(result["base"], str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", result["base"]))
+            or not (isinstance(result["source_digest"], str) and re.fullmatch(r"[0-9a-f]{64}", result["source_digest"]))
+            or not all(type(value) is int and value >= 0 for value in (*lines.values(), *mutants.values()))
+            or lines["proven"] + lines["weak"] + lines["unproven"] != lines["measured"]
+            or summary["score"] != (lines["proven"] * 100 // lines["measured"] if lines["measured"] else None)
+            or result["coverage"]["source"] not in COVERAGE_SOURCES or not all(map(_valid_hotspot, hotspots))):
+        raise ValueError("inconsistent fields")
+    return {"version": 1, "kind": "forge-review-map-summary", "sha256": hashlib.sha256(raw).hexdigest(),
+            "base": result["base"], "source_digest": result["source_digest"], "score": summary["score"],
+            "lines": lines, "mutants": mutants, "coverage": result["coverage"]["source"], "hotspots": hotspots}
 
 
 def attestation_summary(planning_dir, target_dir=None) -> dict | None:
-    """The saved map's summary for evidence attestation, or None when no map matches the current sources."""
+    """The saved map's summary for evidence attestation, or None when there is no map or it no longer binds the
+    current passing integration receipt; ValueError for a malformed map."""
     planning = storage.resolve_path(planning_dir)
     path = _records(planning) / SAVED["review_map"]
     if not verification._check_managed_path(planning, path, single_link=True):
@@ -556,18 +645,12 @@ def attestation_summary(planning_dir, target_dir=None) -> dict | None:
     raw = path.read_bytes()
     try:
         result = json.loads(raw)
-        if result["version"] != 1 or result["kind"] != "forge-review-map" or not isinstance(result["source_digest"], str):
-            raise ValueError
-        summary, mutation = result["summary"], result["mutation"]
-        fields = {"version": 1, "kind": "forge-review-map-summary", "sha256": hashlib.sha256(raw).hexdigest(),
-                  "base": result["base"], "source_digest": result["source_digest"], "score": summary["score"],
-                  "lines": {key: summary[key] for key in ("proven", "weak", "unproven", "measured")},
-                  "mutants": {key: mutation[key] for key in ("detected", "survived")},
-                  "coverage": result["coverage"]["source"],
-                  "hotspots": [{key: spot[key] for key in ("path", "start", "end", "status", "tags")}
-                               for spot in result["hotspots"][:3]]}
+        fields = _summary(result, raw)
+        bound = result["integration"]["receipt_sha256"]
     except (KeyError, TypeError, ValueError):
         raise ValueError(f"Malformed review map: {path}") from None
     target = mutable_inputs.target_directory(planning, target_dir)
-    current = mutable_inputs.verification_snapshot(planning, target)["source_digest"]
-    return fields if fields["source_digest"] == current else None
+    current = verification.integration_report(planning, target)
+    if not current["success"] or _receipt_binding(Path(current["receipt_path"]))["receipt_sha256"] != bound:
+        return None
+    return fields

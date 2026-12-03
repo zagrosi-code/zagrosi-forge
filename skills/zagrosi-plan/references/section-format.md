@@ -15,6 +15,10 @@ Execution order: section-01-foundation.
 Parallel: no siblings.
 ```
 
+PROJECT_CONFIG may add `coverage_command: ["<arg>", ...]`, a JSON array of
+strings for the [review map](../../zagrosi-implement/references/review-map.md).
+Plan text never runs: the helper offers it as an explicit command to check.
+
 Add [compact-plan metadata](plan-format.md) for a single canonical section.
 For detached execution, omit it and follow [physical authoring](detached-plan-format.md).
 For multiple sections, use `| Section | Depends on | REQ | Owns | Tests |`;
