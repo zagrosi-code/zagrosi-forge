@@ -10,13 +10,21 @@
   claude plugin install nicodeen@zagrosi
   ```
 
-  `doctor` and `update-check` print these commands for each Forge-era install, run from its project for project and local scopes, and name a managed install for whoever manages it. In Codex, `install` and `self-update` disable the old `zagrosi-forge@zagrosi` entry and never delete it.
-- Commands: `/zagrosi-forge:zagrosi-forge` is now `/nicodeen:nicodeen`, and `/zagrosi-forge:zagrosi-<skill>` is `/nicodeen:<skill>` for `project`, `plan`, `implement`, `cleanup`, `usertest` and `debug`. Codex's `$zagrosi-forge:zagrosi-<skill>` is `$nicodeen:<skill>`. The agents `zagrosi-forge:forge-reviewer` and `zagrosi-forge:forge-user-tester` are `nicodeen:reviewer` and `nicodeen:user-tester`.
+  `doctor` and `update-check` print the commands for each Forge-era Claude Code install that applies to the working directory: project and local installs are replaced from their own project, and a managed install is named for whoever manages it. To replace a Codex marketplace install:
+
+  ```bash
+  codex plugin marketplace upgrade zagrosi
+  codex plugin remove zagrosi-forge@zagrosi
+  codex plugin add nicodeen@zagrosi
+  ```
+
+  From a checkout, Codex `install` and `self-update` disable the old `zagrosi-forge@zagrosi` entry and never delete it.
+- Commands: `/zagrosi-forge:zagrosi-forge` is now `/nicodeen:nicodeen`, and `/zagrosi-forge:zagrosi-<skill>` is `/nicodeen:<skill>` for `project`, `plan`, `implement`, `cleanup`, `usertest` and `debug`. In Codex, `$zagrosi-forge:zagrosi-forge` is `$nicodeen:nicodeen` and `$zagrosi-forge:zagrosi-<skill>` is `$nicodeen:<skill>`. The agents `zagrosi-forge:forge-reviewer` and `zagrosi-forge:forge-user-tester` are `nicodeen:reviewer` and `nicodeen:user-tester`. The helper's `forge-score` is now `score`; the old name still works.
 - New plans and runs write `.nicodeen/`, `NICODEEN_META`, `NICODEEN_SCAFFOLD`, `nicodeen-progress.json`, `refs/heads/nicodeen/team` and `refs/nicodeen/*`. Forge-era `.forge/`, `FORGE_META`, `FORGE_SCAFFOLD`, `forge-progress.json`, `refs/heads/forge/team` and `refs/forge/*` still load, and existing state keeps its names; a run with both progress files fails closed.
 - [`team migrate --expect`](collaboration.md#move-a-forge-era-board) moves a Forge-era team board to `refs/heads/nicodeen/team` in one atomic push, one way. Upgrade every clone first: Forge clients halt on a moved board.
 - SARIF exports name their tool `nicodeen` instead of `Zagrosi Forge`; update code-scanning filters that match the tool name.
 - New ember graphics, brand colour `#E8551E` and a parody notice in the README and Codex listing.
-- Unchanged: the `scripts/zagrosi_skills.py` helper and its commands, the `lean` depth, evaluation and gate names such as `forge_score`, and earlier tags.
+- Unchanged: the `scripts/zagrosi_skills.py` helper and its other commands, the `lean` depth, evaluation and gate names such as `forge_score`, and earlier tags.
 
 No model trials were run for this release.
 

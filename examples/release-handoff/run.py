@@ -62,9 +62,9 @@ def prepare_stack(directory):
     git(repo, "add", "migration.sql", "check.py")
     git(repo, "commit", "-m", "Add the approval column")
     nicodeen(repo, "delivery", "track", "--pr", "41", "--head-ref", "refs/heads/invoice-schema",
-          "--base-ref", "refs/heads/main")
+             "--base-ref", "refs/heads/main")
     nicodeen(repo, "delivery", "track", "--pr", PR, "--head-ref", "refs/heads/approval-migration",
-          "--base-ref", "refs/heads/invoice-schema", "--parent", "41")
+             "--base-ref", "refs/heads/invoice-schema", "--parent", "41")
     nicodeen(repo, "delivery", "require", "--pr", PR, "--stage", "ci", "--name", "schema", "--name", "migration")
     receiver = directory / "reviewer"
     git(repo, "worktree", "add", "--detach", str(receiver), "approval-migration")
@@ -73,17 +73,17 @@ def prepare_stack(directory):
 
 def verify_check(author, reviewer, directory, name, filename):
     identity = nicodeen(author, "section-group", "create", "--planning-dir", author / "plan",
-                     "--sections", CHECK_SECTIONS[name], "--pr", PR)
+                        "--sections", CHECK_SECTIONS[name], "--pr", PR)
     handoff = save(directory / "handoff.json", identity)
     report = nicodeen(author, "section-group", "verify", "--handoff", handoff, "--omit-output",
-                   "--", sys.executable, "check.py", name)
+                      "--", sys.executable, "check.py", name)
     receipt = save(directory / filename, report)
     source = "local-run/" + report["verification"]["run_id"]
     nicodeen(reviewer, "delivery", "test", "--pr", PR, "--group-report", receipt,
-          "--source", source, "--actor", "example-reviewer")
+             "--source", source, "--actor", "example-reviewer")
     nicodeen(reviewer, "delivery", "observe", "--pr", PR, "--stage", "ci", "--name", name, "--outcome", "passed",
-          "--sha", identity["handoff"]["commit_sha"], "--ref", "refs/heads/approval-migration",
-          "--base-sha", git(author, "rev-parse", "invoice-schema"), "--source", source, "--actor", "example-reviewer")
+             "--sha", identity["handoff"]["commit_sha"], "--ref", "refs/heads/approval-migration",
+             "--base-sha", git(author, "rev-parse", "invoice-schema"), "--source", source, "--actor", "example-reviewer")
     return identity["handoff"]["commit_sha"]
 
 
@@ -93,8 +93,8 @@ def verify_package(author, reviewer, directory, head):
     with ZipFile(package, "w") as archive:
         archive.writestr(ZipInfo("migration.sql"), (author / "migration.sql").read_bytes())
     record = nicodeen(author, "delivery", "artifact", "record", "--pr", PR, "--sha", head, "--stage", "build",
-                   "--environment", "review", "--name", package.name, "--file", package,
-                   "--actor", "example-builder", "--source", "demo/package")
+                      "--environment", "review", "--name", package.name, "--file", package,
+                      "--actor", "example-builder", "--source", "demo/package")
     receipt = save(directory / "artifact.json", record)
     check = ["delivery", "artifact", "verify", "--receipt", receipt, "--file"]
     received = directory / "received" / package.name

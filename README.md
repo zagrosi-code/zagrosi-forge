@@ -50,8 +50,8 @@ codex plugin add nicodeen@zagrosi
 
 ### Coming from Forge?
 
-`zagrosi-forge@zagrosi` is now `nicodeen@zagrosi`; `doctor` and `update-check`
-print each old install's commands. Claude Code, user scope:
+`zagrosi-forge@zagrosi` is now `nicodeen@zagrosi`. Claude Code, user scope
+(`doctor` and `update-check` print other scopes' commands):
 
 ```bash
 claude plugin marketplace update zagrosi
@@ -59,7 +59,14 @@ claude plugin uninstall zagrosi-forge@zagrosi
 claude plugin install nicodeen@zagrosi
 ```
 
-Codex `self-update` disables, never deletes, the old entry.
+Codex marketplace installs:
+
+```bash
+codex plugin marketplace upgrade zagrosi
+codex plugin remove zagrosi-forge@zagrosi
+codex plugin add nicodeen@zagrosi
+```
+
 Forge-era `.forge/`, `FORGE_META` and `forge-progress.json` still load; new runs
 write `.nicodeen/`, `NICODEEN_META` and `nicodeen-progress.json`.
 [`team migrate`](docs/collaboration.md) moves a team board one way after every
@@ -135,7 +142,7 @@ stacked PRs and deployment.
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme-workflow-mobile.svg" />
-  <img src="assets/readme-workflow.svg" alt="Five phases, one row each: project, plan, implement, usertest (standard and deep), cleanup. Same flow at lean, standard or deep." width="100%" />
+  <img src="assets/readme-workflow.svg" alt="Five phases, one row each: project, plan, implement, usertest, cleanup." width="100%" />
 </picture>
 </p>
 
