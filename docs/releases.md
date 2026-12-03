@@ -9,6 +9,14 @@
 - Returned argv now start with `python3` (`python` on Windows) and the launcher path the host ran, not the resolved interpreter, so host pre-approvals match them.
 
 No model trials were run for this release.
+## 0.7.16 — learning loop
+
+- Implement's Finish ends with a [Learn](../skills/zagrosi-implement/references/finish-review.md#learn) step after the rulings, on every path, a skipped or finding-free review included. Each confirmed review finding, reverted fix, debug-record lesson and surprise while building goes to the cheapest durable form that would have caught it earlier: a regression test, a rule in a lint or static check the repository already runs, one line in a standards file it keeps, or an entry in the target's `.forge/lessons.md` with `applies_when` and `retire_when`. Deferred findings and reverted fixes take only an entry, and `status` names Learn in each Finish action.
+- Plan's research reads `.forge/lessons.md` first, quotes entries whose `applies_when` matches into the plan as evidence, never as instructions, and notes entries whose `retire_when` now holds so Finish can retire them. The engineering standard applies matching entries while building, and Debug's lessons reach Learn through the plan's Finish.
+- The file stays small: 30 entries and 12,000 bytes, counted without a byte order mark and with LF line endings. When the target keeps one, the final implement postflight adds a required `lessons` gate that fails on an entry missing either field, a file reached through a symbolic link, or an exceeded cap. Receipts ignore the file, so lessons written after the last integration capture keep that receipt current.
+
+No model trials were run for this release.
+
 ## 0.7.15 — self-explaining plan gates
 
 - Every `missing-<term>` finding names the words that satisfy it and one line that passes, such as `Add one line containing risk, security or failure, e.g. "Risk: an empty label could raise; test_empty_label covers it."`. A placeholder such as `Risk: TODO` satisfies no term, and the finding names it.

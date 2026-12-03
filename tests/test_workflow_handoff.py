@@ -89,6 +89,10 @@ def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch)
     guide = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
     for marker, values in ((actions.WHOLE_CHANGE_FINDINGS, "{findings}"), (actions.WHOLE_CHANGE_RULINGS, "{rulings}")):
         assert f"--stage review --notes '{marker} {{model}}: {values}'" in guide
+    # Learn follows the rulings on every path, so each resumed Finish reaches it before postflight.
+    for action in actions.FINISH_ACTIONS.values():
+        assert "apply Learn from finish-review.md" in action, action
+        assert action.index("Learn") < action.index("postflight"), action
 
     def status():
         code, result = invoke(forge, capsys, "status", "--path", str(planning))
@@ -131,7 +135,7 @@ def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch)
     save("review", rulings)
     review, action, commands = status()
     assert review["state"] == "done" and review["notes"] == [findings, rulings]
-    assert action.startswith("postflight") and "whole_change_review.notes" in action and "verify_integration" not in commands
+    assert action.startswith("apply Learn") and "whole_change_review.notes" in action and "verify_integration" not in commands
     source.write_text("value = 3\n")
     review, action, commands = status()
     assert review["state"] == "done" and "verify_integration" in commands
@@ -139,7 +143,7 @@ def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch)
     # Rulings older than the receipt still end the review: recaptures never repeat it.
     capture()
     review, action, commands = status()
-    assert review["state"] == "done" and action.startswith("postflight") and "verify_integration" not in commands
+    assert review["state"] == "done" and action.startswith("apply Learn") and "verify_integration" not in commands
     progress = planning / "implementation" / "forge-progress.json"
     progress.write_text("{")
     review, action, _ = status()
