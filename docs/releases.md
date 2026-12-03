@@ -8,6 +8,24 @@
 - Routing still rests on descriptions alone: no SessionStart hook routes requests.
 
 No model trials were run for this release: eval runs could not authenticate from the release session.
+## 0.7.12 — bounded elicitation and decision logs
+
+- Project and Plan settle open choices in one short round, following a shared [elicitation guide](../skills/zagrosi-forge/references/elicitation.md) that replaces Project's six-line interview note:
+  - Each open choice is triaged by reversibility. A `reversible` choice is decided and logged; a `costly` or `irreversible` one is asked.
+  - A round asks at most five questions, each with a recommended answer and a one-line consequence.
+  - 2–3 approaches are offered only when the architecture is genuinely open.
+  - The defaults taken are listed so the user can override them.
+- Decisions go in a `## Decisions` table in the record that owns them: a split spec or the plan contract. Each `DEC-*` row names its `REQ-*` IDs, its reversibility, who decided it (`user` or `default`) and the rationale.
+- Plan postflight, Implement's plan admission and project postflight check every table whose header names `Reversibility` and `Decided by`: in the source spec, the plan and its sections, or the split specs.
+  - A `costly` or `irreversible` choice decided by `default` fails with `costly-default-decision`, even in a malformed row.
+  - A row with a missing or unknown requirement, an ID reused for another decision, an empty cell or another value also fails. A log cites requirements and never declares them, so an ID that only the source spec's logs name is unknown.
+  - Tables are read as GitHub renders them, so a row without outer pipes or with an escaped pipe is still checked, while a table in a fenced or indented code block is an example and is skipped.
+  - Free-form `DEC-*` notes, `decisions.md` ledgers and state-first plans stay unchecked, so existing plans keep passing.
+- A chat brief captured by Project no longer sends answers to a separate interview file.
+- `decision_findings` in `scripts/forge/decisions.py` accepts any records, so other routes can apply the same check. A route without requirement IDs passes `None`.
+
+No model trials were run for this release.
+
 ## 0.7.11 — decide by examples
 
 - Plan can settle a requirement with several plausible meanings through concrete examples instead of an abstract question ([guide](../skills/zagrosi-forge/references/examples.md)). The agent writes 2–3 interpretations and candidate inputs with each interpretation's predicted outcome; `examples-round` picks one round of 5–12 examples:
