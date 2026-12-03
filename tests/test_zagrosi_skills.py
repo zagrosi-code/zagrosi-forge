@@ -334,6 +334,25 @@ def test_finish_reviews_whole_change_once() -> None:
     assert "the section or plan contract, or cleanup scope" in providers
 
 
+def test_finish_scans_for_weakened_tests() -> None:
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    scan = 'integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"'
+    # The scan reads the change the reviewer reads, runs without a review too, and its flags reach the reviewer.
+    assert review.index("whole-change.diff") < review.index(scan) < review.index("Give the reviewer")
+    for rule in ("even when the review is skipped", "`integrity-no-base`", "the integrity scan's flags",
+                 "A flagged loosening the reviewer rejects is a finding", "the commit the saved diff starts from",
+                 "blocking `base-moved` flag"):
+        assert rule in review, rule
+    # Kept flags need a reason before the final postflight; quoting rules cover the reason.
+    rulings = review.split("## Rulings", 1)[1]
+    for rule in (f"{scan} --justify \"{{id}}\" '{{reason}}'", "`test-integrity` gate", "a reverted flag needs none",
+                 "Report each justified flag and its reason with the Finish summary"):
+        assert rule in rulings, rule
+    assert "`--result`, `--notes` and `--justify` values" in review
+    reviewer = " ".join((ROOT / "agents/forge-reviewer.md").read_text().split())
+    assert "For each integrity-scan flag" in reviewer
+
+
 def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
     # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
     _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
