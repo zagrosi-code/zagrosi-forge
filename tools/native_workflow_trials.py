@@ -104,6 +104,13 @@ def prepare(directory, root, models, efforts, *, timeout=600, total_timeout=1500
         raise
 
 
+def require_expected_skills(host, found):
+    """Reject native discovery that differs from the packaged skills, naming the difference."""
+    if found != EXPECTED_SKILLS:
+        raise ValueError(f"Native {host} discovery differs from the packaged skills: missing "
+                         f"{sorted(EXPECTED_SKILLS - found)}, unexpected {sorted(found - EXPECTED_SKILLS)}")
+
+
 def record_matrix(directory, root, identity, installation, hosts, models, efforts, timeout, total_timeout):
     if any(package_identity(Path(installation[host + "_plugin"])) != identity for host in hosts):
         raise ValueError("Staged native package changed")
@@ -111,8 +118,7 @@ def record_matrix(directory, root, identity, installation, hosts, models, effort
     if "codex" in hosts:
         discovery = codex_skills("codex", directory, os.environ, flags=live_flags(installation),
                                  plugin_id="zagrosi-forge@" + installation["marketplace_name"])
-        if {row["name"] for row in discovery if row.get("enabled")} != EXPECTED_SKILLS:
-            raise ValueError("Native Codex did not register all five requested skills")
+        require_expected_skills("Codex", {row["name"] for row in discovery if row.get("enabled")})
         if any(not Path(row["path"]).resolve().is_relative_to(Path(installation["codex_plugin"]).resolve()) for row in discovery):
             raise ValueError("Native skills resolved outside the exact staged package")
         discovered.update(codex_discovery=[{key: row.get(key) for key in ("name", "path", "pluginId", "enabled")} for row in discovery],
@@ -120,8 +126,7 @@ def record_matrix(directory, root, identity, installation, hosts, models, effort
     if "claude" in hosts:
         names = claude_skills("claude", directory, {**os.environ, "CLAUDE_CONFIG_DIR": installation["claude_settings"]},
                               "zagrosi-forge@" + installation["marketplace_name"])
-        if {"zagrosi-forge:" + name for name in names} != EXPECTED_SKILLS:
-            raise ValueError("Native Claude did not register all five requested skills")
+        require_expected_skills("Claude", {"zagrosi-forge:" + name for name in names})
         discovered["claude_discovery"] = names
     rows = matrix(hosts)
     # Two-host budgets also cover later cross-host continuations; one host runs three sessions per workflow row.

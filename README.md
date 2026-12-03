@@ -72,6 +72,7 @@ Try the [first task](examples/first-task/README.md).
 ```text
 /zagrosi-forge:zagrosi-forge Add this feature and finish verification.
 /zagrosi-forge:zagrosi-cleanup Simplify this subsystem while preserving behavior.
+/zagrosi-forge:zagrosi-usertest User-test this app.
 ```
 
 **Codex**
@@ -79,6 +80,7 @@ Try the [first task](examples/first-task/README.md).
 ```text
 Use $zagrosi-forge:zagrosi-forge to add this feature and finish verification.
 Use $zagrosi-forge:zagrosi-cleanup to simplify this subsystem while preserving behavior.
+Use $zagrosi-forge:zagrosi-usertest to user-test this app.
 ```
 
 Shared skills, runtime and standards; phases: `zagrosi-project`,
@@ -93,7 +95,7 @@ Optional [verification allowances](skills/zagrosi-implement/references/verificat
 Request independent Codex, Claude or Gemini reviews; the host reviews in a fresh subagent:
 
 ```text
-Implement this feature with independent Codex and Claude reviews. Keep one writer; report missing access.
+Implement this feature with independent Codex and Claude reviews. Keep one writer.
 ```
 
 Forge reuses native CLI logins and model defaults or requested IDs.
@@ -132,6 +134,7 @@ verification time and available usage measurements.
 | Multi-section plan | Shared plan and ordered sections |
 | Implement | Code, tests, and machine-readable section records |
 | Cleanup | Simpler responsibilities and preserved behavior, with regression evidence |
+| User test | Task outcomes and findings |
 
 | Depth | Use |
 |---|---|
@@ -149,7 +152,7 @@ Complete contracts before coding. See
 
 ### Resume and compatibility
 
-Resume from the target project in either host. Checkpoints retain progress;
+Resume in either host. Checkpoints retain progress;
 conflicting ownership serializes work. Changed code/contracts require fresh
 verification; legacy evidence cannot prove completion.
 
@@ -175,11 +178,10 @@ Darwin/arm64 and APFS.
 
 Our [engineering standard](skills/zagrosi-implement/references/engineering.md)
 follows [Ponytail](https://github.com/DietrichGebert/ponytail): trace callers, reuse
-code, prefer direct flow. Simplify duplication and responsibilities with
-regression coverage. [Preservation checks](skills/zagrosi-implement/references/compatibility.md)
+code, prefer direct flow. [Preservation checks](skills/zagrosi-implement/references/compatibility.md)
 run before edits, then replay unchanged checks and commands; required pairs gate
-completion. Capture cannot prove coverage or authorship. Run feature checks and
-integration. Cleanup can cover repositories; PR review covers the diff and callers.
+completion. Capture cannot prove coverage or authorship. Cleanup can cover
+repositories; PR review covers the diff and callers.
 
 `context-brief` and `implementation-packet` keep complete sections, mapped source
 requirements and linked contracts. Budget: 2,000 words (`--max-words`);
