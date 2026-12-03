@@ -153,6 +153,46 @@ def test_context_hooks_answer_from_records(forge, project, capsys, monkeypatch):
     assert run_hook(forge, capsys, monkeypatch, "compact", {**compact, "source": "startup"}, planning)[:2] == (0, None)
 
 
+def block_section(forge, capsys, planning, reason="REQ-001 contradicts the caller contract."):
+    code, out, _ = cli(forge, capsys, "implement-progress", "--planning-dir", str(planning), "--section", SECTION,
+                       "--stage", "blocked", "--reason", reason, "--requirement", "REQ-001")
+    assert code == 0, out
+    return reason
+
+
+def test_status_payload_matches_the_status_command(forge, project, capsys):
+    root, planning = project
+
+    def printed() -> dict:
+        code, out, _ = cli(forge, capsys, "status", "--full-output", "--path", str(planning))
+        assert code == 0, out
+        return json.loads(out)
+
+    assert printed() == json.loads(json.dumps(forge.status.status_payload(str(planning))))
+    block_section(forge, capsys, planning)
+    payload = printed()
+    assert SECTION in payload["unproven_sections"]
+    assert payload == json.loads(json.dumps(forge.status.status_payload(str(planning))))
+
+
+def test_unproven_sections_wait_for_the_users_ruling(forge, project, capsys, monkeypatch):
+    root, planning = project
+    reason = block_section(forge, capsys, planning)
+    # A stale integration receipt waits too: the run cannot finish before the user rules.
+    (planning / "implementation/verification").mkdir()
+    (planning / "implementation/verification/integration.json").write_text("{}", encoding="utf-8")
+    stop = {"hook_event_name": "Stop", "stop_hook_active": False}
+    note = f"Forge: unproven sections wait for the user's ruling: {SECTION} (blocked)."
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, {"systemMessage": note})
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "scope", {"hook_event_name": "UserPromptSubmit"}, planning)
+    line = answer["hookSpecificOutput"]["additionalContext"]
+    assert line.startswith(f"Forge scope: {SECTION} owns ") and line.endswith(", blocked and unproven until the user rules.")
+    compact = {"hook_event_name": "SessionStart", "source": "compact"}
+    brief = run_hook(forge, capsys, monkeypatch, "compact", compact, planning)[1]["hookSpecificOutput"]["additionalContext"]
+    assert f"- Section: {SECTION} (stage blocked)" in brief and f"- Next action: stop: {SECTION} is unproven" in brief
+    assert f"- Open rulings: unproven {SECTION} blocked: {reason} [REQ-001]" in brief
+
+
 def test_hooks_stay_silent_without_a_run_and_never_exit_two(forge, tmp_path, capsys, monkeypatch):
     for hook, event in (("scope", {"hook_event_name": "UserPromptSubmit"}),
                         ("compact", {"hook_event_name": "SessionStart", "source": "compact"}),
@@ -170,11 +210,14 @@ def test_open_rulings_name_findings_pending_gates_and_debug_cases(forge):
     payload = {"whole_change_review": {"state": "fixing", "notes": ["Whole-change findings: F1 races.",
                                                                     "Whole-change rulings: m: fixed"]},
                "resume": {"section": "s1", "verification_pending": True, "blocking_gates": ["tests"]},
-               "debug": {"state": "awaiting_user", "next_action": "follow the user's ruling"}}
+               "debug": {"state": "awaiting_user", "next_action": "follow the user's ruling"},
+               "unproven_sections": {"s2": {"outcome": "disputed", "reason": "REQ-002 contradicts REQ-001.",
+                                            "evidence": {"requirement": "REQ-002"}}}}
     assert forge.hooks._open_rulings(payload) == [
         "whole-change Whole-change findings: F1 races.",
         "s1: completion pending verification; blocking gates: tests",
-        "debug case awaiting_user: follow the user's ruling"]
+        "debug case awaiting_user: follow the user's ruling",
+        "unproven s2 disputed: REQ-002 contradicts REQ-001. [REQ-002]"]
     assert forge.hooks._open_rulings({"whole_change_review": {"state": "done", "notes": ["Whole-change findings: x"]}}) == []
 
 

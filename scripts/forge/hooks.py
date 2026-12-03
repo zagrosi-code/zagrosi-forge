@@ -180,6 +180,8 @@ def _open_rulings(payload: dict[str, Any]) -> list[str]:
     debug = payload.get("debug") or {}
     if debug.get("state") in {"escalate", "awaiting_user", "damaged"}:
         rulings.append(f"debug case {debug['state']}: {debug.get('next_action')}")
+    rulings.extend(f"unproven {_output.unproven_summary(section, entry)}"
+                   for section, entry in (payload.get("unproven_sections") or {}).items())
     return rulings
 
 
@@ -206,7 +208,7 @@ def run_view(planning: Path) -> dict[str, Any] | None:
         owned = _section_files(Path(payload["planning_dir"]), section) if section else []
     return {"planning_dir": payload["planning_dir"], "mode": mode or "plan", "section": section,
             "stage": resume.get("stage"), "next_action": payload["next_action"], "owned_files": owned,
-            "open_rulings": _open_rulings(payload)}
+            "open_rulings": _open_rulings(payload), "unproven_sections": payload.get("unproven_sections") or {}}
 
 
 def _listed(items: list[str], limit: int) -> str:
@@ -233,18 +235,26 @@ def scope_line(view: dict[str, Any]) -> str | None:
     if section is None:
         return None
     owned = _listed(view["owned_files"], 20) or "no files recorded"
-    return f"Forge scope: {section} owns {owned} (run {view['planning_dir']})."
+    entry = view["unproven_sections"].get(section)
+    state = f", {entry.get('outcome')} and unproven until the user rules" if entry else ""
+    return f"Forge scope: {section} owns {owned} (run {view['planning_dir']}){state}."
 
 
-def stop_reason(planning: Path) -> str | None:
-    """Why the run cannot stop yet: sections worked on but unrecorded, or stale receipts; None when finished."""
+def stop_check(planning: Path) -> tuple[str | None, str | None]:
+    """Why the run cannot stop yet (sections worked on but unrecorded, or stale receipts), and a note naming
+    unproven sections. Blocked and disputed sections are recorded outcomes waiting for the user's ruling, not
+    unrecorded work, so they never block."""
     from . import actions, direct, mutable_inputs, state, state_first, status, verification
 
     if (not planning.is_dir() or status.detached(str(planning)) or direct.active(planning)
             or state_first.active(planning) or not state.implementation_state_path(planning).is_file()):
-        return None
+        return None, None
     target = mutable_inputs.target_directory(planning)
     recording = state.implementation_recording_status(planning, target_dir=target)
+    unproven = recording["unproven_sections"]
+    note = ("Forge: unproven sections wait for the user's ruling: "
+            + ", ".join(f"{section} ({entry.get('outcome')})" for section, entry in unproven.items()) + "."
+            if unproven else None)
     # Pending records, completions status no longer counts, progress events and receipts all show work.
     worked = {*recording["pending_sections"], *recording["invalid_completed_sections"]}
     progress = planning / "implementation" / "forge-progress.json"
@@ -255,24 +265,25 @@ def stop_reason(planning: Path) -> str | None:
     if receipts.is_dir():
         worked.update(path.stem for path in receipts.glob("*.json"))
     # Status's remaining sections are the plan's unrecorded ones, so integration or mutation receipts never match.
-    unrecorded = sorted(worked.intersection(recording["remaining_sections"]))
+    unrecorded = sorted(worked.intersection(recording["remaining_sections"]).difference(unproven))
     stale = []
     for section in unrecorded:
         path = verification.receipt_path(planning, section)
         if path.is_file() and verification.receipt_error(_storage.load_json(path), planning, target, section):
             stale.append(section)
     integration = verification.integration_report(planning, target)
-    if verification.receipt_path(planning).is_file() and not integration["success"]:
+    # The run cannot finish before the user rules, so its integration receipt waits with the unproven sections.
+    if not unproven and verification.receipt_path(planning).is_file() and not integration["success"]:
         stale.append("integration")
     missing = recording["sections_recorded_complete"] and integration["outcome"] == "missing"
     if not (unrecorded or stale or missing):
-        return None
+        return None, note
     found = [*([f"unrecorded sections: {', '.join(unrecorded)}"] if unrecorded else []),
              *([f"stale receipts: {', '.join(stale)}"] if stale else []),
              *(["no final integration receipt"] if missing else [])]
     postflight = actions.implementation_commands(planning, target_dir=target)["commands"]["postflight"]
     return (f"Forge run {planning} is not finished ({'; '.join(found)}). Record each finished section, refresh "
-            f"stale receipts, then run postflight: {_output.shell_command(postflight)}")
+            f"stale receipts, then run postflight: {_output.shell_command(postflight)}"), note
 
 
 # Host events.
@@ -290,8 +301,12 @@ def answer(hook: str, event: dict[str, Any], planning: Path | None) -> dict[str,
     if planning is None or (hook == "compact" and event.get("source") != "compact"):
         return None
     if hook == "stop":
-        reason = None if event.get("stop_hook_active") else stop_reason(planning)
-        return {"decision": "block", "reason": reason} if reason else None
+        if event.get("stop_hook_active"):
+            return None
+        reason, note = stop_check(planning)
+        if reason:
+            return {"decision": "block", "reason": f"{reason} {note}" if note else reason}
+        return {"systemMessage": note} if note else None  # A warning both hosts show; the stop goes ahead.
     view = run_view(planning)
     text = (brief_text(view) if hook == "compact" else scope_line(view)) if view else None
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}} if text else None

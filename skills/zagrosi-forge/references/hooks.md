@@ -17,17 +17,22 @@ run's records, never from a model. Install them only when the user asks.
   and so does any other subcommand or helper. The hook never denies, and deny rules still
   apply. It runs only when the host would otherwise ask.
 - **Compaction brief.** After compaction, it adds the section, its stage, the next action,
-  owned files, open rulings and the `status` command, in at most 4,000 characters (about 1k
-  tokens). `resume --planning-dir "{planning_dir}"` prints the same brief. PostCompact hooks
-  can't add context on either host, so the brief uses `SessionStart(compact)`.
+  owned files, open rulings (unproven sections included) and the `status` command, in at most
+  4,000 characters (about 1k tokens). `resume --planning-dir "{planning_dir}"` prints the same
+  brief. PostCompact hooks can't add context on either host, so the brief uses
+  `SessionStart(compact)`.
 - **Scope line.** Each prompt gets `Forge scope: <section> owns <files> (run <planning_dir>).`
-  It's omitted when no section is active.
+  A blocked or disputed section adds that it is unproven until the user rules. The line is
+  omitted when no section is active.
 - **Stop gate.** This hook is off unless installed with `--stop-gate`. It blocks a stop when a
   pending record, a completion `status` no longer counts, saved progress or a receipt names a
   section that isn't recorded, when a receipt is stale, or when every section is recorded but the
   final integration receipt is missing. The reason ends with the exact postflight command. It
   doesn't block again while the host reports `stop_hook_active`, and it stays silent for
   state-first, Direct and detached runs.
+- Blocked and disputed sections are recorded outcomes waiting for the user's ruling, so the Stop
+  gate never blocks on them, nor on the integration receipt while they exist. It adds a one-line
+  `systemMessage` naming them, which both hosts show as a warning.
 
 Only the Stop gate blocks. Without a Forge run, every hook prints nothing. On a read error, a
 hook exits 1, which both hosts report and move past; no hook exits 2.
