@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.8 — opt-in Direct route
+## 0.7.9 — opt-in Direct route
 
 - [Direct](../skills/zagrosi-implement/references/direct.md) runs a small change as one record: `status.json` with mode `direct` beside `notes.md`, with no plan contract, `sections/index.md` or per-section postflight. `direct --stage start` refuses, naming each reason, unless the target is a Git work tree with one owner and the request names no risk trigger (such as auth, payments, migration or a public interface), `risk:` tag, REQ ID, schema or public contract, camelCase names included.
 - Its stages leave red-to-green proof:
