@@ -147,6 +147,18 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--all", action="store_true")
     p.set_defaults(func=invoke_command, handler=('prompts', 'deep_plan_generate_section_prompts'))
 
+    p = sub.add_parser("examples-round")
+    p.add_argument("--planning-dir", required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--candidates", help="JSON file with interpretations and candidate examples.")
+    source.add_argument("--show", action="store_true", help="Show the saved round again.")
+    p.set_defaults(func=invoke_command, handler=('example_rounds', 'examples_round'))
+
+    p = sub.add_parser("examples-record")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--answers", required=True, help="JSON file mapping each example ID to its answer.")
+    p.set_defaults(func=invoke_command, handler=('example_rounds', 'examples_record'))
+
     p = sub.add_parser("lint-plan", help=command_help("lint-plan"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES))
