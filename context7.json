@@ -6,7 +6,8 @@
   "excludeFolders": ["docs/development", "docs/proposals", "tests"],
   "excludeFiles": ["releases.md"],
   "rules": [
-    "Install nicodeen as a plugin: after `claude plugin marketplace add zagrosi-code/nicodeen`, run `claude plugin install nicodeen@zagrosi`; after `codex plugin marketplace add zagrosi-code/nicodeen`, run `codex plugin add nicodeen@zagrosi`. Skill-only installs lack the helper the skills run.",
+    "Install nicodeen in Claude Code as a plugin: run `claude plugin marketplace add zagrosi-code/nicodeen`, then `claude plugin install nicodeen@zagrosi`. Skill-only installs lack the helper the skills run.",
+    "Install nicodeen in Codex as a plugin: run `codex plugin marketplace add zagrosi-code/nicodeen`, then `codex plugin add nicodeen@zagrosi`.",
     "nicodeen requires Python 3.11+; on Windows, use `python` or `py -3` for `python3`.",
     "Start with `/nicodeen:nicodeen` in Claude Code or `$nicodeen:nicodeen` in Codex; the router picks the project, plan and implement phases.",
     "Run helper commands as `python3 \"{plugin_root}/scripts/zagrosi_skills.py\" <command>`, where plugin_root is the installed plugin directory, never the target repository.",
