@@ -55,7 +55,7 @@ def next_section(args: argparse.Namespace) -> int:
         profile = _actions.implementation_profile(planning_dir, getattr(args, "profile", None))
         readiness = _state.mutable_admitted_readiness(planning_dir, target_dir=target, profile=profile)
         payload = {"planning_dir": str(planning_dir), **readiness}
-        payload["success"] = readiness["success"] and bool(readiness["ready_sections"] or not readiness["remaining_sections"])
+        payload["success"] = readiness["success"] and bool(readiness["next_section"] or not readiness["remaining_sections"])
         if payload["success"] and readiness["next_section"]:
             payload.update(_resume.section_entry(planning_dir, readiness["next_section"], target_dir=target,
                                                 profile=profile, max_words=getattr(args, "max_words", 2000)))
@@ -182,7 +182,8 @@ def implement_progress(args: argparse.Namespace) -> int:
         from . import detached_progress as _detached_progress
 
         return _detached_progress.detached_implement_progress(args)
-    if args.stage != "started" and not unproven and (error := _state.reopen_error(planning_dir, args.section)):
+    # Only --stage started reopens an unproven section; even a new outcome waits for the user's ruling.
+    if args.stage != "started" and (error := _state.reopen_error(planning_dir, args.section)):
         return state_first.failure(planning_dir, "section-unproven", error)
     state_dir = planning_dir / "implementation"
     state_dir.mkdir(parents=True, exist_ok=True)

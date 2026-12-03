@@ -178,6 +178,11 @@ def test_blocked_outcome_needs_a_reason_and_evidence(tmp_path, capsys):
 
     verify("--", sys.executable, "-c", "pass")
     refused("outcome-evidence", "blocked", *cite)
+    passing = json.loads(receipt.read_text())
+    for forged in ({"outcome": "timed_out"}, {"outcome": "timed_out", "exit_code": 124, "seconds": 0},
+                   {"outcome": "timed_out", "exit_code": 124, "seconds": True}):  # Only _capture's own timeout counts.
+        receipt.write_text(json.dumps({**passing, **forged}))
+        assert "exit code 124" in refused("outcome-evidence", "blocked", *cite)
     verify("--", str(tmp_path / "missing-check"))
     assert json.loads(receipt.read_text())["exit_code"] == 127  # The check never started.
     assert "own nonzero exit code" in refused("outcome-evidence", "blocked", *cite)
@@ -204,9 +209,13 @@ def test_blocked_outcome_needs_a_reason_and_evidence(tmp_path, capsys):
     assert (cited["path"], cited["outcome"], cited["exit_code"]) == (str(receipt), "failed", 3)
     assert cited["command"][-2:] == ["-c", "raise SystemExit(3)"]
     assert cited["sha256"] == hashlib.sha256(failing).hexdigest()
-    assert "--stage started" in refused("section-unproven", "review", "--notes", "Whole-change findings: none.")
-    code, payload = outcome("disputed", "--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")
+    dispute = ("--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")
+    for stage, args in (("review", ("--notes", "Whole-change findings: none.")), ("disputed", dispute), ("blocked", cite)):
+        assert "--stage started" in refused("section-unproven", stage, *args)  # Only the user's ruling replaces it.
+    assert outcome("started")[0] == 0
+    code, payload = outcome("disputed", *dispute)
     assert code == 0 and payload["event"]["evidence"] == {"requirement": "REQ-001"}, payload
+    assert outcome("started")[0] == 0
 
     (target / "source.py").write_text("value = 2\n")
     refused("outcome-evidence", "blocked", *cite)
@@ -284,7 +293,12 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     assert {section: (entry["outcome"], entry["reason"]) for section, entry in saved["unproven_sections"].items()} == {
         blocked: ("blocked", reasons[blocked]), disputed: ("disputed", reasons[disputed])}
     assert saved["unproven_sections"][disputed]["evidence"] == {"requirement": "REQ-001"}
-    assert (saved["completed_sections"], saved["next_section"]) == ([], blocked)
+    # Never offered as work; with nothing else ready, next_section still brings back the stop guidance.
+    assert (saved["completed_sections"], saved["ready_sections"], saved["next_section"]) == ([], [], blocked)
+    for command in (("next-section", "--planning-dir", str(planning)),
+                    ("implement-setup", "--sections-dir", str(sections), "--target-dir", str(target), "--flight", "off")):
+        code, payload = run(*command)
+        assert code == 0 and payload["next_action"].startswith(stop) and set(payload["commands"]) == {"postflight"}, payload
     assert saved["next_action"].startswith(stop)
     findings = unproven_findings()
     assert sorted(findings.values()) == ["section-blocked", "section-disputed"]
@@ -297,7 +311,7 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     assert progress(disputed, "started")[0] == 0
     saved = status()
     assert set(saved["unproven_sections"]) == {blocked}
-    assert (saved["ready_sections"], saved["next_section"]) == ([disputed, blocked], disputed)
+    assert (saved["ready_sections"], saved["next_section"]) == ([disputed], disputed)
     code, payload = record(disputed)
     assert (code, payload["next_section"]) == (0, blocked), payload
     assert payload["entry"]["next_action"].startswith(stop)

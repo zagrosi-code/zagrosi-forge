@@ -6,6 +6,7 @@ import hashlib
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
+import math
 import re
 import shlex
 import stat
@@ -128,11 +129,17 @@ def _failure_error(result) -> str | None:
         return "Cite a receipt captured by implement-verify; manual evidence cannot show that a check fails."
     if result.get("outcome") not in {"failed", "timed_out"}:
         return f"Verification outcome is {result.get('outcome', 'unknown')}, not failed or timed_out."
+    exit_code, seconds = result.get("exit_code"), result.get("seconds")
+    if not _argv(result.get("command")) or type(exit_code) is not int:
+        return "A failing capture needs a command and an exit code; capture it again."
+    if result["outcome"] == "timed_out":
+        # _capture stores 124 and the elapsed seconds for a run it stopped at its timeout.
+        if exit_code != 124 or type(seconds) not in (int, float) or not (math.isfinite(seconds) and seconds > 0):
+            return "A timed-out capture needs exit code 124 and its elapsed seconds; capture it again."
     # child_process reports 125 for a pass whose descendants escaped cleanup, 127 for a command that never
     # started and 130 for a cancelled run: none is the check's own verdict.
-    if not _argv(result.get("command")) or (result["outcome"] == "failed" and (
-            type(result.get("exit_code")) is not int or result["exit_code"] in (0, 125, 127, 130))):
-        return "A failed capture needs a command and the check's own nonzero exit code; capture it again."
+    elif exit_code in (0, 125, 127, 130):
+        return "A failed capture needs the check's own nonzero exit code; capture it again."
     return None
 
 

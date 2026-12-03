@@ -294,7 +294,8 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
                                                 progress=progress, admission=admission, target_dir=target_dir)
     readiness.pop("admission")
     selected = getattr(args, "section", None) or readiness["next_section"]
-    if selected and selected not in readiness["ready_sections"]:
+    # An unproven next_section is selected only to return its stop guidance.
+    if selected and selected not in readiness["ready_sections"] and selected != readiness["next_section"]:
         return _output.print_json({"success": False, "error": "Select a known, incomplete section whose predecessors are complete.",
                                    "section": selected, "ready_sections": readiness["ready_sections"]}, 1)
 

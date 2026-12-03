@@ -218,19 +218,20 @@ def mutable_readiness_snapshot(
     *,
     planning_dir: Path,
 ) -> dict[str, Any]:
-    """Ready work comes first; unproven sections wait for the user's ruling."""
+    """Unproven sections wait for the user's ruling, so ready_sections never offers them as work."""
     ready = _sections.ready_sections(progress, dependencies, completed)
     remaining = [section for section in progress["sections"] if section not in completed]
     unproven = unproven_sections(planning_dir, remaining)
-    ready.sort(key=unproven.__contains__)
+    actionable = [section for section in ready if section not in unproven]
     blocked = {
         section: [dependency for dependency in dependencies.get(section, []) if dependency not in completed]
         for section in remaining
         if section not in ready
     }
     return {
-        "next_section": ready[0] if ready else None,
-        "ready_sections": ready,
+        # With no other ready work, next_section still names an unproven one so its stop guidance comes back.
+        "next_section": (actionable or ready or [None])[0],
+        "ready_sections": actionable,
         "remaining_sections": remaining,
         "blocked_sections": blocked,
         "completed_sections": sorted(completed),

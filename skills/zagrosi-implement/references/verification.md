@@ -79,9 +79,10 @@ check's own nonzero exit or timed out against current inputs; `--requirement`, a
 [compatibility](compatibility.md) section first.
 
 The outcome stands, even after inputs change, until `--stage started` reopens
-the section; meanwhile it takes no other stage or record. Status, `next-section`
-and records list `unproven_sections`, which never count complete; final
-postflight fails `unproven-sections` and still runs the test-integrity scan. At
+the section; meanwhile it takes no other stage, outcome or record. Status,
+`next-section` and records list `unproven_sections`, which never count complete
+or appear in `ready_sections`; final postflight fails `unproven-sections` and
+still runs the test-integrity scan. At
 Finish, list unproven sections first with their reasons and evidence, claim only
 recorded sections done, and ask the user to rule: amend the contract, supply what
 is missing, or drop the requirement.
