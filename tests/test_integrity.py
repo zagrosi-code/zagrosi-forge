@@ -335,7 +335,7 @@ def test_git_timeouts_report_a_git_failure(forge, repo, monkeypatch):
 
     monkeypatch.setattr(forge.integrity.subprocess, "run", slow)
     with pytest.raises(forge.integrity.IntegrityError) as caught:
-        forge.integrity.head_commit(repo) or forge.integrity.collect_changes(repo, "HEAD")
+        forge.integrity.collect_changes(repo, "HEAD")
     assert caught.value.code == "integrity-git-failed"
 
 

@@ -444,16 +444,6 @@ def _stderr(result: subprocess.CompletedProcess[bytes]) -> str:
     return result.stderr.decode("utf-8", "replace").strip()
 
 
-def head_commit(target_dir: Path) -> str | None:
-    """The commit a new implementation starts from, when the target is a Git repository with one."""
-    try:
-        result = _git(target_dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-    except IntegrityError:
-        return None
-    commit = result.stdout.decode("ascii", "replace").strip()
-    return commit if result.returncode == 0 and COMMIT_ID.fullmatch(commit) else None
-
-
 def _require_work_tree(target_dir: Path) -> None:
     inside = _git(target_dir, "rev-parse", "--is-inside-work-tree")
     if inside.returncode or inside.stdout.strip() != b"true":

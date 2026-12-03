@@ -302,17 +302,12 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         "profile": args.profile,
         "depth_mode": admission["depth_mode"],
     }
+    repo = _storage.git_info(target_dir)
     # The first setup fixes the commit Finish's integrity scan compares against; resumed runs keep it.
     resumed = config_path.exists()
-    if resumed:
-        base = _state.load_implementation_config(planning_dir).get("base_commit")
-    else:
-        from . import integrity
-
-        base = integrity.head_commit(target_dir)
+    base = _state.load_implementation_config(planning_dir).get("base_commit") if resumed else repo.get("head")
     if base:
         config["base_commit"] = base
-    repo = _storage.git_info(target_dir)
     warnings: list[str] = []
     if repo.get("available") and not base and not resumed:
         warnings.append("No commit to record as base_commit; Finish's integrity scan will need --base.")
