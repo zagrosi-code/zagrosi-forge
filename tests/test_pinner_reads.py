@@ -11,8 +11,10 @@ from types import SimpleNamespace
 import pytest
 
 from detached_test_support import detached_record_arguments, make_detached_record_fixture
-from forge_test_helpers import SCRIPT, run_cmd
+from forge_test_helpers import DETACHED_POSIX_ONLY, SCRIPT, run_cmd
 from runtime_support import load_runtime
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 @pytest.fixture

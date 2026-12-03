@@ -24,9 +24,10 @@ from . import storage as _storage
 def detached_status(path: Path, implementation_root: Path) -> int:
     """Locate the next authority check without performing recovery."""
     from . import detached_authority as _detached_authority
-    from . import models as _models
+    from . import detached_contract as _detached_contract
 
     try:
+        _detached_contract.require_detached_host()
         planning_dir = _detached_authority.recover_planning_dir_from_detached_root(str(implementation_root))
     except _models.DetachedImplementationError as exc:
         return _output.print_json(_models.detached_error_payload(exc, path=str(path)), 1)

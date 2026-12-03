@@ -17,9 +17,12 @@ from fault_injection_support import (
     instrument_root_lifecycle_points,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     run_script_raw,
     write_single_section_fixture,
 )
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 @pytest.mark.parametrize(

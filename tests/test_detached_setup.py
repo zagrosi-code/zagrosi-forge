@@ -17,12 +17,15 @@ from detached_test_support import (
     write_test_admission_pinner,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     IMPLEMENTATION_SOURCE_RELATIVE_PATHS,
     load_zagrosi_module,
     run_raw,
     run_script_raw,
     write_single_section_fixture,
 )
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 def test_detached_setup_requires_exact_final_pinner_semantics_and_trusted_hash(tmp_path: Path) -> None:

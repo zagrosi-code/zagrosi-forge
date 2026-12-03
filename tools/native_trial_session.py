@@ -16,7 +16,8 @@ from native_plugin_smoke import live_flags
 
 _processes = importlib.import_module(_execute.__module__)
 EXPECTED_SKILLS = {"zagrosi-forge:" + name for name in
-                   ("zagrosi-forge", "zagrosi-cleanup", "zagrosi-plan", "zagrosi-project", "zagrosi-implement")}
+                   ("zagrosi-forge", "zagrosi-cleanup", "zagrosi-plan", "zagrosi-project", "zagrosi-implement",
+                    "zagrosi-usertest")}
 # New runs write nicodeen-progress.json; a Forge-era plan keeps forge-progress.json.
 PROGRESS_FILES = (".planning/implementation/nicodeen-progress.json", ".planning/implementation/forge-progress.json")
 PROGRESS = PROGRESS_FILES[0]

@@ -8,6 +8,10 @@ import sys
 from . import artifacts, mutable_inputs, sections, state, storage
 from .command_args import command
 
+# Finish's whole-change review saves its rulings as a progress event this text cannot see,
+# so it names the condition skills/zagrosi-implement/references/finish-review.md resumes on.
+WHOLE_CHANGE_REVIEW = "run the whole-change review unless its rulings are newer than the integration receipt"
+
 
 def implementation_profile(planning_dir: Path, profile: str | None = None) -> str:
     if profile is not None:
@@ -82,9 +86,11 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
         payload["integration_verification"] = integration
         payload["test_command"] = sections.check_section_progress(planning_dir).get("project_config", {}).get("test_command")
         if integration["success"]:
-            payload["next_action"] = "run postflight with the current passing integration receipt, then summarize"
+            payload["next_action"] = (f"{WHOLE_CHANGE_REVIEW}, then postflight with the current passing "
+                                      "integration receipt, then summarize")
         else:
             commands["verify_integration"] = command("implement-verify", "--planning-dir", str(planning_dir),
                                                      "--target-dir", target, "--", "<command>", "<argument>")
-            payload["next_action"] = "capture the authorized full test command once with implement-verify, then postflight; an unchanged receipt is reused"
+            payload["next_action"] = ("capture the authorized full test command once with implement-verify, "
+                                      f"{WHOLE_CHANGE_REVIEW}, then postflight; an unchanged receipt is reused")
     return payload

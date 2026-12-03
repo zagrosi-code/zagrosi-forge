@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, simulate_detached_host
 from test_compact_plan import SECTION, forge, invoke, make_plan
 
 
@@ -199,6 +199,8 @@ def test_setup_does_not_activate_a_blocked_successor(forge, tmp_path, capsys):
 def test_detached_setup_rejects_mutable_selector_before_writes(forge, tmp_path, capsys, monkeypatch):
     planning, target = workspace(tmp_path)
     external = tmp_path / "detached"
+    # Argument validation must be portable; elsewhere the platform gate answers before it.
+    simulate_detached_host(monkeypatch, forge, "posix")
     original_import = builtins.__import__
 
     def portable_import(name, globals=None, locals=None, fromlist=(), level=0):

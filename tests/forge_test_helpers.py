@@ -7,6 +7,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,6 +41,16 @@ IMPLEMENTATION_SOURCE_RELATIVE_PATHS = {
 
 
 DETACHED_CONTRACT_RELATIVE_PATH = Path("skills/zagrosi-implement/references/detached-frozen.md")
+
+# The runtime reads this private global-lock anchor; conftest sets one per test.
+DETACHED_LOCK_ANCHOR_ENV = "ZAGROSI_TEST_DETACHED_LOCK_ANCHOR"
+# Detached execution locks with POSIX fcntl, which Windows lacks.
+DETACHED_POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="Detached execution requires POSIX fcntl locks, descriptor-relative I/O and file ownership")
+
+
+def simulate_detached_host(monkeypatch: pytest.MonkeyPatch, forge, os_name: str) -> None:
+    """Show only the detached platform gate this os.name; changing the real one breaks pathlib on Python 3.11."""
+    monkeypatch.setattr(forge.detached_contract, "os", SimpleNamespace(**(vars(os) | {"name": os_name})))
 
 # Leave room for the runtime's 120-second gate deadline and its cleanup.
 CLI_TIMEOUT_SECONDS = 180

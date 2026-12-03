@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import os
 
+from . import models as _models
 from . import policy as _policy
 
 DETACHED_CONFIG_SCHEMA = "zagrosi-detached-implementation-config-v2"
@@ -44,6 +45,21 @@ SECTION_RECORD_STAGED_PINNER_PATH = f"{SECTION_RECORD_TRANSACTION_DIR}/pinner.js
 
 
 DETACHED_GLOBAL_LOCK_PATH = Path(os.sep)
+
+
+# Test-only: suites name a private directory here so concurrent runs never contend on the machine-wide lock.
+DETACHED_GLOBAL_LOCK_ANCHOR_ENV = "ZAGROSI_TEST_DETACHED_LOCK_ANCHOR"
+
+
+def require_detached_host() -> None:
+    """Refuse detached execution before it loads fcntl or opens state on a host without POSIX semantics."""
+    if os.name != "posix":
+        raise _models.DetachedImplementationError(
+            "unsupported-detached-platform",
+            "Detached implementation needs a POSIX host (macOS or Linux) for fcntl locks, descriptor-relative I/O "
+            "and file ownership; run without --implementation-root on this host.",
+            platform=os.name,
+        )
 
 
 DETACHED_LOCK_TIMEOUT_SECONDS = 5.0
@@ -157,7 +173,7 @@ IMPLEMENTATION_SOURCE_NAMES = ("tool", "skill", "test")
 DETACHED_CONTRACT_RELATIVE_PATH = Path("references/detached-frozen.md")
 
 
-DETACHED_CONTRACT_SHA256 = "sha256:51a217ee516dff42a355f0ad8416c76149d28ec045b3374c1007b042583fcae1"
+DETACHED_CONTRACT_SHA256 = "sha256:6d748a53abd0b8c5a18c4fc253c37437412478fdec63ba2c3f3cb47c40bcd95f"
 
 
 DETACHED_CONFIG_FIELDS = {

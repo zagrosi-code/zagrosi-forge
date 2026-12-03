@@ -32,10 +32,10 @@ def test_release_check_skips_example_gates_when_examples_are_absent(tmp_path: Pa
 
     assert release["success"] is True
     command_text = "\n".join(row["command"] for row in release["results"])
-    assert "examples/evals/suite.json" not in command_text
+    assert str(Path("examples/evals/suite.json")) not in command_text
     assert "lint-project-manifest" not in command_text
     assert "eval-suite" not in command_text
-    assert ".agents/plugins/marketplace.json" in command_text
+    assert str(Path(".agents/plugins/marketplace.json")) in command_text
 
 
 def test_release_check_success_is_byte_bounded_and_verbose_is_explicit(tmp_path: Path) -> None:

@@ -10,7 +10,7 @@ import pytest
 from detached_test_support import (
     canonical_json_bytes_for_test, file_sha256, implementation_source_args, make_detached_record_fixture,
 )
-from forge_test_helpers import ROOT, run_cmd, run_raw, run_script_raw
+from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, run_cmd, run_raw, run_script_raw
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, invoke, make_plan
 from test_compatibility_workflows import workspace
@@ -182,6 +182,7 @@ def _rerun_detached_setup(fixture):
         "--flight", "off")
 
 
+@DETACHED_POSIX_ONLY
 def test_nicodeen_progress_for_new_detached_runs_and_forge_era_roots(tmp_path):
     fixture = make_detached_record_fixture(tmp_path)
     root = fixture.implementation_root

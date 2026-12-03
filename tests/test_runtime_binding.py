@@ -19,7 +19,7 @@ from detached_test_support import (
     make_detached_record_fixture,
     planning_tree_snapshot,
 )
-from forge_test_helpers import ROOT, run_script_raw
+from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, run_script_raw
 from runtime_support import load_entrypoint, load_runtime
 
 
@@ -67,7 +67,7 @@ def test_detached_sources_still_reject_symlink_aliases(bundle, tmp_path, kind):
     assert caught.value.code == "unsafe-implement-source"
 
 
-@pytest.mark.skipif(Path("/tmp").resolve() == Path("/tmp"), reason="The /tmp alias is platform-specific")
+@pytest.mark.skipif(not Path("/tmp").is_symlink(), reason="The /tmp alias is platform-specific")
 def test_ordinary_cli_accepts_macos_tmp_directory_alias(capsys):
     with tempfile.TemporaryDirectory(dir="/tmp") as temporary:
         bundle = copy_implementation_plugin(Path(temporary))
@@ -198,6 +198,7 @@ def test_portable_source_reader_preserves_binding_and_rejects_links(bundle, tmp_
         package.verify_sources()
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize("refresh_manifest", [False, True])
 def test_module_change_after_admission_cannot_mutate_detached_state(bundle, tmp_path, refresh_manifest):
     fixture = make_detached_record_fixture(tmp_path, plugin_root=bundle)
@@ -217,6 +218,7 @@ def test_module_change_after_admission_cannot_mutate_detached_state(bundle, tmp_
     assert planning_tree_snapshot(fixture.planning) == planning_before
 
 
+@DETACHED_POSIX_ONLY
 def test_module_change_during_detached_command_is_rechecked_before_success(bundle, tmp_path, monkeypatch, capsys):
     fixture = make_detached_record_fixture(tmp_path, plugin_root=bundle)
     forge = load_runtime(fixture.script)

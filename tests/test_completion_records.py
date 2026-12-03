@@ -13,6 +13,7 @@ from detached_test_support import (
     write_test_admission_pinner,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     load_zagrosi_module,
     run_cmd,
     run_raw,
@@ -441,6 +442,25 @@ def test_lean_implementation_uses_machine_record_and_one_final_gate(tmp_path: Pa
     assert "forge-score" not in gate_names
 
 
+def test_progress_saved_after_capture_keeps_integration_receipt(tmp_path: Path) -> None:
+    # Finish saves its rulings with implement-progress after the last capture. This target has no Git
+    # and holds the planning folder, so the first progress lock must not count as a source change.
+    planning = write_lean_plan_fixture(tmp_path)
+    sections = planning / "sections"
+    run_cmd("implement-record-section", "--sections-dir", str(sections), "--target-dir", str(tmp_path),
+            "--section", "section-01-lean-default", "--review-status", "pass", "--verification-outcome", "passed",
+            "--verification-source", "attestation", "--verification", "pytest tests/test_zagrosi_skills.py -q",
+            "--flight", "off")
+    run_cmd("implement-verify", "--planning-dir", str(planning), "--target-dir", str(tmp_path),
+            "--source", "attestation", "--outcome", "passed", "--evidence", "Full test suite passed")
+    run_cmd("implement-progress", "--planning-dir", str(planning), "--section", "section-01-lean-default",
+            "--stage", "review", "--notes", "Whole-change rulings: model: No findings.")
+    assert (planning / "implementation" / "nicodeen-progress.json.lock").is_file()
+    postflight = run_raw("postflight", "--phase", "implement", "--planning-dir", str(planning), "--sections-dir",
+                         str(sections), "--target-dir", str(tmp_path), "--depth", "lean", "--flight", "strict")
+    assert postflight.returncode == 0, json.loads(postflight.stdout)["blocking_gates"]
+
+
 def test_lean_implement_preflight_uses_one_in_process_analysis(tmp_path: Path) -> None:
     planning = write_lean_plan_fixture(tmp_path / "planning")
 
@@ -541,6 +561,7 @@ def test_mutable_implement_setup_propagates_preflight_failure(tmp_path: Path) ->
     assert "lint-implementation-readiness" in payload["blocking_gates"]
 
 
+@DETACHED_POSIX_ONLY
 def test_detached_implement_setup_propagates_preflight_failure_without_planning_writes(
     tmp_path: Path,
 ) -> None:

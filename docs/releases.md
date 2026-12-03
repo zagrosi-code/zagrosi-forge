@@ -1,5 +1,77 @@
 # Releases
 
+## 0.7.4 — whole-change review at Finish
+
+- For ordinary plans, Implement's Finish runs one [whole-change review](../skills/zagrosi-implement/references/finish-review.md) once the integration receipt is current, before the final postflight. A fresh-context reviewer, on the most capable model the host lets you choose, receives:
+  - the request
+  - the plan contract
+  - recorded deviations
+  - the whole diff
+  - check results
+  - a review focus on interactions between sections
+
+  The writer's own claims are withheld. In a [Claude-hosted run](proposals/state-first-lean.md), a fresh-context reviewer still found three medium defects after every gate passed. A plan with one section skips the review when that section's fresh-context review saw the final diff.
+- Confirmed defects get one fix wave:
+  - Each behavioral fix starts from a saved failing check.
+  - Integration is captured again while one re-review checks the fixes.
+  - A fix that the re-review or the capture shows broken is reverted with its check, not repaired.
+
+  Every finding ends fixed, disputed with evidence, or deferred with a reason, including deferrals kept in section notes. The rulings and the reviewer's model are saved once as a `Whole-change rulings` progress event, or `Not reviewed` with the reason.
+- `forge-reviewer` accepts the whole-change scope and its fix re-review, and checks contracts that one section changes and another relies on.
+- Once every section is recorded, the helpers' next action names the whole-change review before postflight, with the condition for skipping it: rulings newer than the integration receipt.
+- Receipts no longer count `implementation/forge-progress.json.lock`. Before, progress saved after a capture, such as the rulings, staled the receipt when the target could see the planning folder. A receipt captured while that lock was visible goes stale once after upgrading.
+
+## 0.7.3 — clean detached refusal on Windows
+
+- Detached implementation (`--implementation-root`) and `implement-evidence-handoff` refuse on hosts without POSIX semantics, such as Windows, instead of crashing with `ModuleNotFoundError: No module named 'fcntl'`. Detached commands exit 1 with `unsupported-detached-platform`. The handoff answers in its closed envelope with `HANDOFF_PLATFORM_UNAVAILABLE` and exit 3. Both refuse before opening the implementation root or loading lock code.
+- `status` on a detached implementation root reports `unsupported-detached-platform` on those hosts instead of an I/O failure.
+- Tests simulate a non-POSIX host for every detached command and detached `status` on every OS, and a Windows-only test runs the real entrypoint. The lazy-handler test now runs on Windows too.
+
+No model trials were run for this release.
+
+## 0.7.2 — directory listings and skill-only installs
+
+- Skill-only installs, such as `npx skills add`, copy each skill without `scripts/zagrosi_skills.py`. Every skill now stops when the helper is missing and points to the [plugin install steps](../README.md#install).
+- The README opens with what Forge does and adds [Privacy and data](../README.md#privacy-and-data): no telemetry or accounts, opt-in team sync and provider reviews, the helper commands skills pre-approve, and what the Codex installer writes.
+- Listing metadata meets directory limits: a Codex short description within 30 characters, the `Developer Tools` category in both Codex manifests, a logo, privacy and license URLs, a Claude Code `displayName`, one shared description and wider keywords. A test guards these limits.
+
+Runtime code is unchanged apart from regenerated manifests. No model trials were run for this release.
+
+## 0.7.1 — renamed privileged handoff paths
+
+- The detached privileged APFS evidence handoff now uses `/var/db/unit12/dec075` as its evidence root, `/usr/local/share/unit12-prereqs/` for its receipts, `/usr/local/libexec/unit12-prereqs/` for the pinned Python and Git, and `/usr/local/libexec/unit12-gates/` for the S26 and S28 gate runners. The frozen root and verifier command digests, the [detached protocol](../skills/zagrosi-implement/references/detached-protocol.md) and the contract that pins it change with these paths.
+- Hosts provisioned for these handoffs need the following with the upgrade: prerequisites and gate runners installed at the new paths, sudo rules naming the new Python and runner paths, and re-issued receipts wherever a receipt records an old path. Each installed runner must still match its protected source byte for byte, so runner sources that reference the old paths need the same change.
+- The frozen S26 and S28 gate command digests are unchanged. If a runner's gate command includes a renamed path, its digest no longer matches and the handoff fails closed until Forge freezes the new value.
+- Handoff evidence recorded before the upgrade echoes the old command digests and is rejected. Rerun S26 and S28 handoffs in a fresh detached root.
+- New tests check that the frozen detached contract pins the current protocol file, and that the fixed command literals match the adapter's constants and the protocol.
+
+No model trials were run for this release.
+
+## 0.7.0 — user tests
+
+- [User tests](../skills/zagrosi-usertest/SKILL.md) (`zagrosi-forge:zagrosi-usertest`) exercise a running project the way its users would. Personas attempt goal-based tasks through the product's interface, CLI, HTTP API or simulator, built from the tree under test, in scratch directories and signed-out browser profiles. Findings are reproduced as untrusted reports and triaged; when implementation is authorized, each confirmed in-scope bug gets a failing user-visible check before its fix. `report.md` and redacted evidence stay outside the repository and record task outcomes (`passed`, `friction`, `failed`, `blocked`), findings and limits.
+- The packaged `forge-user-tester` agent runs each persona black-box from user-facing material only. In Claude Code it has no file-editing, nested-agent, skill or Claude in Chrome tools and starts without the project's `CLAUDE.md`; the shell and other browser and simulator tools remain, so its black-box and safety rules, including creating files only in its scratch and evidence directories, rest on instructions. Other hosts give a fresh subagent its instructions; without subagents the writer follows them itself and labels the report `self-run`.
+- Forge routes user-test requests to the new skill. Implement runs one user test before its final review and verification when asked, or at `standard` and `deep` for runnable user-facing changes, and reports user-facing changes no user test exercised. An agent user test never counts as delivery `acceptance` or verification evidence.
+- Doctor, Codex install verification and native trials expect six skills. Receipt history moved from Implement to the [verification reference](../skills/zagrosi-implement/references/verification.md#receipt-history).
+
+Runtime changes are limited to the doctor's skill list and regenerated manifests. No model trials were run for this release.
+
+## 0.6.2 — smaller plugin package
+
+- The manifest-driven coding-trial suite (`--suite` in `coding_trials.py` and `trial_matrix.py`) is removed. It could not run: its native recipe required Codex CLI 0.154.0 while CI pins 0.172.0, and no qualified study existed. The case registry, controlled comparisons, session-break and native workflow trials are unchanged.
+- Plugin installs no longer carry the evaluation harness. The package keeps the two tools `release-check` runs (`tools/sync_release.py`, `tools/update_runtime_manifest.py`) and the `eval-suite` inputs, and drops the rest of `tools/`, `examples/evals/coding/` and the session-break protocol. `tests/` still ships because detached implementation verifies its bytes. The package shrinks from 507 files (4.6 MB) to 352 (3.3 MB).
+
+Runtime code is unchanged apart from regenerated manifests. No model trials were run for this release.
+
+## 0.6.1 — faster CI and child exit detection
+
+- Bounded commands notice a finished child as soon as its output pipes close. Forge joins the pipe readers in 10 ms slices instead of sleeping 10 ms between polls, which saves 6–9 ms per command for children running 0–200 ms on macOS. Cancellation, signal handlers and Ctrl-C still interrupt within 10 ms.
+- The detached global lock accepts a test-only anchor, `ZAGROSI_TEST_DETACHED_LOCK_ANCHOR`: an absolute directory owned by the current user with no group or other access. Unset, it locks `/` as before; an unsafe value fails closed. The test suite gives each test its own anchor, so parallel workers and concurrent suites no longer contend on the machine-wide lock.
+- CI runs the suite with pytest-xdist, splits macOS and Windows into duration-balanced shards and cancels superseded pull-request runs. Every test module now runs on Linux, macOS and Windows, where detached tests skip because Windows lacks POSIX `fcntl`. The coverage test fails when a module runs nowhere or twice on one platform. Every job has a timeout, and pytest dumps tracebacks for a test running past five minutes.
+- sha256 repositories are exercised only by the team Git tests; the other team suites use sha1.
+
+No model trials were run for this release.
+
 ## 0.6.0 — PR handoffs and delivery evidence
 
 - [Section groups](section-groups.md) let a team reserve multiple sections of one plan, run a check in a clean checkout of a specific commit, and give another worktree the selection, Git identities and prior results.

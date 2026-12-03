@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import tomllib
 
 import pytest
 
@@ -35,7 +36,7 @@ def test_install_codex_updates_config(tmp_path: Path) -> None:
     assert "[marketplaces.zagrosi]" not in config.read_text()
     assert dry_run["cache"]["changed"] is True
     assert not Path(dry_run["cache"]["path"]).exists()
-    skills = [f"zagrosi-forge:zagrosi-{name}" for name in ("forge", "project", "plan", "implement", "cleanup")]
+    skills = [f"zagrosi-forge:zagrosi-{name}" for name in ("forge", "project", "plan", "implement", "cleanup", "usertest")]
     assert dry_run["verification"]["required_skills"] == skills
     assert all(f"${skill}" in " ".join(dry_run["next_steps"]) for skill in skills)
 
@@ -53,7 +54,7 @@ def test_install_codex_updates_config(tmp_path: Path) -> None:
     assert installed["backup_path"]
     updated = config.read_text()
     assert "[marketplaces.zagrosi]" in updated
-    assert f'source = "{ROOT}"' in updated
+    assert tomllib.loads(updated)["marketplaces"]["zagrosi"]["source"] == str(ROOT)
     assert '[plugins."zagrosi-forge@zagrosi"]' in updated
     assert "enabled = true" in updated
     assert Path(installed["backup_path"]).exists()
@@ -182,6 +183,7 @@ def test_self_update_materializes_cache_and_update_check_passes(tmp_path: Path) 
     assert any("already current" in item.lower() for item in status["next_steps"])
 
 
+@pytest.mark.skipif(os.name != "posix", reason="The fake codex executable is a POSIX shell script")
 def test_install_codex_verifies_prompt_input_with_cached_plugin(tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     fake_bin = tmp_path / "bin"
@@ -191,7 +193,8 @@ def test_install_codex_verifies_prompt_input_with_cached_plugin(tmp_path: Path) 
         "#!/bin/sh\n"
         "if [ \"$1\" = \"debug\" ] && [ \"$2\" = \"prompt-input\" ]; then\n"
         "  printf '%s\\n' 'zagrosi-forge:zagrosi-forge' 'zagrosi-forge:zagrosi-project' "
-        "'zagrosi-forge:zagrosi-plan' 'zagrosi-forge:zagrosi-implement' 'zagrosi-forge:zagrosi-cleanup'\n"
+        "'zagrosi-forge:zagrosi-plan' 'zagrosi-forge:zagrosi-implement' 'zagrosi-forge:zagrosi-cleanup' "
+        "'zagrosi-forge:zagrosi-usertest'\n"
         "  exit 0\n"
         "fi\n"
         "exit 2\n",
