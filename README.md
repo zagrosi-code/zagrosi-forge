@@ -197,7 +197,7 @@ Python script on your machine.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
   which never push, run checks or call models; other commands keep your host's prompt.
 - **Install:** the Codex installer writes under `CODEX_HOME` (default `~/.codex`);
-  `release-check --run-tests` may download pytest through `uv`.
+  `release-check --run-tests` (checkouts only) may download pytest through `uv`.
 
 Support: [GitHub issues](https://github.com/zagrosi-code/zagrosi-forge/issues).
 
