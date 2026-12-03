@@ -179,14 +179,15 @@ def _integration_command_gate(planning_dir: Path) -> dict[str, Any] | None:
     if sections.check_section_progress(planning_dir).get("state") in {"invalid_index", "no_index"}:
         return None  # lint-sections reports an unreadable index; it declares no command to bind.
     try:
-        return _gates.direct_gate("integration-command", True, {"argv": verification.integration_argv(planning_dir)})
+        environment, argv = verification.integration_command(planning_dir)
+        return _gates.direct_gate("integration-command", True, {"argv": argv, "environment": environment})
     except ValueError as exc:
         return _gates.direct_gate("integration-command", False, {"error": str(exc)})
 
 
 def plan_postflight_report(planning_dir: Path, args: argparse.Namespace, *, standalone: bool = False) -> dict[str, Any]:
     """Plan gates. Standalone plan postflight also checks that an integration receipt can bind the declared
-    test_command, while changing it is cheap; admission omits that check, so a started plan keeps going."""
+    test_command, while changing it is cheap; admission omits that check, so a started plan meets it at Finish."""
     mode = _gates.effective_flight_mode(args)
     gates = [] if mode == "off" else _run_plan_gates(planning_dir, args, _plan_gate_jobs(planning_dir, args))
     command_gate = _integration_command_gate(planning_dir) if standalone and mode != "off" else None

@@ -15,6 +15,10 @@ Execution order: section-01-foundation.
 Parallel: no siblings.
 ```
 
+`test_command` is the suite an integration receipt must run as literal argv: one
+program, with no shell syntax or backslash-escaped quotes. Wrap a compound
+command as `sh -c '...'`. Plan postflight refuses one that cannot bind.
+
 Add [compact-plan metadata](plan-format.md) for a single canonical section.
 For detached execution, omit it and follow [physical authoring](detached-plan-format.md).
 For multiple sections, use `| Section | Depends on | REQ | Owns | Tests |`;

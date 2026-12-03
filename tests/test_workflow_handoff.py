@@ -217,6 +217,18 @@ def test_missing_or_invalid_receipt_requests_verification(tmp_path, receipt):
     assert result["commands"]["verify_integration"][-5:] == ["--", "uv", "run", "pytest", "tests/test_labels.py"]
 
 
+def test_integration_command_names_host_shell_assignments(tmp_path):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = make_plan(tmp_path / "plan")
+    index = planning / "sections/index.md"
+    index.write_text(index.read_text().replace("uv run pytest tests/test_labels.py", "PYTHONPATH=src python3 -m unittest"))
+    target = tmp_path / "repo"
+    target.mkdir()
+    result = forge.actions.implementation_commands(planning, target_dir=target)
+    assert result["commands"]["verify_integration"][-4:] == ["--", "python3", "-m", "unittest"]
+    assert "Set PYTHONPATH=src in the host shell" in result["integration_inputs"]
+
+
 @pytest.mark.parametrize("declared", ['pytest "unterminated', "cd web && npm run test"])
 def test_unbindable_test_command_keeps_integration_placeholders(tmp_path, declared):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")

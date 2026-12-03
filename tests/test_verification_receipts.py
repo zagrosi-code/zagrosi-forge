@@ -108,19 +108,22 @@ def test_shell_syntax_in_test_command_cannot_bind(workspace, capsys):
     index.write_text(index.read_text().replace(f"test_command: {passing}", f"test_command: {passing} && npm run test"))
     code, refused = invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass", "&&", "npm", "run", "test"))
     assert code == 1 and "shell syntax '&&'" in refused["error"], refused
+    # A started plan learns what changing test_command costs.
+    assert "re-verify and re-record each section" in refused["error"]
     assert not (planning / "implementation/verification").exists()
 
 
 @pytest.mark.parametrize(("declared", "argv"), [
-    ("PYTHONHASHSEED=0 python3 -c pass", ["python3", "-c", "pass"]),
-    ("pytest -k 'x|y' 'a b'", ["pytest", "-k", "x|y", "a b"]),
-    ('sh -c "cd web && npm test"', ["sh", "-c", "cd web && npm test"]),
-    (r".\gradlew.bat test", [r".\gradlew.bat", "test"]),
-    (r".venv\Scripts\python -m pytest tests\unit", [r".venv\Scripts\python", "-m", "pytest", r"tests\unit"]),
+    ("PYTHONHASHSEED=0 python3 -c pass", (["PYTHONHASHSEED=0"], ["python3", "-c", "pass"])),
+    ("pytest -k 'x|y' 'a b'", ([], ["pytest", "-k", "x|y", "a b"])),
+    ('sh -c "cd web && npm test"', ([], ["sh", "-c", "cd web && npm test"])),
+    (r".\gradlew.bat test", ([], [r".\gradlew.bat", "test"])),
+    (r".venv\Scripts\python -m pytest tests\unit", ([], [r".venv\Scripts\python", "-m", "pytest", r"tests\unit"])),
 ])
 def test_declared_test_command_reads_as_literal_argv(declared, argv):
+    # Leading NAME=value words are for the host shell; the rest is the argv a receipt must run.
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
-    assert forge.verification.declared_argv(declared) == argv
+    assert forge.verification.declared_command(declared) == argv
 
 
 @pytest.mark.parametrize(("declared", "error"), [
@@ -129,11 +132,13 @@ def test_declared_test_command_reads_as_literal_argv(declared, argv):
     ("pytest 2>&1", "shell syntax '>&'"), ("(cd web; npm test)", "shell syntax '('"),
     ("npm test &", "shell syntax '&'"), ('pytest "unterminated', "not literal argv"),
     ("PYTHONPATH=src", "names no command"), ("", "names no command"),
+    # Backslashes stay literal for Windows paths, so an escaped quote would split differently than in a shell.
+    (r'sh -c "npm test -- --grep \"login flow\""', "escapes a quote with a backslash"),
 ])
 def test_unbindable_test_command_is_refused(declared, error):
     forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
     with pytest.raises(ValueError, match=error.replace("(", r"\(").replace("|", r"\|")):
-        forge.verification.declared_argv(declared)
+        forge.verification.declared_command(declared)
 
 
 @pytest.mark.parametrize(("command", "declared", "binds"), [

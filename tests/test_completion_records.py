@@ -388,6 +388,21 @@ def test_final_implement_postflight_requires_every_section_recorded(tmp_path: Pa
     assert "remaining: section-01-auth" in run_raw(*postflight, "--pretty").stdout
 
 
+def test_section_record_flight_defers_state_lint_while_sections_remain(tmp_path: Path) -> None:
+    from test_compact_plan import SECTION
+    from test_workflow_admission import two_sections
+
+    planning = two_sections(tmp_path / "plan")
+    record = run_cmd("implement-record-section", "--sections-dir", str(planning / "sections"), "--section", SECTION,
+                     "--review-status", "pass", "--verification-outcome", "passed", "--verification-source",
+                     "attestation", "--verification", "pytest -q", "--flight", "strict")
+
+    assert record["recorded"] is True and record["postflight"]["success"] is True
+    progress_gate = next(gate for gate in record["postflight"]["gates"] if gate["name"] == "implementation-progress")
+    assert progress_gate["success"] is True and progress_gate["required"] is False
+    assert progress_gate["payload"]["deferred_gate"] == "lint-implementation-state"
+
+
 def test_lean_implementation_uses_machine_record_and_one_final_gate(tmp_path: Path) -> None:
     planning = write_lean_plan_fixture(tmp_path)
     sections = planning / "sections"
