@@ -111,7 +111,7 @@ TEST_MANIFEST = {
     "test_providers.py": "937617e1400a89957435aafe669ee1a2b39107c7abad012182df4e847b344306",
     "test_quality_gates.py": "4b6bdb5dc9b982bc30a73c6e3354ae62b5e623bb196e4eff7b7513b97510a147",
     "test_release.py": "d3298284c19b74fa3061a35aadffc813ddab41135d061b6c4c3ac849e1c80af1",
-    "test_release_bump.py": "2c45fabd1c2c52762b72e2f000e546d04fa830ad958ce333a6674401104ff930",
+    "test_release_bump.py": "a00ef4639d1998c715fd8f40d80cb36b70e8c2131226506881bc1549bb93e7ac",
     "test_release_example.py": "cfecbf42d04298d829b9c11931808abecdb5f8ce1b9863f57ab155570a1d6b2a",
     "test_release_handoff.py": "55e94f2fba503e0b19313f5b78b40457a17293c64d236390675c0b96b468bb4b",
     "test_release_identity.py": "2a2bbbd03bc07e7ece8b6c5f1f4c6ae7d271b7bfa41a0f8fe218da14c2e232db",
