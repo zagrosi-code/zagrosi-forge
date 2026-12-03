@@ -319,6 +319,13 @@ def test_markdown_json_and_snippet(forge):
     assert "61% proven" in snippet and "1 surviving mutant" in snippet and "`src/billing.py:12`" in snippet
 
 
+def test_readme_sample_is_this_fixtures_rendered_snippet(forge):
+    """The README shows real output, never an invented one: this fixture's PR summary, word for word."""
+    section = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## What it looks like\n", 1)[1].split("\n## ", 1)[0]
+    quoted = [line.removeprefix("> ") for line in section.splitlines() if line.startswith("> ")]
+    assert quoted == forge.review_map.pr_snippet(build(forge)).splitlines()
+
+
 def test_block_opening_lines_take_the_next_measured_line(forge):
     """coverage.py never measures else or finally lines: they run when the block they open runs."""
     texts = {"src/app.py": ["if x:", "    return 1", "else:", "    return 2", "total = (", "    1)",
