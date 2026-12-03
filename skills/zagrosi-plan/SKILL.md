@@ -1,6 +1,6 @@
 ---
 name: zagrosi-plan
-description: Produce compact, reviewed implementation contracts and ordered sections, with the user's requested analysis depth.
+description: Produce compact, reviewed implementation contracts and ordered sections, with the user's requested analysis depth. Use when asked to plan a change without building it, or to finish an unadmitted Forge plan. Not for starting an end-to-end build; Forge routes those.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
