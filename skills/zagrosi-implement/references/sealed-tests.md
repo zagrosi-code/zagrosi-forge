@@ -29,7 +29,9 @@ After the contract review and before plan postflight:
    in the foreground when offered. Read only its counts, never the tests.
 3. The author writes every file under a new folder whose name contains `sealed`,
    at its target path (`{staging}/tests/sealed_orders/test_orders_sealed.py`),
-   and marks each test with a `forge-req: REQ-001` comment.
+   and marks each test with a `forge-req: REQ-001` comment. Seal refuses files
+   that take no comment line, such as JSON fixtures, since the canary marks
+   every copy (`sealed-unmarkable`).
 4. Seal with a command that runs exactly those files, without selection options
    such as `-k`, `--deselect` or `--lf`:
 
@@ -72,7 +74,8 @@ and the mutation gate, in that order; the review is not repeated.
    For other languages, or after `mutation-untested`, pass the project's tool and
    its report, for example
    `--report reports/mutation/mutation.json -- npx stryker run --reporters json --mutate={changed_ranges}`
-   (PIT `mutations.xml` and `cosmic-ray dump` output also work). A whole
+   (PIT `mutations.xml` and `cosmic-ray dump` output also work). A tool run
+   stopped at `--timeout` is refused, not scored (`mutation-tool-timeout`). A whole
    `{changed_files}` or `{changed_ranges}` argument becomes one argument per file
    or range; inside a longer argument they join with commas. `FORGE_CHANGED_FILES`
    and `FORGE_CHANGED_RANGES` list them one per line.

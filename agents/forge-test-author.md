@@ -30,8 +30,9 @@ missing, test what the brief supports and name the gap in your report.
   checks; give each requirement at least one test.
 - Read the repository only to learn its framework, fixtures and import style.
   Keep tests deterministic: no network, wall clock or test-order dependence.
-- State expected values in the tests; use no snapshot or golden files that a
-  first run records.
+- State expected values in the tests. Write only files that take a line
+  comment, such as code, Gherkin or Robot files: no JSON fixtures, snapshots
+  or golden files.
 - Keep helpers inside the sealed folder; add no conftest or package files
   outside it.
 

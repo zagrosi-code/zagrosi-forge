@@ -152,7 +152,7 @@ def test_seal_records_only_commitment_and_counts(forge, capsys, project):
     ("inside", "sealed-staging-inside"), ("unknown", "sealed-unknown-requirement"), ("exists", "sealed-path-exists"),
     ("empty", "sealed-no-tests"), ("no-git", "sealed-no-git"), ("unreserved", "sealed-path-unreserved"),
     ("uncovered", "sealed-run-uncovered"), ("node", "sealed-run-uncovered"), ("filtered", "sealed-run-filtered"),
-    ("attached", "sealed-run-filtered"), ("marker", "sealed-run-filtered"),
+    ("attached", "sealed-run-filtered"), ("marker", "sealed-run-filtered"), ("data", "sealed-unmarkable"),
 ])
 def test_seal_refusals(forge, capsys, project, case, code):
     run = {"uncovered": [sys.executable, "-c", "pass", "."], "filtered": [*RUN, "-k", "edges"], "attached": [*RUN, "-kedges"],
@@ -170,12 +170,30 @@ def test_seal_refusals(forge, capsys, project, case, code):
         (project.stage / SEALED).unlink()
     elif case == "unreserved":
         (project.stage / SEALED).rename(project.stage / "tests/test_labels_acceptance.py")
+    elif case == "data":  # No comment line can carry the canary, so a copy would go unseen.
+        (project.stage / "tests/sealed/expected.json").write_text('{"name": "Ada"}\n')
     elif case == "no-git":
         subprocess.run(["rm", "-rf", str(project.target / ".git")], check=True)
     status, result = seal(forge, capsys, project, run=run)
     assert status == 1 and result["error_code"] == code, result
     assert "sealed_tests" not in config(project)
     assert project.stage.exists()
+    if case == "data":
+        assert result["suffixes"] == [".json"] and "tests/sealed" not in json.dumps(result), result
+
+
+def test_gherkin_robot_and_clojure_tests_carry_the_canary(forge, capsys, project):
+    for name, text in {"tests/sealed/labels.feature": "Feature: labels\n  # forge-req: REQ-001\n  Scenario: trims\n",
+                       "tests/sealed/labels.robot": "*** Test Cases ***\nTrims\n    Log    ok\n",
+                       "tests/sealed/labels_test.clj": "(ns labels-test)"}.items():
+        (project.stage / name).write_text(text)
+    code, result = seal(forge, capsys, project)
+    assert code == 0, result
+    sealed_archive = archive(project)
+    last = {item["path"]: base64.b64decode(item["data"]).decode().splitlines()[-1] for item in sealed_archive["files"]}
+    mark = f"forge-sealed: {sealed_archive['canary']}"
+    assert last["tests/sealed/labels.feature"] == last["tests/sealed/labels.robot"] == f"# {mark}"
+    assert last["tests/sealed/labels_test.clj"] == f"; {mark}" and last[SEALED] == f"# {mark}"
 
 
 def test_seal_saves_only_an_archive_it_read_back(forge, capsys, project, monkeypatch):

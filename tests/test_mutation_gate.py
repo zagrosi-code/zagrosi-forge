@@ -265,6 +265,17 @@ def test_a_report_the_command_did_not_write_is_refused(forge, capsys, project):
     assert status == 1 and result["error_code"] == "mutation-report-missing", result
 
 
+def test_a_tool_run_stopped_at_the_timeout_is_refused(forge, capsys, project, tmp_path):
+    build(forge, capsys, project, STRONG)
+    name, content = report("stryker")
+    (tmp_path / "tool.py").write_text(TOOL + "import time\ntime.sleep(60)\n")  # A passing report, then no exit.
+    (tmp_path / "report.src").write_text(content)
+    status, result = gate(forge, capsys, project, "--report", name, "--timeout", "5", suite=[
+        sys.executable, str(tmp_path / "tool.py"), name, str(tmp_path / "report.src"), str(tmp_path / "seen.json")])
+    assert status == 1 and result["error_code"] == "mutation-tool-timeout", result
+    assert not (project.planning / RECEIPT).exists()
+
+
 def test_report_paths_and_rows_are_checked(forge, capsys, project, tmp_path):
     build(forge, capsys, project, STRONG)
     (project.target / "node_modules").mkdir()

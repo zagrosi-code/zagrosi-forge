@@ -493,6 +493,9 @@ def _external(copy: Path, env: dict[str, str], argv: list[str], report_name: str
     marked = _mark(copy, files)
     result = _run(command, copy, {**env, "FORGE_CHANGED_FILES": "\n".join(files), "FORGE_CHANGED_RANGES": "\n".join(ranges)},
                   timeout)
+    if result["timed_out"]:
+        raise SealError("mutation-tool-timeout", f"The mutation command was stopped at the {timeout:g}-second timeout, so "
+                        "its report may be partial and is not scored. Raise --timeout or narrow the run.", **_tails(result))
     _report_path(copy, report)
     if not report.is_file():
         raise SealError("mutation-report-missing", f"The mutation command did not write {report_name} in the copy. If the "

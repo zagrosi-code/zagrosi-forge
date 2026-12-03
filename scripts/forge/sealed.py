@@ -35,6 +35,8 @@ COMMENTS = {
                      ".groovy", ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift", ".dart", ".php"), "//"),
     **dict.fromkeys((".sql", ".lua", ".hs"), "--"),
 }
+# Sealed tests may also use these formats; mutation's changed sources stay COMMENTS plus templates.
+SEALED_COMMENTS = {**COMMENTS, **dict.fromkeys((".feature", ".robot"), "#"), **dict.fromkeys((".clj", ".cljs", ".cljc"), ";")}
 # Explicit selection options; positional filters and project configuration cannot be told apart,
 # so the run argv is fixed at Plan and shown at reveal.
 FILTER_OPTIONS = frozenset({
@@ -250,14 +252,14 @@ def _staged(staging: Path) -> dict[str, bytes]:
 
 
 def _with_canary(files: dict[str, bytes], canary: str) -> dict[str, bytes]:
-    """Append a comment carrying the canary; appending keeps shebang and encoding lines first."""
-    marked = {}
-    for path, data in sorted(files.items()):
-        comment = COMMENTS.get(PurePosixPath(path).suffix.lower())
-        if comment:
-            data += (b"" if not data or data.endswith(b"\n") else b"\n") + f"{comment} forge-sealed: {canary}\n".encode()
-        marked[path] = data
-    return marked
+    """Append a comment carrying the canary to every file; appending keeps shebang and encoding lines first."""
+    comments = {path: SEALED_COMMENTS.get(PurePosixPath(path).suffix.lower()) for path in files}
+    if unmarkable := sorted({PurePosixPath(path).suffix.lower() or "(none)" for path, comment in comments.items() if not comment}):
+        raise SealError("sealed-unmarkable", "Every sealed file must take a comment line, so the canary marks its copies; "
+                        "ask the test author to state expected values in test code instead of data files.",
+                        suffixes=unmarkable)
+    return {path: data + (b"" if not data or data.endswith(b"\n") else b"\n") + f"{comments[path]} forge-sealed: {canary}\n".encode()
+            for path, data in sorted(files.items())}
 
 
 def _filters(argv: list[str]) -> list[str]:
