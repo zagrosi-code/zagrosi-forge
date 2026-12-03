@@ -509,7 +509,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=invoke_command, handler=('state', 'lint_implementation_state'))
 
     p = sub.add_parser("status", help=command_help("status"))
-    p.add_argument("--path", required=True)
+    p.add_argument("--path", "--planning-dir", dest="path", required=True)
     p.set_defaults(func=invoke_command, handler=('status', 'status'))
 
     p = sub.add_parser("commands", aliases=["help-commands"], help=command_help("commands"))
@@ -715,9 +715,19 @@ def main(argv: list[str] | None = None) -> int:
         or (args.command == "preflight" and args.phase == "implement")
     )
     read_cache = local_gates
+    pretty = pretty or getattr(args, "pretty", False)
+    agent_view = None
+    subcommand = raw_args[0]  # implement-progress --command reuses args.command.
+    if (not (pretty or full_output) and subcommand in _output.AGENT_VIEW_COMMANDS
+            and not getattr(args, "implementation_root", None)):
+        from .hosts import detect_host
+
+        if detect_host() != "other":
+            # Activation follows the setup or record entry that sent this section's packet; next-section always sends it.
+            agent_view = {"repeat_packet": subcommand == "implement-setup" and bool(getattr(args, "section", None))}
     token = _session._CLI_CONTEXT.set({
-        "parser": parser, "pretty": pretty or getattr(args, "pretty", False),
-        "full_output": full_output,
+        "parser": parser, "pretty": pretty,
+        "full_output": full_output, "agent_view": agent_view,
         "local_gates": local_gates, "texts": {} if read_cache else None,
         "owned_paths": {} if read_cache else None,
     })

@@ -1,6 +1,7 @@
 """Both hosts use the same declared package and portable workflow runtime."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -35,6 +36,12 @@ def run(command, cwd, *, success=True, timeout=CLI_TIMEOUT_SECONDS):
 
 def helper(package, *args):
     return [sys.executable, str(package / "scripts/zagrosi_skills.py"), *map(str, args)]
+
+
+def returned(package, command):
+    """Returned argv carry the prefix hosts pre-approve; run them with this interpreter."""
+    assert command[:2] == ["python" if os.name == "nt" else "python3", helper(package)[1]]
+    return [sys.executable, *command[1:]]
 
 
 @pytest.mark.parametrize("name", ["plugin", "marketplace"])
@@ -127,8 +134,7 @@ def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, dep
         "                self.assertEqual(normalize(value=value), value)\n", encoding="utf-8")
 
     def follow(command):
-        assert command[:2] == helper(package)
-        return run(command, target)
+        return run(returned(package, command), target)
 
     def forge(command, *args):
         return run(helper(package, *command.split(), "--planning-dir", planning, "--target-dir", target, *args), target)
@@ -215,8 +221,7 @@ def test_copied_package_runs_state_first_workflow(package, tmp_path):
     suite = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
 
     def follow(command, values):
-        assert command[:2] == helper(package)
-        argv = [values.get(value, value) for value in command]
+        argv = [values.get(value, value) for value in returned(package, command)]
         if "<check>" in values:
             argv = argv[:argv.index("--") + 1] + values["<check>"]
         return run(argv, target)
