@@ -104,7 +104,7 @@ TEST_MANIFEST = {
     "test_plan_names.py": "f21e5d069e19c2d107e970b4d4413a43078985086bfb1df43c2c61082c04c4b2",
     "test_planning_contract.py": "a538b7e7435b97a800412ecb7e229dc0d5610c42f6852bf8d334cf2a1fefe80d",
     "test_portable_gate_batch.py": "a6846a59a8fd19bbf0b3de1f31b44193a7a75e84bc9f9a6eb266087587fd753d",
-    "test_pretty_workflows.py": "12aa8daa1760111b5a1aa8d853b5a1a1916e1ac283c26262f638c2577d37c9a1",
+    "test_pretty_workflows.py": "d895138a93f83068a1b143388cd6d04ae9ec75e629c32b8940d0d0d89bbd92f3",
     "test_project_commands.py": "b65902d31a3e3a0ead83dbe54e54f95e1e22c78135c0b2ee4b015c04b287aae9",
     "test_project_contracts.py": "c7d695bb85222caa6c68a555f34a2de30e378f8ff04f43f23a58b905095d5af3",
     "test_project_session_validation.py": "4b0df28adbb0817d732f2b5e250c26727a15785fd9f31c2a5a2498e9de8cf3ca",

@@ -242,17 +242,19 @@ def test_agent_view_sends_each_packet_once(forge, tmp_path, capsys, monkeypatch)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CODEX_THREAD_ID", "agent-thread")
     assert agent_run(forge, capsys, *setup_args())[1]["packet"]["content"]
-    for args in (setup_args("--section", SECTION), ("next-section", "--planning-dir", "planning")):
-        code, view = agent_run(forge, capsys, *args)
-        assert code == 0 and view["next_command"] and view["packet"] == forge.output.PACKET_SENT
-    code, retry = agent_run(forge, capsys, "next-section", "--planning-dir", "planning", "--max-words", "4000")
-    assert code == 0 and retry["packet"]["content"]
+    code, activated = agent_run(forge, capsys, *setup_args("--section", SECTION))
+    assert code == 0 and activated["next_command"] and activated["packet"] == forge.output.PACKET_SENT
+    # A fresh session may start with next-section before any progress exists.
+    code, fresh = agent_run(forge, capsys, "next-section", "--planning-dir", "planning")
+    assert code == 0 and fresh["next_command"] and fresh["packet"]["content"]
 
     code, progress = agent_run(forge, capsys, "implement-progress", "--planning-dir", "planning", "--section", SECTION,
                                "--stage", "red", "--command", "pytest", "--result", "1 failed")
     assert code == 0 and progress == {"success": True, "event_count": 1, "planning_dir": "planning"}
     code, resumed = agent_run(forge, capsys, "next-section", "--planning-dir", "planning")
     assert code == 0 and resumed["resume"]["stage"] == "red" and resumed["packet"]["content"]
+    code, reactivated = agent_run(forge, capsys, *setup_args("--section", SECTION))
+    assert code == 0 and reactivated["resume"]["stage"] == "red" and reactivated["packet"]["content"]
     code, typo = agent_run(forge, capsys, "implement-progress", "--planning-dir", "planning", "--section", "section-1",
                            "--stage", "red", "--command", "pytest", "--result", "1 failed")
     assert code == 0 and typo["event"]["snapshot_error"]
@@ -277,3 +279,7 @@ def test_agent_view_dedupes_files_and_omits_passed_gates(forge, tmp_path, monkey
         "test_command": str(tmp_path / "run_tests.sh"),
         "whole_change_review": {"start": {"commit": None}, "state": "due", "notes": []},
     }
+    # With several ready sections, the earlier entry may have sent another section's packet.
+    packet = {"success": True, "section": SECTION, "content": "brief"}
+    parallel = {"success": True, "ready_sections": [SECTION, "section-02-other"], "packet": packet}
+    assert forge.output.agent_view(parallel, repeat_packet=True)["packet"] == {"content": "brief"}

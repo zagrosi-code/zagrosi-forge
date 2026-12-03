@@ -658,7 +658,7 @@ _NEXT_COMMANDS = ("retry_context", "activate", "verify_baseline", "verify_candid
 _WORKFLOW_COMMANDS = frozenset({*_NEXT_COMMANDS, "record", "implement_after_pass"})
 _FLIGHTS = ("preflight", "postflight", "admission")
 _OWN_FORMATS = frozenset({"direct", "state-first", "detached-frozen"})
-PACKET_SENT = "already sent; --full-output repeats it"
+PACKET_SENT = "sent with the previous setup or record entry; next-section repeats it"
 
 
 def _relative(value: Any, roots: tuple[str, ...]) -> Any:
@@ -714,7 +714,9 @@ def _agent_entry(value: dict[str, Any], roots: tuple[str, ...], *, repeat_packet
                 view["next_command"] = _shell_command(item[chosen], roots)
             continue
         if key == "packet" and isinstance(item, dict) and item.get("success") is not False:
-            item = PACKET_SENT if repeat_packet and not value.get("resume") else {"content": item.get("content")}
+            # With one ready section, the setup or record entry before activation already sent this packet.
+            sent = repeat_packet and not value.get("resume") and len(value.get("ready_sections") or []) < 2
+            item = PACKET_SENT if sent else {"content": item.get("content")}
         elif key in _FLIGHTS and isinstance(item, dict):
             item = _agent_entry(item, roots, repeat_packet=False)
             if (item.get("success") is True and not item.get("gates")

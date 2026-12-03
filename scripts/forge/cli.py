@@ -690,13 +690,8 @@ def main(argv: list[str] | None = None) -> int:
         from .hosts import detect_host
 
         if detect_host() != "other":
-            # Activation and a plain next-section follow a delivered packet; a resume brief or --max-words retry needs it.
-            if subcommand == "implement-setup":
-                repeat_packet = bool(getattr(args, "section", None))
-            else:
-                repeat_packet = (subcommand == "next-section"
-                                 and not any(item.split("=")[0] == "--max-words" for item in raw_args))
-            agent_view = {"repeat_packet": repeat_packet}
+            # Activation follows the setup or record entry that sent this section's packet; next-section always sends it.
+            agent_view = {"repeat_packet": subcommand == "implement-setup" and bool(getattr(args, "section", None))}
     token = _session._CLI_CONTEXT.set({
         "parser": parser, "pretty": pretty,
         "full_output": full_output, "agent_view": agent_view,
