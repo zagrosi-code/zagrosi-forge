@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 
 import pytest
 
@@ -118,19 +120,19 @@ def test_collect_refuses_malformed_records_with_a_code(runtime, copy, case):
     ("Whole-change rulings: No findings.", (True, None, "No findings.")),
     ("Whole-change rulings: 1 fixed: label", (True, None, "1 fixed: label")),
     ("Whole-change rulings: Not reviewed: reviewer unavailable", (False, None, "reviewer unavailable")),
-    ("Not reviewed: one section, reviewed fresh", (False, None, "one section, reviewed fresh")),
+    ("Not reviewed: one section, reviewed fresh", None),  # Finish's status needs the prefix too.
 ])
 def test_rulings_forms(runtime, notes, expected):
     events = [{"stage": "review", "notes": notes, "timestamp": "2026-12-03T00:00:00+00:00"},
               {"stage": "green", "notes": "Whole-change rulings: other: ignored"}, {"stage": "review", "notes": "Done."}]
     review = runtime.attestation_records._rulings(events)
-    assert (review["reviewed"], review["model"], review["rulings"]) == expected
+    assert (review and (review["reviewed"], review["model"], review["rulings"])) == expected
     assert runtime.attestation_records._rulings(events[1:]) is None
 
 
 def test_latest_rulings_without_text_are_missing(runtime):
     valid = {"stage": "review", "notes": "Whole-change rulings: m-1: No findings."}
-    for empty in ("Whole-change rulings:", "Whole-change rulings: m-1: ", "Not reviewed: "):
+    for empty in ("Whole-change rulings:", "Whole-change rulings: m-1: ", "Whole-change rulings: Not reviewed: "):
         assert runtime.attestation_records._rulings([valid, {"stage": "review", "notes": empty}]) is None
 
 
@@ -216,6 +218,16 @@ def test_collect_refuses_plan_files_outside_the_target(runtime, tmp_path, case):
     with pytest.raises(runtime.attestation_records.EvidenceError) as raised:
         runtime.attestation_records.collect(planning, repo)
     assert raised.value.code == "external-plan-file"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Junctions are Windows folder links that need no privilege")
+def test_junctions_count_as_links(runtime, tmp_path):
+    folder, junction = tmp_path / "folder", tmp_path / "junction"
+    folder.mkdir()
+    made = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(junction), str(folder)],
+                          capture_output=True, text=True, timeout=10, check=False)
+    assert made.returncode == 0, made.stdout + made.stderr
+    assert runtime.attestation_records.is_link(junction) and not runtime.attestation_records.is_link(folder)
 
 
 def test_collect_refuses_a_plan_that_fails_its_checks(runtime, tmp_path):

@@ -11,6 +11,7 @@ import re
 import stat
 
 from . import artifacts, json_schema, markdown, models, mutable_inputs, planning_contract, sections, state, state_first
+from .actions import WHOLE_CHANGE_RULINGS
 
 BUILDER_ID = "https://github.com/zagrosi-code/zagrosi-forge"
 PREDICATE_TYPE = f"{BUILDER_ID}/attestations/evidence/v1"
@@ -19,7 +20,6 @@ SCHEMA_PATH = Path(__file__).with_name("schemas") / "forge-evidence-v1.schema.js
 SCHEMA_SHA256 = "3b527f23dc01cd4ec0a9cd5fb61724ef309f8cf6c50497075c10667c60336ea1"
 # Forge's records are small; anything larger, or not a regular file, is refused unread.
 RECORD_LIMIT = 16 * 1024 * 1024
-RULINGS = "Whole-change rulings:"
 NOT_REVIEWED = "Not reviewed:"
 MODEL = re.compile(r"\S+")
 
@@ -47,7 +47,7 @@ def moment(value) -> datetime:
         raise EvidenceError("invalid-record", f"{value!r}: {exc}") from exc
 
 
-class _Records:
+class Records:
     """Digest every file the predicate is lifted from, keyed by its repository-relative path."""
 
     def __init__(self, target: Path):
@@ -90,6 +90,15 @@ class _Records:
         return self.load(path, self.keep(path, self.read(path))) if os.path.lexists(path) else None
 
 
+def is_link(path: Path) -> bool:
+    """A symbolic link or, on Windows, any reparse point such as a junction; a missing path is not a link."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def _unsafe_links(folder: Path, root: Path) -> list[str]:
     """Links under `folder` that leave `root` or name folders, whose contents the walk does not enter."""
     found = []
@@ -97,9 +106,7 @@ def _unsafe_links(folder: Path, root: Path) -> list[str]:
         for name in (*folders, *files):
             path = Path(directory, name)
             try:
-                info = path.lstat()
-                if not (stat.S_ISLNK(info.st_mode)
-                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                if not is_link(path):
                     continue
                 resolved = path.resolve()
                 safe = resolved.is_relative_to(root) and not resolved.is_dir()
@@ -159,7 +166,7 @@ def red_time(run: dict) -> str:
     return run.get("finished_at") or run["recorded_at"]
 
 
-def _failures(records: _Records, planning: Path, section: str, events: list) -> list[dict]:
+def _failures(records: Records, planning: Path, section: str, events: list) -> list[dict]:
     """Failed captures for `section`, archived or still in place, and its declared `red` events, oldest first."""
     from .verification import receipt_path
 
@@ -187,12 +194,15 @@ def _failures(records: _Records, planning: Path, section: str, events: list) -> 
 
 
 def _rulings(events: list) -> dict | None:
-    """The latest Finish rulings: `Whole-change rulings: {model}: {rulings}` or a `Not reviewed: {reason}`."""
+    """The latest Finish rulings: `Whole-change rulings: {model}: {rulings}` or `...: Not reviewed: {reason}`.
+
+    Only prefixed notes count, as in Finish's own review status.
+    """
     for event in reversed(events):
         notes = event.get("notes") if isinstance(event, dict) and event.get("stage") == "review" else None
-        if not isinstance(notes, str) or not notes.startswith((RULINGS, NOT_REVIEWED)):
+        if not isinstance(notes, str) or not notes.startswith(WHOLE_CHANGE_RULINGS):
             continue
-        body, model = notes.removeprefix(RULINGS).lstrip(), None
+        body, model = notes.removeprefix(WHOLE_CHANGE_RULINGS).lstrip(), None
         if reviewed := not body.startswith(NOT_REVIEWED):
             named, separator, rest = body.partition(": ")
             # A model is one word; otherwise the whole text is rulings, such as `1 fixed: ...`.
@@ -216,7 +226,7 @@ def collect(planning: Path, target: Path) -> dict:
     """Lift the recollectable predicate fields; completion and freshness are the caller's checks."""
     from .verification import receipt_path
 
-    records = _Records(target)
+    records = Records(target)
     names, files = plan_files(planning, target)
     texts = {path.resolve(): records.text(path) for path in files}
     try:
@@ -226,9 +236,9 @@ def collect(planning: Path, target: Path) -> dict:
         raise EvidenceError("invalid-record", f"Cannot read the plan: {exc}") from exc
     saved = records.json(state.implementation_state_path(planning)) or {}
     progress = records.json(planning / "implementation" / "forge-progress.json") or {}
-    events = progress.get("events") if isinstance(progress.get("events"), list) else []
-    completed = saved.get("completed_sections") if isinstance(saved.get("completed_sections"), dict) else {}
-    pending = saved.get("pending_sections") if isinstance(saved.get("pending_sections"), dict) else {}
+    events = value if isinstance(value := progress.get("events"), list) else []
+    completed = value if isinstance(value := saved.get("completed_sections"), dict) else {}
+    pending = value if isinstance(value := saved.get("pending_sections"), dict) else {}
     integration = records.json(receipt_path(planning))
     integration = _run(integration, "Integration receipt") if integration is not None else None
     integration_start = moment(run_start(integration)) if integration and run_start(integration) else None
@@ -241,16 +251,19 @@ def collect(planning: Path, target: Path) -> dict:
         green = _run(record.get("verification_result"), f"{name} verification")
         start = run_start(green) or record.get("completed_at")
         green_start = moment(start) if start is not None else None
-        failures = _failures(records, planning, name, events) if green_start else []
+        # Red runs precede the green run; late red runs, such as Finish fixes, precede integration.
+        red, late_red = [], []
+        if green_start is not None:
+            for run in _failures(records, planning, name, events):
+                if (time := moment(red_time(run))) <= green_start:
+                    red.append(run)
+                elif integration_start is not None and time <= integration_start:
+                    late_red.append(run)
         journeys = record.get("journeys") or {}
         if not isinstance(journeys, dict):
             raise EvidenceError("invalid-record", f"{name} journeys must be an object of acceptance journey IDs.")
         entries[name] = {
-            "requirements": sorted(set(covered) & set(requirements)),
-            # Red runs precede the green run; late red runs, such as Finish fixes, precede integration.
-            "red": [run for run in failures if moment(red_time(run)) <= green_start],
-            "late_red": [run for run in failures
-                         if integration_start and green_start < moment(red_time(run)) <= integration_start],
+            "requirements": sorted(set(covered) & set(requirements)), "red": red, "late_red": late_red,
             "green": green, "review": record.get("review_status"), "recorded_at": record.get("completed_at"),
             "notes": record.get("notes"), "compatibility": _compatibility(record.get("compatibility")),
             "journeys": sorted(journeys),

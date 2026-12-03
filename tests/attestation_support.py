@@ -46,6 +46,7 @@ def new_repository(repo: Path, *, ignore: str = "") -> Path:
     git(repo, "config", "user.email", "forge@example.test")
     git(repo, "config", "user.name", "Forge tests")
     git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "config", "core.autocrlf", "false")  # Records keep the bytes they were written with.
     (repo / "source.py").write_text("value = 1\n")
     if ignore:
         (repo / ".gitignore").write_text(ignore)

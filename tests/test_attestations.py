@@ -1,0 +1,351 @@
+"""attest-build binds finished evidence to the Git tree; attest-verify rechecks it offline."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+
+import pytest
+
+from attestation_support import (PLAN, STATEMENT, commit, finish, finished_repository, forge, git, new_repository,
+                                 record_section, run)
+from forge_test_helpers import ROOT
+from test_compact_plan import SECTION
+from test_verification_symlinks import symlink
+
+
+@pytest.fixture(scope="module")
+def runtime():
+    return forge()
+
+
+def build(runtime, repo: Path, plan: str = PLAN) -> tuple[int, dict]:
+    return run(runtime, "attest-build", "--planning-dir", str(repo / plan), "--target-dir", str(repo))
+
+
+def verify(runtime, repo: Path, *args: str) -> tuple[int, dict]:
+    return run(runtime, "attest-verify", "--target-dir", str(repo), *(args or ("--statement", str(repo / STATEMENT))))
+
+
+@pytest.fixture(scope="module")
+def attested(runtime, tmp_path_factory):
+    """A finished run, with a Finish fix's red, whose statement is committed as a pull request would carry it."""
+    repo = finished_repository(runtime, tmp_path_factory.mktemp("attested") / "repo", late_red=True)
+    code, built = build(runtime, repo)
+    assert code == 0, built
+    commit(repo, "evidence")
+    return repo
+
+
+@pytest.fixture
+def copy(attested, tmp_path):
+    """Each check gets its own checkout at another path, as a CI runner would."""
+    return Path(shutil.copytree(attested, tmp_path / "checkout", symlinks=True))
+
+
+def statement(repo: Path) -> dict:
+    return json.loads((repo / STATEMENT).read_text())
+
+
+def rewrite(repo: Path, change) -> None:
+    data = statement(repo)
+    change(data["predicate"])
+    (repo / STATEMENT).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    commit(repo, "edit statement")
+
+
+def test_build_writes_statement_bound_to_tree(runtime, tmp_path):
+    repo = finished_repository(runtime, tmp_path / "repo")
+    code, built = build(runtime, repo)
+
+    assert code == 0, built
+    data = statement(repo)
+    tree = git(repo, "rev-parse", "HEAD^{tree}")
+    assert built["tree"] == tree and Path(built["statement_path"]) == (repo / STATEMENT).resolve()
+    assert data["_type"] == "https://in-toto.io/Statement/v1"
+    assert data["subject"] == [{"name": "source", "digest": {"gitTree": tree}}]
+    assert data["predicateType"] == runtime.attestation_records.PREDICATE_TYPE
+    assert data["predicate"]["source"] == {"tree": tree, "planning_path": PLAN}
+    assert runtime.attestation_records.predicate_errors(data["predicate"]) == []
+    commit(repo, "evidence")
+    assert runtime.attestation.source_tree(repo) == tree
+    (repo / ".forge/evidence/notes.md").write_text("Other files stay source.\n")
+    commit(repo, "evidence notes")
+    git(repo, "rm", "-q", "--cached", STATEMENT)
+    assert runtime.attestation.source_tree(repo) == git(repo, "write-tree") != tree
+    assert runtime.attestation._private_paths({"a": ["/home/u/x", "rel"], "b": "/homeless"}, ("/home/u",)) == ["/a/0"]
+
+
+def test_build_refuses_until_the_run_is_finished(runtime, tmp_path):
+    repo = new_repository(tmp_path / "repo")
+    assert build(runtime, repo)[1]["error_code"] == "incomplete-sections"
+    record_section(runtime, repo)
+    commit(repo)
+    assert build(runtime, repo)[1]["error_code"] == "stale-integration"
+    finish(runtime, repo, rulings="Progress only.")
+    commit(repo)
+    assert build(runtime, repo)[1]["error_code"] == "missing-finish-review"
+    (repo / "source.py").write_text("value = 2\n")
+    code, result = build(runtime, repo)
+    assert code == 1 and result["error_code"] == "dirty-worktree" and result["paths"] == ["source.py"], result
+    commit(repo)
+    assert build(runtime, repo)[1]["error_code"] == "stale-integration"
+
+
+def naive_red_time(repo: Path) -> None:
+    progress = repo / PLAN / "implementation/forge-progress.json"
+    data = json.loads(progress.read_text())
+    red = next(event for event in data["events"] if event.get("stage") == "red")
+    red["timestamp"] = red["timestamp"][:19]
+    progress.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize(("case", "code"), [
+    ("not-git", "not-git"), ("unsupported-plan", "unsupported-plan"), ("external-plan-file", "external-plan-file"),
+    ("untracked-record", "untracked-record"), ("linked-evidence", "invalid-evidence-path"),
+    ("comma-in-plan-name", "invalid-evidence-path"), ("naive-red-time", "invalid-record"),
+])
+def test_build_refuses_with_code(runtime, tmp_path, case, code):
+    repo, plan = tmp_path / "repo", PLAN
+    if case == "not-git":
+        repo.mkdir()
+    elif case == "untracked-record":
+        finished_repository(runtime, repo, ignore=f"{PLAN}/implementation/\n")
+    elif case == "linked-evidence":
+        new_repository(repo)
+        (tmp_path / "elsewhere").mkdir()
+        symlink(repo / ".forge", tmp_path / "elsewhere")
+        commit(repo)
+        record_section(runtime, repo)
+        finish(runtime, repo)
+        commit(repo)
+    elif case == "comma-in-plan-name":
+        finished_repository(runtime, repo)
+        plan = "planning/odd,name"
+        git(repo, "mv", PLAN, plan)
+        commit(repo)
+    elif case == "naive-red-time":
+        finished_repository(runtime, repo)
+        naive_red_time(repo)
+        commit(repo)
+    else:
+        new_repository(repo)
+        index = repo / PLAN / "sections/index.md"
+        if case == "unsupported-plan":
+            index.write_text(index.read_text().replace('"artifact_type": "compact_plan"', '"artifact_type": "plan"'))
+        else:
+            (tmp_path / "brief.md").write_text((repo / PLAN / "spec.md").read_text())
+            index.write_text(index.read_text().replace('"source": "spec.md"', '"source": "../../../brief.md"'))
+        commit(repo)
+    result = build(runtime, repo, plan)
+    assert result[0] == 1 and result[1]["error_code"] == code, result
+
+
+def test_build_refuses_records_that_checkouts_convert(runtime, tmp_path):
+    """Line-ending conversion gives CI other bytes than the digests the builder saw."""
+    repo = finished_repository(runtime, tmp_path / "repo")
+    receipt = f"{PLAN}/implementation/verification/integration.json"
+    (repo / ".git/info").mkdir(exist_ok=True)
+    (repo / ".git/info/attributes").write_text(f"/{receipt} text eol=crlf\n")
+    git(repo, "add", "--renormalize", receipt)
+    commit(repo, "normalize")
+    (repo / receipt).unlink()
+    git(repo, "checkout", "--", receipt)
+    assert b"\r\n" in (repo / receipt).read_bytes() and git(repo, "status", "--porcelain") == ""
+    code, result = build(runtime, repo)
+    assert code == 1 and result["error_code"] == "converted-record" and result["paths"] == [receipt], result
+
+
+def test_verify_accepts_fresh_statement(runtime, copy):
+    code, result = verify(runtime, copy)
+    assert code == 0, result
+    [report] = result["statements"]
+    assert report["errors"] == [] and report["warnings"] == [] and report["records_checked"] is True
+
+
+def test_verify_warns_for_section_without_red_run(runtime, tmp_path):
+    repo = new_repository(tmp_path / "repo")
+    record_section(runtime, repo, red=False)
+    finish(runtime, repo)
+    commit(repo, "implementation")
+    assert build(runtime, repo)[0] == 0
+    commit(repo, "evidence")
+    code, result = verify(runtime, repo)
+    assert code == 0 and result["statements"][0]["warnings"] == [f"no-red-run: {SECTION}"], result
+
+
+def test_verify_changed_since_and_predicate_output(runtime, copy, tmp_path):
+    base = git(copy, "rev-parse", "HEAD~1")
+    output = tmp_path / "predicate.json"
+    code, result = verify(runtime, copy, "--changed-since", base, "--predicate-output", str(output))
+    assert code == 0, result
+    assert [Path(item["statement"]).name for item in result["statements"]] == ["feature.intoto.json"]
+    assert json.loads(output.read_text()) == statement(copy)["predicate"]
+    code, result = verify(runtime, copy, "--changed-since", "HEAD")
+    assert code == 0 and result["statements"] == []
+    assert verify(runtime, copy, "--changed-since=--all")[1]["error_code"] == "invalid-revision"
+    assert verify(runtime, copy, "--changed-since", "no-such-branch")[1]["error_code"] == "invalid-revision"
+    shutil.copy(copy / STATEMENT, copy / ".forge/evidence/copy.intoto.json")
+    commit(copy, "second statement")
+    two = tmp_path / "two.json"
+    code, result = verify(runtime, copy, "--changed-since", base, "--predicate-output", str(two))
+    assert code == 1 and result["error_code"] == "predicate-output" and not two.exists(), result
+
+
+def test_verify_refuses_statement_names_that_signing_would_split(runtime, copy):
+    """actions/attest splits subject-path on commas and line breaks and expands globs."""
+    base = git(copy, "rev-parse", "HEAD~1")
+    shutil.copy(copy / STATEMENT, copy / ".forge/evidence/odd,name.intoto.json")
+    commit(copy, "statement with a comma in its name")
+    code, result = verify(runtime, copy, "--changed-since", base)
+    assert code == 1 and result["error_code"] == "invalid-statement-path", result
+
+
+def test_verify_ignores_repository_environment(runtime, copy, tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere.git"))
+    code, result = verify(runtime, copy)
+    assert code == 0, result
+
+
+def test_ignored_planning_folder_is_checked_only_where_present(runtime, tmp_path):
+    repo = finished_repository(runtime, tmp_path / "repo", ignore="planning/\n")
+    assert build(runtime, repo)[0] == 0
+    commit(repo, "evidence")
+    code, result = verify(runtime, repo)
+    assert code == 0 and result["statements"][0]["records_checked"] is True, result
+    edit_receipt(repo)
+    code, result = verify(runtime, repo)
+    assert code == 1 and result["statements"][0]["errors"] == [
+        f"record-digest-mismatch: {PLAN}/implementation/verification/integration.json"]
+    top_level_planning = lambda folder, names: ["planning"] if Path(folder) == repo else []
+    checkout = Path(shutil.copytree(repo, tmp_path / "ci", symlinks=True, ignore=top_level_planning))
+    unchecked = f"records-not-checked: {PLAN} is not in the checkout"
+    code, result = verify(runtime, checkout)
+    [report] = result["statements"]
+    assert code == 0 and report["records_checked"] is False and report["warnings"] == [unchecked], result
+    code, result = verify(runtime, checkout, "--statement", str(checkout / STATEMENT), "--require-records")
+    assert code == 1 and result["statements"][0]["errors"] == [unchecked]
+
+
+def test_verify_skips_recollection_across_versions(runtime, copy):
+    rewrite(copy, lambda predicate: predicate["builder"].update(version="0.0.1"))
+    code, result = verify(runtime, copy)
+    [report] = result["statements"]
+    [warning] = report["warnings"]
+    assert code == 0 and warning.startswith("recollect-skipped: built by Forge 0.0.1, running "), result
+    assert report["records_checked"] is False
+    code, result = verify(runtime, copy, "--statement", str(copy / STATEMENT), "--require-records")
+    assert code == 1 and result["statements"][0]["errors"] == [warning]
+
+
+def edit_receipt(repo: Path) -> None:
+    path = repo / PLAN / "implementation/verification/integration.json"
+    path.write_text(path.read_text().replace('"exit_code": 0', '"exit_code": 0 '))
+
+
+def add_requirement(repo: Path) -> None:
+    spec = repo / PLAN / "spec.md"
+    spec.write_text(spec.read_text() + "REQ-001 also: reject tabs.\n")
+
+
+def delete_red_archive(repo: Path) -> None:
+    [archive] = (repo / PLAN / "implementation/verification/history" / SECTION).glob("*.json")
+    archive.unlink()
+
+
+def duplicate_key(repo: Path) -> None:
+    text = (repo / STATEMENT).read_text()
+    (repo / STATEMENT).write_text(text.replace("{", '{"predicateType": "https://example.test/other", ', 1))
+
+
+def link_statement(repo: Path) -> None:
+    (repo / STATEMENT).unlink()
+    symlink(repo / STATEMENT, os.devnull, directory=False)
+
+
+def entry(predicate: dict) -> dict:
+    return predicate["sections"][SECTION]
+
+
+PREDICATE_EDITS = {
+    "dropped-red-entry": lambda predicate: entry(predicate)["red"].pop(),
+    "dropped-late-red": lambda predicate: entry(predicate)["late_red"].pop(),
+    "late-red-after-integration": lambda predicate: entry(predicate)["late_red"][0].update(
+        recorded_at="2999-01-01T00:00:00+00:00"),
+    "passing-red": lambda predicate: next(red for red in entry(predicate)["red"] if red["kind"] == "captured").update(
+        exit_code=0),
+    "uncovered-requirement": lambda predicate: entry(predicate).update(requirements=[]),
+    "removed-section": lambda predicate: predicate["sections"].pop(SECTION),
+    "impossible-time": lambda predicate: predicate.update(built_at="2026-13-01T00:00:00+00:00"),
+    "non-finite-number": lambda predicate: predicate.update(extension=float("nan")),
+}
+FILE_EDITS = {"deleted-red-archive": delete_red_archive, "edited-receipt": edit_receipt,
+              "added-requirement": add_requirement, "duplicate-key": duplicate_key}
+SOURCE_EDITS = {
+    "uncommitted-source": lambda repo: (repo / "source.py").write_text("value = 2\n"),
+    "status-hidden-source": lambda repo: (git(repo, "update-index", "--skip-worktree", "source.py"),
+                                          (repo / "source.py").write_text("value = 2\n")),
+    "renamed-source": lambda repo: git(repo, "mv", "source.py", ".forge/evidence/moved.intoto.json"),
+}
+
+
+@pytest.mark.parametrize(("change", "expected"), [
+    ("committed-source", "tree-mismatch"),
+    ("uncommitted-source", "dirty-worktree: source.py"),
+    ("status-hidden-source", "dirty-worktree: source.py"),
+    ("renamed-source", "dirty-worktree: source.py"),
+    ("deleted-red-archive", "missing-record"),
+    ("dropped-red-entry", "recollect-mismatch: sections"),
+    ("dropped-late-red", "recollect-mismatch: sections"),
+    ("late-red-after-integration", f"late-red-out-of-order: {SECTION}"),
+    ("passing-red", f"invalid-red: {SECTION}"),
+    ("edited-receipt", "record-digest-mismatch"),
+    ("uncovered-requirement", "uncovered-requirement: REQ-001"),
+    ("added-requirement", "record-digest-mismatch"),
+    ("removed-section", f"unbuilt-section: {SECTION}"),
+    ("linked-statement", "invalid-statement: not a regular file"),
+    ("impossible-time", "invalid-time: /built_at"),
+    ("non-finite-number", "invalid-statement"),
+    ("duplicate-key", "invalid-statement"),
+])
+def test_tamper_fails_with_named_error(runtime, copy, change, expected):
+    if change == "committed-source":
+        (copy / "source.py").write_text("value = 2\n")
+        commit(copy)
+    elif change in SOURCE_EDITS:
+        SOURCE_EDITS[change](copy)
+    elif change in FILE_EDITS:
+        FILE_EDITS[change](copy)
+        commit(copy)
+    elif change == "linked-statement":
+        link_statement(copy)
+    else:
+        rewrite(copy, PREDICATE_EDITS[change])
+    code, result = verify(runtime, copy)
+    assert code == 1 and result["success"] is False
+    assert any(error.startswith(expected) for error in result["statements"][0]["errors"]), result
+
+
+def test_documented_attestation_commands_parse(runtime):
+    doc = (ROOT / "docs/attestations.md").read_text()
+    commands = [match[1].split(" > ")[0] for line in doc.splitlines()
+                if (match := re.search(r'zagrosi_skills\.py"? (attest-.*)', line))]
+    assert {shlex.split(command)[0] for command in commands} == {"attest-build", "attest-verify"}
+    parser = runtime.cli.build_parser()
+    for command in commands:
+        parser.parse_args(shlex.split(command))
+    with pytest.raises(SystemExit):  # Records are rechecked only at the statement's own planning path.
+        parser.parse_args(["attest-verify", "--statement", "s.intoto.json", "--planning-dir", "planning/other"])
+    for text in (runtime.attestation_records.PREDICATE_TYPE, "actions/attest@v4", "gh attestation verify",
+                 "--signer-workflow", "--source-ref", "id-token: write", "attestations: write", "fetch-depth: 0",
+                 "persist-credentials: false", "--require-records", "-text"):
+        assert text in doc
+    for code in ("converted-record", "invalid-schema", "invalid-revision", "invalid-statement-path", "invalid-statement",
+                 "tree-mismatch", "dirty-worktree", "missing-record", "record-digest-mismatch", "recollect-mismatch",
+                 "invalid-time", "invalid-red", "late-red-out-of-order", "uncovered-requirement", "unbuilt-section",
+                 "records-not-checked", "recollect-skipped", "no-red-run"):
+        assert f"`{code}`" in doc, code
