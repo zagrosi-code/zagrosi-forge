@@ -290,10 +290,23 @@ def test_budget_findings_name_the_part(forge, tmp_path, capsys):
     # One `##` over several `###`: naming the `##` would name nearly everything.
     ("# TDD\n## Tests\n### REQ-001\n" + "x " * 50 + "\n### REQ-002\nword\n", "`### REQ-001`"),
     ("## Only\n" + "x " * 50, None),
+    # A lone heading splits nothing; its paragraphs do.
+    ("## Evidence\n" + "a " * 30 + "\n\nSecond paragraph.\n" + "b " * 80 + "\n", 'the paragraph starting "Second paragraph."'),
 ])
 def test_largest_part_names_a_part_to_shorten(forge, text, part):
     found = forge.markdown.largest_part(text)
     assert (found and found[0]) == part, found
+
+
+@pytest.mark.parametrize("groups, label, line", [
+    ("LEAN_PLAN_TERMS", "goal", "Non-goal: TODO"),
+    ("STANDARD_PLAN_TERMS", "security-privacy", "Security/privacy: TBD"),
+    ("PROJECT_MANIFEST_TERMS", "cross-cutting-concerns", "- Cross-cutting: <shared helpers>"),
+])
+def test_placeholder_fields_cover_no_term(forge, tmp_path, groups, label, line):
+    found = []
+    forge.quality.add_term_findings(found, f"## Notes\n{line}\n", {label: getattr(forge.policy, groups)[label]}, tmp_path)
+    assert [item.message for item in found] == [f"Missing {label.replace('-', ' ')}. `{line}` is unfinished."]
 
 
 SPEC = "Trim label edges.\nKeep case and internal spaces.\nKeep existing errors.\n"

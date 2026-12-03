@@ -211,8 +211,8 @@ REVIEW_INTEGRATION_TERMS = {
 }
 
 
-# A field left as a placeholder, such as `Risk: TODO`, is unfinished and satisfies no term group.
-UNFINISHED_FIELD_RE = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?\w[\w ]*:\s*(?:TBD|TODO|pending|<[^>]*>)\s*$")
+# A field left as a placeholder, such as `Risk: TODO` or `Security/privacy: TBD`, is unfinished and satisfies no term group.
+UNFINISHED_FIELD_RE = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?\w[\w /&().,'-]*:\s*(?:TBD|TODO|pending|<[^>]*>)\s*$")
 
 
 RISK_EXAMPLE = "Risk: an empty label could raise; test_empty_label covers it."

@@ -205,8 +205,8 @@ def largest_part(text: str) -> tuple[str, int] | None:
             fence = opening[:2]
         elif heading := re.match(r"(#{2,3})[ \t]", line):
             starts[heading[1]].append(index)
-    # One `##` heading over several `###` ones would name nearly the whole text.
-    headings = next((level for level in (starts["##"], starts["###"]) if len(level) > 1), starts["##"] or starts["###"])
+    # A heading level splits the text only when it repeats; a lone `##` over several `###` would name nearly all of it.
+    headings = next((level for level in (starts["##"], starts["###"]) if len(level) > 1), [])
     marks = headings or starts[""]
     parts = [(f"the text before `{lines[marks[0]].strip()}`", word_count("".join(lines[:marks[0]])))] if headings else []
     for start, end in zip(marks, [*marks[1:], len(lines)]):
