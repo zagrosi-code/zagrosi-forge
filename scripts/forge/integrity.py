@@ -12,6 +12,7 @@ from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 import hashlib
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -20,11 +21,13 @@ import subprocess
 import tempfile
 from typing import Any
 
+from . import diffs as _diffs
 from . import markdown as _markdown
 from . import output as _output
 from . import storage as _storage
 
 RECORD = Path("implementation") / "code_review" / "integrity.json"
+BASE_RULE = "the commit the whole-change diff starts from: on a branch, its merge base with the branch it builds on"
 # A commit object id: SHA-1 or SHA-256.
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
@@ -50,7 +53,8 @@ SKIP = re.compile(
     r"|\bt\.Skip(?:f|Now)?\(|@(?:Disabled|Ignore)\b|\[Ignore\b|\b(?:Fact|Theory)\s*\([^)]*\bSkip\s*="
     r"|\bmarkTest(?:Skipped|Incomplete)\(|\bXCTSkip(?:If|Unless)?\b"
 )
-JS_SKIP = re.compile(r"\b(?:it|test|describe|context|suite|specify)\.(?:skip|skipIf|todo|fixme)\b|\bthis\.skip\("
+JS_SKIP = re.compile(r"\b(?:it|test|describe|context|suite|specify)\.(?:skip|skipIf|todo|fixme|fails?|failing)\b"
+                     r"|\bthis\.skip\("
                      r"|(?<![\w.$])x(?:it|test|describe|context|specify)\s*\(")
 # Rust tests also live in `#[cfg(test)]` modules of ordinary source files.
 RUST_IGNORE = re.compile(r"#\[ignore\b")
@@ -80,6 +84,9 @@ LINE_KINDS: dict[str, tuple[bool, tuple[tuple[re.Pattern[str], frozenset[str] | 
 ASSERTION = re.compile(
     r"\bassert\w*|\bexpect\s*\(|\.should\b|\bt\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\("
     r"|\b(?:require|assert)\.\w+\(|\bself\.fail\(|\bverify\(|\bXCTAssert\w*\("
+    # xUnit, NUnit and MSTest; FluentAssertions; GoogleTest; Catch2; Gomega; Kotest
+    r"|\bAssert\.\w+\(|\.Should\(|\b(?:EXPECT|ASSERT)_[A-Z_]+\(|\b(?:REQUIRE|CHECK)(?:_[A-Z_]+)?\(|\bExpect\("
+    r"|\bshould(?:Be|NotBe|Have|NotHave|Contain|NotContain|Throw|Match|StartWith|EndWith)\w*"
 )
 # A whole-line comment checks nothing, even when it holds an assertion.
 COMMENT = re.compile(r"\s*(?:#(?![!\[])|//|/\*|\*|--|;|%)")
@@ -89,16 +96,20 @@ WEAK_ASSERTION = re.compile(
     r"|\bexpect\.any(?:thing)?\(|\.toHaveBeenCalled\(\)|\bassert(?:True|False|IsNotNone|NotNull)\("
     r"|\.assert_called(?:_once)?\(\)|\bassert\.ok\(|\b(?:assert|require)\.(?:True|False|NotNil|NotEmpty)\("
     r"|^\s*assert\s+(?:not\s+)?[\w.]+(?:\(\))?\s*(?:,.*)?$|^\s*assert\s+.+\s+is\s+not\s+None\s*$"
+    r"|\bAssert\.(?:True|False|NotNull|IsTrue|IsFalse|IsNotNull)\(|\b(?:EXPECT|ASSERT)_(?:TRUE|FALSE)\("
 )
+NUMBER = r"\d[\d_]*(?:\.\d+)?"
+# Keys stand alone: `max-statements` and `request_timeout` are no coverage floor or test timeout.
 THRESHOLD = re.compile(
-    r"(?<!\w)(?P<key>(?:cov[_-])?fail[_-]under|min(?:imum)?[_-]coverage|coverage[_-]?threshold|threshold|target"
+    r"(?<!\w)(?<!\w-)(?P<key>(?:cov[_-])?fail[_-]under|min(?:imum)?[_-]coverage|coverage[_-]?threshold|threshold|target"
     r"|branches|functions|lines|statements|(?:test|hook|default|global)?[_-]?timeout(?:[_-]?(?:seconds|minutes|ms))?)"
-    r"[\"']?\s*[:=]\s*[\"']?(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>ms|s|m|h)?",
+    rf"[\"']?\s*[:=]\s*[\"']?(?P<value>{NUMBER}(?:\s*\*\s*{NUMBER})*)\s*(?P<unit>ms|s|m|h)?",
     re.IGNORECASE,
 )
+# Comment lines in the config formats scanned; `--` starts an option there, as in pytest's `addopts`.
+CONFIG_COMMENT = re.compile(r"\s*(?:#|;|//|/\*|\*\s)")
 SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
 
 class IntegrityError(Exception):
@@ -120,6 +131,9 @@ def _refuse(code: str) -> Generator[None, None, None]:
 class Hunk:
     removed: list[tuple[int, str]] = field(default_factory=list)
     added: list[tuple[int, str]] = field(default_factory=list)
+    # Each side's lines the hunk shows, context included, by number: what follows a marker.
+    old_side: dict[int, str] = field(default_factory=dict)
+    new_side: dict[int, str] = field(default_factory=dict)
     empties_file: bool = False
 
 
@@ -131,43 +145,12 @@ class FileChange:
     old_path: str | None = None
 
 
-def _unquote(token: str) -> str:
-    """Decode Git's C-style quoted path; unquoted paths pass through."""
-    if len(token) < 2 or token[0] != '"' or token[-1] != '"':
-        return token
-    body, out, index = token[1:-1], bytearray(), 0
-    while index < len(body):
-        if body[index] == "\\" and index + 1 < len(body):
-            octal = body[index + 1:index + 4]
-            if re.fullmatch(r"[0-7]{3}", octal):
-                out.append(int(octal, 8))
-                index += 4
-                continue
-            out.append(ESCAPES.get(body[index + 1], ord(body[index + 1]) & 0xFF))
-            index += 2
-            continue
-        out.extend(body[index].encode())
-        index += 1
-    return out.decode("utf-8", "replace")
-
-
 def _side_path(text: str) -> str | None:
     """A `--- a/x`, `+++ b/x` or rename path; Git appends a tab to unquoted paths that contain spaces."""
-    text = _unquote(text.removesuffix("\t"))
+    text = _diffs.git_name(text.removesuffix("\t"))
     if text == "/dev/null":
         return None
     return text[2:] if text.startswith(("a/", "b/")) else text
-
-
-def _header_path(rest: str) -> str:
-    """The path in `diff --git a/x b/x`; both sides match unless a rename line follows."""
-    if rest.startswith('"'):
-        end = re.match(r'"(?:[^"\\]|\\.)*"', rest)
-        return _side_path(end.group(0) if end else rest) or ""
-    middle = len(rest) // 2
-    if len(rest) % 2 and rest[middle] == " " and rest[2:middle] == rest[middle + 3:]:
-        return rest[2:middle]
-    return rest.rpartition(" b/")[2]
 
 
 def _lines(text: str) -> list[str]:
@@ -190,19 +173,23 @@ def parse_diff(text: str) -> list[FileChange]:
             marker, content = line[:1], line[1:]
             if marker == "-" and old_left > 0:
                 hunk.removed.append((old_line, content))
+                hunk.old_side[old_line] = content
                 old_line, old_left = old_line + 1, old_left - 1
                 continue
             if marker == "+" and new_left > 0:
                 hunk.added.append((new_line, content))
+                hunk.new_side[new_line] = content
                 new_line, new_left = new_line + 1, new_left - 1
                 continue
             # `diff.suppressBlankEmpty` prints a blank context line without its space.
             if marker in {" ", ""} and old_left > 0 and new_left > 0:
+                hunk.old_side[old_line] = hunk.new_side[new_line] = content
                 old_line, new_line, old_left, new_left = old_line + 1, new_line + 1, old_left - 1, new_left - 1
                 continue
             old_left = new_left = 0
         if line.startswith("diff --git "):
-            current = FileChange(_header_path(line[len("diff --git "):]))
+            # Rename and `---`/`+++` lines name the file when spaces leave the header ambiguous.
+            current = FileChange(_diffs.header_name(line[len("diff --git "):]) or "")
             changes.append(current)
             hunk = None
         elif current is None:
@@ -270,8 +257,8 @@ def _patterns(path: str, file_class: str | None) -> dict[str, list[re.Pattern[st
     return {kind: patterns for kind, patterns in found.items() if patterns}
 
 
-def _quoted(text: str, index: int) -> bool:
-    """Whether `index` falls inside a string literal on its line; nothing after a comment start counts as quoted."""
+def _context(text: str, index: int) -> str:
+    """What `index` falls in on its line: `string`, `comment` or `code`; a quote inside a comment opens nothing."""
     quote = None
     position = 0
     while position < index:
@@ -284,38 +271,56 @@ def _quoted(text: str, index: int) -> bool:
         elif char in "\"'`":
             quote = char
         elif char == "#" or text.startswith("//", position):
-            return False
+            return "comment"
         position += 1
-    return quote is not None
+    return "string" if quote else "code"
 
 
-def _marker_tokens(patterns: list[re.Pattern[str]], text: str) -> list[str]:
-    """Each marker outside string literals, with the rest of its line, so widening its arguments is no move."""
-    return [" ".join(text[match.start():].split()) for pattern in patterns for match in pattern.finditer(text)
-            if not _quoted(text, match.start())]
+def _normalized(text: str | None) -> str:
+    return " ".join(text.split()) if text else ""
 
 
-def _line_flags(change: FileChange, file_class: str | None, markers: dict[str, Counter[str]]) -> list[dict[str, Any]]:
-    """Pattern kinds on added lines; a marker the change removes elsewhere, unchanged, moved."""
-    flags = []
-    for kind, patterns in _patterns(change.path, file_class).items():
-        available = markers[kind]
-        for hunk in change.hunks:
-            for number, text in hunk.added:
-                fresh = False
-                for token in _marker_tokens(patterns, text):
-                    if available[token]:
-                        available[token] -= 1
+def _markers(patterns: list[re.Pattern[str]], text: str, following: str | None) -> tuple[tuple[str, ...], str] | None:
+    """A line's markers outside string literals, each with the rest of its line so widening its arguments is new,
+    and the line's identity: the whole line, plus the next one when the markers stand alone above it."""
+    found = [match for pattern in patterns for match in pattern.finditer(text) if _context(text, match.start()) != "string"]
+    if not found:
+        return None
+    alone = not re.search(r"\w", text[:min(match.start() for match in found)])
+    return (tuple(sorted(_normalized(text[match.start():]) for match in found)),
+            _normalized(text) + ("\n" + _normalized(following) if alone else ""))
+
+
+def _new_markers(classes: list[tuple[FileChange, str | None]]) -> list[list[tuple[str, int, str]]]:
+    """Each file's added marker lines that no removed one pays for. In its own hunk, a removed line with the same
+    markers pays, so code beside a marker may change; elsewhere, only a removed line with the same identity."""
+    pending: list[tuple[int, str, int, str, str]] = []
+    spare: dict[str, Counter[str]] = {kind: Counter() for kind in LINE_KINDS}
+    for index, (change, file_class) in enumerate(classes):
+        for kind, patterns in _patterns(change.path, file_class).items():
+            for hunk in change.hunks:
+                removed = [found for number, text in hunk.removed
+                           if (found := _markers(patterns, text, hunk.old_side.get(number + 1)))]
+                for number, text in hunk.added:
+                    if (found := _markers(patterns, text, hunk.new_side.get(number + 1))) is None:
+                        continue
+                    if (same := next((item for item in removed if item[0] == found[0]), None)) is not None:
+                        removed.remove(same)
                     else:
-                        fresh = True
-                if fresh:
-                    flags.append(_flag(kind, change.path, number, text, LINE_KINDS[kind][0]))
-    return flags
+                        pending.append((index, kind, number, text, found[1]))
+                spare[kind].update(identity for _, identity in removed)
+    new: list[list[tuple[str, int, str]]] = [[] for _ in classes]
+    for index, kind, number, text, identity in pending:
+        if spare[kind][identity]:
+            spare[kind][identity] -= 1
+        else:
+            new[index].append((kind, number, text))
+    return new
 
 
 def _assertions(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     return [(number, text.strip()) for number, text in lines if not COMMENT.match(text)
-            and any(not _quoted(text, match.start()) for match in ASSERTION.finditer(text))]
+            and any(_context(text, match.start()) != "string" for match in ASSERTION.finditer(text))]
 
 
 def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter[str]) -> list[dict[str, Any]]:
@@ -341,28 +346,54 @@ def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter
 
 
 def _limit(match: re.Match[str]) -> float:
-    return float(match["value"]) * SECONDS.get((match["unit"] or "").lower(), 1.0)
+    value = math.prod(float(factor.replace("_", "")) for factor in match["value"].split("*"))
+    return value * SECONDS.get((match["unit"] or "").lower(), 1.0)
+
+
+Limit = tuple[str, float, int, str]
+
+
+def _pair(removed: list[Limit], added: list[Limit], pairs: list[tuple[Limit, Limit]]) -> list[Limit]:
+    """Pair each removed limit with the first added one of its key, which leaves `added`; return the unpaired."""
+    unpaired = []
+    for item in removed:
+        if (match := next((candidate for candidate in added if candidate[0] == item[0]), None)) is None:
+            unpaired.append(item)
+        else:
+            added.remove(match)
+            pairs.append((item, match))
+    return unpaired
 
 
 def _threshold_flags(change: FileChange) -> list[dict[str, Any]]:
-    """Pair each removed limit with the next added one of its key: floors loosen when lowered or removed;
-    timeouts and codecov's allowed drop (`threshold`) when raised or removed."""
-    def limits(lines: list[tuple[int, str]]) -> list[tuple[str, float, int, str]]:
+    """Pair each removed limit with an added one of its key, within its hunk first: floors loosen when lowered or
+    removed; timeouts and codecov's allowed drop (`threshold`) when raised or removed. Comments set no limit."""
+    def limits(lines: list[tuple[int, str]]) -> list[Limit]:
         return [(match["key"].lower().replace("-", "_"), _limit(match), number, text)
-                for number, text in lines for match in THRESHOLD.finditer(text)]
+                for number, text in lines if not CONFIG_COMMENT.match(text)
+                for match in THRESHOLD.finditer(text) if _context(text, match.start()) != "comment"]
 
-    added = limits([line for hunk in change.hunks for line in hunk.added])
-    flags = []
-    for key, before, number, text in limits([line for hunk in change.hunks for line in hunk.removed]):
-        replacement = next((item for item in added if item[0] == key), None)
-        if replacement is None:
-            flags.append(_flag("threshold-loosened", change.path, number, text))
-            continue
-        added.remove(replacement)
-        after = replacement[1]
+    pairs: list[tuple[Limit, Limit]] = []
+    removed: list[Limit] = []
+    added: list[Limit] = []
+    for hunk in change.hunks:
+        hunk_added = limits(hunk.added)
+        removed.extend(_pair(limits(hunk.removed), hunk_added, pairs))
+        added.extend(hunk_added)
+    flags = [_flag("threshold-loosened", change.path, number, text) for _, _, number, text in _pair(removed, added, pairs)]
+    for (key, before, _, _), (_, after, number, text) in pairs:
         if after > before if "timeout" in key or key == "threshold" else after < before:
-            flags.append(_flag("threshold-loosened", change.path, replacement[2], replacement[3]))
+            flags.append(_flag("threshold-loosened", change.path, number, text))
     return flags
+
+
+def _leaves_suite(old: str, new: str) -> bool:
+    """Whether a renamed test leaves its runner's collection: out of test paths, to a name without a test pattern
+    such as `test_*.py` or `*.test.ts`, or into Go's ignored `testdata` folders."""
+    old_path, new_path = PurePosixPath(old), PurePosixPath(new)
+    return (_file_class(new) != "test"
+            or (_markdown.is_test_path(old_path.name) and not _markdown.is_test_path(new_path.name))
+            or ("testdata" in new_path.parts[:-1] and "testdata" not in old_path.parts[:-1]))
 
 
 def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
@@ -370,28 +401,24 @@ def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
     classes = [(change, _file_class(change.path)) for change in changes]
     removed_texts: set[str] = set()
     moved: Counter[str] = Counter()
-    markers: dict[str, Counter[str]] = {kind: Counter() for kind in LINE_KINDS}
     for change, file_class in classes:
         if file_class == "test":
             removed_texts.update(text for hunk in change.hunks for _, text in _assertions(hunk.removed))
             moved.update(text for hunk in change.hunks for _, text in _assertions(hunk.added))
-        for kind, patterns in _patterns(change.path, file_class).items():
-            markers[kind].update(token for hunk in change.hunks for _, text in hunk.removed
-                                 for token in _marker_tokens(patterns, text))
+    new_markers = _new_markers(classes)
     flags: list[dict[str, Any]] = []
-    for change, file_class in classes:
+    for (change, file_class), markers in zip(classes, new_markers, strict=True):
         found: list[dict[str, Any]] = []
         old_path = change.old_path or change.path
         if file_class == "test" and change.status == "D":
             found.append(_flag("test-deleted", change.path, None, ""))
         elif file_class == "test" and any(hunk.empties_file for hunk in change.hunks):
             found.append(_flag("test-emptied", change.path, None, ""))
+        elif old_path != change.path and _file_class(old_path) == "test" and _leaves_suite(old_path, change.path):
+            found.append(_flag("test-deleted", old_path, None, f"renamed to {change.path}"))
         elif file_class == "test":
             found.extend(_assertion_flags(change, removed_texts, moved))
-        elif old_path != change.path and _file_class(old_path) == "test":
-            found.append(_flag("test-deleted", old_path, None, f"renamed to {change.path}"))
-        if change.status != "D":
-            found.extend(_line_flags(change, file_class, markers))
+        found.extend(_flag(kind, change.path, number, text, LINE_KINDS[kind][0]) for kind, number, text in markers)
         if file_class == "config":
             found.extend(_threshold_flags(change))
         flags.extend(sorted(found, key=lambda flag: (flag["line"] or 0, flag["kind"])))
@@ -441,12 +468,12 @@ def _resolve_base(target_dir: Path, revision: str) -> str:
     commit = result.stdout.decode("ascii", "replace").strip() if result is not None else ""
     if result is None or result.returncode or not COMMIT_ID.fullmatch(commit):
         raise IntegrityError("integrity-unknown-base",
-                             f"Base {revision!r} is not a commit here; pass --base with the commit the work started on.")
+                             f"Base {revision!r} is not a commit here; pass --base with {BASE_RULE}.")
     ancestor = _git(target_dir, "merge-base", "--is-ancestor", commit, "HEAD")
     if ancestor.returncode == 1:
         raise IntegrityError("integrity-base-not-ancestor",
                              f"Base {revision!r} is not an ancestor of HEAD, so newer work there would look removed; "
-                             f"pass --base with the output of git merge-base HEAD {revision}.")
+                             f"pass --base with {BASE_RULE}.")
     if ancestor.returncode:
         raise IntegrityError("integrity-git-failed", f"Git could not compare {revision!r} with HEAD: {_stderr(ancestor)}")
     return commit
@@ -465,27 +492,33 @@ def _excluded(planning_dir: Path, target_dir: Path) -> tuple[str, ...]:
 
 def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = ()) -> list[FileChange]:
     """Changes from base to the working tree; untracked files Git does not ignore count as added."""
+    from .mutable_inputs import _IGNORED_SOURCE_DIRECTORIES
+
     listed = _git(target_dir, "ls-files", "-z", "--others", "--exclude-standard")
     index = _git(target_dir, "rev-parse", "--git-path", "index")
     for result in (listed, index):
         if result.returncode:
             raise IntegrityError("integrity-git-failed", f"Git could not list the change: {_stderr(result)}")
+    # Like receipts, skip dependency and tool folders such as an unignored `venv/`.
     untracked = [name for name in listed.stdout.split(b"\0") if name
-                 and not (text := name.decode("utf-8", "replace")).startswith(excluded) and _file_class(text)]
+                 and not (text := name.decode("utf-8", "replace")).startswith(excluded) and _file_class(text)
+                 and _IGNORED_SOURCE_DIRECTORIES.isdisjoint(text.split("/")[:-1])]
     with tempfile.TemporaryDirectory() as scratch:
         # Intent-to-add entries in a scratch copy of the index let rename detection pair files moved without
         # `git add`; the real index stays untouched.
         scratch_index = Path(scratch) / "index"
         with _refuse("integrity-git-failed"):
             shutil.copyfile(target_dir / index.stdout.decode("utf-8", "replace").strip(), scratch_index)
-        env = {**os.environ, "GIT_INDEX_FILE": str(scratch_index)}
+        # Pairing works per hunk, so neither `GIT_DIFF_OPTS` nor `diff.interHunkContext` may widen or merge them.
+        env = {**{key: value for key, value in os.environ.items() if key != "GIT_DIFF_OPTS"},
+               "GIT_INDEX_FILE": str(scratch_index)}
         if untracked:
             added = _git(target_dir, "--literal-pathspecs", "-c", "core.splitIndex=false", "add", "--intent-to-add",
                          "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=b"\0".join(untracked))
             if added.returncode:
                 raise IntegrityError("integrity-git-failed", f"Git could not list untracked files: {_stderr(added)}")
         diff = _git(target_dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=1",
-                    "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--", env=env)
+                    "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--", env=env)
     if diff.returncode:
         raise IntegrityError("integrity-git-failed", f"Git could not diff the change: {_stderr(diff)}")
     return [change for change in parse_diff(diff.stdout.decode("utf-8", "replace"))
@@ -508,14 +541,21 @@ def _load_record(planning_dir: Path) -> dict[str, Any]:
     return record
 
 
-def _recorded_base(planning_dir: Path, record: dict[str, Any]) -> str | None:
+def _setup_base(planning_dir: Path) -> str | None:
+    """The commit the first `implement-setup` recorded, when it recorded one."""
     from .state import load_implementation_config
 
-    if record.get("base"):
-        return record["base"]
     with _refuse("integrity-invalid-config"):
         base = load_implementation_config(planning_dir).get("base_commit")
     return base if isinstance(base, str) and base else None
+
+
+def _moved(setup_base: str | None, base: str) -> list[dict[str, Any]]:
+    """Scanning from another commit than setup's leaves part of the change unscanned, so that needs a reason too."""
+    if setup_base is None or base == setup_base:
+        return []
+    return _identify([_flag("base-moved", ".", None, f"Scan base moved from {setup_base[:12]} to {base[:12]}",
+                            identity=f"{setup_base} {base}")])
 
 
 def _report(planning_dir: Path, base: str, flags: list[dict[str, Any]], record: dict[str, Any]) -> dict[str, Any]:
@@ -536,13 +576,14 @@ def postflight_report(planning_dir: Path, target_dir: Path) -> dict[str, Any] | 
     """The final gate's scan, or None when no base was ever recorded (older plans, non-Git targets)."""
     try:
         record = _load_record(planning_dir)
-        base = _recorded_base(planning_dir, record)
+        setup_base = _setup_base(planning_dir)
+        base = record.get("base") or setup_base
         if base is None:
             return None
         _require_work_tree(target_dir)
         base = _resolve_base(target_dir, base)
-        return _report(planning_dir, base, scan(collect_changes(target_dir, base, _excluded(planning_dir, target_dir))),
-                       record)
+        flags = scan(collect_changes(target_dir, base, _excluded(planning_dir, target_dir)))
+        return _report(planning_dir, base, _moved(setup_base, base) + flags, record)
     except IntegrityError as exc:
         return {"success": False, "error_code": exc.code, "error": str(exc)}
 
@@ -561,12 +602,13 @@ def integrity_scan(args: argparse.Namespace) -> int:
                 with _refuse("integrity-write-failed"):
                     stack.enter_context(_storage.file_lock(planning_dir / RECORD))
             record = _load_record(planning_dir)
-            base = args.base or _recorded_base(planning_dir, record)
+            setup_base = _setup_base(planning_dir)
+            base = args.base or record.get("base") or setup_base
             if base is None:
-                raise IntegrityError("integrity-no-base", "No base commit is recorded for this plan; pass --base with "
-                                                          "the commit the work started on.")
+                raise IntegrityError("integrity-no-base", f"No base commit is recorded for this plan; pass --base with "
+                                                          f"{BASE_RULE}.")
             base = _resolve_base(target_dir, base)
-            flags = scan(collect_changes(target_dir, base, _excluded(planning_dir, target_dir)))
+            flags = _moved(setup_base, base) + scan(collect_changes(target_dir, base, _excluded(planning_dir, target_dir)))
             by_id = {flag["id"]: flag for flag in flags}
             for flag_id, reason in args.justify:
                 if flag_id not in by_id:

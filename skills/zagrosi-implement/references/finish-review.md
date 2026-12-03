@@ -30,8 +30,10 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" integrity-scan --planning-dir 
 It flags skipped, focused, deleted or emptied tests, lost or loosened
 assertions, new suppressions, and lowered coverage or raised timeout limits
 since the commit the first `implement-setup` recorded. On `integrity-no-base`,
-or once the branch has merged newer upstream work, rerun with `--base` and the
-branch's merge base with that upstream; the scan saves it.
+or once the branch has merged or rebased onto newer upstream work, rerun with
+`--base` and the commit the saved diff starts from; the scan saves it. A base
+other than setup's adds a blocking `base-moved` flag, since the scan then skips
+part of the change.
 
 Give the reviewer:
 
@@ -97,7 +99,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" integrity-scan --planning-dir 
 ```
 
 The postflight's `test-integrity` gate fails while a blocking flag lacks one;
-a reverted flag needs none.
+a reverted flag needs none. Report each justified flag and its reason with the
+Finish summary.
 
 The rulings become a `review` event in `implementation/forge-progress.json`.
 Rulings newer than the integration receipt, whose `completed_at` is in

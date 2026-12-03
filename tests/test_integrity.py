@@ -373,7 +373,7 @@ def test_scan_skips_forge_records_when_the_plan_is_the_target(forge, capsys, rep
     (planning / "sections/test_helper.py").write_text("@pytest.mark.skip\n")
     add_skip(repo)
     code, payload = scan(forge, capsys, planning, repo, "--base", "HEAD")
-    assert [flag["path"] for flag in payload["flags"]] == ["tests/test_labels.py"]
+    assert code == 1 and [flag["path"] for flag in payload["flags"]] == ["tests/test_labels.py"]
 
 
 def finish(forge, capsys, planning, target):
@@ -471,11 +471,26 @@ def test_widened_markers_flag_but_edits_beside_them_do_not(forge):
 
 def test_moves_between_files_stay_silent(forge):
     assert forge.integrity.scan_diff(
-        diff("tests/test_big.py", (4, 2, 3, 0, ["-@pytest.mark.skip(reason=\"slow\")", "-    assert one() == 1"]))
+        diff("tests/test_big.py", (4, 3, 3, 0, ["-@pytest.mark.skip(reason=\"slow\")", "-def test_one():",
+                                                "-    assert one() == 1"]))
         + "diff --git a/tests/test_one.py b/tests/test_one.py\nnew file mode 100644\n"
           "--- /dev/null\n+++ b/tests/test_one.py\n@@ -0,0 +1,3 @@\n"
           "+@pytest.mark.skip(reason=\"slow\")\n+def test_one():\n+    assert one() == 1\n"
+        + diff("src/a.py", (3, 1, 2, 0, ["-    data = yaml.load(text)  # type: ignore"]))
+        + diff("src/b.py", (1, 0, 2, 1, ["+        data = yaml.load(text)  # type: ignore"]))
     ) == []
+
+
+def test_markers_pay_for_moves_only_with_their_code(forge):
+    # A suppression removed in one file pays for none on new code; a skip moved onto another test is new.
+    flags = forge.integrity.scan_diff(
+        diff("src/a.py", (1, 2, 1, 1, ["-import yaml  # type: ignore", " import os"]))
+        + diff("src/b.py", (4, 1, 4, 2, [" def fetch(url):", "+    return client.fetch(url)  # type: ignore"]))
+        + diff("tests/test_api.py", (2, 2, 2, 1, ['-@pytest.mark.skip(reason="flaky")', " def test_a():"]),
+               (10, 1, 9, 2, ['+@pytest.mark.skip(reason="flaky")', " def test_b():"]))
+    )
+    assert [(flag["kind"], flag["path"]) for flag in flags] == [
+        ("suppression", "src/b.py"), ("test-skip", "tests/test_api.py")]
 
 
 def test_test_files_renamed_out_of_the_suite_count_as_deleted(forge):
@@ -501,6 +516,9 @@ def test_test_files_renamed_out_of_the_suite_count_as_deleted(forge):
     ("scripts/run.sh", "# shellcheck disable=SC2086", "suppression"),
     ("cypress/e2e/login.cy.ts", "  it.only('logs in', () => {});", "test-focus"),
     ("src/lib.rs", "    #[ignore]", "test-skip"),
+    ("web/app.test.ts", "test.fail('times out', async () => {});", "test-skip"),
+    ("web/app.test.ts", "it.fails('rounds', () => {});", "test-skip"),
+    ("web/app.test.ts", "test.failing('rounds', () => {});", "test-skip"),
     ("tests/test_model.py", "    def fit(self, X, y):", None),
     ("tests/test_model.py", '    """Accept payload as any JSON value."""', None),
     ("src/lib.go", "// Accept payload as any value.", None),
@@ -555,3 +573,111 @@ def test_markers_and_assertions_inside_string_literals_stay_silent(forge):
         + diff("src/patterns.py", (1, 0, 2, 1, ['+SUPPRESSION = re.compile(r"eslint-disable|rubocop:disable")']))
     )
     assert [(flag["kind"], flag["text"]) for flag in flags] == [("suppression", "print('done')  # noqa: T201")]
+
+
+@pytest.mark.parametrize(("path", "line"), [
+    ("tests/CartTests.cs", "Assert.Equal(42, cart.Total);"),
+    ("tests/CartTests.cs", "cart.Total.Should().Be(42);"),
+    ("tests/add_test.cc", "EXPECT_EQ(Add(1, 2), 3);"),
+    ("tests/add_test.cc", "ASSERT_TRUE(ok);"),
+    ("tests/add_test.cpp", "REQUIRE(add(1, 2) == 3);"),
+    ("tests/add_test.cpp", "CHECK(add(1, 2) == 3);"),
+    ("pkg/cart_test.go", "Expect(total).To(Equal(42))"),
+    ("src/test/kotlin/CartTest.kt", "total shouldBe 42"),
+])
+def test_assertion_styles_across_languages(forge, path, line):
+    flags = forge.integrity.scan_diff(diff(path, (3, 1, 2, 0, [f"-    {line}"])))
+    assert [flag["kind"] for flag in flags] == ["assertion-removed"]
+
+
+def test_boolean_assertions_loosen_exact_ones_across_languages(forge):
+    flags = forge.integrity.scan_diff(
+        diff("tests/CartTests.cs", (3, 1, 3, 1, ["-    Assert.Equal(42, cart.Total);", "+    Assert.True(cart.Total > 0);"]))
+        + diff("tests/add_test.cc", (5, 1, 5, 1, ["-  EXPECT_EQ(Add(1, 2), 3);", "+  EXPECT_TRUE(Add(1, 2));"]))
+    )
+    assert [flag["kind"] for flag in flags] == ["assertion-loosened"] * 2
+
+
+def test_commented_out_limits_count_as_removed(forge):
+    flags = forge.integrity.scan_diff(
+        diff("pyproject.toml", (10, 1, 10, 1, ["-fail_under = 90", "+# fail_under = 90"]))
+        + diff(".github/workflows/ci.yml", (5, 1, 5, 1, ["-    timeout-minutes: 10", "+    # timeout-minutes: 10"]))
+        + diff("jest.config.js", (3, 1, 3, 1, ["-  testTimeout: 5000,", "+  // testTimeout: 5000,"]))
+    )
+    assert [(flag["kind"], flag["text"]) for flag in flags] == [
+        ("threshold-loosened", "fail_under = 90"), ("threshold-loosened", "timeout-minutes: 10"),
+        ("threshold-loosened", "testTimeout: 5000,")]
+
+
+def test_limits_pair_within_their_hunk_and_read_separators_products_and_ceilings(forge):
+    flags = forge.integrity.scan_diff(
+        diff(".github/workflows/ci.yml", (3, 0, 4, 2, ["+  lint:", "+    timeout-minutes: 5"]),
+             (20, 1, 22, 1, ["-    timeout-minutes: 10", "+    timeout-minutes: 60"]))
+        + diff("jest.config.js", (3, 1, 3, 1, ["-  testTimeout: 5000,", "+  testTimeout: 30 * 1000,"]))
+        + diff("playwright.config.ts", (4, 1, 4, 1, ["-  timeout: 10000,", "+  timeout: 60_000,"]))
+        + diff("pyproject.toml", (7, 1, 7, 1, ["-max-statements = 50", "+max-statements = 30"]))
+    )
+    assert [(flag["path"], flag["text"]) for flag in flags] == [
+        (".github/workflows/ci.yml", "timeout-minutes: 60"), ("jest.config.js", "testTimeout: 30 * 1000,"),
+        ("playwright.config.ts", "timeout: 60_000,")]
+
+
+def test_test_files_renamed_to_names_the_runner_skips_count_as_deleted(forge):
+    def rename(old, new):
+        return f"diff --git a/{old} b/{new}\nsimilarity index 100%\nrename from {old}\nrename to {new}\n"
+
+    flags = forge.integrity.scan_diff(
+        rename("tests/test_payment.py", "tests/payment_cases.py") + rename("tests/cart.test.ts", "tests/cart.ts")
+        + rename("pkg/x_test.go", "pkg/testdata/x_test.go") + rename("tests/test_a.py", "tests/unit/test_a.py"))
+    assert [(flag["kind"], flag["path"], flag["text"]) for flag in flags] == [
+        ("test-deleted", "tests/test_payment.py", "renamed to tests/payment_cases.py"),
+        ("test-deleted", "tests/cart.test.ts", "renamed to tests/cart.ts"),
+        ("test-deleted", "pkg/x_test.go", "renamed to pkg/testdata/x_test.go")]
+
+
+def test_scan_skips_untracked_dependency_folders(forge, capsys, tmp_path, repo):
+    planning = make_plan(tmp_path / "plan")
+    for path in ("venv/lib/python3.12/site-packages/pkg/mod.py", ".venv/lib/x.py", "node_modules/pkg/index.test.js"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("import os  # noqa\n")
+    code, payload = scan(forge, capsys, planning, repo, "--base", "HEAD")
+    assert code == 0 and payload["flags"] == [], payload["flags"]
+
+
+def test_scan_keeps_hunks_apart_whatever_the_diff_settings(forge, capsys, tmp_path, repo, monkeypatch):
+    planning = make_plan(tmp_path / "plan")
+    path = repo / "src/labels.py"
+    lines = ["import os  # noqa: F401", *(f"VALUE_{number} = {number}" for number in range(6)), "value = 1"]
+    path.write_text("\n".join(lines) + "\n")
+    git(repo, "commit", "-qam", "constants")
+    git(repo, "config", "diff.interHunkContext", "10")
+    monkeypatch.setenv("GIT_DIFF_OPTS", "--unified=10")
+    lines[0], lines[-1] = "import os", "value = load()  # noqa: F401"
+    path.write_text("\n".join(lines) + "\n")
+    code, payload = scan(forge, capsys, planning, repo, "--base", "HEAD")
+    assert code == 1 and [(flag["kind"], flag["text"]) for flag in payload["flags"]] == [
+        ("suppression", "value = load()  # noqa: F401")]
+
+
+def test_moving_the_base_off_the_setup_commit_needs_a_reason(forge, capsys, tmp_path, repo):
+    planning = make_plan(tmp_path / "plan")
+    base = setup(forge, capsys, planning, repo)["base_commit"]
+    add_skip(repo)
+    git(repo, "commit", "-qam", "skip a flaky test")
+    head = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    code, payload = scan(forge, capsys, planning, repo, "--base", "HEAD")
+    assert code == 1 and [flag["kind"] for flag in payload["flags"]] == ["base-moved"], payload
+    moved = payload["flags"][0]
+    assert moved["blocking"] and base[:12] in moved["text"] and head[:12] in moved["text"]
+
+    code, payload = finish(forge, capsys, planning, repo)
+    assert code == 1 and payload["blocking_gates"] == ["test-integrity"], payload["blocking_gates"]
+    assert scan(forge, capsys, planning, repo, "--justify", moved["id"], "Rebased onto main, scan from there.")[0] == 0
+    code, payload = invoke(forge, capsys, "postflight", "--phase", "implement", "--planning-dir", str(planning),
+                           "--sections-dir", str(planning / "sections"), "--target-dir", str(repo), "--depth", "lean",
+                           "--flight", "strict")
+    assert code == 0, payload["blocking_gates"]
+
+    # Back on the setup commit, the move needs no reason and the committed skip shows again.
+    code, payload = scan(forge, capsys, planning, repo, "--base", base)
+    assert code == 1 and [flag["kind"] for flag in payload["flags"]] == ["test-skip"]
