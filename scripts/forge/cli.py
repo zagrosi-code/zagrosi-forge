@@ -128,6 +128,7 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--for-detached", action="store_true", help="Prepare physical artifacts for detached implementation.")
     p.add_argument("--state-first", action="store_true", help="Opt into a lean plan kept as plan.md, status.json and notes.md.")
     p.add_argument("--review-mode", choices=["agent_review", "codex_review", "external_llm", "skip"], default="agent_review")
+    p.add_argument("--model", action="append", help="The model writing the plan: the ID the host reports, else the model passed, else host default; repeat for each. Saved when the plan is new.")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--sealed-tests", choices=["auto", "on", "off"],
                    help="Require acceptance tests sealed apart from the implementer; auto is on at standard and deep in Git.")
@@ -286,6 +287,8 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--test-file", action="append", dest="test_files", default=[])
     p.add_argument("--review-artifact", action="append", dest="review_artifacts", default=[])
     p.add_argument("--review-status", choices=["pass", "fixed", "blocked"])
+    p.add_argument("--model", action="append", help="The model that wrote the section: the ID the host reports, else the model passed, else host default; repeat for each.")
+    p.add_argument("--review-model", action="append", help="The section reviewer's model: the ID the host reports, else the model passed, else host default; repeat for each.")
     p.add_argument("--evidence-row", action="append", dest="evidence_rows", default=[], help="Detached canonical evidence binding as lower_snake_name=path.")
     p.add_argument("--verification", action="append", default=[])
     p.add_argument("--verification-outcome", choices=["passed", "failed", "timed_out", "skipped", "pending"])

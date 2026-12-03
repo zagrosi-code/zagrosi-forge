@@ -30,7 +30,7 @@ TEST_MANIFEST = {
     "test_cache_publication.py": "218df403a40b42fe170ee816d0dd5de2df7f58106ac79e7d4dd55983f0698aff",
     "test_capabilities.py": "b44acf631723c9f7f526576978f00f88751a042fb58d8e140eb478b348ed0de1",
     "test_ci_coverage.py": "37853b7c1c2d9e07556f38fbab01f5175ab8fca92660e4e8cc7a5fa054919bb6",
-    "test_claude_plugin.py": "92d5de882805ec0630f3c5ba673fde42a34f1ffa19864c9bec693472b8ed7d15",
+    "test_claude_plugin.py": "225532444c17ab0d44f4ba5b953fa73ba5cfd61c742cc05c04c4a3175e3dbc09",
     "test_cli_helper_timeouts.py": "410b8559e77456c2c296cadd7074b905792199c3f5547c58dab7ce90520d2153",
     "test_coding_trials.py": "287d4f8f9db65113e0ca76f04637283109a1b350e8bef26151cbd8b735f787e4",
     "test_compact_evaluations.py": "0b6c8c448711a03e7a6586fece8c99f18fd4ff902c6399af6977511f7346f9d1",
@@ -126,7 +126,7 @@ TEST_MANIFEST = {
     "test_release_identity.py": "6ee7de1817cd4c4896cb4c8ab6accd9a3e92f27be4800f398493aa47fe071f5f",
     "test_repository_paths.py": "3d8e63aa6ab85c4a5b7db1c0de6c3409a81f3f5ab831122333ebceeb2deece68",
     "test_required_delivery.py": "7a38db0eb7d4031e2686ca73d8f9e40900943c3618df73fad6ebc45028e45789",
-    "test_resume_context.py": "79d8df354e9bf2f57ca62b6aea008382de821127d447f6717d8aea4d86e84da8",
+    "test_resume_context.py": "8b170248ccb2f798e67c925b68a44b00540bc370d763c07f0c585f3163f042db",
     "test_resume_guidance.py": "b358aac5b938d7c1d95eba40968533331f8c552b91e31f06ad9641d6d1631443",
     "test_retry_trial.py": "7dc38231f6157837bf5c4f6c428bb974c84971415cd55d2de751077559194a74",
     "test_review_map.py": "063a1fae63cc07d366eea6a7431d2fb90683cb8a2809bf5e5f66a6c70f296e42",
@@ -177,7 +177,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "941efd1b0111f1952dcddebff42755a1e62b85c73c59ec4385f297c84e6d7ec0",
     "test_workflow_sequences.py": "47e7edfd4b22ec21f967eac961f124e9f827ae835ef7ea7676f5dd341cf76b08",
-    "test_zagrosi_skills.py": "1711cc773d43cbce0da4d798648aa1105f1d5c30bcf80017d69479f6256a0118"
+    "test_zagrosi_skills.py": "d0e3b598d85c6123436cca3f68ef262c3ebaf2cdb14b7bf7a4d0fbfce9f4ae7e"
 }
 # END TEST MANIFEST
 

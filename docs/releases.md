@@ -29,6 +29,14 @@
 
 No model trials were run for this release.
 
+## 0.7.21 — model tiers per role
+
+- [Providers](../skills/nicodeen/references/providers.md#model-tiers) map each delegated role to a model tier: Fast for locating code and bounded research, Mid for section review, and the most capable model for the whole-change review and its re-review, the section review of a one-section plan, which replaces it, Debug's `model` escalation, a Debug fix attempt after a failed one and the sealed acceptance-test author. A model the user names for a tier, in the request or in agent instructions such as `CLAUDE.md` or `AGENTS.md`, replaces the default.
+- Forge never swaps models silently: an unavailable or refused tier stops that step until the user decides, and a host that cannot choose a subagent's model runs its default, asking first when the user named one for that tier.
+- Records name the models that ran: the ID the host reports, else the model passed, else `host default`. `plan-setup --model` saves a new plan's planner; `implement-record-section --model` and `--review-model` save a section's writer and reviewer; `sealed-tests seal --author` names the test author's model. Each flag repeats when several models ran, and the record lists them all. A blank or unfilled value such as `<model>`, `{model}` or `${MODEL}` is refused as `invalid-model` before anything is written, with every bad flag named. State-first plans and detached implementation records keep their fixed formats: `plan-setup --state-first` and a detached `implement-record-section` refuse the flags as `model-not-recorded`. Records and configs without the flags keep their old shape.
+
+No model trials were run for this release.
+
 ## 0.7.20 — proof-weighted review map
 
 - New `review-map` helper command. For each changed code line it reports one status:

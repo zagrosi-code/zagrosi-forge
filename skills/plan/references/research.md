@@ -12,5 +12,6 @@ whose `retire_when` now holds so Finish can retire them.
 
 Delegate bounded questions; merge findings once. Wait for
 [delegated agents](../../nicodeen/references/providers.md#delegated-agents) before recording or editing what they inspect.
+Run them on the Fast [model tier](../../nicodeen/references/providers.md#model-tiers).
 Stop researching when remaining unknowns cannot change implementation. Ask only
 for unresolved material choices.
