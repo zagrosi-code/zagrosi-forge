@@ -423,7 +423,7 @@ def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract,
         findings.append(_quality.finding("medium", "missing-split-spec", f"Split spec is missing or empty: {split}/spec.md", spec_path))
         return
     if modern_contract:
-        _quality.add_budget_finding(findings, _markdown.word_count(spec_text), budgets["spec"], f"{split}/spec.md", "split-spec-too-large", spec_path)
+        _quality.add_budget_finding(findings, spec_text, budgets["spec"], f"{split}/spec.md", "split-spec-too-large", spec_path)
     spec_ids = set(_markdown.requirement_ids(spec_text))
     missing_owned = sorted(ownership.requirements[split] - spec_ids)
     if missing_owned:
@@ -451,20 +451,7 @@ def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract,
         )
     if has_table:
         _lint_spec_declarations(spec_text, spec_path, split, ownership, findings)
-    _quality.require_terms(
-        findings,
-        spec_text,
-        {
-            "acceptance-criteria": ["acceptance criteria", "done when", "success criteria"],
-            "scope": ["in scope", "out of scope", "non-goals"],
-            "testing": ["test", "tests", "verification"],
-            "dependencies": ["dependency", "dependencies", "depends on", "input", "output"],
-            "boundary": ["boundary", "owns", "ownership"],
-            "risks-or-stops": ["risk", "open question", "unknown", "assumption", "stop"],
-        },
-        spec_path,
-        "low",
-    )
+    _quality.add_term_findings(findings, spec_text, _policy.SPLIT_SPEC_TERMS, spec_path, "low")
 
 
 def lint_project_manifest(args: argparse.Namespace) -> int:
@@ -505,7 +492,7 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
     depth = project_artifact_depth(planning_dir, meta)
     budgets = _policy.PROJECT_WORD_BUDGETS[depth]
     if modern_contract:
-        _quality.add_budget_finding(findings, _markdown.word_count(text), budgets["manifest"], "Project manifest", "project-manifest-too-large", manifest_path)
+        _quality.add_budget_finding(findings, text, budgets["manifest"], "Project manifest", "project-manifest-too-large", manifest_path)
     if rows is None and compact_session:
         findings.append(
             _quality.finding(
@@ -530,18 +517,7 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
             )
         )
 
-    _quality.require_terms(
-        findings,
-        text,
-        {
-            "dependencies": ["dependency", "dependencies", "depends on", "blocks"],
-            "execution-order": ["execution order", "run order", "sequence"],
-            "parallelization": ["parallel", "concurrent"],
-            "zagrosi-plan-commands": ["$zagrosi-plan", "zagrosi-plan", "$deep-plan", "deep-plan"],
-            "cross-cutting-concerns": ["cross-cutting", "shared", "common"],
-        },
-        manifest_path,
-    )
+    _quality.add_term_findings(findings, text, _policy.PROJECT_MANIFEST_TERMS, manifest_path)
 
     for split in splits:
         _lint_split_spec(planning_dir, split, ownership, rows is not None, modern_contract, budgets, findings)

@@ -179,6 +179,36 @@ def markdown_h2_sections(text: str) -> list[tuple[str, str]]:
     return sections
 
 
+def largest_part(text: str) -> tuple[str, int] | None:
+    """Name the largest of two or more parts: ## sections, else ### sections, else paragraphs."""
+    lines = text.splitlines(keepends=True)
+    starts: dict[str, list[int]] = {"##": [], "###": [], "": []}
+    fence: tuple[str, int] | None = None
+    blank = True
+    for index, line in enumerate(lines):
+        if fence:
+            fence = None if markdown_fence_closes(line, *fence) else fence
+            continue
+        if blank and line.strip():
+            starts[""].append(index)
+        blank = not line.strip()
+        if opening := markdown_fence_opening(line):
+            fence = opening[:2]
+        elif heading := re.match(r"(#{2,3})[ \t]", line):
+            starts[heading[1]].append(index)
+    headings = starts["##"] or starts["###"]
+    marks = headings or starts[""]
+    parts = [("the text before the first heading", word_count("".join(lines[:marks[0]])))] if headings else []
+    for start, end in zip(marks, [*marks[1:], len(lines)]):
+        first = lines[start].strip()
+        if not headings and len(first) > 40:
+            first = first[:40].rsplit(" ", 1)[0].rstrip(" .,;:") + "..."
+        name = f"`{first}`" if headings else f'the paragraph starting "{first}"'
+        parts.append((name, word_count("".join(lines[start:end]))))
+    parts = [part for part in parts if part[1]]
+    return max(parts, key=lambda part: part[1]) if len(parts) > 1 else None
+
+
 def split_markdown_fences_with_closure(
     text: str,
 ) -> tuple[list[tuple[str, list[str], bool]], list[str]]:

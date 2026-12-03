@@ -457,7 +457,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=invoke_command, handler=('state', 'lint_implementation_state'))
 
     p = sub.add_parser("status", help=command_help("status"))
-    p.add_argument("--path", required=True)
+    p.add_argument("--path", "--planning-dir", dest="path", required=True)
     p.set_defaults(func=invoke_command, handler=('status', 'status'))
 
     p = sub.add_parser("commands", aliases=["help-commands"], help=command_help("commands"))

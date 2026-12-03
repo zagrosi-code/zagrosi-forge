@@ -140,7 +140,7 @@ def create_plan_scaffold(spec_file: Path, depth: str, *, detached: bool = False)
             section: (SCAFFOLD_MARKER + "\n# Draft: choose section boundaries before implementation\n\n"
                       "## Contract\n" + "\n".join(bodies) + "\n## Owned files\nTODO\n\n"
                       '## Compatibility\n```json\n{"version": 1, "mode": "TODO"}\n```\n\n'
-                      "## Evidence\nTODO\n\n## Review\nVerdict: blocked\nReviewed: TODO\n"),
+                      "## Evidence\nTODO\nRisk: TODO\nRollback: TODO\n\n## Review\nVerdict: blocked\nReviewed: TODO\n"),
         }
         index.parent.mkdir()
         for path, content in drafts.items():
