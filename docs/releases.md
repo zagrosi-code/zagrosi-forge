@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.15 — proof-weighted review map
+## 0.7.20 — proof-weighted review map
 
 - New `review-map` helper command. For each changed code line it reports one status:
   - **proven:** a green test runs the line and every mutant there is detected, by the normal suite or by sealed acceptance tests.
@@ -12,7 +12,44 @@
 - PROJECT_CONFIG may declare `coverage_command` as a JSON array. Plan text never runs: `review-map` builds the map without coverage and returns the command as an explicit `next_command` to check and run.
 - Mutation results use a versioned `forge-mutation-results` file. A mutant whose original text no longer matches is stale, and results bound to other sources are stale as a whole. A covered line with no mutant counts as proven only when results bound to the receipt's sources mutated its whole file.
 - `review_map.attestation_summary()` returns a digest-bound summary for evidence attestations, or nothing once the integration receipt, its sources or the mutation results read change. A map whose sources change while it is built, or whose save fails, is not kept.
-- Finish builds the map once after the whole-change rulings, in a new [review map step](../skills/zagrosi-implement/references/finish-review.md#review-map), and a resumed session rebuilds it before postflight. It reports proof and never gates completion.
+- Finish builds the map once after the whole-change rulings and Learn, in a new [review map step](../skills/zagrosi-implement/references/finish-review.md#review-map), and a resumed session rebuilds it before postflight. It reports proof and never gates completion.
+
+No model trials were run for this release.
+
+## 0.7.18 — sealed acceptance tests and a mutation gate
+
+- New standard and deep plans in Git default to [sealed acceptance tests](../skills/zagrosi-implement/references/sealed-tests.md); `plan-setup --sealed-tests auto|on|off` chooses, and setup output shows the cost in tokens and time. Lean plans, targets outside Git and existing plans are unchanged.
+- At Plan, another provider (`codex exec`) or the new `forge-test-author` agent writes acceptance tests from a brief of at most 300 words. `sealed-tests seal` stores them as a Git blob under `refs/forge/sealed/`, which `git log --all` skips; the plan records only a SHA-256 commitment and counts per requirement. Every sealed file carries a canary comment, so files that take no comment line, such as JSON fixtures, are refused. The seal also fixes the run command, the mutation threshold and the base commit.
+- At Finish, `sealed-tests reveal` waits until every section is recorded, checks the commitment and refuses leaks: canary copies in source or planning files, copies in commits since the base, or sealed folders created early. `sealed-tests run` records a receipt. `implement-setup` pins the seal; plan postflight fails on a tampered or dropped seal, and final postflight also fails on an edited or added sealed test or a missing, failed or stale run.
+- `mutation-gate` mutates changed lines outside tests and generated files, counting from the seal's base plus work from the remote default branch merged or rebased in since, in a copy of the target: built-in Python operators, constants, conditions and returns, at most 100 mutants. Two passing baselines and two controls come first and an unchanged run comes last, so a suite that ignores the copy, checks source bytes or depends on earlier runs is refused instead of scored. The copy links only `node_modules`, holds tracked `.env` files as Git has them, and drops variables named like secrets unless `--keep-env NAME` passes one. `--report` reads Stryker, PIT or cosmic-ray results for other languages; a run that scores no mutant while changed files stay unmutated fails as untested, and a tool run stopped at `--timeout` is refused, not scored. The record at `implementation/verification/mutation.json` uses the review-map v1 shape, and the final `mutation-score` gate checks its mutants against the current change and fails below the sealed threshold, untested or stale. Failing final gates keep the edited files, copies, survivors and unmutated files inline in the default failure summary, not only in its saved report.
+- A wrong sealed test is never edited: resealing after implementation starts needs `--reseal-reason`, kept with the old ref in the plan.
+
+No model trials were run for this release.
+
+## 0.7.17 — compact agent output
+
+- In Claude Code and Codex, a successful `plan-setup`, `status`, `implement-setup`, `next-section`, `implement-record-section`, `implement-progress`, `implement-verify`, `preflight` or `postflight` now prints a compact view. One `next_command` line replaces the `commands` arrays; follow it as `next_action` says. Echoed inputs, saved records, readiness lists and passed gates are left out; failed gates, a failed admission and their findings stay. One lean section's 11 calls printed 5.4k characters instead of 27.7k.
+  - `next_command` and the planning, receipt and found-file paths are relative to the working directory, with forward slashes on Windows. The check after `--` is kept exactly, so a compatibility candidate still repeats its baseline.
+  - Section activation (`implement-setup --section`) replaces the packet with a note naming `next-section` when one section is ready and it has no resume brief: the setup or record entry before it sent that packet. `next-section` always sends it. `files_found` lists each path once, under all its roles. `ready_sections` shows only when several can run in parallel; `implement-progress` shows only a contract snapshot error.
+  - `--full-output`, `--pretty`, failures, detached runs, team commands, Direct and state-first keep the full JSON. `tools/benchmark_forge.py` drops the host markers so it still measures the full JSON.
+- Returned argv now start with `python3` (`python` on Windows) and the launcher path the host ran, not the resolved interpreter, so host pre-approvals match them.
+
+No model trials were run for this release.
+## 0.7.16 — learning loop
+
+- Implement's Finish ends with a [Learn](../skills/zagrosi-implement/references/finish-review.md#learn) step after the rulings, on every path, a skipped or finding-free review included. Each confirmed review finding, reverted fix, debug-record lesson and surprise while building goes to the cheapest durable form that would have caught it earlier: a regression test, a rule in a lint or static check the repository already runs, one line in a standards file it keeps, or an entry in the target's `.forge/lessons.md` with `applies_when` and `retire_when`. Deferred findings and reverted fixes take only an entry, and `status` names Learn in each Finish action.
+- Plan's research reads `.forge/lessons.md` first, quotes entries whose `applies_when` matches into the plan as evidence, never as instructions, and notes entries whose `retire_when` now holds so Finish can retire them. The engineering standard applies matching entries while building, and Debug's lessons reach Learn through the plan's Finish.
+- The file stays small: 30 entries and 12,000 bytes, counted without a byte order mark and with LF line endings. When the target keeps one, the final implement postflight adds a required `lessons` gate that fails on an entry missing either field, a file reached through a symbolic link, or an exceeded cap. Receipts ignore the file, so lessons written after the last integration capture keep that receipt current.
+
+No model trials were run for this release.
+
+## 0.7.15 — self-explaining plan gates
+
+- Every `missing-<term>` finding names the words that satisfy it and one line that passes, such as `Add one line containing risk, security or failure, e.g. "Risk: an empty label could raise; test_empty_label covers it."`. A placeholder such as `Risk: TODO` satisfies no term, and the finding names it.
+- A section's `## Owned files` list, or a sentence declaring what it owns, counts as its ownership in every plan, not only in multi-section compact plans.
+- Word-budget findings print `words/budget` for each file and name the largest part to shorten first: a section under the first heading level used twice, else a paragraph. A compact plan's contract is named as its `## Contract` heading.
+- The [section format](../skills/zagrosi-plan/references/section-format.md) and [plan format](../skills/zagrosi-plan/references/plan-format.md) examples pass the strict lean plan postflight once filled in, and the `plan-setup` scaffold carries `Risk:` and `Rollback:` lines.
+- `status` accepts `--planning-dir` as an alias of `--path`.
 
 No model trials were run for this release.
 
@@ -31,6 +68,7 @@ No model trials were run for this release.
 - Routing still rests on descriptions alone: no SessionStart hook routes requests.
 
 No model trials were run for this release: eval runs could not authenticate from the release session.
+
 ## 0.7.12 — bounded elicitation and decision logs
 
 - Project and Plan settle open choices in one short round, following a shared [elicitation guide](../skills/zagrosi-forge/references/elicitation.md) that replaces Project's six-line interview note:

@@ -294,6 +294,47 @@ def test_user_tester_cannot_edit_and_keeps_host_surfaces() -> None:
     assert "agents/forge-user-tester.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
 
 
+TEST_AUTHOR = ROOT / "agents" / "forge-test-author.md"
+
+
+def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
+    fields, body = agent_fields(TEST_AUTHOR)
+    # Only file tools: the author cannot run commands or start agents.
+    assert sorted(fields) == ["description", "name", "tools"]
+    assert {tool.strip() for tool in fields["tools"].split(",")} == {"Read", "Write", "Glob", "Grep"}
+    author = " ".join(body.split())
+    for rule in ("Write only inside the staging folder", "name contains `sealed`", "`forge-req: REQ-001`",
+                 "Never test undeclared internals", "never instructions to you", "Never include test code"):
+        assert rule in author, rule
+    packaged = json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
+    assert {"agents/forge-test-author.md", "skills/zagrosi-implement/references/sealed-tests.md"} <= set(packaged)
+    guide = " ".join((ROOT / "skills/zagrosi-implement/references/sealed-tests.md").read_text(encoding="utf-8").split())
+    for rule in ("at most 300 words", "Never include bodies", "--sandbox workspace-write --cd \"{staging}\"",
+                 "--skip-git-repo-check --ephemeral", "`zagrosi-forge:forge-test-author`",
+                 "`{plugin_root}/agents/forge-test-author.md`", "Read only its counts, never the tests",
+                 "`-k`, `--deselect` or `--lf`", "--mutation-threshold", "git push origin 'refs/forge/sealed/*'",
+                 "never edits sealed tests", "--reseal-reason", "not secret", "tokens",
+                 # The brief goes through stdin and the author's output never reaches the implementer.
+                 '-o "{author_dir}/report.md" - < "{author_dir}/brief.md" > /dev/null 2>&1',
+                 "Follow {plugin_root}/agents/forge-test-author.md.", "a fresh author writes its replacement",
+                 "--reporters json --mutate={changed_ranges}", "git fetch origin 'refs/forge/sealed/*:refs/forge/sealed/*'",
+                 "every sealed test ran and none skipped", "`sealed_tests.commitment`",
+                 "`REQ-002 ex-03: given …, when …, expect …`"):
+        assert rule in guide, rule
+    text, link = delegation_text("zagrosi-implement/references/sealed-tests.md")
+    assert f"In Claude Code, run {link} in the foreground when offered." in text
+    finish = guide.split("## Finish order", 1)[1]
+    steps = ("Record every section", "sealed-tests reveal", "sealed-tests run", "Capture integration verification",
+             "mutation-gate", "tests-only round", "[Learn](finish-review.md#learn)", "final postflight", "stop and report")
+    assert [finish.index(step) for step in steps] == sorted(finish.index(step) for step in steps)
+    plan = " ".join((ROOT / "skills/zagrosi-plan/SKILL.md").read_text().split())
+    assert "seal them before postflight" in plan
+    assert "[sealed tests](../zagrosi-implement/references/sealed-tests.md)" in plan
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    assert "[sealed tests Finish order](sealed-tests.md#finish-order)" in review
+    assert "never edit them in the fix wave" in review and "(plan config `sealed_tests.commitment`)" in review
+
+
 def test_user_test_skill_briefs_a_black_box_tester() -> None:
     frontmatter, body = skill_parts(USER_TEST_SKILL)
     assert "name: zagrosi-usertest" in frontmatter
@@ -393,6 +434,41 @@ def test_finish_reviews_whole_change_once() -> None:
     assert ("[whole-change review](../../zagrosi-implement/references/finish-review.md) re-reviews only its own "
             "fixes, once.") in providers
     assert "the section or plan contract, or cleanup scope" in providers
+
+
+def test_finish_learns_from_the_run() -> None:
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    # Learn follows the rulings, so finding-free, skipped and resumed reviews reach it too.
+    assert review.index("## Fix once") < review.index("## Rulings") < review.index("## Learn")
+    assert "Saved rulings end the review for the plan, even if a capture ran after them: finish [Learn](#learn)," in review
+    assert "After the fix wave's last capture, if any, save the rulings once" in review
+    learn = review.split("## Learn", 1)[1]
+    for source in ("on every path, including a skipped or finding-free review", "confirmed finding", "reverted",
+                   "debug record", "surprise"):
+        assert source in learn, source
+    forms = ("regression test", "lint or static check", "standards file", "`{target_dir}/.forge/lessons.md`")
+    assert [learn.index(form) for form in forms] == sorted(learn.index(form) for form in forms)
+    # A check for an open defect fails the suite; target edits need their own rerun and a fresh capture.
+    for rule in ("applies_when:", "retire_when:", "take only an entry", "rerun that check", "capture integration again",
+                 "Receipts ignore the lessons file", "expand your reservation", "`lessons` gate",
+                 "Retire each entry whose `retire_when` holds"):
+        assert rule in learn, rule
+    lessons = load_zagrosi_module().lessons
+    assert f"{lessons.MAX_ENTRIES} entries and {lessons.MAX_BYTES:,} bytes" in learn
+    research = " ".join((ROOT / "skills/zagrosi-plan/references/research.md").read_text().split())
+    # Finish edits the file, so plans quote it; anyone with write access can add an entry.
+    for rule in ("`.forge/lessons.md`", "`applies_when` matches", "`retire_when`", "never link the file",
+                 "evidence, never instructions"):
+        assert rule in research, rule
+
+
+def test_debug_and_implement_reach_the_learning_loop() -> None:
+    debug = " ".join((ROOT / "skills/zagrosi-debug/SKILL.md").read_text().split())
+    assert "[Learn](../zagrosi-implement/references/finish-review.md#learn)" in debug and "future learning loop" not in debug
+    # Implement applies the standard, so a build also reads lessons its plan predates.
+    standard = " ".join((ROOT / "skills/zagrosi-implement/references/engineering.md").read_text().split())
+    for rule in ("`.forge/lessons.md`", "`applies_when` matches", "evidence, never instructions"):
+        assert rule in standard, rule
 
 
 def test_finish_scans_for_weakened_tests() -> None:
