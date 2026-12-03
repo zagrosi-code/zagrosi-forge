@@ -148,7 +148,8 @@ def test_non_utf8_tracked_names_leave_the_gate_working(tmp_path):
     repo = released_repo(tmp_path)
     blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], input=b"x\n", cwd=repo,
                           capture_output=True, check=True).stdout.decode().strip()
-    git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{os.fsdecode(b'docs/caf\xe9.md')}")
+    name = os.fsdecode(b"docs/caf\xe9.md")
+    git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
     git(repo, "commit", "-qm", "Add a Latin-1 name")  # index only: some file systems refuse the name
     git(repo, "branch", "-f", "base")
     (repo / "tests").mkdir()
