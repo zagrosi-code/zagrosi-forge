@@ -52,8 +52,9 @@ def statement(repo: Path) -> dict:
 
 
 def rewrite(repo: Path, change) -> None:
+    """Apply `change` to the parsed statement and commit it."""
     data = statement(repo)
-    change(data["predicate"])
+    change(data)
     (repo / STATEMENT).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     commit(repo, "edit statement")
 
@@ -80,15 +81,17 @@ def test_build_writes_statement_bound_to_tree(runtime, tmp_path):
     assert runtime.attestation._private_paths({"a": ["/home/u/x", "rel"], "b": "/homeless"}, ("/home/u",)) == ["/a/0"]
 
 
-def refused(runtime, repo: Path, code: str, words: str) -> None:
+def refused(runtime, repo: Path, code: str, words: str) -> dict:
     """Build refuses with `code`, and its message names the next step."""
     status, result = build(runtime, repo)
     assert status == 1 and result["error_code"] == code and words in result["error"], result
+    return result
 
 
 def test_build_refuses_until_the_run_is_finished(runtime, tmp_path):
     repo = new_repository(tmp_path / "repo")
-    refused(runtime, repo, "incomplete-sections", "in the checkout where the sections ran")
+    assert refused(runtime, repo, "incomplete-sections", "in the checkout where the sections ran")[
+        "remaining_sections"] == [SECTION]
     record_section(runtime, repo)
     commit(repo)
     refused(runtime, repo, "stale-integration", "implement-verify without --section")
@@ -118,6 +121,10 @@ def naive_red_time(repo: Path) -> None:
     ("failed-integration", "failed-integration", "implement-verify without --section"),
     ("untracked-record", "untracked-record", ""), ("linked-evidence", "invalid-evidence-path", ""),
     ("comma-in-plan-name", "invalid-evidence-path", ""), ("naive-red-time", "invalid-record", ""),
+    ("ignored-evidence", "invalid-evidence-path", "Git ignores .forge/evidence/"),
+    ("wrong-case", "invalid-evidence-path", "as Git does: planning/feature"),
+    ("failure-after-integration", "stale-integration", "after the integration run"),
+    ("malformed-config", "invalid-record", ""),
 ])
 def test_build_refuses_with_code(runtime, tmp_path, case, code, words):
     repo, plan = tmp_path / "repo", PLAN
@@ -153,6 +160,21 @@ def test_build_refuses_with_code(runtime, tmp_path, case, code, words):
         finished_repository(runtime, repo)
         naive_red_time(repo)
         commit(repo)
+    elif case == "ignored-evidence":
+        finished_repository(runtime, repo, ignore=".forge/\n")
+    elif case == "wrong-case":
+        new_repository(repo)
+        plan = PLAN.capitalize()
+        if not (repo / plan).is_dir():
+            pytest.skip("Only case-insensitive file systems find a folder under another case")
+    elif case == "failure-after-integration":
+        finished_repository(runtime, repo)
+        check(runtime, repo, 1, "--section", SECTION)
+        commit(repo)
+    elif case == "malformed-config":
+        finished_repository(runtime, repo)
+        (repo / PLAN / "implementation/zagrosi_implement_config.json").write_text("{")
+        commit(repo)
     else:
         new_repository(repo)
         index = repo / PLAN / "sections/index.md"
@@ -162,7 +184,9 @@ def test_build_refuses_with_code(runtime, tmp_path, case, code, words):
             (tmp_path / "brief.md").write_text((repo / PLAN / "spec.md").read_text())
             index.write_text(index.read_text().replace('"source": "spec.md"', '"source": "../../../brief.md"'))
         commit(repo)
-    result = build(runtime, repo, plan)
+    # Without --target-dir, build reads the target from the plan's configuration.
+    target = () if case == "malformed-config" else ("--target-dir", str(repo))
+    result = run(runtime, "attest-build", "--planning-dir", str(repo / plan), *target)
     assert result[0] == 1 and result[1]["error_code"] == code and words in result[1]["error"], result
 
 
@@ -237,6 +261,57 @@ def test_pretty_reports_name_each_statement(runtime, copy, capsys):
     assert runtime.output.format_pretty(built).splitlines() == [
         "ZAGROSI FORGE ATTESTATION", "Status: PASS", "Statement: s.intoto.json", "Tree: abc", "Sections: one",
         "Warning: private-path: /a"]
+    for details, line in (({"paths": ["hidden.py", "b.py"]}, "Paths: hidden.py, b.py"),
+                          ({"remaining_sections": [SECTION], "pending_sections": []}, f"Remaining Sections: {SECTION}")):
+        refusal = {"success": False, "error_code": "dirty-worktree", "error": "Commit them.", **details}
+        assert line in runtime.output.format_pretty(refusal).splitlines()
+
+
+def test_verify_reports_an_empty_statement_path_per_statement(runtime, copy):
+    code, result = run(runtime, "attest-verify", "--target-dir", str(copy), "--statement", "")
+    assert code == 1 and result["statements"][0]["errors"][0].startswith("invalid-statement"), result
+
+
+def test_statement_names_hold_regular_files_only(runtime, copy):
+    """A link or submodule at a statement name would drop out of the attested tree."""
+    symlink(copy / ".forge/evidence/linked.intoto.json", "../../source.py", directory=False)
+    commit(copy, "link at a statement name")
+    code, result = verify(runtime, copy)
+    assert code == 1 and result["error_code"] == "invalid-evidence-path", result
+
+
+def test_trees_holding_a_symlinked_gitignore_still_hash(runtime, tmp_path):
+    """Git's fsck refuses such trees as new objects; the source tree only hashes what Git already holds."""
+    repo = new_repository(tmp_path / "repo")
+    (repo / ".gitignore").unlink(missing_ok=True)
+    symlink(repo / ".gitignore", "source.py", directory=False)
+    commit(repo, "linked ignore file")
+    record_section(runtime, repo)
+    finish(runtime, repo)
+    commit(repo, "implementation")
+    assert build(runtime, repo)[0] == 0
+    commit(repo, "evidence")
+    code, result = verify(runtime, repo)
+    assert code == 0, result
+
+
+@pytest.mark.parametrize(("red", "late", "expected"), [
+    ("green", None, []), (None, "green", ["late-red-out-of-order"]), (None, "integration", []),
+])
+def test_red_runs_at_boundaries(runtime, attested, red, late, expected):
+    """A red run may end as its green run starts; a late one must end after it, and no later than integration."""
+    data = statement(attested)
+    times = {"green": entry(data)["green"]["started_at"], "integration": data["predicate"]["integration"]["started_at"]}
+    declared = lambda at: [{"kind": "declared", "command": None, "result": None, "recorded_at": times[at]}] if at else []
+    entry(data).update(red=declared(red), late_red=declared(late))
+    assert [error.split(":")[0] for error in runtime.attestation.statement_errors(data) if "red" in error] == expected
+
+
+def test_verify_accepts_unknown_fields(runtime, copy):
+    """Extensions stay valid: only the schema's own times are parsed."""
+    rewrite(copy, lambda data: data["predicate"].update(extension={"recorded_at": "soon", "finished_at": 5}))
+    code, result = verify(runtime, copy)
+    assert code == 0, result
 
 
 def test_verify_refuses_statement_names_that_signing_would_split(runtime, copy):
@@ -255,7 +330,7 @@ def test_verify_ignores_repository_environment(runtime, copy, tmp_path, monkeypa
 
 
 def test_ignored_planning_folder_is_checked_only_where_present(runtime, tmp_path):
-    repo = finished_repository(runtime, tmp_path / "repo", ignore="planning/\n")
+    repo = finished_repository(runtime, tmp_path / "repo", ignore="/planning/\n")
     assert build(runtime, repo)[0] == 0
     commit(repo, "evidence")
     code, result = verify(runtime, repo)
@@ -275,11 +350,12 @@ def test_ignored_planning_folder_is_checked_only_where_present(runtime, tmp_path
 
 
 def test_verify_skips_recollection_across_versions(runtime, copy):
-    rewrite(copy, lambda predicate: predicate["builder"].update(version="0.0.1"))
+    rewrite(copy, lambda data: data["predicate"]["builder"].update(version="0.0.1"))
     code, result = verify(runtime, copy)
     [report] = result["statements"]
     [warning] = report["warnings"]
     assert code == 0 and warning.startswith("recollect-skipped: built by Forge 0.0.1, running "), result
+    assert "verify with Forge 0.0.1" in warning
     assert report["records_checked"] is False
     code, result = verify(runtime, copy, "--statement", str(copy / STATEMENT), "--require-records")
     assert code == 1 and result["statements"][0]["errors"] == [warning]
@@ -305,32 +381,63 @@ def duplicate_key(repo: Path) -> None:
     (repo / STATEMENT).write_text(text.replace("{", '{"predicateType": "https://example.test/other", ', 1))
 
 
+def infinite_number(repo: Path) -> None:
+    """1e999 parses to infinity, which strict JSON writers and signers reject."""
+    text = (repo / STATEMENT).read_text()
+    (repo / STATEMENT).write_text(text.replace('"predicate": {', '"predicate": {"extension": 1e999, ', 1))
+
+
+def oversized(repo: Path) -> None:
+    (repo / STATEMENT).write_bytes((repo / STATEMENT).read_bytes() + b" " * (16 * 1024 * 1024))
+
+
+def deeply_nested(repo: Path) -> None:
+    data, nested = statement(repo), {}
+    for _ in range(100):
+        nested = {"deeper": nested}
+    data["predicate"]["extension"] = nested
+    (repo / STATEMENT).write_text(json.dumps(data))
+
+
 def link_statement(repo: Path) -> None:
     (repo / STATEMENT).unlink()
     symlink(repo / STATEMENT, os.devnull, directory=False)
 
 
-STATEMENT_EDITS = {"linked-statement": link_statement, "deleted-statement": lambda repo: (repo / STATEMENT).unlink()}
+STATEMENT_EDITS = {"linked-statement": link_statement, "deleted-statement": lambda repo: (repo / STATEMENT).unlink(),
+                   "oversized-statement": oversized, "deeply-nested-statement": deeply_nested}
 
 
-def entry(predicate: dict) -> dict:
-    return predicate["sections"][SECTION]
+def entry(data: dict) -> dict:
+    return data["predicate"]["sections"][SECTION]
 
 
-PREDICATE_EDITS = {
-    "dropped-red-entry": lambda predicate: entry(predicate)["red"].pop(),
-    "dropped-late-red": lambda predicate: entry(predicate)["late_red"].pop(),
-    "late-red-after-integration": lambda predicate: entry(predicate)["late_red"][0].update(
-        recorded_at="2999-01-01T00:00:00+00:00"),
-    "passing-red": lambda predicate: next(red for red in entry(predicate)["red"] if red["kind"] == "captured").update(
-        exit_code=0),
-    "uncovered-requirement": lambda predicate: entry(predicate).update(requirements=[]),
-    "removed-section": lambda predicate: predicate["sections"].pop(SECTION),
-    "impossible-time": lambda predicate: predicate.update(built_at="2026-13-01T00:00:00+00:00"),
-    "non-finite-number": lambda predicate: predicate.update(extension=float("nan")),
+def first_red(data: dict, kind: str) -> dict:
+    return next(red for red in entry(data)["red"] if red["kind"] == kind)
+
+
+LATER = "2999-01-01T00:00:00+00:00"
+CONTENT_EDITS = {
+    "dropped-red-entry": lambda data: entry(data)["red"].pop(),
+    "dropped-late-red": lambda data: entry(data)["late_red"].pop(),
+    "late-red-after-integration": lambda data: entry(data)["late_red"][0].update(recorded_at=LATER),
+    "passing-red": lambda data: first_red(data, "captured").update(exit_code=0),
+    "unrunnable-red": lambda data: first_red(data, "captured").update(exit_code=127),
+    "red-after-green": lambda data: first_red(data, "captured").update(finished_at=LATER),
+    "declared-red-extra-time": lambda data: first_red(data, "declared").update(finished_at=5),
+    "failed-green": lambda data: entry(data)["green"].update(exit_code=1),
+    "failed-integration": lambda data: data["predicate"]["integration"].update(exit_code=1),
+    "uncovered-requirement": lambda data: entry(data).update(requirements=[]),
+    "unknown-requirement": lambda data: entry(data)["requirements"].append("REQ-999"),
+    "removed-section": lambda data: data["predicate"]["sections"].pop(SECTION),
+    "unknown-section": lambda data: data["predicate"]["sections"].update({"section-99-extra": entry(data)}),
+    "extra-subject": lambda data: data["subject"].append({"name": "release.tar.gz", "digest": {"sha256": "0" * 64}}),
+    "second-subject-digest": lambda data: data["subject"][0]["digest"].update(sha256="0" * 64),
+    "impossible-time": lambda data: data["predicate"].update(built_at="2026-13-01T00:00:00+00:00"),
+    "non-finite-number": lambda data: data["predicate"].update(extension=float("nan")),
 }
 FILE_EDITS = {"deleted-red-archive": delete_red_archive, "edited-receipt": edit_receipt,
-              "added-requirement": add_requirement, "duplicate-key": duplicate_key}
+              "added-requirement": add_requirement, "duplicate-key": duplicate_key, "infinite-number": infinite_number}
 SOURCE_EDITS = {
     "uncommitted-source": lambda repo: (repo / "source.py").write_text("value = 2\n"),
     "status-hidden-source": lambda repo: (git(repo, "update-index", "--skip-worktree", "source.py"),
@@ -349,6 +456,18 @@ SOURCE_EDITS = {
     ("dropped-late-red", f"recollect-mismatch: sections/{SECTION}$"),
     ("late-red-after-integration", f"late-red-out-of-order: {SECTION}"),
     ("passing-red", f"invalid-red: {SECTION}"),
+    ("unrunnable-red", f"invalid-red: {SECTION}"),
+    ("red-after-green", f"red-after-green: {SECTION}"),
+    ("declared-red-extra-time", f"recollect-mismatch: sections/{SECTION}$"),
+    ("failed-green", f"failed-green: {SECTION}"),
+    ("failed-integration", "failed-integration"),
+    ("unknown-requirement", "unknown-requirement: REQ-999"),
+    ("unknown-section", "unknown-section: section-99-extra"),
+    ("extra-subject", "subject-mismatch"),
+    ("second-subject-digest", "subject-mismatch"),
+    ("infinite-number", "invalid-statement"),
+    ("oversized-statement", "invalid-statement: larger than"),
+    ("deeply-nested-statement", "invalid-statement: nested deeper than"),
     ("edited-receipt", "record-digest-mismatch"),
     ("uncovered-requirement", "uncovered-requirement: REQ-001"),
     ("added-requirement", "record-digest-mismatch"),
@@ -371,7 +490,7 @@ def test_tamper_fails_with_named_error(runtime, copy, change, expected):
     elif change in STATEMENT_EDITS:
         STATEMENT_EDITS[change](copy)
     else:
-        rewrite(copy, PREDICATE_EDITS[change])
+        rewrite(copy, CONTENT_EDITS[change])
     code, result = verify(runtime, copy)
     assert code == 1 and result["success"] is False
     assert any(re.match(expected, error) for error in result["statements"][0]["errors"]), result
@@ -403,8 +522,7 @@ def test_documented_attestation_commands_parse(runtime, capsys):
                  "--signer-workflow", "--source-ref", "id-token: write", "attestations: write", "fetch-depth: 0",
                  "persist-credentials: false", "--require-records", "-text"):
         assert text in doc
-    for code in ("converted-record", "invalid-schema", "invalid-revision", "invalid-statement-path", "invalid-statement",
-                 "tree-mismatch", "dirty-worktree", "missing-record", "record-digest-mismatch", "recollect-mismatch",
-                 "invalid-time", "invalid-red", "late-red-out-of-order", "uncovered-requirement", "unbuilt-section",
-                 "records-not-checked", "recollect-skipped", "no-red-run"):
-        assert f"`{code}`" in doc, code
+    source = "".join((ROOT / "scripts/forge" / name).read_text() for name in ("attestation.py", "attestation_records.py"))
+    codes = {*re.findall(r'(?:_refuse|EvidenceError)\("([a-z-]+)"', source), *re.findall(r'f?"([a-z]+(?:-[a-z]+)+): ', source)}
+    assert {"not-git", "tree-mismatch", "invalid-red", "subject-mismatch", "recollect-skipped"} <= codes, codes
+    assert [code for code in sorted(codes) if f"`{code}`" not in doc] == []

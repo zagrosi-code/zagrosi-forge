@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import posixpath
@@ -14,33 +15,65 @@ import subprocess
 from . import mutable_inputs, output, storage
 from .attestation_records import BUILDER_ID, PREDICATE_TYPE, EvidenceError, Records, collect, is_link, moment
 from .attestation_records import plan_files, predicate_errors, red_time, run_start
+from .direct import UNRUNNABLE
 from .handoff_wire import reject_json_constant
+from .json_schema import pointer
 from .team_git import _REPOSITORY_ENV, _object
 
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 # GitHub's predicate limit; statements are untrusted input and are read as data only.
 STATEMENT_LIMIT = 16 * 1024 * 1024
+# Forge nests about eight levels; the bound keeps every later walk of hostile input off the recursion limit.
+STATEMENT_DEPTH = 64
 EVIDENCE = mutable_inputs.EVIDENCE_DIR
 # actions/attest splits `subject-path` on commas and line breaks and expands globs, so names stay literal.
 STATEMENT_NAME = re.compile(r"[A-Za-z0-9._/-]+")
 NAME_RULE = "Signing needs statement names of letters, digits, '.', '_', '-' and '/'"
-TIMES = {"built_at", "recorded_at", "started_at", "finished_at", "completed_at"}
+RUN_TIMES = {"captured": ("started_at", "finished_at"), "declared": ("recorded_at",), "attestation": ("completed_at",),
+             "inspection": ("completed_at",)}
+REGULAR_FILES = (b"100644", b"100755")
+PATHSPEC_ENV = {"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"}
 RECAPTURE = "capture integration with implement-verify without --section, commit changed records, then build again."
 
 
-def _git(target: Path, *args: str, data: bytes | None = None) -> bytes:
-    """Git in `target` only: no inherited repository, prompt, lazy fetch, replacement, lock refresh or glob."""
-    env = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV}
-    env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_LITERAL_PATHSPECS="1")
+def _run_git(target: Path, *args: str, data: bytes | None = None, literal: bool = True) -> subprocess.CompletedProcess:
+    """Git in `target` only: no inherited repository, pathspec setting, prompt, lazy fetch, replacement, lock refresh
+    or glob. Pass `literal=False` for commands that take paths, not pathspecs, and refuse any pathspec setting."""
+    env = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV and key not in PATHSPEC_ENV}
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+    if literal:
+        env["GIT_LITERAL_PATHSPECS"] = "1"
     try:
-        result = subprocess.run(["git", "--no-optional-locks", "--no-replace-objects", *args], cwd=target,
-                                input=data, capture_output=True, timeout=60, env=env, check=False)
+        return subprocess.run(["git", "--no-optional-locks", "--no-replace-objects", *args], cwd=target,
+                              input=data, capture_output=True, timeout=60, env=env, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise EvidenceError("not-git", f"Cannot run git: {exc}") from exc
+
+
+def _failed(result: subprocess.CompletedProcess, command: str) -> EvidenceError:
+    detail = result.stderr.decode(errors="replace").strip() or f"exit code {result.returncode}"
+    return EvidenceError("not-git", f"git {command} failed: {detail}")
+
+
+def _git(target: Path, *args: str, data: bytes | None = None) -> bytes:
+    result = _run_git(target, *args, data=data)
     if result.returncode:
-        detail = result.stderr.decode(errors="replace").strip() or f"exit code {result.returncode}"
-        raise EvidenceError("not-git", f"git {args[0]} failed: {detail}")
+        raise _failed(result, args[0])
     return result.stdout
+
+
+def _ignored(target: Path, path: str) -> bool:
+    """Whether Git ignores `path`, so `git add -A` would leave a new statement out of the commit."""
+    result = _run_git(target, "check-ignore", "-q", "--", path, literal=False)
+    if result.returncode not in (0, 1):
+        raise _failed(result, "check-ignore")
+    return result.returncode == 0
+
+
+def _hash_tree(target: Path, body: bytes) -> str:
+    """Hash tree bytes without storing them; --literally skips fsck rules, such as the one against a symlinked
+    .gitignore, that would refuse trees Git already holds."""
+    return _git(target, "hash-object", "--literally", "-t", "tree", "--stdin", data=body).decode().strip()
 
 
 def _toplevel(folder: Path) -> Path:
@@ -74,6 +107,9 @@ def _without_statements(target: Path, tree: str, prefix: str = "") -> str | None
                 continue
             oid = child.encode()
         elif kind != b"tree" and mutable_inputs.is_statement(path):
+            if mode not in REGULAR_FILES:  # A link or submodule here would leave the attested tree unseen.
+                raise EvidenceError("invalid-evidence-path", f"Statements must be regular files, not links or "
+                                                             f"submodules: {path}")
             changed = True
             continue
         rows.append((mode, name, oid))
@@ -81,14 +117,14 @@ def _without_statements(target: Path, tree: str, prefix: str = "") -> str | None
         return tree
     if not rows:
         return None
-    body = b"".join(mode.lstrip(b"0") + b" " + name + b"\0" + bytes.fromhex(oid.decode()) for mode, name, oid in rows)
-    return _git(target, "hash-object", "-t", "tree", "--stdin", data=body).decode().strip()
+    return _hash_tree(target, b"".join(mode.lstrip(b"0") + b" " + name + b"\0" + bytes.fromhex(oid.decode())
+                                       for mode, name, oid in rows))
 
 
 def source_tree(target: Path) -> str:
     """The tree of HEAD without statements under `.forge/evidence/`: what a committed statement attests."""
     head = _git(target, "rev-parse", "HEAD^{tree}").decode().strip()
-    return _without_statements(target, head) or _git(target, "hash-object", "-t", "tree", "--stdin", data=b"").decode().strip()
+    return _without_statements(target, head) or _hash_tree(target, b"")
 
 
 def dirty_paths(target: Path) -> list[str]:
@@ -124,13 +160,13 @@ def _converted_records(target: Path, committed: dict[str, tuple[str, str]]) -> l
     return [name for name, blob in zip(files, hashed) if blob.decode() != committed[name][1]]
 
 
-def _strings(value, pointer: str = ""):
+def _strings(value, where: str = ""):
     """Each string in `value` with its JSON pointer."""
     if isinstance(value, str):
-        yield pointer, value
+        yield where, value
     elif isinstance(value, (dict, list)):
         for key, item in value.items() if isinstance(value, dict) else enumerate(value):
-            yield from _strings(item, f"{pointer}/{str(key).replace('~', '~0').replace('/', '~1')}")
+            yield from _strings(item, pointer(where, key))
 
 
 def _private_paths(value, roots: tuple[str, ...]) -> list[str]:
@@ -151,9 +187,9 @@ def _forge_version() -> str | None:
 def build(args) -> int:
     from . import state, verification
 
-    planning = storage.resolve_path(args.planning_dir)
-    target = mutable_inputs.target_directory(planning, getattr(args, "target_dir", None)).resolve()
     try:
+        planning = storage.resolve_path(args.planning_dir)
+        target = mutable_inputs.target_directory(planning, getattr(args, "target_dir", None)).resolve()
         _repository(target)
         if dirty := dirty_paths(target):
             return _refuse("dirty-worktree", "Commit or remove changes other than statements, and clear index flags "
@@ -162,14 +198,21 @@ def build(args) -> int:
         planning_path = planning.resolve().relative_to(target).as_posix()
         if not STATEMENT_NAME.fullmatch(planning_path):
             return _refuse("invalid-evidence-path", f"{NAME_RULE}; rename the planning folder: {planning_path}")
+        # A case-insensitive file system opens the folder under any case; records and CI need Git's.
+        if (named := _git(planning, "rev-parse", "--show-prefix").decode().strip().rstrip("/")) != planning_path:
+            return _refuse("invalid-evidence-path", f"Name the planning folder as Git does: {named}")
         destination = target / EVIDENCE / f"{planning_path}.intoto.json"
         if any(is_link(path) for path in (destination, *destination.parents) if path.is_relative_to(target)):
             return _refuse("invalid-evidence-path", f"Write statements to real folders, never through links: {destination}")
+        if _ignored(target, evidence_path := destination.relative_to(target).as_posix()):
+            return _refuse("invalid-evidence-path", f"Git ignores {evidence_path}, so it would not be committed: "
+                                                    f"git check-ignore -v {evidence_path} names the rule. Anchor "
+                                                    "it, such as /planning/, or add !/.forge/evidence/** after it.")
         status = state.implementation_recording_status(planning, target_dir=target)
         if not status["sections_recorded_complete"]:
             return _refuse("incomplete-sections", "Every manifest section needs a current record. Record and build "
                                                   "in the checkout where the sections ran: records bind its paths.",
-                           remaining=status["remaining_sections"], pending=status["pending_sections"])
+                           remaining_sections=status["remaining_sections"], pending_sections=status["pending_sections"])
         integration = verification.integration_report(planning, target)
         if (outcome := integration["outcome"]) in ("failed", "timed_out"):
             return _refuse("failed-integration", f"The integration run {outcome.replace('_', ' ')}: fix it, then {RECAPTURE}")
@@ -217,15 +260,29 @@ def _passed(run: dict) -> bool:
     return run["outcome"] == "passed" and (run["kind"] != "captured" or run["exit_code"] == 0)
 
 
+def _times(predicate: dict):
+    """Each time the schema defines, with its JSON pointer; fields it leaves open, such as extensions, stay unread."""
+    yield "/built_at", predicate["built_at"]
+    yield "/finish_review/recorded_at", predicate["finish_review"]["recorded_at"]
+    runs = [("/integration", predicate["integration"])]
+    for name, entry in predicate["sections"].items():
+        where = pointer("/sections", name)
+        yield f"{where}/recorded_at", entry["recorded_at"]
+        runs += [(f"{where}/green", entry["green"]), *((pointer(f"{where}/{field}", index), run)
+                                                       for field in ("red", "late_red")
+                                                       for index, run in enumerate(entry[field]))]
+    for where, run in runs:
+        yield from ((f"{where}/{key}", run[key]) for key in RUN_TIMES[run["kind"]] if run.get(key) is not None)
+
+
 def _time_errors(predicate: dict) -> list[str]:
     """Record times the schema's pattern admits but the calendar does not, such as month 13."""
     errors = []
-    for pointer, text in _strings(predicate):
-        if pointer.rsplit("/", 1)[-1] in TIMES:
-            try:
-                moment(text)
-            except ValueError as exc:
-                errors.append(f"invalid-time: {pointer}: {exc}")
+    for where, text in _times(predicate):
+        try:
+            moment(text)
+        except ValueError as exc:
+            errors.append(f"invalid-time: {where}: {exc}")
     return errors
 
 
@@ -241,9 +298,10 @@ def statement_errors(statement) -> list[str]:
     if found := _time_errors(predicate):
         return found
     subjects = statement.get("subject")
-    trees = [item["digest"]["gitTree"] for item in subjects if isinstance(item, dict)
-             and isinstance(item.get("digest"), dict) and "gitTree" in item["digest"]] if isinstance(subjects, list) else []
-    errors = [] if trees == [predicate["source"]["tree"]] else ["subject-mismatch: need one gitTree subject equal to source.tree"]
+    # Any other subject or digest would be a claim nothing here checks.
+    one_tree = (isinstance(subjects, list) and len(subjects) == 1 and isinstance(subjects[0], dict)
+                and subjects[0].get("digest") == {"gitTree": predicate["source"]["tree"]})
+    errors = [] if one_tree else ["subject-mismatch: need one subject whose only digest is gitTree, equal to source.tree"]
     plan, entries = predicate["plan"], predicate["sections"]
     errors += [f"unbuilt-section: {name}" for name in plan["sections"] if name not in entries]
     errors += [f"unknown-section: {name}" for name in entries if name not in plan["sections"]]
@@ -256,9 +314,9 @@ def statement_errors(statement) -> list[str]:
     for name, entry in entries.items():
         if not _passed(entry["green"]):
             errors.append(f"failed-green: {name}")
-        if any(red["kind"] == "captured" and (red["exit_code"] == 0 or red["outcome"] != "failed")
+        if any(red["kind"] == "captured" and (red["exit_code"] in (0, *UNRUNNABLE) or red["outcome"] != "failed")
                for red in entry["red"] + entry["late_red"]):
-            errors.append(f"invalid-red: {name} has a red run that did not fail")
+            errors.append(f"invalid-red: {name} has a red run that passed or never ran")
         start = moment(run_start(entry["green"]) or entry["recorded_at"])
         if any(moment(red_time(red)) > start for red in entry["red"]):
             errors.append(f"red-after-green: {name}")
@@ -302,6 +360,24 @@ def _recollect_errors(predicate: dict, target: Path, planning: Path) -> list[str
     return errors
 
 
+def _finite(text: str) -> float:
+    """A JSON number; one past the float range, such as 1e999, would read as infinity, which JSON forbids."""
+    if not math.isfinite(value := float(text)):
+        raise ValueError(f"number out of range: {text}")
+    return value
+
+
+def _depth(value) -> int:
+    """How deeply `value` nests, counted without recursion so hostile input cannot exhaust the stack."""
+    deepest, pending = 0, [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, (dict, list)):
+            deepest = max(deepest, depth)
+            pending += [(child, depth + 1) for child in (item.values() if isinstance(item, dict) else item)]
+    return deepest
+
+
 def verify_statement(path: Path, target: Path, *, require_records: bool = False) -> tuple[dict, dict | None]:
     report = {"statement": str(path), "errors": [], "warnings": [], "records_checked": False}
     try:
@@ -313,8 +389,11 @@ def verify_statement(path: Path, target: Path, *, require_records: bool = False)
             data = handle.read(STATEMENT_LIMIT + 1)
         if len(data) > STATEMENT_LIMIT:
             raise ValueError(f"larger than {STATEMENT_LIMIT} bytes")
-        # Repeated keys or NaN would let another parser read a statement other than the one checked here.
-        statement = json.loads(data, object_pairs_hook=_object, parse_constant=reject_json_constant)
+        # Repeated keys, NaN or 1e999 would let another parser read a statement other than the one checked here.
+        statement = json.loads(data, object_pairs_hook=_object, parse_constant=reject_json_constant,
+                               parse_float=_finite)
+        if _depth(statement) > STATEMENT_DEPTH:
+            raise ValueError(f"nested deeper than {STATEMENT_DEPTH} levels")
     except (OSError, ValueError, RecursionError) as exc:
         report["errors"].append(f"invalid-statement: {exc}")
         return report, None
@@ -335,8 +414,9 @@ def verify_statement(path: Path, target: Path, *, require_records: bool = False)
         return report, statement
     errors += _digest_errors(predicate["records"], target)
     version = _forge_version()
-    if predicate["builder"]["version"] != version:
-        strict.append(f"recollect-skipped: built by Forge {predicate['builder']['version']}, running {version}")
+    if (built := predicate["builder"]["version"]) != version:
+        strict.append(f"recollect-skipped: built by Forge {built}, running {version}; rebuild with Forge {version} "
+                      f"or verify with Forge {built}")
     elif not errors:
         errors += _recollect_errors(predicate, target, planning)
         report["records_checked"] = True
@@ -367,7 +447,7 @@ def verify(args) -> int:
                   else _toplevel(Path.cwd())).resolve()
         _repository(target)
         # A named statement is checked as given: a link there fails like a link from the tree.
-        paths = ([storage.absolute_path_no_follow(args.statement)] if args.statement
+        paths = ([storage.absolute_path_no_follow(args.statement)] if args.statement is not None
                  else _changed_statements(target, args.changed_since))
         results = [verify_statement(path, target, require_records=args.require_records) for path in paths]
     except EvidenceError as exc:

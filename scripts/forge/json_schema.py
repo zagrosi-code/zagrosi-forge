@@ -20,7 +20,7 @@ KEYWORDS = frozenset({
 })
 
 
-def _pointer(path: str, name: str | int) -> str:
+def pointer(path: str, name: str | int) -> str:
     return f"{path}/{str(name).replace('~', '~0').replace('/', '~1')}"
 
 
@@ -86,20 +86,20 @@ def errors(value: Any, schema: dict, root: dict | None = None, path: str = "") -
             found.append(f"{where}: fewer than {schema['minItems']} items")
         for index, item in enumerate(value):
             if "items" in schema:
-                found.extend(errors(item, schema["items"], root, _pointer(path, index)))
+                found.extend(errors(item, schema["items"], root, pointer(path, index)))
     if isinstance(value, dict):
         found.extend(f"{where}: missing {name}" for name in schema.get("required", []) if name not in value)
         properties, extra = schema.get("properties", {}), schema.get("additionalProperties", True)
         for name, item in value.items():
-            pointer = _pointer(path, name)
+            at = pointer(path, name)
             if "propertyNames" in schema:
-                found.extend(f"{pointer}: invalid name" for _ in errors(name, schema["propertyNames"], root, pointer)[:1])
+                found.extend(f"{at}: invalid name" for _ in errors(name, schema["propertyNames"], root, at)[:1])
             if name in properties:
-                found.extend(errors(item, properties[name], root, pointer))
+                found.extend(errors(item, properties[name], root, at))
             elif extra is False:
-                found.append(f"{pointer}: unexpected property")
+                found.append(f"{at}: unexpected property")
             elif isinstance(extra, dict):
-                found.extend(errors(item, extra, root, pointer))
+                found.extend(errors(item, extra, root, at))
     if "oneOf" in schema and sum(not errors(value, option, root, path) for option in schema["oneOf"]) != 1:
         found.append(f"{where}: must match exactly one allowed shape")
     return found

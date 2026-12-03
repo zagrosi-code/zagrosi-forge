@@ -570,9 +570,11 @@ def format_pretty(payload: dict[str, Any]) -> str:
                 lines.append(f"Sections: {progress.get('progress', 'n/a')} ({progress.get('state', 'unknown')})")
     else:
         lines = ["ZAGROSI FORGE", f"Status: {plain_status(payload.get('success', True))}"]
-        for key in ("planning_dir", "output", "state_path", "path"):
-            if payload.get(key):
-                lines.append(f"{key.replace('_', ' ').title()}: {payload[key]}")
+        # Refusals list what to act on, such as dirty paths or sections still to record.
+        for key in ("planning_dir", "output", "state_path", "path", "paths", "remaining_sections", "pending_sections"):
+            if value := payload.get(key):
+                shown = ", ".join(map(str, value)) if isinstance(value, list) else value
+                lines.append(f"{key.replace('_', ' ').title()}: {shown}")
     lines.extend(format_workflow_details(payload))
     if "required_words" in payload and "max_words" in payload:
         lines.append(f"Context words: {payload['required_words']} required; {payload['max_words']} budget")

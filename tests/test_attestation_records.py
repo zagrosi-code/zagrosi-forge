@@ -12,7 +12,7 @@ import subprocess
 import pytest
 
 from attestation_support import (PLAN, STATEMENT, check, finish, finished_repository, forge, git, new_repository,
-                                 record_section)
+                                 record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
@@ -78,6 +78,24 @@ def test_collect_keeps_a_failed_section_capture_left_in_place(runtime, tmp_path)
     [late] = entry["late_red"]
     assert entry["red"] == [] and late["kind"] == "captured" and late["exit_code"] == 1
     assert f"{PLAN}/implementation/verification/{SECTION}.json" in collected["records"]
+
+
+def test_collect_ignores_checks_that_never_ran(runtime, tmp_path):
+    """A command that cannot start exits 126 or 127 and proves nothing, as in Direct."""
+    repo = new_repository(tmp_path / "repo")
+    result = run(runtime, "implement-verify", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo),
+                 "--section", SECTION, "--", "forge-no-such-command")[1]
+    assert result["exit_code"] == 127, result
+    record_section(runtime, repo, red=False)
+    finish(runtime, repo)
+    assert runtime.attestation_records.collect(repo / PLAN, repo)["sections"][SECTION]["red"] == []
+
+
+def test_collect_refuses_a_failed_capture_after_integration(runtime, copy):
+    check(runtime, copy, 1, "--section", SECTION)  # Such as a flaky rerun once the integration run passed.
+    with pytest.raises(runtime.attestation_records.EvidenceError) as raised:
+        runtime.attestation_records.collect(copy / PLAN, copy)
+    assert raised.value.code == "stale-integration" and "after the integration run" in str(raised.value)
 
 
 def test_collect_skips_unreadable_history(runtime, finished, copy):
@@ -153,6 +171,9 @@ def test_collected_predicate_matches_schema(runtime, finished):
                  "source": {"tree": "a" * 40, "planning_path": PLAN}, **records.collect(finished / PLAN, finished)}
     assert records.predicate_errors(predicate) == []
     assert records.predicate_errors({**predicate, "review_map": {"version": 1}}) == []
+    captured = next(red for red in predicate["sections"][SECTION]["red"] if red["kind"] == "captured")
+    captured["command"] = [*captured["command"], ""]  # An empty argument, as in `pytest -k ""`, is still argv.
+    assert records.predicate_errors(predicate) == []
     for path in ("/abs", "a/../b", "a//b", "a\\b", "a\nb", "a/", "a\x7fb", "a\x9bb", "x\u2028/../y"):
         assert records.predicate_errors({**predicate, "records": {path: "0" * 64}}) == [
             f"/records/{path.replace('/', '~1')}: invalid name"]

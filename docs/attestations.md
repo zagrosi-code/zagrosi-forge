@@ -12,9 +12,10 @@ folder stay source. The predicate, `https://github.com/zagrosi-code/zagrosi-forg
 records:
 
 - the plan's requirements and manifest sections, and which sections cover each requirement;
-- each section's red runs (failed captures and declared `red` events saved before its green run),
-  late red runs (saved after it and before the integration run, such as Finish fixes), its green
-  run, review verdict, recorded notes (deviations), compatibility mode and journeys;
+- each section's red runs (failed captures and declared `red` events saved before its green run; a
+  capture that exits 126 or 127 never ran, so it is not red), late red runs (saved after it and
+  before the integration run, such as Finish fixes), its green run, review verdict, recorded notes
+  (deviations), compatibility mode and journeys;
 - the integration run and the Finish whole-change rulings with the reviewer's model;
 - the SHA-256 of every planning file and receipt it was lifted from.
 
@@ -31,8 +32,10 @@ agent wrote; a signature proves only which workflow published the statement from
 ## Build and verify locally
 
 Before the run, stop Git from converting the bytes that get hashed: commit `/.forge/evidence/** -text`
-and, for committed planning folders, a line such as `/planning/** -text` in `.gitattributes`. Adding
-it later changes the tree, so integration must be captured again. Use Python 3.11 or later.
+and, for committed planning folders, a line such as `/planning/** -text` in `.gitattributes`. Keep
+`.forge/evidence/` visible to Git: an ignored `planning/` also matches `.forge/evidence/planning/`,
+so write `/planning/` or add `!/.forge/evidence/**` after it. Adding either later changes the tree,
+so integration must be captured again. Use Python 3.11 or later.
 
 Build after Finish, once the integration receipt is current, the rulings are saved as a
 `Whole-change rulings:` note and every change is committed. Build in the checkout where the run
@@ -45,13 +48,14 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir pl
 
 It writes `.forge/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
 with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupported-plan`,
-`external-plan-file`, `invalid-evidence-path` (a link on the way, or a planning path with characters
-other than letters, digits, `.`, `_`, `-` and `/`), `incomplete-sections`, `failed-integration`,
-`stale-integration`, `missing-finish-review`, `invalid-record`, `invalid-schema` (the schema file
-differs from its pinned digest), `invalid-predicate`, `untracked-record` (some records committed,
-others not) or `converted-record` (Git converts a committed record, such as its line endings, on
-checkout). Commit the statement on its own, after the change. Building signs nothing and uses no
-network.
+`external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, a planning
+folder named in another case than Git's, or a planning path with characters other than letters,
+digits, `.`, `_`, `-` and `/`), `incomplete-sections`, `failed-integration`, `stale-integration`
+(also when a capture failed after the integration run), `missing-finish-review`, `invalid-record`,
+`invalid-schema` (the schema file differs from its pinned digest), `invalid-predicate`,
+`untracked-record` (some records committed, others not) or `converted-record` (Git converts a
+committed record, such as its line endings, on checkout). Commit the statement on its own, after
+the change. Building signs nothing and uses no network.
 
 Statements are meant to be published. They hold commands, notes and rulings, never captured output.
 A `private-path` warning gives the JSON pointer of each predicate string that contains this
@@ -64,15 +68,20 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .for
 ```
 
 Verify reports each problem with a code. On the statement itself: `invalid-statement` (missing, not
-a regular file, repeated keys, `NaN` or a wrong envelope), `schema`, `invalid-time`,
-`unbuilt-section`, `uncovered-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a
-red run that passed), `red-after-green` and `late-red-out-of-order`. Against the checkout:
-`tree-mismatch` when HEAD's tree without statements differs from the subject, and `dirty-worktree`
-for changed files, including skip-worktree and assume-unchanged ones. When the statement's planning
-folder is in the checkout, verify rehashes every listed record (`missing-record`,
-`record-digest-mismatch`; on every record, usually converted line endings) and recollects the
-predicate from them (`recollect-mismatch` names the differing entry, such as `sections/NAME`);
-`records_checked` says it did, and the errors say whether they matched. Recollection needs the
+a regular file, over 16 MiB, nested deeper than 64 levels, repeated keys, `NaN` or out-of-range
+numbers, or a wrong envelope), `schema`, `subject-mismatch` (anything but one subject whose only
+digest is the `gitTree` in `source.tree`), `invalid-time`, `unbuilt-section`, `unknown-section`,
+`uncovered-requirement`, `unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red`
+(a red run that passed or never ran), `red-after-green` and `late-red-out-of-order`. Against the
+checkout: `tree-mismatch` when HEAD's tree without statements differs from the subject,
+`dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones, and
+`invalid-evidence-path` for a statement name that holds a link or submodule. When the statement's
+planning folder is in the checkout, verify rehashes every listed record (`missing-record`,
+`record-digest-mismatch`; on every record, usually converted line endings; `invalid-record` or
+`external-plan-file` when one cannot be read) and recollects the predicate from them
+(`recollect-mismatch` names the differing entry, such as `sections/NAME`; `recollect-failed` when
+the records no longer collect); `records_checked` says it did, and the errors say whether they
+matched. Recollection needs the
 Forge release that built the statement; another release checks the digests and warns
 `recollect-skipped`. A section without red runs warns `no-red-run`; a checkout without the planning
 folder warns `records-not-checked`. `--require-records` turns `records-not-checked` and
@@ -179,10 +188,14 @@ on GitHub-hosted runners.
   work on every plan. Local build and verify need neither.
 - A pull request without a changed statement passes `--changed-since`; require statements with a
   separate check if every change must carry one.
-- The push that creates the default branch has no earlier commit, so its sign job fails with
-  `invalid-revision` and signs nothing.
+- The push that creates the default branch has no earlier commit, and a force push can leave
+  `before` unreachable, so the sign job fails with `invalid-revision` and signs nothing.
+- Sparse checkouts count as dirty: their skip-worktree files could hide edits.
+- Verify ignores fields the schema does not name and cannot recheck `built_at`, yet a signature
+  covers both.
 - Records are rechecked only where the planning folder is committed; otherwise verify checks the
   statement's internal consistency and its tree. Signed statements are public in public repositories.
 - Verify cannot recheck that the integration run saw the attested tree: receipts hash
-  machine-specific snapshots, such as absolute paths and file permissions. Build checks it before
-  writing, so rebuild a statement rather than edit it.
+  machine-specific snapshots, such as absolute paths and file permissions. A statement edited to
+  name another tree still verifies; build checks the tree before writing, so rebuild a statement
+  rather than edit it.

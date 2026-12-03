@@ -12,12 +12,13 @@ import stat
 
 from . import artifacts, json_schema, markdown, models, mutable_inputs, planning_contract, sections, state, state_first
 from .actions import WHOLE_CHANGE_RULINGS
+from .direct import UNRUNNABLE
 
 BUILDER_ID = "https://github.com/zagrosi-code/zagrosi-forge"
 PREDICATE_TYPE = f"{BUILDER_ID}/attestations/evidence/v1"
 SCHEMA_PATH = Path(__file__).with_name("schemas") / "forge-evidence-v1.schema.json"
 # The runtime verifies only Python sources; this digest binds the schema bytes to them.
-SCHEMA_SHA256 = "3b527f23dc01cd4ec0a9cd5fb61724ef309f8cf6c50497075c10667c60336ea1"
+SCHEMA_SHA256 = "fde7e438f07d084adc3482f55c65bdd4d9e3243243bb3587c489039adafc1493"
 # Forge's records are small; anything larger, or not a regular file, is refused unread.
 RECORD_LIMIT = 16 * 1024 * 1024
 NOT_REVIEWED = "Not reviewed:"
@@ -161,11 +162,11 @@ def _run(result, where: str) -> dict:
 
 
 def run_start(run: dict) -> str | None:
-    return run.get("started_at") or run.get("completed_at")
+    return run["started_at"] if run["kind"] == "captured" else run.get("completed_at")
 
 
 def red_time(run: dict) -> str:
-    return run.get("finished_at") or run["recorded_at"]
+    return run["finished_at"] if run["kind"] == "captured" else run["recorded_at"]
 
 
 def _failures(records: Records, planning: Path, section: str, events: list) -> list[dict]:
@@ -179,8 +180,9 @@ def _failures(records: Records, planning: Path, section: str, events: list) -> l
         data = records.read(path)
         try:
             run = _run(records.load(path, data), str(path))
+            # A check that never ran (exit 126 or 127, as Direct counts it) proves nothing.
             failed = (run["kind"] == "captured" and run["outcome"] == "failed"
-                      and type(run["exit_code"]) is int and run["exit_code"] != 0)
+                      and type(run["exit_code"]) is int and run["exit_code"] not in (0, *UNRUNNABLE))
             if not failed:
                 continue
             moment(run["finished_at"])
@@ -261,6 +263,9 @@ def collect(planning: Path, target: Path) -> dict:
                     red.append(run)
                 elif integration_start is not None and time <= integration_start:
                     late_red.append(run)
+                elif integration_start is not None:
+                    raise EvidenceError("stale-integration", f"{name} has a failed run after the integration run: "
+                                                             "capture integration again so the statement lists it.")
         journeys = record.get("journeys") or {}
         if not isinstance(journeys, dict):
             raise EvidenceError("invalid-record", f"{name} journeys must be an object of acceptance journey IDs.")

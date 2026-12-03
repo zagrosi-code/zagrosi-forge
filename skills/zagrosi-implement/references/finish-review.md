@@ -162,6 +162,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir "{
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --target-dir "{target_dir}" --statement "{statement_path}"
 ```
 
-Report build refusals by `error_code`; never edit records or statements to
-pass. After a base merge, capture integration again, then rebuild, verify and
-commit the statement.
+Report build refusals by `error_code`; each names its next step. Never edit
+records or statements to pass. After a base merge, capture integration again
+without `--section`, commit changed records, then rebuild, verify and commit
+the statement.
