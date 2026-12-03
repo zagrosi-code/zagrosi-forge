@@ -1,4 +1,5 @@
 """Decide by examples: disagreement search, one capped round, host shapes and answer bindings."""
+import hashlib
 from itertools import combinations
 import json
 from pathlib import Path
@@ -144,6 +145,21 @@ def test_round_is_capped_and_single(forge, capsys, planning):
     assert (planning / "examples-round.json").read_bytes() == saved
 
 
+def test_cap_drops_picks_that_later_examples_cover(forge, capsys, planning):
+    """A three-way split picked first is redundant once two edge cases separate every pair."""
+    first = {**pool()["ambiguities"][0], "candidates": [
+        candidate("ordinary", "three addresses", "one contact", "two contacts", "three contacts"),
+        candidate("empty", "an empty email", "error: empty email", "skipped", "skipped"),
+        candidate("boundary", "a 254-character email", "kept", "kept", "rejected"),
+        candidate("error", "a broken file", "error: unreadable", "error: unreadable", "error: unreadable"),
+        candidate("concurrency", "two imports at once", "one import waits", "one import waits", "one import waits")]}
+    data = pool(waive={}, ambiguities=[first, *(ambiguity(number) for number in range(2, 10))])
+    code, payload = start(forge, capsys, planning, data)
+    assert code == 0 and payload["examples"] == 12, payload
+    shown = [item["given"] for item in json.loads((planning / "examples-round.json").read_text())["round"]["examples"]]
+    assert "three addresses" not in shown and shown[:2] == ["an empty email", "a 254-character email"]
+
+
 def only_one(data):
     item = data["ambiguities"][0]
     item["interpretations"] = {"A": INTERPRETATIONS["A"]}
@@ -186,6 +202,23 @@ def test_invalid_candidates_are_refused(forge, capsys, planning, change):
     code, payload = start(forge, capsys, planning, data)
     assert code == 1 and payload["error_code"] == "invalid-candidates", payload
     assert not (planning / "examples-round.json").exists()
+
+
+def reseal(path, change):
+    """Edit a saved round and recompute its digest, as a careless repair would."""
+    saved = json.loads(path.read_text())
+    change(saved["round"])
+    canonical = json.dumps(saved["round"], sort_keys=True, separators=(",", ":"))
+    saved["digest"] = hashlib.sha256(canonical.encode()).hexdigest()
+    path.write_text(json.dumps(saved))
+
+
+def test_saved_round_needs_its_shape(forge, capsys, planning):
+    """A recomputed digest proves nothing about the shape: a malformed round is refused, never trusted."""
+    assert start(forge, capsys, planning, pool())[0] == 0
+    reseal(planning / "examples-round.json", lambda round_: round_["examples"][0].pop("outcomes"))
+    for code, payload in (show(forge, capsys, planning), record(forge, capsys, planning, FULL)):
+        assert code == 1 and payload["error_code"] == "invalid-examples-round", payload
 
 
 def test_round_renders_for_both_hosts(forge, capsys, planning):
@@ -287,6 +320,8 @@ DECISION_HEADER = "| ID | REQ | Decision | Reversibility | Decided by | Rational
 
 
 def test_rejected_interpretations_become_decision_rows(forge, capsys, planning):
+    # Numbers too long to be real decision IDs never set the next one.
+    (planning / "notes.md").write_text("DEC-" + "9" * 5000 + "\n")
     code, payload = answered(forge, capsys, planning)
     assert code == 0, payload
     assert payload["decisions"] == [
@@ -320,6 +355,16 @@ def test_record_requires_every_answer(forge, capsys, planning, answers, message)
     assert start(forge, capsys, planning, pool())[0] == 0
     code, payload = record(forge, capsys, planning, answers)
     assert code == 1 and payload["error_code"] == "invalid-answers" and message in payload["error"], payload
+    assert json.loads((planning / "examples-round.json").read_text())["answers"] is None
+
+
+def test_repeated_answers_are_refused(forge, capsys, planning):
+    """JSON keeps the last of two equal keys; a second answer must never silently replace the first."""
+    assert start(forge, capsys, planning, pool())[0] == 0
+    path = planning.parent / "answers.json"
+    path.write_text(json.dumps(FULL)[:-1] + ', "EX-01": {"verdict": "reject"}}')
+    code, payload = invoke(forge, capsys, "examples-record", "--planning-dir", str(planning), "--answers", str(path))
+    assert code == 1 and payload["error_code"] == "invalid-answers" and "'EX-01' appears twice" in payload["error"], payload
     assert json.loads((planning / "examples-round.json").read_text())["answers"] is None
 
 
@@ -358,8 +403,8 @@ def test_prepared_team_plans_take_no_round(forge, capsys, prepared_plan):
     assert code == 0 and result["success"], result
     planning = Path(result["planning_dir"])
     before = inventory(planning)
-    for code, payload in (start(forge, capsys, planning, pool()), record(forge, capsys, planning, FULL)):
+    # Prepared bundles carry Markdown only, so the round stays with the canonical plan.
+    for code, payload in (start(forge, capsys, planning, pool()), record(forge, capsys, planning, FULL),
+                          show(forge, capsys, planning)):
         assert code == 1 and payload["error_code"] == "team-plan-readonly", payload
-    code, payload = show(forge, capsys, planning)
-    assert code == 1 and payload["error_code"] == "no-examples-round", payload
     assert inventory(planning) == before

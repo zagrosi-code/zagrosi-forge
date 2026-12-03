@@ -33,11 +33,12 @@ VERDICTS = {
     "edit": ({"expected"}, {"choice", "quote"}),
 }
 AMBIGUITY_KEYS = {"id", "requirement", "question", "interpretations", "recommended", "reason", "candidates"}
+EXAMPLE_KEYS = {"id", "ambiguity", "requirement", "kind", "given", "when", "outcomes", "recommended"}
 ROUND_KEYS = {"version", "round", "digest", "answers"}
 # What a journey means; its check may point at whichever test proves it.
 JOURNEY_KEYS = ("requirement", "actor", "starting_state", "action", "expected")
 DECISION_HEADER = "| ID | REQ | Decision | Reversibility | Decided by | Rationale |"
-DECISION_ROW = re.compile(r"\s*\|\s*(DEC-\d+)\s*\|([^|]*)\|([^|]*)\|")
+DECISION_ROW = re.compile(r"\s*\|\s*(DEC-\d+)\s*\|([^|]*)\|([^|]*)\|[^|]*\|[^|]*\|[^|]*\|\s*$")
 DECISION_TOKEN = re.compile(r"Reject ((AMB-\d+) interpretation [A-Z]|(EX-\d+) result):")
 CLAIM = re.compile(r"(?<![\w-])(AMB-\d+) (?:means interpretation [A-Z]|follows the user's own results)")
 EXISTS = ("This plan already has its examples round: show it again with --show, record its answers, or ask an "
@@ -82,10 +83,20 @@ def _shape(value, required: set[str], optional: set[str], where: str, problems: 
     return False
 
 
+def _unique(pairs: list[tuple[str, object]]) -> dict:
+    """JSON keeps the last of two equal keys; a second answer must not silently replace the first."""
+    seen: set[str] = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError(f"the key {key!r} appears twice")
+        seen.add(key)
+    return dict(pairs)
+
+
 def _read_json(path: Path, code: str):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+    except (OSError, ValueError) as exc:  # ValueError covers decoding, syntax and repeated keys.
         raise RoundError(code, f"Cannot read {path}: {exc}") from exc
 
 
@@ -195,6 +206,18 @@ class _Entry(NamedTuple):
         return self.candidate["kind"]
 
 
+def _drop_redundant(entries: list[_Entry], chosen: list[int], kinds: set[str]) -> None:
+    """Later picks can cover an earlier one's pairs and edge kind; drop such picks, earliest first."""
+    def gives(index: int) -> set:
+        entry = entries[index]
+        return {(entry.position, pair) for pair in entry.pairs} | ({entry.kind} & kinds)
+
+    need = set().union(*map(gives, chosen))
+    for index in list(chosen):
+        if need <= set().union(*(gives(other) for other in chosen if other != index)):
+            chosen.remove(index)
+
+
 def _select(pool: dict) -> list[dict]:
     """Cover every interpretation pair, then every unwaived edge kind, then fill to the minimum."""
     entries = [_Entry(position, ambiguity, candidate, _pairs(candidate["outcomes"]))
@@ -234,6 +257,8 @@ def _select(pool: dict) -> list[dict]:
     if missing_kinds:
         raise RoundError("missing-edge-case", f"No candidate covers the {', '.join(missing_kinds)} edge case; "
                          "add one, or waive it with a reason.")
+    if len(chosen) > MAX_EXAMPLES:
+        _drop_redundant(entries, chosen, {kind for kind in EDGE_KINDS if kind not in pool["waive"]})
     if len(chosen) > MAX_EXAMPLES:
         raise RoundError("round-over-cap", f"Separating every interpretation and covering the edge cases needs "
                          f"{len(chosen)} examples; one round holds at most {MAX_EXAMPLES}. Split the plan, or rule "
@@ -342,6 +367,40 @@ def _create(path: Path, payload: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _strings(*values) -> bool:
+    return all(isinstance(value, str) for value in values)
+
+
+def _well_formed(round_: dict) -> bool:
+    """A digest shows the round is unedited, but anyone can recompute one; check the shape it promises."""
+    test = round_.get("test")
+    if not (set(round_) == {"actor", "test", "waive", "ambiguities", "examples"} and isinstance(test, dict)
+            and _strings(round_["actor"], test.get("check")) and isinstance(test.get("argv"), list)
+            and _strings(*test["argv"]) and isinstance(round_["waive"], dict)
+            and isinstance(round_["ambiguities"], list) and isinstance(round_["examples"], list)
+            and MIN_EXAMPLES <= len(round_["examples"]) <= MAX_EXAMPLES):
+        return False
+    readings: dict[str, dict] = {}
+    for item in round_["ambiguities"]:
+        if not (isinstance(item, dict) and set(item) == AMBIGUITY_KEYS - {"candidates"}
+                and _strings(item["id"], item["requirement"], item["question"], item["reason"], item["recommended"])
+                and isinstance(item["interpretations"], dict) and _strings(*item["interpretations"].values())
+                and item["recommended"] in item["interpretations"] and item["id"] not in readings):
+            return False
+        readings[item["id"]] = item
+    for number, example in enumerate(round_["examples"], 1):
+        if not (isinstance(example, dict) and set(example) == EXAMPLE_KEYS and _strings(example["ambiguity"])):
+            return False
+        item = readings.get(example["ambiguity"])
+        if not (item and example["id"] == f"EX-{number:02d}"
+                and example["requirement"] == item["requirement"] and example["kind"] in KINDS
+                and _strings(example["given"], example["when"]) and isinstance(example["outcomes"], dict)
+                and set(example["outcomes"]) == set(item["interpretations"]) and _strings(*example["outcomes"].values())
+                and example["recommended"] == example["outcomes"][item["recommended"]]):
+            return False
+    return {example["ambiguity"] for example in round_["examples"]} == set(readings)
+
+
 def load_round(planning: Path) -> dict | None:
     """The saved round, or None without one; an unreadable or edited round raises RoundError."""
     path = planning / ROUND_FILE
@@ -353,6 +412,7 @@ def load_round(planning: Path) -> dict | None:
         raise RoundError("invalid-examples-round", f"Cannot read {path}: {exc}") from exc
     if (not isinstance(saved, dict) or set(saved) != ROUND_KEYS or saved["version"] != 1
             or not isinstance(saved["round"], dict) or saved["digest"] != mutable_inputs.digest(saved["round"])
+            or not _well_formed(saved["round"])
             or not (saved["answers"] is None or isinstance(saved["answers"], dict))):
         raise RoundError("invalid-examples-round", f"{ROUND_FILE} no longer matches the round the user saw; "
                          "restore it, or delete it and every binding it produced to run a new round.")
@@ -479,7 +539,7 @@ def validate_answers(round_: dict, raw) -> tuple[dict, dict]:
 def _record_paths(planning: Path) -> list[Path]:
     """The spec, plan and sections: records that own requirements and decisions, never generated reports."""
     paths = [artifacts.requirement_source_spec(planning), artifacts.implementation_plan_path(planning),
-             *sorted((planning / "sections").glob("*.md"))]
+             *sorted((planning / "sections").glob("section-*.md"))]
     return list(dict.fromkeys(path.resolve() for path in paths if path is not None and path.is_file()))
 
 
@@ -495,7 +555,7 @@ def _highest(planning: Path) -> int:
     """The highest DEC number any planning Markdown mentions, so a new ID never collides."""
     paths = [*_record_paths(planning), *(path.resolve() for path in sorted(planning.glob("*.md")) if path.is_file())]
     texts = [storage.read_text(path) for path in dict.fromkeys(paths)]
-    return max([0, *(int(number) for text in texts for number in re.findall(r"\bDEC-(\d+)\b", text))])
+    return max([0, *(int(number) for text in texts for number in re.findall(r"\bDEC-(\d{1,9})\b", text))])
 
 
 def _decision_rows(lines: list[str]) -> list[tuple[str, str, str]]:
@@ -592,6 +652,7 @@ def _clarification_lines(lines: list[str], requirement: str) -> list[str]:
 def _clarification_findings(round_: dict, ruling_map: dict, open_: dict, lines: list[str], path: Path) -> list:
     parts = _clarification_parts(round_, ruling_map)
     current = {amb: (requirement, text) for requirement, amb, text in parts}
+    known = {item["id"] for item in round_["ambiguities"]}
     findings = [("example-clarification-gap", f"Add under {requirement}: {requirement} clarified by examples: {text}.", path)
                 for requirement, _, text in parts
                 if not any(text in line for line in _clarification_lines(lines, requirement))]
@@ -599,14 +660,15 @@ def _clarification_findings(round_: dict, ruling_map: dict, open_: dict, lines: 
         for line in _clarification_lines(lines, requirement):
             for match in CLAIM.finditer(line):
                 owner, text = current.get(match.group(1), (None, ""))
-                if match.group(1) not in open_ and (owner != requirement or not line.startswith(text, match.start())):
+                if (match.group(1) in known and match.group(1) not in open_
+                        and (owner != requirement or not line.startswith(text, match.start()))):
                     findings.append(("example-clarification-stale", (
                         f"A {requirement} clarification says {match.group(0)!r}, which the recorded answers no longer "
                         "support; remove it."), path))
     return findings
 
 
-def _journey_findings(round_: dict, answers: dict, ruling_map: dict, open_: dict, coverage: dict, path: Path) -> list:
+def _journey_findings(round_: dict, answers: dict, ruling_map: dict, coverage: dict, path: Path) -> list:
     declared: dict[str, list[dict]] = {}
     for item in coverage.values():
         for case in item.get("journeys", []):
@@ -625,10 +687,6 @@ def _journey_findings(round_: dict, answers: dict, ruling_map: dict, open_: dict
         elif any(copies[0][key] != row[key] for key in JOURNEY_KEYS):
             findings.append(("example-test-gap",
                              f"Update acceptance journey {row['id']} in {copies[0]['section']}: {meaning}.", path))
-    keep = {row["id"] for row in wanted} | {example["id"].lower() for example in round_["examples"]
-                                            if example["ambiguity"] in open_}
-    findings += [("example-test-stale", f"Acceptance journey {case_id} matches no result the user accepted; remove it.", path)
-                 for case_id in sorted(declared) if re.fullmatch(r"ex-\d{2}", case_id) and case_id not in keep]
     return findings
 
 
@@ -641,10 +699,13 @@ def _decision_findings(round_: dict, answers: dict, ruling_map: dict, open_: dic
                                           f"{item.row('DEC-<n>')}"), path)
                 for item in wanted if (item.requirement, item.decision) not in bound]
     ambiguity_of = {example["id"]: example["ambiguity"] for example in round_["examples"]}
+    known = {item["id"] for item in round_["ambiguities"]}
     for dec, requirement, decision in rows:
         match = DECISION_TOKEN.match(decision)
-        if (match and (requirement, decision) not in current
-                and (match.group(2) or ambiguity_of.get(match.group(3))) not in open_):
+        if not match:
+            continue
+        amb = match.group(2) or ambiguity_of.get(match.group(3))
+        if amb in known and amb not in open_ and (requirement, decision) not in current:
             findings.append(("example-decision-stale", (f"{dec} records {match.group(1)}, which the recorded answers no "
                                                         "longer reject; remove the row."), path))
     return findings
@@ -676,7 +737,7 @@ def ruling_findings(planning: Path, coverage: dict) -> list[tuple[str, str, Path
                                      "the shown result without the right one; ask for it and record it as an edit."), path)
               for amb, ids in open_.items()),
             *_clarification_findings(round_, ruling_map, open_, lines, path),
-            *_journey_findings(round_, answers, ruling_map, open_, coverage, path),
+            *_journey_findings(round_, answers, ruling_map, coverage, path),
             *_decision_findings(round_, answers, ruling_map, open_, lines, path)]
 
 
@@ -747,7 +808,8 @@ def examples_record(args) -> int:
     clarifications = _clarifications(_clarification_parts(round_, ruling_map))
     steps = [step for step, needed in (
         ("Add the journeys to the owning section's Acceptance journeys JSON array.", journeys_),
-        ("Add each clarification line under its requirement, in the spec, the plan or a section.", clarifications),
+        (("Add each clarification line under its requirement in the plan or a section; leave the spec as the user "
+          "wrote it."), clarifications),
         ((f"Add the decision rows to the decision log table in the plan or a section ({DECISION_HEADER}), "
           "replacing any row with the same ID."), rows)) if needed]
     steps += [f"{amb} is unruled: ask again for the right result of {', '.join(ids)}, record it as an edit, then add "

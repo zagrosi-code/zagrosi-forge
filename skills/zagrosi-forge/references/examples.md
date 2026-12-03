@@ -55,7 +55,8 @@ adds one per unwaived edge kind, and fills to five. It refuses interpretations n
 candidate separates, missing edge kinds, more than 12 examples and a second round,
 and saves the round in `examples-round.json`. Do not edit that file. To show the
 round again, run the same command with `--show` instead of `--candidates`. To start
-over, delete it and every binding it produced.
+over, delete it and every binding it produced. Prepared team plans carry only
+Markdown and refuse both commands, so answer and bind the round before `team prepare`.
 
 Show the examples to the user:
 
@@ -90,12 +91,13 @@ fix a transcription; the round itself stays fixed.
 
 ## Bind the rulings
 
-Add what `examples-record` returns, unchanged, to the plan's own records: the spec,
-the plan or its sections. Notes and generated reports do not count.
+Add what `examples-record` returns, unchanged, to the plan or its sections; leave the
+spec as the user wrote it. Notes and generated reports do not count.
 
 - `journeys`: JSON objects for the owning section's fenced `json` array under
   `## Acceptance journeys` ([format](../../zagrosi-plan/references/section-format.md#acceptance-journeys));
-  Implement captures each one before recording the section. When a sealed acceptance
+  Implement captures each one before recording the section. A journey's `check` and
+  `argv` may name another test that proves the same result. When a sealed acceptance
   test mechanism is available, hand it these rows; otherwise they are the plan's
   acceptance tests.
 - `clarifications`: one `REQ-… clarified by examples:` line, on its own line under
@@ -108,7 +110,7 @@ the plan or its sections. Notes and generated reports do not count.
 Plan postflight then requires answers (`examples-unanswered`), an unedited round
 (`invalid-examples-round`), a ruling for each ambiguity (`ambiguity-unruled`) and
 every binding (`example-test-gap`, `example-clarification-gap`,
-`example-decision-gap`). After a rerecord it names each binding the answers no
-longer support (`example-test-stale`, `example-clarification-stale`,
-`example-decision-stale`): remove it. Plans without `examples-round.json` are
-unaffected.
+`example-decision-gap`). After a rerecord it names each clarification and decision
+row the answers no longer support (`example-clarification-stale`,
+`example-decision-stale`): remove it. Bindings for ambiguities and examples outside
+the round are left alone. Plans without `examples-round.json` are unaffected.

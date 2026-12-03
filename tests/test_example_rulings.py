@@ -7,7 +7,7 @@ import pytest
 from forge_test_helpers import ROOT
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
-from test_example_rounds import DECISION_HEADER, FULL, ambiguity, pool
+from test_example_rounds import DECISION_HEADER, FULL, ambiguity, pool, reseal
 from test_verification_receipts import invoke, record_args, verify_args
 
 TEST = {"check": "test_{slug}", "argv": [sys.executable, "-c", "import sys; print(sys.argv[1])", "{check}"]}
@@ -150,10 +150,14 @@ def tamper_answers(planning):
 
 @pytest.mark.parametrize("finding, change, tamper", [
     ("example-decision-gap", lambda recorded: bind(recorded, decisions=recorded["decisions"][1:]), None),
+    ("example-decision-gap", lambda recorded: bind(recorded, decisions=[
+        recorded["decisions"][0].split(" | costly", 1)[0] + " |", *recorded["decisions"][1:]]), None),
     ("example-test-gap", lambda recorded: bind(recorded, journeys=changed_expected(recorded)), None),
     ("example-clarification-gap", lambda recorded: bind(recorded, clarification="Examples were reviewed."), None),
     ("invalid-examples-round", bind, tamper_round),
     ("invalid-examples-round", bind, tamper_answers),
+    ("invalid-examples-round", bind,
+     lambda planning: reseal(planning / "examples-round.json", lambda round_: round_["examples"][0].pop("outcomes"))),
 ])
 def test_missing_bindings_block_admission(workspace, capsys, finding, change, tamper):
     recorded = answered(workspace, capsys)
@@ -171,6 +175,7 @@ def test_gate_reads_only_plan_records(workspace, capsys):
     # A generated report or a loose note may repeat the line; only the spec, plan and sections own requirements.
     (workspace[1] / "traceability.md").write_text(f"- high: example-clarification-gap - Add under REQ-001: {clarification}\n")
     (workspace[1] / "notes.md").write_text(f"{clarification}\n")
+    (workspace[1] / "sections" / "notes.md").write_text(f"{clarification}\n")
     code, found = findings(workspace, capsys)
     assert code == 1 and codes(found) == ["example-clarification-gap"], found
 
@@ -212,10 +217,14 @@ def test_changed_answers_flag_stale_bindings(workspace, capsys):
     assert code == 0, payload
 
 
-def test_journeys_outside_the_round_are_stale(workspace, capsys):
+def test_bindings_outside_the_round_are_left_alone(workspace, capsys):
+    """Direct questions may rule other ambiguities; the gate judges only this round's own IDs."""
     recorded = answered(workspace, capsys)
     last = recorded["journeys"][-1]
     extra = {**last, "id": "ex-06", "check": "test_ex_06", "argv": [*last["argv"][:-1], "test_ex_06"]}
-    paste(workspace, **bind(recorded, journeys=[*recorded["journeys"], extra]))
-    code, found = findings(workspace, capsys)
-    assert code == 1 and codes(found) == ["example-test-stale"] and "ex-06" in found[0][1], found
+    other = "| DEC-007 | REQ-001 | Reject AMB-3 interpretation B: Imports run weekly | costly | user | Q2 answer: daily |"
+    claims = (f"{recorded['clarifications']['REQ-001']}\n\n"
+              "REQ-001 clarified by examples: AMB-3 means interpretation A: Imports run daily (EX-09).")
+    paste(workspace, **bind(recorded, clarification=claims, decisions=[*recorded["decisions"], other],
+                            journeys=[*recorded["journeys"], extra]))
+    assert findings(workspace, capsys) == (0, [])
