@@ -1,5 +1,15 @@
 # Releases
 
+## 0.7.11 — self-explaining plan gates
+
+- Every `missing-<term>` finding names the words that satisfy it and one line that passes, such as `Add one line containing risk, security or failure, e.g. "Risk: an empty label could raise; test_empty_label covers it."`
+- A section's `## Owned files` list, or a sentence declaring what it owns, counts as its ownership in every plan, not only in multi-section compact plans.
+- Word-budget findings print `words/budget` for each file and name the largest part to shorten first: a `##` heading, else a `###` heading, else a paragraph. A compact plan's contract is named as its `## Contract` heading.
+- The [section format](../skills/zagrosi-plan/references/section-format.md) and [plan format](../skills/zagrosi-plan/references/plan-format.md) examples pass the strict plan postflight once filled in, and the `plan-setup` scaffold carries `Risk:` and `Rollback:` lines.
+- `status` accepts `--planning-dir` as an alias of `--path`.
+
+No model trials were run for this release.
+
 ## 0.7.10 — weakened-test integrity scan
 
 - New `integrity-scan` command lists what a change does to its own checks since the commit implementation started on:
