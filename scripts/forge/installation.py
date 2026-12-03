@@ -9,7 +9,6 @@ from typing import Any
 import argparse
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -19,6 +18,7 @@ import time
 from . import codex_config as _codex_config
 from .codex_config import default_codex_config_path, expected_codex_config
 from . import child_process as _child_process
+from . import command_args as _command_args
 from .doctor import SKILL_NAMES
 from . import gates as _gates
 from . import hosts as _hosts
@@ -178,8 +178,8 @@ def update_check(args: argparse.Namespace) -> int:
     restart_required = not codex_current or claude["current"] is False
     next_steps: list[str] = []
     if not codex_current:
-        command = shlex.join([
-            sys.executable, str(plugin_root / "scripts/zagrosi_skills.py"), "self-update",
+        command = _output.shell_command([
+            _command_args.INTERPRETER, str(plugin_root / "scripts/zagrosi_skills.py"), "self-update",
             "--plugin-root", str(plugin_root), "--config", str(config_path),
         ])
         next_steps.append(f"Run {command} to refresh Codex config and plugin cache.")

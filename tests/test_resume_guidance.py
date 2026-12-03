@@ -142,9 +142,11 @@ def test_update_command_preserves_custom_config_from_another_directory(tmp_path)
     command = instruction.removeprefix("Run ").removesuffix(" to refresh Codex config and plugin cache.")
     argv = shlex.split(command)
     assert Path(argv[1]).is_absolute()
-    assert argv[argv.index("--plugin-root") + 1] == str(ROOT)
-    assert argv[argv.index("--config") + 1] == str(config)
-    result = subprocess.run([*argv, "--dry-run"], cwd=tmp_path, capture_output=True, text=True)
+    # Windows shells take forward slashes, so compare paths rather than their spelling.
+    assert Path(argv[argv.index("--plugin-root") + 1]) == ROOT
+    assert Path(argv[argv.index("--config") + 1]) == config
+    # The command names the interpreter by its documented launcher name; run it with this one.
+    result = subprocess.run([sys.executable, *argv[1:], "--dry-run"], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     preview = json.loads(result.stdout)
     assert preview["config_path"] == str(config)
