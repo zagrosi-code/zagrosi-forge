@@ -53,7 +53,7 @@ SKIP = re.compile(
     r"|\bt\.Skip(?:f|Now)?\(|@(?:Disabled|Ignore)\b|\[Ignore\b|\b(?:Fact|Theory)\s*\([^)]*\bSkip\s*="
     r"|\bmarkTest(?:Skipped|Incomplete)\(|\bXCTSkip(?:If|Unless)?\b"
 )
-JS_SKIP = re.compile(r"\b(?:it|test|describe|context|suite|specify)\.(?:skip|skipIf|todo|fixme|fails?|failing)\b"
+JS_SKIP = re.compile(r"\b(?:it|test|describe|context|suite|specify)\.(?:skip|skipIf|todo|fixme)\b"
                      r"|\bthis\.skip\("
                      r"|(?<![\w.$])x(?:it|test|describe|context|specify)\s*\(")
 # Rust tests also live in `#[cfg(test)]` modules of ordinary source files.
@@ -367,11 +367,11 @@ def _pair(removed: list[Limit], added: list[Limit], pairs: list[tuple[Limit, Lim
 
 def _threshold_flags(change: FileChange) -> list[dict[str, Any]]:
     """Pair each removed limit with an added one of its key, within its hunk first: floors loosen when lowered or
-    removed; timeouts and codecov's allowed drop (`threshold`) when raised or removed. Comments set no limit."""
+    removed; timeouts and codecov's allowed drop (`threshold`) when raised or removed. Commented-out lines set no limit."""
     def limits(lines: list[tuple[int, str]]) -> list[Limit]:
         return [(match["key"].lower().replace("-", "_"), _limit(match), number, text)
                 for number, text in lines if not CONFIG_COMMENT.match(text)
-                for match in THRESHOLD.finditer(text) if _context(text, match.start()) != "comment"]
+                for match in THRESHOLD.finditer(text)]
 
     pairs: list[tuple[Limit, Limit]] = []
     removed: list[Limit] = []
