@@ -49,6 +49,9 @@ def new_repository(repo: Path, *, ignore: str = "") -> Path:
     """A Git work tree holding one source file and a compact single-section plan; `ignore` fills .gitignore."""
     repo.mkdir(parents=True)
     git(repo, "init", "-q")
+    # Commits start detached maintenance whose locks and packs come and go while tests copy `.git`.
+    git(repo, "config", "maintenance.auto", "false")
+    git(repo, "config", "gc.auto", "0")
     git(repo, "config", "user.email", "forge@example.test")
     git(repo, "config", "user.name", "Forge tests")
     git(repo, "config", "commit.gpgsign", "false")

@@ -1,17 +1,27 @@
 """Verification follows real repository boundaries and observes their source changes."""
 
+import json
 from pathlib import Path
 import os
 import subprocess
+import sys
 
 import pytest
 
-from test_verification_receipts import workspace
+from forge_test_helpers import declare_test_command, without_user_excludes
+from test_compact_plan import SECTION
+from test_verification_receipts import invoke, verify_args, workspace
 from test_verification_symlinks import symlink, verify
 
 
 def git(path, *args, input=None):
     return subprocess.run(["git", "-C", str(path), *args], input=input, check=True, capture_output=True, timeout=10)
+
+
+def ignoring_nothing(target):
+    """A repository with no .gitignore, template excludes or user excludes file."""
+    git(target, "init", "-q", "--template=")
+    without_user_excludes(target)
 
 
 def another_commit(nested):
@@ -197,6 +207,60 @@ def test_metadata_looking_filenames_remain_source_files(workspace, capsys, track
     verify(workspace, capsys)
     path.write_text("value = 2\n")
     assert not forge.verification.integration_report(planning, target)["success"]
+
+
+@pytest.mark.parametrize("passing", [True, False])
+def test_bytecode_from_a_python_capture_keeps_its_git_receipt(workspace, capsys, monkeypatch, passing):
+    forge, planning, target = workspace
+    # Python writes __pycache__ beside what it imports unless the environment says otherwise.
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
+    (target / "test_source.py").write_text(
+        "import unittest\n\nfrom source import value\n\n\n"
+        "class SourceTest(unittest.TestCase):\n    def test_value(self):\n"
+        f"        self.assertEqual(value, {1 if passing else 2})\n", encoding="utf-8")
+    ignoring_nothing(target)  # So Git lists the bytecode as untracked source.
+    argv = [sys.executable, "-m", "unittest"]
+    declare_test_command(planning, *argv)
+    # A blocked section cites its failing section receipt, which binds the same inputs.
+    selector = () if passing else ("--section", SECTION)
+    code, result = invoke(workspace, capsys, *verify_args(workspace, *selector, "--", *argv))
+    assert sorted(path.name.split(".")[0] for path in (target / "__pycache__").glob("*.pyc")) == ["source", "test_source"]
+    if passing:
+        assert code == 0 and result["outcome"] == "passed", result
+        assert forge.verification.integration_report(planning, target)["success"]
+    else:
+        assert result["outcome"] == "failed", result
+        receipt = json.loads(Path(result["receipt_path"]).read_text(encoding="utf-8"))
+        assert forge.verification.failing_receipt_error(receipt, planning, target, SECTION) is None
+
+
+@pytest.mark.parametrize(("name", "index", "observed"), [
+    ("stray.pyc", None, False),
+    ("package/__pycache__/module.cpython-312.pyc", None, False),
+    (".pytest_cache/v/cache/nodeids", None, False),
+    (".mypy_cache/3.12/source.meta.json", None, False),
+    (".ruff_cache/0.8.0/1234", None, False),
+    ("added.py", None, True),
+    ("tracked.pyc", "tracked", True),
+    ("package/__pycache__/tracked.cpython-312.pyc", "tracked", True),
+    # Index flags hide edits from Git, not from receipts.
+    ("package/__pycache__/hidden.cpython-312.pyc", "assume-unchanged", True),
+    ("package/__pycache__/hidden.cpython-312.pyc", "skip-worktree", True),
+])
+def test_git_inventory_skips_only_untracked_caches(workspace, capsys, name, index, observed):
+    forge, planning, target = workspace
+    ignoring_nothing(target)
+    path = target / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if index:
+        path.write_bytes(b"\0tracked")
+        git(target, "add", "--", name)
+        if index != "tracked":
+            git(target, "update-index", f"--{index}", "--", name)
+    verify(workspace, capsys)
+    path.write_bytes(b"\0changed")
+    assert forge.verification.integration_report(planning, target)["success"] is not observed
 
 
 @pytest.mark.parametrize("length", [40, 64])

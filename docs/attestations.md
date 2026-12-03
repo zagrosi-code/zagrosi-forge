@@ -76,8 +76,9 @@ finishes before it starts), `unbuilt-section`, `unknown-section`, `uncovered-req
 `unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a red run that passed or
 never ran), `red-after-green` and `late-red-out-of-order`. Against the
 checkout: `tree-mismatch` when HEAD's tree without statements differs from the subject,
-`dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones, and
-`invalid-evidence-path` for a statement name that holds a link or submodule. When the statement's
+`dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones but not
+untracked bytecode in `__pycache__/`, and `invalid-evidence-path` for a statement name that holds
+a link or submodule. When the statement's
 planning folder is in the checkout, verify rehashes every listed record (`missing-record`,
 `record-digest-mismatch`; on every record, usually converted line endings; `invalid-record` or
 `external-plan-file` when one cannot be read) and recollects the predicate from them
