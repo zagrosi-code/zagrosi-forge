@@ -10,6 +10,16 @@
 
 No model trials were run for this release.
 
+## 0.7.32 — intent blame
+
+- `why PATH:LINE` explains a line Forge wrote: the section that wrote it, that section's requirements, decision-log entries, red and green checks, verification receipt, tests and review rulings. `why REQ-12` lists the lines, tests and receipts behind a requirement, including one the brief has since dropped. Answers are JSON, or text with `--pretty`. See [intent blame](intent-blame.md).
+- Finish writes `implementation/provenance.json` beside the section records: for each section, digests of the hunks it added and of their context, never source text. Answers match by digest, so they survive squash merges, rebases, moved blocks and edited lines, and name the match (`exact`, `moved` or `edited`) with a confidence. A map failure is reported without failing Finish.
+- The map's `digest` covers its canonical JSON, so an attestation can sign it; `why` reports a map changed since as `modified`.
+- A line no map holds answers `no Forge provenance; plain git blame: ...`.
+- `provenance-record` records or replaces a finished plan's map. The map counts lines from the base the integrity scan saved, else the `base_commit` Implement setup saves, unless a recorded section commit precedes it.
+
+No model trials were run for this release.
+
 ## 0.7.31 — debug fixes tied back to the spec
 
 - A debug fix names the requirement it restores: `debug-record --fix "{change}" --req REQ-003 -- {check}`. Forge refuses a requirement the plan lacks, or any `--req` while the plan's contract does not hold, checks again as it saves the fix, and names the spec it read. A [Direct](../skills/zagrosi-implement/references/direct.md) record keeps no requirements, so its fixes take no `--req`; a state-first plan's requirements include the IDs in its `plan.md`, and without any its fixes take none either.
