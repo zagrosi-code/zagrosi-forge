@@ -331,7 +331,9 @@ def _archive(target: Path, record: dict) -> Archive:
 
 
 def _contains(path: Path, token: bytes) -> bool:
-    if path.is_symlink() or not path.is_file():
+    # Files shorter than the token are never opened: Forge's one-byte lock files, which Windows refuses to read
+    # while any handle, reveal's own included, holds their lock.
+    if path.is_symlink() or not path.is_file() or path.stat().st_size < len(token):
         return False
     tail = b""
     with path.open("rb") as handle:

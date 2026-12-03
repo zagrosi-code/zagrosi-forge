@@ -415,6 +415,22 @@ def test_a_stopped_reveal_finishes_on_the_next(forge, capsys, project, monkeypat
     assert status == 0 and revealed["files"] == [SEALED], revealed
 
 
+def test_reveal_reads_no_lock_file(forge, capsys, project, monkeypatch):
+    """Windows refuses reads of a byte another handle locked, as reveal's own lock file is while it scans."""
+    assert seal(forge, capsys, project)[0] == 0
+    record(forge, capsys, project)
+    opened = Path.open
+
+    def locked(path, mode="r", *args, **kwargs):
+        if path.suffix == ".lock" and "r" in mode and "+" not in mode:
+            raise PermissionError(13, "Permission denied", str(path))
+        return opened(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", locked)
+    status, revealed = sealed(forge, capsys, project, "reveal")
+    assert status == 0 and revealed["files"] == [SEALED], revealed
+
+
 def test_edited_sealed_test_fails_the_run_and_the_final_gate(forge, capsys, project):
     assert seal(forge, capsys, project)[0] == 0
     assert reveal(forge, capsys, project)[0] == 0

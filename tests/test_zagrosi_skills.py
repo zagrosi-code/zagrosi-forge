@@ -308,7 +308,7 @@ def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
         assert rule in author, rule
     packaged = json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
     assert {"agents/forge-test-author.md", "skills/zagrosi-implement/references/sealed-tests.md"} <= set(packaged)
-    guide = " ".join((ROOT / "skills/zagrosi-implement/references/sealed-tests.md").read_text().split())
+    guide = " ".join((ROOT / "skills/zagrosi-implement/references/sealed-tests.md").read_text(encoding="utf-8").split())
     for rule in ("at most 300 words", "Never include bodies", "--sandbox workspace-write --cd \"{staging}\"",
                  "--skip-git-repo-check --ephemeral", "`zagrosi-forge:forge-test-author`",
                  "`{plugin_root}/agents/forge-test-author.md`", "Read only its counts, never the tests",
