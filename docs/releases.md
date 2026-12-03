@@ -4,14 +4,15 @@
 
 - [Direct](../skills/zagrosi-implement/references/direct.md) runs a small change as one record: `status.json` with mode `direct` beside `notes.md`, with no plan contract, `sections/index.md` or per-section postflight. `direct --stage start` refuses, naming each reason, unless the target is a Git work tree with one owner and the request names no risk trigger (such as auth, payments, migration or a public interface), `risk:` tag, REQ ID or schema.
 - Its stages leave red-to-green proof:
-  - `red` must fail.
+  - `red` must fail, and a command that cannot run (exit 126 or 127) does not count.
   - `baseline` covers a behavior-preserving change.
-  - `green` must pass on a tree changed since the last red, or rerun the baseline.
-  - `integration` runs the full suite and saves the whole change, new files included, as `implementation/code_review/whole-change.diff`.
+  - `green` reruns the latest red, or the baseline, on a tree changed since that red ran. Each new red needs its own green.
+  - `integration` follows that green on a change since start. It runs the full suite and saves the whole change, new files included, as `implementation/code_review/whole-change.diff`.
   - `review` saves one [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s rulings, or `Not reviewed` with the reason, against a current integration run.
 
   Each capture binds the tree it ran on.
-- Every stage measures scope since start: at most 100 changed lines and no changed path that names a risk word. Edits made before start and Direct's own files never count. Past that, `direct --stage convert` turns the folder into a [state-first](../skills/zagrosi-implement/references/state-first.md) plan in place, keeping the work as `section-01-direct` with its red, baseline and green.
+- Every stage measures scope since start: at most 100 changed lines and no changed path that names a risk word, camelCase names included. Edits made before start and Direct's own files never count.
+- Past that, `direct --stage convert` turns the folder into a [state-first](../skills/zagrosi-implement/references/state-first.md) plan in place. The work becomes `section-01-direct` with its red, baseline and green. The section is done only if green passed on the current tree, and a risk-word path adds a `risk:` tag. `implementation/direct-record.json` keeps the Direct record.
 - `status` and `next-section` resume from the record and name the next command, and `postflight` grades it. Other setup, progress and verify commands refuse it by name with `direct-route`. Commands now route by the record's `mode` key.
 - The router names Direct's criteria in one line when a change meets them, and keeps the default route unless the user opts in.
 - `tools/trial_matrix.py compare --direct` adds a Direct arm beside current lean and plain on the `summary` and `retry-queue` cases, and trial evidence reads a Direct record. Direct stays opt-in until a run meets the [default bar](../examples/evals/coding/README.md#direct-arm).

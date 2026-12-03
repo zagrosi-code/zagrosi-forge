@@ -13,11 +13,12 @@ Start refuses, naming each reason, unless every criterion holds:
 - one owner: team coordination is not configured;
 - the request names none of [state-first's risk triggers](state-first.md#risk-triggers),
   such as auth, payments, migration, security, a public interface, a `risk:` tag or
-  REQ IDs, and no schema.
+  REQ IDs, and no schema; camelCase names such as `PaymentService` count word by word.
 
 Every later stage measures scope again: at most 100 changed lines, counting
 insertions plus deletions since start, and no changed path that names a risk word,
-such as `src/auth.py`. Edits made before start and Direct's own files never count.
+such as `src/auth.py` or `src/AuthService.ts`. Start before editing: edits made
+before start, like Direct's own files, stay outside its scope, diff and review.
 
 ## Record
 
@@ -28,12 +29,14 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" direct --planning-dir "{planni
 python3 "{plugin_root}/scripts/zagrosi_skills.py" direct --planning-dir "{planning_dir}" --stage integration -- <full suite argv>
 ```
 
-- `red` must fail before the change. Capture each new failing test this way.
+- `red` must fail before the change; a command that cannot run (exit 126 or 127)
+  does not count. Capture each new failing test this way.
 - A behavior-preserving change with no failing test captures `--stage baseline --
-  <check>` before any non-test edit instead; `green` then reruns that same check.
-- `green` must pass on a tree changed since the last red.
-- `integration` follows a passing green, runs the full suite and saves the whole
-  change, new files included, as `{planning_dir}/implementation/code_review/whole-change.diff`.
+  <check>` before any non-test edit instead.
+- `green` reruns the latest red, or the baseline, and must pass on a tree changed
+  since that red ran. Each new red needs its own green.
+- `integration` follows that green on a change since start, runs the full suite and
+  saves the whole change, new files included, as `{planning_dir}/implementation/code_review/whole-change.diff`.
 
 Each capture binds the tree it ran on. A failing green or integration stays
 recorded; fix and rerun it. `--notes` on any stage adds a decision to `notes.md`.
@@ -58,16 +61,18 @@ postflight: scope, red-to-green proof, a current integration run and the rulings
 ## Outgrown
 
 When a stage reports `direct-scope`, or the change needs more than Direct allows,
-convert in place:
+convert in place; undoing the growth instead and rerunning the stage measures scope again:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" direct --planning-dir "{planning_dir}" --stage convert
 ```
 
 The folder becomes a [state-first](state-first.md) plan: `request.md` holds the
-request, `plan.md` a `section-01-direct` row with the files changed so far and its
-check, and `status.json` keeps that section's red, baseline and green. Replace each
-TODO, rerun `plan-setup --state-first` and continue there.
+request, `plan.md` a `section-01-direct` row with the files changed so far, its
+check and a `risk:` tag for any risk-word path, and `status.json` keeps that
+section's red, baseline and green. The section is done only if green passed on the
+current tree; `implementation/direct-record.json` keeps the Direct record. Replace
+each TODO, rerun `plan-setup --state-first` and continue there.
 
 ## Resume
 

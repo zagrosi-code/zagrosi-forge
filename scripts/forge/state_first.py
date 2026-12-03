@@ -22,12 +22,15 @@ PLAN = "plan.md"
 STATUS = "status.json"
 NOTES = "notes.md"
 SNAPSHOT = "implementation/state-snapshot.json"
+BOOKKEEPING = (STATUS, NOTES, "implementation")  # Never observed: edits here never stale a receipt.
 MODE_RE = re.compile(r'"mode"\s*:\s*"(state-first|direct)"')
 STATES = ("pending", "active", "done")
 FILE_COLUMNS = {"files", "owns", "owned files"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD)\b")
 ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(\S.*)$")
 ROW_EXAMPLE = "| section-01-labels | src/labels.py, tests/test_labels.py | `pytest tests/test_labels.py` passes |"
+SECTIONS_TABLE = "## Sections\n| Section | Files | Done when |\n|---|---|---|\n"
+TODO_CHECK = "TODO: the targeted check that proves it"
 NOTES_HEADER = "# Notes\n\nAppend-only: decisions, clarifications, verification results and the next step. Newest last.\n"
 NOTE_LIMIT, NOTE_CHARACTERS = 3, 2000
 # A tag's reason ends at sentence punctuation or code, so "risk: low. `pytest` passes" stays quiet.
@@ -154,8 +157,7 @@ def draft(spec_file: Path) -> str:
             f"Brief: `{spec_file.name}`. Replace every TODO, then rerun plan-setup.\n\n"
             "## Goal\nTODO: what changes and why, in one paragraph.\n\n"
             "## Acceptance\n" + "\n".join(acceptance or ["- TODO: observable result"]) + "\n\n"
-            "## Sections\n| Section | Files | Done when |\n|---|---|---|\n"
-            "| section-01-TODO | TODO | TODO: the targeted check that proves it |\n\n"
+            f"{SECTIONS_TABLE}| section-01-TODO | TODO | {TODO_CHECK} |\n\n"
             "Add `risk: <reason>` to a row when that section needs standard evidence.\n")
 
 
@@ -176,13 +178,18 @@ def target_dir(planning_dir: Path, status: dict[str, Any]) -> Path:
     return (planning_dir / status["target_dir"]).resolve()
 
 
+def stored_target(planning_dir: Path, target: Path) -> str:
+    """Relative when the plan lives inside the target, so a moved checkout still resolves."""
+    return Path(os.path.relpath(target, planning_dir)).as_posix() if planning_dir.is_relative_to(target) else str(target)
+
+
 def observe_tree(planning_dir: Path, target: Path) -> dict[str, str]:
     """Digest each source entry except this plan's bookkeeping, whose edits never stale a receipt.
 
     The plan and the brief stay observed: a receipt certifies the tree against the requirements it was run for.
     """
     paths = mutable_inputs.source_paths(target)
-    own = [planning_dir / name for name in (STATUS, NOTES, "implementation")]
+    own = [planning_dir / name for name in BOOKKEEPING]
     observed = [path.relative_to(target).as_posix() for path in paths
                 if not any(path == item or path.is_relative_to(item) for item in own)]
     return {name: mutable_inputs.digest(identity)
@@ -664,13 +671,11 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
     if first and (existing := _existing_plan(planning_dir)):
         return failure(planning_dir, "state-first-existing-plan", f"{planning_dir} already holds {existing}; nothing "
                        "converts in place, so use a new planning directory.")
-    # Relative when the plan lives inside the target, so a moved checkout still resolves.
-    stored_target = (Path(os.path.relpath(target, planning_dir)).as_posix() if planning_dir.is_relative_to(target)
-                     else str(target))
     try:
         with verification._verification_lock(planning_dir):
             created = []
-            status = {"version": 1, "mode": "state-first", "spec": spec_file.name, "target_dir": stored_target,
+            status = {"version": 1, "mode": "state-first", "spec": spec_file.name,
+                      "target_dir": stored_target(planning_dir, target),
                       "created_at": storage.now_iso(), "sections": {}} if first else load_status(planning_dir)
             if args.target_dir and target != target_dir(planning_dir, status):
                 return failure(planning_dir, "state-first-target", f"This plan targets {target_dir(planning_dir, status)}; "

@@ -1,6 +1,7 @@
 """Direct route: one record carries a small change from a failing check to a reviewed whole change."""
 
 import json
+import shlex
 import subprocess
 import sys
 
@@ -14,12 +15,14 @@ REQUEST = "Trim label edges without changing case."
 FIX = "def trim(value):\n    return value.strip()\n"
 CHECK = [sys.executable, "-c", "import sys; sys.path.insert(0, 'src'); import labels; assert labels.trim(' a ') == 'a'"]
 SUITE = [sys.executable, "-c", "import sys; sys.path.insert(0, 'src'); import labels; assert labels.trim('b') == 'b'"]
+EDGE = [sys.executable, "-c", "import sys; sys.path.insert(0, 'src'); import labels; assert labels.trim('_a_') == 'a'"]
 RULINGS = "Whole-change rulings: test-model: No findings."
 
 
 def git(root, *args):
-    subprocess.run(["git", "-c", "user.name=Forge", "-c", "user.email=forge@example.invalid",
-                    "-c", "commit.gpgSign=false", *args], cwd=root, check=True, capture_output=True)
+    return subprocess.run(["git", "-c", "user.name=Forge", "-c", "user.email=forge@example.invalid",
+                           "-c", "commit.gpgSign=false", *args], cwd=root, check=True, capture_output=True,
+                          text=True).stdout
 
 
 @pytest.fixture(scope="module")
@@ -87,6 +90,7 @@ def test_start_saves_one_record_and_says_why_direct_fits(run, workspace):
     ("Trim labels. risk: shared parser", "risk: shared parser"),
     ("REQ-001: trim labels.", "requirement IDs: REQ-001"),
     ("Version the label schema.", "risk term: schema"),
+    ("Round totals in PaymentService.", "risk term: payment"),
 ])
 def test_start_refuses_work_that_needs_a_plan(run, workspace, text, reason):
     planning, code, payload = start(run, workspace, text)
@@ -110,9 +114,14 @@ def test_start_needs_one_owner_git_and_a_fresh_planning_dir(run, workspace, tmp_
     assert code == 1 and payload["error_code"] == "direct-existing-plan"
     code, payload = step(run, tmp_path / "missing", "red", *CHECK)
     assert code == 1 and payload["error_code"] == "direct-record" and not (tmp_path / "missing").exists()
+    code, payload = run("direct", "--planning-dir", str(tmp_path / "inside"), "--stage", "start",
+                        "--request", REQUEST, "--target-dir", str(workspace / ".git"))
+    assert code == 1 and payload["error_code"] == "direct-git" and not (tmp_path / "inside").exists()
 
 
 def test_red_green_integration_review_complete_one_record(run, workspace):
+    git(workspace, "config", "color.ui", "always")  # The saved diff stays a plain patch.
+    head = git(workspace, "rev-parse", "HEAD")
     planning = started(run, workspace)
     code, payload = step(run, planning, "red", *CHECK)
     assert code == 0 and payload["check"]["outcome"] == "failed"
@@ -125,7 +134,7 @@ def test_red_green_integration_review_complete_one_record(run, workspace):
     code, payload = step(run, planning, "integration", *SUITE)
     assert code == 0 and payload["diff"].endswith("whole-change.diff")
     diff = (planning / "implementation/code_review/whole-change.diff").read_text()
-    assert "+    return value.strip()" in diff and "status.json" not in diff
+    assert "+    return value.strip()" in diff and "status.json" not in diff and "\x1b" not in diff
     assert "review" in payload["next_action"]
     code, payload = step(run, planning, "review", notes=RULINGS)
     assert code == 0 and payload["postflight"]["success"] and payload["postflight"]["sections_recorded_complete"]
@@ -134,10 +143,14 @@ def test_red_green_integration_review_complete_one_record(run, workspace):
     assert len(saved["reds"]) == 1 and saved["review"]["notes"] == RULINGS
     assert list((planning / "implementation/verification/measurements").glob("*.json"))
     assert (planning / "notes.md").read_text().count("| direct |") == 5
+    # Scope uses a scratch index: the real index, HEAD and staged files never change.
+    assert git(workspace, "rev-parse", "HEAD") == head and git(workspace, "diff", "--cached", "--name-only") == ""
 
 
 def test_red_must_fail_and_a_failing_green_is_kept(run, workspace):
     planning = started(run, workspace)
+    code, payload = step(run, planning, "red", str(workspace / "missing-tool"))
+    assert code == 1 and payload["error_code"] == "direct-red" and record(planning)["reds"] == []
     code, payload = step(run, planning, "red", *SUITE)
     assert code == 1 and payload["error_code"] == "direct-red" and record(planning)["reds"] == []
     assert step(run, planning, "red", *CHECK)[0] == 0
@@ -218,13 +231,18 @@ def test_scope_ignores_earlier_edits_and_blocks_risky_paths(run, workspace):
     (workspace / "README.md").write_text("".join(f"line {index}\n" for index in range(150)))
     (workspace / ".gitignore").write_text("__pycache__/\n.planning/\n")  # Git refuses ignored paths in add.
     planning = started(run, workspace)
-    (workspace / "src/auth.py").write_text("ROLE = 1\n")
+    (workspace / "src/AuthService.py").write_text("ROLE = 1\n")
     code, payload = step(run, planning, "red", *CHECK)
     assert code == 1 and payload["error_code"] == "direct-scope"
-    assert payload["scope"]["risky_paths"] == ["src/auth.py"] and payload["scope"]["lines"] == 1
-    (workspace / "src/auth.py").unlink()
+    assert payload["scope"]["risky_paths"] == ["src/AuthService.py"] and payload["scope"]["lines"] == 1
+    (workspace / "src/AuthService.py").unlink()
     code, payload = step(run, planning, "red", *CHECK)
     assert code == 0 and payload["scope"]["lines"] == 0 and payload["scope"]["within"]
+    (workspace / "src/labels.py").write_text(FIX)
+    assert step(run, planning, "green", *CHECK)[0] == 0
+    assert step(run, planning, "integration", *SUITE)[0] == 0
+    diff = (planning / "implementation/code_review/whole-change.diff").read_text()
+    assert "src/labels.py" in diff and "README.md" not in diff
 
 
 def test_convert_before_work_drafts_a_plan_without_sections(run, workspace):
@@ -248,3 +266,115 @@ def test_modes_route_by_their_key_only(forge, run, workspace):
     assert forge.state_first.active(other) and not forge.direct.active(other)
     (other / "status.json").write_text('{"mode": "direct", broken')
     assert forge.direct.active(other) and not forge.state_first.active(other)
+
+
+def test_green_reruns_the_latest_red_after_the_red_run_settles(run, workspace):
+    planning = started(run, workspace)
+    writes = [sys.executable, "-c", "import pathlib; pathlib.Path('snapshot.txt').write_text('1'); raise SystemExit(1)"]
+    assert step(run, planning, "red", *writes)[0] == 0
+    code, payload = step(run, planning, "green", *writes)
+    assert code == 1 and payload["error_code"] == "direct-green" and "Nothing changed" in payload["error"]
+    (workspace / "src/labels.py").write_text(FIX)
+    code, payload = step(run, planning, "green", sys.executable, "-c", "pass")
+    assert code == 1 and payload["error_code"] == "direct-green" and shlex.join(writes) in payload["error"]
+
+
+def test_a_later_red_reopens_proof_and_integration(run, workspace):
+    planning = started(run, workspace)
+    assert step(run, planning, "red", *CHECK)[0] == 0
+    (workspace / "src/labels.py").write_text(FIX)
+    assert step(run, planning, "green", *CHECK)[0] == 0
+    assert step(run, planning, "integration", *SUITE)[0] == 0
+    assert step(run, planning, "review", notes=RULINGS)[0] == 0
+    assert step(run, planning, "red", *EDGE)[0] == 0
+    code, payload = run("status", "--path", str(planning))
+    assert payload["steps"]["green"] is None and payload["commands"]["next"][-len(EDGE):] == EDGE
+    code, payload = run("postflight", "--phase", "implement", "--planning-dir", str(planning))
+    assert code == 1 and "direct-proof" in payload["blocking_gates"]
+    code, payload = step(run, planning, "integration", *SUITE)
+    assert code == 1 and payload["error_code"] == "direct-integration"
+
+
+def test_completion_needs_a_change_since_start(run, workspace):
+    planning = started(run, workspace)
+    assert step(run, planning, "baseline", *SUITE)[0] == 0
+    assert step(run, planning, "green", *SUITE)[0] == 0
+    code, payload = step(run, planning, "integration", *SUITE)
+    assert code == 1 and payload["error_code"] == "direct-integration"
+
+
+def test_convert_keeps_unproven_work_open_and_flags_risk(run, workspace):
+    planning = started(run, workspace)
+    assert step(run, planning, "red", *CHECK)[0] == 0
+    (workspace / "src/labels.py").write_text(FIX)
+    assert step(run, planning, "green", *CHECK)[0] == 0
+    (workspace / "src/auth_roles.py").write_text("ROLE = 1\n")
+    code, payload = step(run, planning, "integration", *SUITE)
+    assert code == 1 and payload["error_code"] == "direct-scope"
+    assert step(run, planning, "convert")[0] == 0
+    entry = record(planning)["sections"]["section-01-direct"]
+    assert entry["state"] == "active" and entry["check"]["outcome"] == "passed"
+    archived = json.loads((planning / "implementation/direct-record.json").read_text())
+    assert archived["mode"] == "direct" and len(archived["reds"]) == 1
+    plan = (planning / "plan.md").read_text()
+    (planning / "plan.md").write_text(plan.replace("- TODO: what the grown change must also deliver.\n", "").replace(
+        "| section-02-todo | TODO | TODO: the targeted check that proves it |",
+        "| section-02-docs | README.md | README names trimming |"))
+    assert run("plan-setup", "--file", str(planning / "request.md"), "--state-first",
+               "--target-dir", str(workspace))[0] == 0
+    # The risk-term path that forced conversion asks state-first for standard evidence.
+    code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-01-direct",
+                        "--stage", "done", "--notes", "Trimmed labels.", "--", *CHECK)
+    assert code == 1 and payload["error_code"] == "state-first-evidence" and "risk: auth" in payload["error"]
+
+
+def test_convert_survives_a_pruned_starting_tree(run, workspace):
+    (workspace / "README.md").write_text("# Labels\n\nDraft.\n")  # No ref keeps a dirty starting tree.
+    planning = started(run, workspace)
+    assert step(run, planning, "red", *CHECK)[0] == 0
+    (workspace / "src/labels.py").write_text(FIX)
+    assert step(run, planning, "green", *CHECK)[0] == 0
+    git(workspace, "prune", "--expire=now")
+    code, payload = step(run, planning, "integration", *SUITE)
+    assert code == 1 and payload["error_code"] == "direct-record" and "pruned" in payload["error"]
+    assert step(run, planning, "convert")[0] == 0
+    assert record(planning)["sections"]["section-01-direct"]["files"] == ["src/labels.py"]
+
+
+def test_a_failed_convert_can_be_retried(forge, run, workspace, monkeypatch):
+    planning = started(run, workspace)
+    original = forge.state_first.write_status
+
+    def fail_once(*args, **kwargs):
+        monkeypatch.setattr(forge.state_first, "write_status", original)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(forge.state_first, "write_status", fail_once)
+    code, payload = step(run, planning, "convert")
+    assert code == 1 and "disk full" in payload["error"] and record(planning)["mode"] == "direct"
+    assert step(run, planning, "convert")[0] == 0
+
+
+def test_a_hand_edited_record_reports_its_shape(run, workspace):
+    planning = started(run, workspace)
+    saved = record(planning)
+    saved["reds"] = [{"outcome": "failed"}]
+    (planning / "status.json").write_text(json.dumps(saved))
+    code, payload = step(run, planning, "green", *CHECK)
+    assert code == 1 and payload["error_code"] == "direct-record"
+
+
+def test_a_subdirectory_target_with_planning_outside_it(run, workspace, tmp_path):
+    planning, target = tmp_path / "plans/direct", workspace / "src"
+    code, payload = run("direct", "--planning-dir", str(planning), "--stage", "start", "--request", REQUEST,
+                        "--target-dir", str(target))
+    assert code == 0, payload
+    check = [sys.executable, "-c", "import labels; assert labels.trim(' a ') == 'a'"]
+    assert step(run, planning, "red", *check)[0] == 0
+    (target / "labels.py").write_text(FIX)
+    (workspace / "README.md").write_text("# Outside the target\n")
+    code, payload = step(run, planning, "green", *check)
+    assert code == 0 and payload["scope"]["files"] == ["labels.py"]
+    assert step(run, planning, "integration", *check)[0] == 0
+    diff = (planning / "implementation/code_review/whole-change.diff").read_text()
+    assert "a/labels.py" in diff and "README" not in diff

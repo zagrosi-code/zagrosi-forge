@@ -57,7 +57,7 @@ TEST_MANIFEST = {
     "test_detached_recovery.py": "0a28bbf0b35d9c0c80d6edddc31b8bdb7cf43ea0d3633eef6bcaf856b3db25cb",
     "test_detached_resources.py": "55bde4407ab2e037688099a0e3444071cd80abf5f0d149d61b0df8eb8843b78d",
     "test_detached_setup.py": "696e0761d5b92ef07eb45ae2acf0598774496ab473188575847fb7d4b4c57fe5",
-    "test_direct.py": "a4a2c772428d93f0a93a9aecc7b5b0804437d2e27b0280cedfbc64a9b63751e3",
+    "test_direct.py": "17102843e8ca2c3cd43d56cf39745a885585b65b27d778c69adbb3422f98a5cf",
     "test_direct_routing.py": "1bc4c66a54f1555f1ea1efd56776ba9c3f46e727ec264574d49088a53ebf4472",
     "test_direct_trials.py": "1286aa76269545919666c352a91dfb908fe03d6da500faa26559dcbe27e60aea",
     "test_directory_observations.py": "8a444d00cf2273f5e32f0722de4efe23b008e22e325ac8c5f431f2f62e2692fa",
