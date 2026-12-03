@@ -123,18 +123,18 @@ HANDOFF_VERIFICATION_CAP = 4 * 1024
 HANDOFF_STDERR_CAP = 64 * 1024
 
 
-HANDOFF_ROOT = "/var/db/santander-unit12/dec075"
+HANDOFF_ROOT = "/var/db/unit12/dec075"
 
 
 HANDOFF_HOST_PROVISIONING_RECEIPT = (
-    "/usr/local/share/santander-unit12-prereqs/privileged-darwin-apfs-host-provisioning-receipt-v1.json"
+    "/usr/local/share/unit12-prereqs/privileged-darwin-apfs-host-provisioning-receipt-v1.json"
 )
 
 
-HANDOFF_PREREQUISITE_RECEIPT = "/usr/local/share/santander-unit12-prereqs/prerequisite-receipt-v1.json"
+HANDOFF_PREREQUISITE_RECEIPT = "/usr/local/share/unit12-prereqs/prerequisite-receipt-v1.json"
 
 
-HANDOFF_PYTHON = "/usr/local/libexec/santander-unit12-prereqs/python-3.12.13/bin/python3.12"
+HANDOFF_PYTHON = "/usr/local/libexec/unit12-prereqs/python-3.12.13/bin/python3.12"
 
 
 HANDOFF_SUDO = "/usr/bin/sudo"
@@ -146,7 +146,7 @@ HANDOFF_STAT = "/usr/bin/stat"
 HANDOFF_ENV = {"LC_ALL": "C", "LANG": "C", "TZ": "UTC"}
 
 
-HANDOFF_GIT = "/usr/local/libexec/santander-unit12-prereqs/git-2.50.1-apple-155"
+HANDOFF_GIT = "/usr/local/libexec/unit12-prereqs/git-2.50.1-apple-155"
 
 
 HANDOFF_GIT_ENV = {
@@ -171,7 +171,7 @@ HANDOFF_SECTION_CONTRACTS = {
         "evidence_path": "evidence/s26-privileged-darwin-apfs-gate-handoff-receipt-v1.json",
         "host_input": f"{HANDOFF_ROOT}/s26-privileged-darwin-apfs-host-input-v1.json",
         "result": f"{HANDOFF_ROOT}/evidence/s26-privileged-darwin-apfs-gate-result-v1.json",
-        "runner": "/usr/local/libexec/santander-unit12-gates/s26-privileged-darwin-apfs-gate-runner-v1.py",
+        "runner": "/usr/local/libexec/unit12-gates/s26-privileged-darwin-apfs-gate-runner-v1.py",
         "runner_source": "scripts/cutover/_runtime_evidence_revocation_publication_store.py",
         "implementation_sources": (
             "scripts/cutover/_runtime_evidence_revocation_publication_store.py",
@@ -180,8 +180,8 @@ HANDOFF_SECTION_CONTRACTS = {
         "implementation_source_domain": b"unit12-s26-privileged-gate-implementation-source-set-v1\0",
         "test": "tests/cutover/test_runtime_evidence_revocation_publication_store.py",
         "gate_command_sha256": "sha256:2adb5c10c313b7bb758d539ffaf6313439cf562f7f0dad99ac3ed8ff705adc1d",
-        "command_sha256": "sha256:3cc96ce9be563930630c151e0b854f140e3e2e2421c49b888d1751946f8d672b",
-        "verifier_command_sha256": "sha256:c415905a53f5ad02d97336b65d21a6a31a469c21f2ae5745ddef74ed9de1c862",
+        "command_sha256": "sha256:d583ef7f792f7d19bbd20d11892179eb848fa904db00fd1283aa9213455ec508",
+        "verifier_command_sha256": "sha256:55860d1936aa3ad41f628dbe41f36fb9ca5f50cb26bc754e503655daf7fc2d17",
     },
     "S28": {
         "section": "section-28-scoped-native-and-external-composition",
@@ -190,7 +190,7 @@ HANDOFF_SECTION_CONTRACTS = {
         "evidence_path": "evidence/s28-privileged-darwin-apfs-gate-handoff-receipt-v1.json",
         "host_input": f"{HANDOFF_ROOT}/s28-privileged-darwin-apfs-host-input-v1.json",
         "result": f"{HANDOFF_ROOT}/evidence/s28-privileged-darwin-apfs-gate-result-v1.json",
-        "runner": "/usr/local/libexec/santander-unit12-gates/s28-privileged-darwin-apfs-gate-runner-v1.py",
+        "runner": "/usr/local/libexec/unit12-gates/s28-privileged-darwin-apfs-gate-runner-v1.py",
         "runner_source": "scripts/cutover/_runtime_evidence_revocation_publication_transport.py",
         "implementation_sources": (
             "scripts/cutover/_runtime_evidence_revocation_github_native.py",
@@ -201,26 +201,26 @@ HANDOFF_SECTION_CONTRACTS = {
         "implementation_source_domain": b"unit12-s28-privileged-gate-implementation-source-set-v1\0",
         "test": "tests/cutover/test_runtime_evidence_revocation_publication_transport.py",
         "gate_command_sha256": "sha256:43db5942eeb65b2d69e306aa7086f04c346ce1fd453fa930c39d9e713de824c1",
-        "command_sha256": "sha256:783c80921f7c9bb431fec5c0f1d77a538aa5761149987804a841800ece2f2c3c",
-        "verifier_command_sha256": "sha256:3d4ac7e265610fca5106c8dedcf89564f7ee424376a60707db6590131d273e57",
+        "command_sha256": "sha256:5f719b0fbb11109213539696ddca4b9cd5fc3f9d8d1fcfefc66034f0b4a59757",
+        "verifier_command_sha256": "sha256:780dad1a254da08ba29c666b96a4b7756d4b83d6c7fc30b53614f793482e58ca",
     },
 }
 
 
 HANDOFF_FROZEN_RUNNER_CONTRACTS = {
     "s26_publication_store": {
-        "runner": "/usr/local/libexec/santander-unit12-gates/s26-privileged-darwin-apfs-gate-runner-v1.py",
+        "runner": "/usr/local/libexec/unit12-gates/s26-privileged-darwin-apfs-gate-runner-v1.py",
         "runner_source": "scripts/cutover/_runtime_evidence_revocation_publication_store.py",
         "gate_command_sha256": "sha256:2adb5c10c313b7bb758d539ffaf6313439cf562f7f0dad99ac3ed8ff705adc1d",
-        "command_sha256": "sha256:3cc96ce9be563930630c151e0b854f140e3e2e2421c49b888d1751946f8d672b",
-        "verifier_command_sha256": "sha256:c415905a53f5ad02d97336b65d21a6a31a469c21f2ae5745ddef74ed9de1c862",
+        "command_sha256": "sha256:d583ef7f792f7d19bbd20d11892179eb848fa904db00fd1283aa9213455ec508",
+        "verifier_command_sha256": "sha256:55860d1936aa3ad41f628dbe41f36fb9ca5f50cb26bc754e503655daf7fc2d17",
     },
     "s28_publication_transport": {
-        "runner": "/usr/local/libexec/santander-unit12-gates/s28-privileged-darwin-apfs-gate-runner-v1.py",
+        "runner": "/usr/local/libexec/unit12-gates/s28-privileged-darwin-apfs-gate-runner-v1.py",
         "runner_source": "scripts/cutover/_runtime_evidence_revocation_publication_transport.py",
         "gate_command_sha256": "sha256:43db5942eeb65b2d69e306aa7086f04c346ce1fd453fa930c39d9e713de824c1",
-        "command_sha256": "sha256:783c80921f7c9bb431fec5c0f1d77a538aa5761149987804a841800ece2f2c3c",
-        "verifier_command_sha256": "sha256:3d4ac7e265610fca5106c8dedcf89564f7ee424376a60707db6590131d273e57",
+        "command_sha256": "sha256:5f719b0fbb11109213539696ddca4b9cd5fc3f9d8d1fcfefc66034f0b4a59757",
+        "verifier_command_sha256": "sha256:780dad1a254da08ba29c666b96a4b7756d4b83d6c7fc30b53614f793482e58ca",
     },
 }
 
@@ -237,8 +237,8 @@ def require_fixed_commands(actual: dict[str, str]) -> None:
     expected = {
         "HANDOFF_SUDO": "/usr/bin/sudo",
         "HANDOFF_STAT": "/usr/bin/stat",
-        "HANDOFF_PYTHON": "/usr/local/libexec/santander-unit12-prereqs/python-3.12.13/bin/python3.12",
-        "HANDOFF_GIT": "/usr/local/libexec/santander-unit12-prereqs/git-2.50.1-apple-155",
+        "HANDOFF_PYTHON": "/usr/local/libexec/unit12-prereqs/python-3.12.13/bin/python3.12",
+        "HANDOFF_GIT": "/usr/local/libexec/unit12-prereqs/git-2.50.1-apple-155",
     }
     if any(value != expected.get(name) for name, value in actual.items()):
         raise DetachedImplementationError(
