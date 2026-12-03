@@ -1,16 +1,29 @@
 # Releases
 
-## 0.7.10 — decide by examples
+## 0.7.11 — decide by examples
 
 - Plan can settle a requirement with several plausible meanings through concrete examples instead of an abstract question ([guide](../skills/zagrosi-forge/references/examples.md)). The agent writes 2–3 interpretations and candidate inputs with each interpretation's predicted outcome; `examples-round` picks one round of 5–12 examples:
   - every pair of interpretations disagrees on at least one example; outcomes that differ only in case, spacing or a final period agree
   - one example per edge kind (`empty`, `boundary`, `error`, `concurrency`) unless the round waives it with a reason
   - each pre-filled with the recommended result
 
-  It refuses interpretations no candidate separates, a missing edge kind, more than 12 examples, a second round and outcomes that read as answer labels. The round is saved in `examples-round.json` with a digest of what the user saw; `--show` repeats it.
+  It refuses interpretations no candidate separates, a missing edge kind, a round that cannot fit in 12 examples, a second round and outcomes that read as answer labels. Example IDs continue after the highest `EX-n` or `ex-n` in the planning Markdown, so their journeys never reuse an acceptance journey ID. The round is saved in `examples-round.json` with a digest of what the user saw; `--show` repeats it.
 - Claude Code asks the examples as structured question pages, four per page with the recommended result first; Codex shows a pre-checked Markdown checklist. The user approves (✓), picks another result, rejects the shown results (✗) or gives their own. Prepared team plans carry only Markdown, so they refuse both commands: answer and bind the round before `team prepare`.
 - `examples-record` turns the answers into acceptance journey rows that Implement captures before recording a section, one `REQ-… clarified by examples:` line per requirement, and decision log rows such as `| DEC-002 | REQ-001 | Reject AMB-1 interpretation B: … | costly | user | EX-01 answer: … |`, numbered after the plan's highest `DEC-n`. Examples where every interpretation agrees rule nothing out; a corrected shared result gets its own row. A ✗ leaves its ambiguity unruled, with nothing to bind, until the user gives the right result.
 - When `examples-round.json` exists, the plan postflight `traceability` gate reads the spec, plan and sections, never generated reports. It requires recorded answers (`examples-unanswered`), an unedited round (`invalid-examples-round`), a ruling for each ambiguity (`ambiguity-unruled`) and every binding (`example-test-gap`, `example-clarification-gap`, `example-decision-gap`), and names clarifications and decision rows a rerecord no longer supports (`example-clarification-stale`, `example-decision-stale`), leaving IDs outside the round alone. Plans without the file are unaffected.
+
+No model trials were run for this release.
+
+## 0.7.10 — weakened-test integrity scan
+
+- New `integrity-scan` command lists what a change does to its own checks since the commit implementation started on:
+  - blocking: skip, xfail or focus markers added to test code; deleted or emptied test files; removed assertions, or exact ones replaced by truthiness checks; new lint or type suppressions such as `eslint-disable`, `@ts-ignore`, `# noqa`, `# type: ignore` and `as any`; lowered coverage floors or raised test timeouts in test configuration; executable configuration such as `jest.config.js` is scanned for suppressions too
+  - listed only: new `TODO`/`FIXME` lines and stubs
+
+  Content moved within or across files, staged or not, stays quiet, as do tightened thresholds, Markdown, markers quoted inside string literals, and assertions inside comments or strings. A marker counts as moved only with its line, and with the line below when it stands alone, as a decorator or a comment above code does; in its own hunk, code beside it may change. A test file renamed out of the suite, or to a name its runner skips, counts as deleted, and a commented-out assertion or limit as removed. Assertions cover xUnit, NUnit, GoogleTest, Catch2, Gomega, Kotest and FluentAssertions too. Each repeated line gets its own flag id. The scan reads Git with user diff settings neutralized, includes untracked files through a scratch index, and leaves out the planning folder and dependency folders such as `venv/` and `node_modules/`.
+- The first `implement-setup` on a Git target records `HEAD` as `base_commit`, and, when the tree already holds uncommitted edits, a tree snapshot of them as `base_tree`, built in a scratch index so neither the index nor the stash changes; resumed setups keep both. The scan diffs from the snapshot, so edits made before the work are not flagged; once Git prunes it, a blocking `snapshot-lost` flag says the scan fell back to the commit. `--base` sets the scan's base for plans that started earlier or branches that merged or rebased onto newer upstream work, and the scan saves it; a base that is not an ancestor of `HEAD` is refused, and one other than setup's adds a blocking `base-moved` flag.
+- The final implement postflight adds a required `test-integrity` gate while a base exists. It fails until each blocking flag is reverted or carries a reason saved with `integrity-scan --justify ID REASON`. Reasons live in `implementation/code_review/integrity.json`, which receipts ignore; a scan that saves drops those whose flag is gone. Plans without a base get no gate.
+- [Whole-change review](../skills/zagrosi-implement/references/finish-review.md) runs the scan after saving the diff, even when the review is skipped, and gives its flags to the reviewer; `forge-reviewer` rules on each.
 
 No model trials were run for this release.
 
