@@ -1,7 +1,10 @@
 """Review-map inputs: git changes, coverage reports and mutation results parse into one shape."""
 
+import hashlib
 import json
+import os
 import subprocess
+import time
 
 import pytest
 
@@ -164,9 +167,13 @@ def test_mutation_results_validate(inputs, tmp_path):
     (lambda data: data["mutants"][1].update(id="M1"), r"mutants\[1\]\.id 'M1' repeats"),
     (lambda data: (data["mutants"][0].update(id="M2"), data["mutants"][1].pop("id")),  # fallback id M2 is taken
      r"mutants\[1\]\.id 'M2' repeats"),
+    (lambda data: data["mutants"][3].update(description=None), r"mutants\[3\] needs mutated text or a description"),
     (lambda data: data.update(kind="other"), "forge-mutation-results"),
     (lambda data: data.update(paths="src/app.py"), "paths"),
     (lambda data: data.update(mutants={}), "mutants"),
+    (lambda data: data.update(snapshot="a" * 64), "snapshot must be an object"),
+    (lambda data: data.update(snapshot={"source_digest": 42}), "snapshot.source_digest"),
+    (lambda data: data.update(snapshot={"source_digest": "abc"}), "snapshot.source_digest"),
 ])
 def test_malformed_mutation_results_name_the_field(inputs, tmp_path, change, message):
     data = mutation_results()
@@ -180,7 +187,40 @@ def test_malformed_mutation_results_name_the_field(inputs, tmp_path, change, mes
 def test_mutation_snapshot_digest_is_kept(inputs, tmp_path):
     path = tmp_path / "mutation.json"
     path.write_text(json.dumps(mutation_results(snapshot={"source_digest": "a" * 64}), indent=1))
-    assert inputs.load_mutations(path)["snapshot_digest"] == "a" * 64
+    results = inputs.load_mutations(path)
+    assert results["snapshot_digest"] == "a" * 64
+    assert results["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    path.write_text(json.dumps(mutation_results(snapshot={"source_digest": None})))
+    assert inputs.load_mutations(path)["snapshot_digest"] is None
+
+
+def test_reports_carry_the_digest_of_the_bytes_parsed(inputs, tmp_path):
+    report = tmp_path / "lcov.info"
+    report.write_text("SF:src/app.py\nDA:1,1\nend_of_record\n")
+    _, used = inputs.load_coverage([report], tmp_path)
+    assert used[0]["sha256"] == hashlib.sha256(report.read_bytes()).hexdigest()
+
+
+def test_contexts_drop_only_the_pytest_phase(inputs, tmp_path):
+    """A static context such as a platform label prefixes the test id; only |setup, |run and |teardown go."""
+    report = tmp_path / "coverage.json"
+    report.write_text(json.dumps({"meta": {}, "files": {"src/app.py": {
+        "executed_lines": [1], "missing_lines": [], "excluded_lines": [2],
+        "contexts": {"1": ["linux|tests.billing.test_refund", "linux|tests.billing.test_limit",
+                           "tests/test_app.py::test_add|setup", "tests/test_app.py::test_add|run"]}}}}))
+    files, _ = inputs.load_coverage([report], tmp_path)
+    assert files["src/app.py"]["contexts"] == {1: {"linux|tests.billing.test_refund", "linux|tests.billing.test_limit",
+                                                    "tests/test_app.py::test_add"}}
+    assert files["src/app.py"]["missing"] == {2}  # an excluded line counts as missed unless a test ran it
+
+
+def test_windows_report_keys_match_posix_paths(inputs, tmp_path):
+    target = tmp_path / "repo"
+    write(target, "src/app.py", "x = 1\n")
+    report = tmp_path / "coverage.json"
+    report.write_text(json.dumps({"meta": {}, "files": {"src\\app.py": {"executed_lines": [1]}}}))
+    files, _ = inputs.load_coverage([report], target)
+    assert set(files) == {"src/app.py"}
 
 
 @pytest.fixture
@@ -245,6 +285,16 @@ def test_changed_files_ignores_hostile_git_config(inputs, repo, tmp_path, monkey
     _, files = inputs.changed_files(repo, "HEAD")
     assert [(item["path"], item["added"], item["removed"]) for item in files] == [
         ("src/app.py", [2, 5], 2), ("src/ünï.py", [2], 1)]
+
+
+def test_stat_only_changes_keep_alignment(inputs, repo):
+    """With index refresh off, Git lists a touched but unchanged file and prints no patch for it."""
+    git(repo, "config", "diff.autoRefreshIndex", "false")
+    later = time.time() + 5
+    os.utime(repo / "src/gone.py", (later, later))
+    write(repo, "src/app.py", "line 1\nCHANGED 2\n" + "".join(f"line {i}\n" for i in range(3, 11)))
+    _, files = inputs.changed_files(repo, "HEAD")
+    assert [(item["path"], item["added"]) for item in files] == [("src/app.py", [2])]
 
 
 def test_submodule_log_config_keeps_alignment(inputs, repo):
@@ -316,3 +366,5 @@ def test_file_lines_reject_binary_and_strip_line_endings(inputs, tmp_path):
     (tmp_path / "blob.bin").write_bytes(b"x\0y")
     assert inputs.file_lines(tmp_path, "blob.bin") is None
     assert inputs.file_lines(tmp_path, "missing.py") is None
+    (tmp_path / "bom.py").write_bytes(b'\xef\xbb\xbf"""Doc."""\nx = 1\n')  # line numbers stay; the mark goes
+    assert inputs.file_lines(tmp_path, "bom.py") == ['"""Doc."""', "x = 1"]

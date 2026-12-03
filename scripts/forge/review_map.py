@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import ast
-from bisect import bisect_left
 from collections.abc import Callable
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import tokenize
 from typing import Any
+import unicodedata
 
 from . import command_args, mutable_inputs, output, proof_inputs, sections, storage, verification, verification_allowance
 from .markdown import is_test_path
@@ -23,8 +25,11 @@ RECORDS = ("implementation", "code_review")
 SAVED = {"review_map": "review-map.json", "markdown": "review-map.md", "pr_snippet": "review-map-pr.md"}
 REPORT_SLACK_SECONDS = 2.0  # filesystem timestamps can trail the receipt clock
 COVERAGE_SOURCES = ("integration", "captured", "supplied", "none")
-# Lines that open a block without a statement of their own: coverage tools never measure them.
-BLOCK_OPENER = re.compile(r"\s*(?:\}\s*)?(?:else|finally|try|do)\b[^;]*[:{]\s*$")
+PYTHON_SUFFIXES = {".py", ".pyi"}
+# A line holding only one of these and a colon has no statement of its own: it runs when its block's first one does.
+BLOCK_KEYWORDS = {"else", "try", "finally"}
+LAYOUT_TOKENS = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING,
+                 tokenize.ENDMARKER}
 
 PROSE_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".adoc", ".org"}
 PROSE_NAMES = {"LICENSE", "NOTICE", "COPYING", "AUTHORS", "CHANGELOG", "CONTRIBUTORS"}
@@ -99,7 +104,7 @@ def sensitive_tags(path: str, lines) -> list[str]:
     return sorted(tags)
 
 
-def _unscored_kind(item: dict, lines: list[str] | None, instrumented: bool) -> str | None:
+def _unscored_kind(item: dict, lines: list[str] | None, measured: bool) -> str | None:
     path = PurePosixPath(item["path"])
     if item["kind"] == "deleted":
         return "deleted"
@@ -120,25 +125,79 @@ def _unscored_kind(item: dict, lines: list[str] | None, instrumented: bool) -> s
             return "removals"
         return item["kind"] if item["kind"] in {"renamed", "copied"} else (
             "empty" if item["kind"] in {"added", "untracked"} else "mode")
-    return None if instrumented or path.suffix.lower() in CODE_SUFFIXES else "unmeasured"
+    return None if measured or path.suffix.lower() in CODE_SUFFIXES else "unmeasured"
 
 
-def _docstrings(lines: list[str]) -> set[int]:
-    try:
-        tree = ast.parse("\n".join(lines))
-    except (SyntaxError, ValueError):
-        return set()
-    found = set()
-    for node in ast.walk(tree):
+def _inert_statements(tree: ast.Module) -> set[ast.stmt]:
+    """Statements that compile to no code, which coverage.py never reports: docstrings, global and nonlocal, and
+    bare annotations of local names."""
+    found: set[ast.stmt] = set()
+    pending: list[tuple[ast.AST, bool]] = [(tree, False)]
+    while pending:
+        node, local = pending.pop()
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
             first = node.body[0]
             if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
-                found.update(range(first.lineno, (first.end_lineno or first.lineno) + 1))
+                found.add(first)
+        for child in ast.iter_child_nodes(node):
+            if not isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case)):
+                continue  # expressions hold no statements
+            if isinstance(child, (ast.Global, ast.Nonlocal)) or (
+                    local and isinstance(child, ast.AnnAssign) and child.value is None and isinstance(child.target, ast.Name)):
+                found.add(child)
+            pending.append((child, isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                            or (local and not isinstance(child, ast.ClassDef))))
     return found
 
 
-def _noncode(path: str, lines: list[str]) -> set[int]:
-    """Blank, comment and docstring lines: nothing there executes, so nothing there is measured.
+def _python_layout(lines: list[str]) -> tuple[set[int], dict[int, int]] | None:
+    """Python lines nothing measures, and the line coverage.py reports each other line on: its statement's first
+    line, or for an else, try or finally line the first statement of its block. None when the text is not Python."""
+    source = "\n".join(lines).removeprefix("﻿") + "\n"
+    try:
+        tree = ast.parse(source)
+        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    except (SyntaxError, ValueError, RecursionError, MemoryError, tokenize.TokenError):
+        return None
+    logical, code, start, words = [], set(), None, []
+    for token in tokens:
+        if token.type == tokenize.NEWLINE and start is not None:
+            logical.append((start, token.start[0], words))
+            start, words = None, []
+        elif token.type not in LAYOUT_TOKENS:  # comment and blank lines inside a statement stay out of code
+            start = token.start[0] if start is None else start
+            words.append(token.string)
+            code.update(range(token.start[0], token.end[0] + 1))
+    inert, only_inert = _inert_statements(tree), {}
+    for node in ast.walk(tree):  # per start line: does every statement starting there compile to nothing?
+        if isinstance(node, ast.stmt):
+            only_inert[node.lineno] = only_inert.get(node.lineno, True) and node in inert
+
+    def compiles(first: int, last: int) -> bool:  # an else or except line starts no statement, yet it stays
+        flags = [only_inert[number] for number in range(first, last + 1) if number in only_inert]
+        return not flags or not all(flags)
+
+    kept = [(first, last, words) for first, last, words in logical if compiles(first, last)]
+    noncode = set(range(1, len(lines) + 1)) - {number for first, last, _ in kept for number in range(first, last + 1)
+                                                if number in code}
+    anchors = {}
+    for index, (first, last, words) in enumerate(kept):
+        opener = len(words) == 2 and words[0] in BLOCK_KEYWORDS and words[1] == ":" and index + 1 < len(kept)
+        for number in range(first, last + 1):
+            anchors[number] = kept[index + 1][0] if opener else first
+    return noncode, anchors
+
+
+def _layout(path: str, lines: list[str]) -> tuple[set[int], dict[int, int], bool]:
+    """Lines nothing measures, the line each other line is measured on, and whether that mapping is exact: Python's
+    is; elsewhere a line no report measures has no known status."""
+    if PurePosixPath(path).suffix.lower() in PYTHON_SUFFIXES and (python := _python_layout(lines)) is not None:
+        return (*python, True)
+    return _comment_lines(path, lines), {}, False
+
+
+def _comment_lines(path: str, lines: list[str]) -> set[int]:
+    """Blank and comment lines by comment syntax: nothing there executes, so nothing there is measured.
 
     A block comment counts only where it starts a line, so a glob such as "src/**/*.js" in code never hides the
     lines after it; an unknown suffix skips blank lines only."""
@@ -157,57 +216,44 @@ def _noncode(path: str, lines: list[str]) -> set[int]:
                 rest = ""
         if not code:
             skipped.add(number)
-    return skipped | _docstrings(lines) if path.endswith((".py", ".pyi")) else skipped
+    return skipped
 
 
-def _coverage_lookup(entry: dict | None, lines: list[str]) -> Callable[[int], bool]:
-    if entry is None:
-        return lambda _: False
-    executed = entry["executed"]
-    instrumented = sorted(executed | entry["missing"])
-
-    def covered(number: int) -> bool:
-        if number in executed or number in entry["missing"]:
-            return number in executed
-        index = bisect_left(instrumented, number)
-        if BLOCK_OPENER.match(lines[number - 1]):
-            # An else, finally, try or do line runs when the block it opens runs.
-            return index < len(instrumented) and instrumented[index] in executed
-        # Continuation lines of a multi-line statement take the status of the statement's first line.
-        return index > 0 and instrumented[index - 1] in executed
-    return covered
-
-
-def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], current_digest: str | None):
+def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], changed: dict[str, set[int]],
+                   current_digest: str | None):
     """Current mutants by line, lines whose mutants are stale, errored or skipped, the files mutated in full, and of those
-    the files whose mutation run saw this exact source: there a line with no mutant had nothing to mutate."""
+    the files whose mutation run saw this exact source: there a line with no mutant had nothing to mutate. Stale and
+    ignored counts cover changed lines only, as the detected and surviving counts do."""
     stats = {"stale": 0, "ignored": 0}
-    evidence = {"by_line": {}, "tainted": set(), "listed": set(), "tested": set(), "credited": set()}
+    evidence = {"by_line": {}, "tainted": set(), "listed": set(), "tested": set(), "credited": set(),
+                "uncredited": set()}
     if mutations is None:
         return evidence, stats
     digest = mutations["snapshot_digest"]
     stale = digest is not None and current_digest is not None and digest != current_digest
-    tested = mutations["paths"] if mutations["paths"] is not None else {item["path"] for item in mutations["mutants"]}
-    by_line, tainted, changed = evidence["by_line"], evidence["tainted"], set()
+    by_line, tainted, edited = evidence["by_line"], evidence["tainted"], set()
     for mutant in mutations["mutants"]:
-        lines = texts.get(mutant["path"])
+        path, lines = mutant["path"], texts.get(mutant["path"])
         if lines is None:
             continue
-        span = [(mutant["path"], number) for number in range(mutant["line"], mutant["end_line"] + 1)]
-        current = "\n".join(lines[mutant["line"] - 1:mutant["end_line"]])
-        if stale or mutant["end_line"] > len(lines) or current != mutant["original"].replace("\r", ""):
-            stats["stale"] += 1
-            changed.add(mutant["path"])  # this file changed after the mutation run
+        span = [(path, number) for number in range(mutant["line"], min(mutant["end_line"], len(lines)) + 1)]
+        on_change = any(number in changed[path] for _, number in span)
+        # Line endings may differ between the tool and Git; a carriage return inside a line is content.
+        original = "\n".join(line.removesuffix("\r") for line in mutant["original"].split("\n"))
+        if (stale or mutant["end_line"] > len(lines)
+                or "\n".join(lines[mutant["line"] - 1:mutant["end_line"]]) != original):
+            stats["stale"] += on_change
+            edited.add(path)  # this file changed after the mutation run
             tainted.update(span)
         elif mutant["outcome"] == "ignored":
-            stats["ignored"] += 1
+            stats["ignored"] += on_change
             tainted.update(span)
         else:
             for key in span:
                 by_line.setdefault(key, []).append(mutant)
     evidence["listed"] = {item["path"] for item in mutations["mutants"]}
-    evidence["tested"] = tested
-    evidence["credited"] = tested - changed if digest is not None and digest == current_digest else set()
+    evidence["tested"] = evidence["listed"] if mutations["paths"] is None else mutations["paths"]
+    evidence["credited"] = evidence["tested"] - edited if digest is not None and digest == current_digest else set()
     return evidence, stats
 
 
@@ -228,7 +274,8 @@ def _reason(group: dict, unproven: str, path: str, evidence: dict) -> str:
         return _plural(len(group["survived"]), "surviving mutant")
     if group["status"] == "weak":
         return ("executed; mutants here are stale, errored or skipped" if group["tainted"] else
-                "executed; mutation results not bound to this source" if path in evidence["tested"] else
+                "executed per a supplied report, which earns no whole-file credit" if path in evidence["uncredited"]
+                else "executed; mutation results not bound to this source" if path in evidence["tested"] else
                 "executed; no mutant at these lines" if path in evidence["listed"] else
                 "executed, never mutation-tested")
     sealed = sum(item["suite"] == "sealed" for item in group["detected"].values())
@@ -242,17 +289,23 @@ def _survivor(item: dict) -> dict:
 
 
 def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, unproven: str):
-    path, noncode, covered = item["path"], _noncode(item["path"], lines), _coverage_lookup(entry, lines)
-    tainted = evidence["tainted"]
+    path, tainted = item["path"], evidence["tainted"]
+    noncode, anchors, exact = _layout(path, lines)
+    executed, missing = (entry["executed"], entry["missing"]) if entry else (set(), set())
     groups: list[dict[str, Any]] = []
+    skipped = set(noncode)
     for number in sorted(set(item["added"])):
         if number > len(lines) or number in noncode:
             continue
         here = evidence["by_line"].get((path, number), [])
-        status = _classify(number, covered(number), here, (path, number) in tainted, path in evidence["credited"])
-        # One range spans blank and comment lines, never an unchanged code line.
+        anchor = anchors.get(number, number)
+        if entry is not None and not exact and not here and anchor not in executed and anchor not in missing:
+            skipped.add(number)  # outside Python, no report says whether a line it never measures runs
+            continue
+        status = _classify(number, anchor in executed, here, (path, number) in tainted, path in evidence["credited"])
+        # One range spans blank, comment and unmeasured lines, never an unchanged code line.
         if (not groups or groups[-1]["status"] != status
-                or any(line not in noncode for line in range(groups[-1]["end"] + 1, number))):
+                or any(line not in skipped for line in range(groups[-1]["end"] + 1, number))):
             groups.append({"start": number, "end": number, "status": status, "numbers": [], "detected": {},
                            "survived": {}, "tainted": False})
         last = groups[-1]
@@ -263,9 +316,10 @@ def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, 
             last["detected" if mutant["outcome"] == "detected" else "survived"][mutant["id"]] = mutant
     ranges, hotspots = [], []
     for group in groups:
-        tests = sorted({test for mutant in group["detected"].values() for test in mutant["killed_by"]})
-        if not tests and group["status"] != "unproven" and entry is not None:
-            tests = sorted({test for number in group["numbers"] for test in entry["contexts"].get(number, ())})
+        tests = [] if group["status"] == "unproven" else sorted(
+            {test for mutant in group["detected"].values() for test in mutant["killed_by"]}
+            or {test for number in group["numbers"] for test in (entry or {}).get("contexts", {}).get(
+                anchors.get(number, number), ())})
         survivors = sorted(group["survived"].values(), key=lambda mutant: (mutant["line"], mutant["id"]))
         ranges.append({"start": group["start"], "end": group["end"], "status": group["status"],
                        "lines": len(group["numbers"]), "reason": _reason(group, unproven, path, evidence),
@@ -283,8 +337,9 @@ def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, 
     counts = {status: sum(item["lines"] for item in ranges if item["status"] == status) for status in STATUSES}
     detected = {mutant_id for group in groups for mutant_id in group["detected"]}
     survived = {mutant_id for group in groups for mutant_id in group["survived"]}
-    return ({"path": path, "kind": item["kind"], **counts, "removed": item["removed"], "ranges": ranges},
-            hotspots, len(detected), len(survived))
+    unmeasured = len(skipped - noncode)
+    return ({"path": path, "kind": item["kind"], **counts, "unmeasured": unmeasured, "removed": item["removed"],
+             "ranges": ranges}, hotspots, len(detected), len(survived))
 
 
 def build(base: str, files: list[dict], read: Callable[[str], list[str] | None], coverage: dict | None,
@@ -293,16 +348,22 @@ def build(base: str, files: list[dict], read: Callable[[str], list[str] | None],
 
     current_digest is the source digest the green receipt verified; mutation results bound to another digest are
     stale, and only results bound to this one credit a covered line that has no mutant."""
+    mutated = set() if mutations is None else (
+        {mutant["path"] for mutant in mutations["mutants"]} | (mutations["paths"] or set()))
     texts, scored, unscored = {}, [], []
     for item in files:
         lines = None if item["kind"] == "deleted" or item["binary"] else read(item["path"])
-        kind = _unscored_kind(item, lines, coverage is not None and item["path"] in coverage)
+        kind = _unscored_kind(item, lines, (coverage is not None and item["path"] in coverage)
+                              or item["path"] in mutated)
         if kind:
             unscored.append({"path": item["path"], "kind": kind, "added": len(item["added"]), "removed": item["removed"]})
         else:
-            texts[item["path"]] = [line.rstrip("\r") for line in lines or []]
+            texts[item["path"]] = [line.removesuffix("\r") for line in lines or []]
             scored.append(item)
-    evidence, stats = _index_mutants(mutations, texts, current_digest)
+    evidence, stats = _index_mutants(mutations, texts, {item["path"]: set(item["added"]) for item in scored},
+                                     current_digest)
+    if coverage_source == "supplied":  # a report not tied to the green run may predate this code
+        evidence["uncredited"], evidence["credited"] = evidence["credited"], set()
     mapped, hotspots, detected, survived = [], [], 0, 0
     matched = sum(coverage is not None and item["path"] in coverage for item in scored)
     for item in scored:
@@ -312,12 +373,13 @@ def build(base: str, files: list[dict], read: Callable[[str], list[str] | None],
         file_map, spots, found, lived = _file_map(item, texts[item["path"]], entry, evidence, unproven)
         if file_map["ranges"]:
             mapped.append(file_map)
-        else:  # only blank, comment or docstring lines changed
-            unscored.append({"path": item["path"], "kind": "comments", "added": len(item["added"]),
-                             "removed": item["removed"]})
+        else:  # only lines that carry no status changed
+            unscored.append({"path": item["path"], "kind": "unmeasured" if file_map["unmeasured"] else "comments",
+                             "added": len(item["added"]), "removed": item["removed"]})
         hotspots.extend(spots)
         detected, survived = detected + found, survived + lived
-    hotspots.sort(key=lambda spot: (-spot["score"], spot["status"] != "unproven", spot["path"], spot["start"]))
+    # Any line no test runs outranks lines tests run, however long or complex.
+    hotspots.sort(key=lambda spot: (spot["status"] != "unproven", -spot["score"], spot["path"], spot["start"]))
     totals = {status: sum(item[status] for item in mapped) for status in STATUSES}
     measured = sum(totals.values())
     return {
@@ -325,7 +387,8 @@ def build(base: str, files: list[dict], read: Callable[[str], list[str] | None],
         "coverage": {"source": coverage_source, "matched_files": matched},
         "mutation": {"source": None, "loaded": mutations is not None,
                      "tool": mutations["tool"] if mutations else None,
-                     "detected": detected, "survived": survived, **stats},
+                     "detected": detected, "survived": survived, **stats,
+                     "matched_files": sum(path in evidence["listed"] or path in evidence["tested"] for path in texts)},
         "summary": {"score": totals["proven"] * 100 // measured if measured else None, **totals,
                     "measured": measured, "survivors": survived},
         "hotspots": hotspots, "files": mapped, "unscored": unscored,
@@ -336,16 +399,34 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+def _shown(text: str) -> str:
+    """Text that stays on one Markdown line: undecodable bytes as \\xNN, control and format characters escaped."""
+    return "".join(f"\\x{ord(char) - 0xDC00:02x}" if "\udc80" <= char <= "\udcff"
+                   else ascii(char)[1:-1] if unicodedata.category(char).startswith("C") else char for char in text)
+
+
+def _code(text: str) -> str:
+    """An inline code span that no backtick, newline or other character in the text can break."""
+    shown = _shown(text)
+    fence = "`" * (1 + max((len(run) for run in re.findall(r"`+", shown)), default=0))
+    pad = " " if shown.startswith("`") or shown.endswith("`") else ""
+    return f"{fence}{pad}{shown}{pad}{fence}"
+
+
 def _diff(path: str, survivor: dict) -> list[str]:
     where = f"{path}:{_span(survivor['line'], survivor['end_line'])}"
     if survivor["mutated"] is None:  # the tool described the edit without giving its text
         what = " ".join((survivor["description"] or survivor["operator"] or "unnamed edit").split())
-        return [f"Mutant {survivor['id']} at `{where}`: {what}."]
-    body = [f"--- {where}", f"+++ mutant {survivor['id']}",
+        return [f"Mutant {_shown(survivor['id'])} at {_code(where)}: {_shown(what)}."]
+    body = [f"--- {_shown(where)}", f"+++ mutant {_shown(survivor['id'])}",
             *(f"-{line}" for line in survivor["original"].split("\n")),
             *(f"+{line}" for line in survivor["mutated"].split("\n") if survivor["mutated"])]
     fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", "\n".join(body))), default=0))
     return [f"{fence}diff", *body, fence]
+
+
+def _place(spot: dict) -> str:
+    return f"{spot['path']}:{_span(spot['start'], spot['end'])}"
 
 
 def _why(spot: dict) -> str:
@@ -385,33 +466,41 @@ def render_markdown(result: dict) -> str:
     elif result["files"] and not result["coverage"]["matched_files"]:
         out += ["", "> No changed code file appears in the coverage reports: check that report paths are relative "
                     "to the target directory or absolute inside it."]
+    if result["mutation"]["loaded"] and result["files"] and not result["mutation"]["matched_files"]:
+        out += ["", "> No changed code file appears in the mutation results: check that mutant paths are relative "
+                    "to the target directory."]
+    if unmeasured := sum(entry["unmeasured"] for entry in result["files"]):
+        out += ["", f"Left out: {_plural(unmeasured, 'changed line')} no coverage report measures, such as "
+                    "declarations or closing braces."]
     if result["hotspots"]:
         out += ["", "## Look here first", "", "| # | Lines | Status | Why |", "|---|---|---|---|"]
-        out += [f"| {rank} | `{_cell(spot['path'])}:{_span(spot['start'], spot['end'])}` | {spot['status']} | "
-                f"{_cell(_why(spot))} |" for rank, spot in enumerate(result["hotspots"][:5], start=1)]
+        out += [f"| {rank} | {_cell(_code(_place(spot)))} | {spot['status']} | {_cell(_why(spot))} |"
+                for rank, spot in enumerate(result["hotspots"][:5], start=1)]
     if result["files"]:
         out += ["", "## Files"]
     for entry in result["files"]:
         counts = [f"{entry[status]} {status}" for status in STATUSES if entry[status]]
+        counts += [f"{entry['unmeasured']} unmeasured"] if entry["unmeasured"] else []
         counts += [f"{entry['removed']} removed"] if entry["removed"] else []
-        out += ["", f"### `{entry['path']}` · {' · '.join(counts)}", "", "| Lines | Status | Evidence |",
+        out += ["", f"### {_code(entry['path'])} · {' · '.join(counts)}", "", "| Lines | Status | Evidence |",
                 "|---|---|---|"]
         for item in entry["ranges"]:
-            evidence = [item["reason"], *(f"`{test}`" for test in item["tests"])]
+            evidence = [item["reason"], *map(_code, item["tests"])]
             if item["tests_total"] > len(item["tests"]):
                 evidence.append(f"+{item['tests_total'] - len(item['tests'])} more")
             out.append(f"| {_span(item['start'], item['end'])} | {item['status']} | {_cell(' · '.join(evidence))} |")
-        survivors = [survivor for item in entry["ranges"] for survivor in item["survivors"]]
+        # A survivor spanning lines of several ranges is shown once.
+        survivors = {survivor["id"]: survivor for item in entry["ranges"] for survivor in item["survivors"]}
         if survivors:
             out += ["", "Each edit below passes every test:"]
-            for survivor in survivors:
+            for survivor in survivors.values():
                 out += ["", *_diff(entry["path"], survivor)]
     if result["unscored"]:
         out += ["", "## Not scored", ""]
         for item in result["unscored"]:
             counts = [_plural(item["added"], "added line")] if item["added"] else []
             counts += [_plural(item["removed"], "removed line")] if item["removed"] else []
-            out.append(f"- `{item['path']}`: {', '.join([item['kind'], *counts])}")
+            out.append(f"- {_code(item['path'])}: {', '.join([item['kind'], *counts])}")
     return "\n".join(out) + "\n"
 
 
@@ -424,8 +513,7 @@ def pr_snippet(result: dict) -> str:
              f"{_plural(summary['survivors'], 'surviving mutant')}. Coverage: {result['coverage']['source']}."]
     if result["hotspots"]:
         lines.append("Look here first:")
-        lines += [f"{rank}. `{spot['path']}:{_span(spot['start'], spot['end'])}` {spot['status']}"
-                  + (f" ({', '.join(spot['tags'])})" if spot["tags"] else "")
+        lines += [f"{rank}. {_code(_place(spot))} {spot['status']}" + (f" ({', '.join(spot['tags'])})" if spot["tags"] else "")
                   for rank, spot in enumerate(result["hotspots"][:3], start=1)]
     return "\n".join(lines) + "\n"
 
@@ -463,23 +551,32 @@ def _configured_command(planning: Path) -> list[str] | None:
     return command
 
 
-def _written_during(paths: list[Path], receipt: dict) -> bool:
-    """Whether every report was written while the current integration capture ran."""
+def _from_capture(paths: list[Path], receipt: dict, target: Path) -> bool:
+    """Whether the current integration capture wrote every report: written while it ran, to a file or folder its
+    command names. Another job may write a report meanwhile; only a named one is the capture's own output."""
     try:
         start, end = (datetime.fromisoformat(receipt[key]).timestamp() for key in ("started_at", "finished_at"))
+        argv = receipt["command"]
     except (KeyError, TypeError, ValueError):
         return False  # attestation and inspection receipts never ran a command
-    return all(start - REPORT_SLACK_SECONDS <= path.stat().st_mtime <= end + REPORT_SLACK_SECONDS for path in paths)
+    if not isinstance(argv, list):
+        return False
+
+    def named(path: Path) -> bool:
+        names = {str(path), str(path.parent)}
+        if path.is_relative_to(target):
+            names |= {path.relative_to(target).as_posix(), path.parent.relative_to(target).as_posix()}
+        names -= {"", ".", str(target)}
+        return any(name in part for name in names for part in argv if isinstance(part, str))
+
+    return all(start - REPORT_SLACK_SECONDS <= path.stat().st_mtime <= end + REPORT_SLACK_SECONDS and named(path)
+               for path in paths)
 
 
 def _described(used: list[dict]) -> list[dict]:
-    """Each report used, with its digest and modification time, so the map shows which files it read."""
-    described = []
-    for item in used:
-        path = Path(item["path"])
-        modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
-        described.append({**item, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "modified_at": modified})
-    return described
+    """Each report used, with the digest of the bytes parsed and its modification time."""
+    return [{**item, "modified_at": datetime.fromtimestamp(Path(item["path"]).stat().st_mtime, timezone.utc).isoformat()}
+            for item in used]
 
 
 def _reports(folder: Path) -> list[Path]:
@@ -535,18 +632,20 @@ def _mutation_results(planning: Path, supplied: str | None) -> tuple[dict | None
     return proof_inputs.load_mutations(path), str(path)
 
 
-def _receipt_binding(path: Path) -> dict:
-    """The integration receipt the map was built from: the summary attests only while it stays current."""
+def _receipt(path: Path) -> tuple[dict, dict]:
+    """The integration receipt the map is built from, and its binding: the summary attests only while it stays
+    current."""
     raw = path.read_bytes()
     receipt = json.loads(raw)
     return {"receipt_sha256": hashlib.sha256(raw).hexdigest(),
-            **{key: receipt[key] for key in ("run_id", "started_at", "finished_at") if key in receipt}}
+            **{key: receipt[key] for key in ("run_id", "started_at", "finished_at") if key in receipt}}, receipt
 
 
 def _save(planning: Path, result: dict) -> dict:
     paths = {key: _records(planning) / name for key, name in SAVED.items()}
     for path in paths.values():
         verification._check_managed_path(planning, path, single_link=True)
+    paths["review_map"].unlink(missing_ok=True)  # a failed save must leave no older map to attest
     # Git names may carry undecodable bytes; render both texts before writing anything, and the JSON last,
     # since attestation reads it.
     texts = {key: render(result).encode("utf-8", "backslashreplace")
@@ -571,12 +670,7 @@ def run(args) -> int:
         if not 0 < args.timeout <= 86400:
             raise ValueError("Coverage timeout must be positive and at most 86400 seconds.")
         command = _explicit_command(args)
-        if command is None and not args.coverage and (configured := _configured_command(planning)):
-            return output.print_json({
-                "success": False, "next_command": command_args.command(
-                    "review-map", "--planning-dir", str(planning), "--target-dir", str(target), "--base", args.base,
-                    "--", *configured),
-                "error": "PROJECT_CONFIG declares coverage_command, and plan text never runs: pass it after --."}, 1)
+        configured = None if command or args.coverage else _configured_command(planning)
         team = team_workflow.guard(planning, target, None)
         if team is not None and not team["success"]:
             return output.print_json({**team, "team": team}, 1)
@@ -585,8 +679,7 @@ def run(args) -> int:
             if not current["success"]:
                 reason = "none found; capture integration first" if current["outcome"] == "missing" else current["error"]
                 raise ValueError(f"Review map needs a current passing integration receipt: {reason}")
-            binding = _receipt_binding(Path(current["receipt_path"]))
-            receipt = storage.load_json(Path(current["receipt_path"]))
+            binding, receipt = _receipt(Path(current["receipt_path"]))
             excluded = [planning.relative_to(target).as_posix()] if planning.is_relative_to(target) else []
             base, files = proof_inputs.changed_files(target, args.base, exclude=excluded)
             mutations, mutation_source = _mutation_results(planning, args.mutations)
@@ -596,7 +689,7 @@ def run(args) -> int:
             elif args.coverage:
                 paths = [storage.resolve_path(path) for path in args.coverage]
                 coverage, used = proof_inputs.load_coverage(paths, target)
-                provenance = {"source": "integration" if _written_during(paths, receipt) else "supplied",
+                provenance = {"source": "integration" if _from_capture(paths, receipt, target) else "supplied",
                               "reports": _described(used)}
             else:
                 coverage, provenance = None, {"source": "none"}
@@ -604,11 +697,23 @@ def run(args) -> int:
             result = build(base, files, lambda path: proof_inputs.file_lines(target, path), coverage, mutations,
                            coverage_source=provenance["source"], current_digest=digest)
             result["coverage"].update(provenance)
-            result["mutation"]["source"] = mutation_source
+            result["mutation"].update(source=mutation_source, sha256=mutations["sha256"] if mutations else None)
             result.update(source_digest=digest, integration=binding)
+            # An editor may save while the map reads the sources; the map must describe what the receipt verified.
+            again = verification.integration_report(planning, target)
+            if not again["success"] or _receipt(Path(again["receipt_path"]))[0] != binding:
+                raise ValueError(f"Sources changed while the map was built ({again.get('error') or 'a newer capture'}); "
+                                 "build it again once the integration receipt is current.")
             saved = _save(planning, result)
+        offer = {} if not configured else {
+            "next_command": command_args.command(
+                "review-map", "--planning-dir", str(planning), "--target-dir", str(target), "--base", args.base,
+                *(("--mutations", args.mutations) if args.mutations else ()), "--timeout", f"{args.timeout:g}",
+                "--", *configured),
+            "note": "PROJECT_CONFIG declares coverage_command, and plan text never runs: check next_command, then "
+                    "run it for a map with captured coverage, a second suite run."}
         return output.print_json({"success": True, **saved, "coverage": provenance["source"],
-                                  "summary": result["summary"], "hotspots": result["hotspots"][:3],
+                                  "summary": result["summary"], "hotspots": result["hotspots"][:3], **offer,
                                   **(allowance.report() if allowance else {})})
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return output.print_json({"success": False, "error": str(exc), **(allowance.report() if allowance else {})}, 1)
@@ -628,7 +733,16 @@ def _summary(result: dict, raw: bytes) -> dict:
     lines = {key: summary[key] for key in ("proven", "weak", "unproven", "measured")}
     mutants = {key: mutation[key] for key in ("detected", "survived")}
     hotspots = [{key: spot[key] for key in ("path", "start", "end", "status", "tags")} for spot in result["hotspots"][:3]]
+    totals, spans = dict.fromkeys(STATUSES, 0), set()
+    for entry in result["files"]:
+        for item in entry["ranges"]:
+            if item["status"] not in STATUSES or type(item["lines"]) is not int or item["lines"] < 1:
+                raise ValueError("inconsistent ranges")
+            totals[item["status"]] += item["lines"]
+            spans.add((entry["path"], item["start"], item["end"], item["status"]))
     if (result["version"] != 1 or result["kind"] != "forge-review-map"
+            or any(totals[status] != lines[status] for status in STATUSES) or summary["survivors"] != mutants["survived"]
+            or any((spot["path"], spot["start"], spot["end"], spot["status"]) not in spans for spot in hotspots)
             or not (isinstance(result["base"], str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", result["base"]))
             or not (isinstance(result["source_digest"], str) and re.fullmatch(r"[0-9a-f]{64}", result["source_digest"]))
             or not all(type(value) is int and value >= 0 for value in (*lines.values(), *mutants.values()))
@@ -641,9 +755,16 @@ def _summary(result: dict, raw: bytes) -> dict:
             "lines": lines, "mutants": mutants, "coverage": result["coverage"]["source"], "hotspots": hotspots}
 
 
+def _digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 def attestation_summary(planning_dir, target_dir=None) -> dict | None:
     """The saved map's summary for evidence attestation, or None when there is no map or it no longer binds the
-    current passing integration receipt; ValueError for a malformed map."""
+    current passing integration receipt, its sources and its mutation results; ValueError for a malformed map."""
     planning = storage.resolve_path(planning_dir)
     path = _records(planning) / SAVED["review_map"]
     if not verification._check_managed_path(planning, path, single_link=True):
@@ -652,11 +773,18 @@ def attestation_summary(planning_dir, target_dir=None) -> dict | None:
     try:
         result = json.loads(raw)
         fields = _summary(result, raw)
-        bound = result["integration"]["receipt_sha256"]
+        bound, mutation = result["integration"], result["mutation"]
+        source, digest = mutation["source"], mutation["sha256"]
+        if not (isinstance(bound, dict) and isinstance(source, (str, type(None))) and isinstance(digest, (str, type(None)))):
+            raise TypeError
     except (KeyError, TypeError, ValueError):
         raise ValueError(f"Malformed review map: {path}") from None
     target = mutable_inputs.target_directory(planning, target_dir)
     current = verification.integration_report(planning, target)
-    if not current["success"] or _receipt_binding(Path(current["receipt_path"]))["receipt_sha256"] != bound:
+    if not current["success"]:
         return None
+    binding, receipt = _receipt(Path(current["receipt_path"]))
+    if (binding != bound or receipt["snapshot"]["source_digest"] != result["source_digest"]
+            or (source is not None and _digest(Path(source)) != digest)):
+        return None  # another capture, other sources, or mutation results changed since the map was built
     return fields

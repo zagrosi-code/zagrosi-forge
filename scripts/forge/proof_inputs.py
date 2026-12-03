@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -13,10 +14,13 @@ from .team_git import _REPOSITORY_ENV
 
 # Command-line options override user config that would reshape the parsed output; hunk bodies are
 # parsed line by line, so fused hunks or forced context (diff.interHunkContext, GIT_DIFF_OPTS) still count.
-GIT = ("git", "-c", "core.quotePath=false")
+# Without an index refresh, Git lists a file whose stat alone changed but prints no patch for it.
+GIT = ("git", "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=true")
 DIFF = ("diff", "--relative", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short")
 GIT_TIMEOUT_SECONDS = 120
 HUNK_RE = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+PYTEST_PHASE_RE = re.compile(r"\|(?:setup|run|teardown)$")
 KINDS = {"A": "added", "C": "copied", "D": "deleted", "R": "renamed", "T": "typechange"}
 MAX_TEXT_BYTES = 8 * 1024 * 1024
 MAX_REPORT_BYTES = 256 * 1024 * 1024  # parsing JSON this size already takes gigabytes of memory
@@ -85,7 +89,7 @@ def file_lines(target: Path, path: str) -> list[str] | None:
     if b"\0" in raw[:8192]:
         return None
     try:
-        return _lines(raw.decode("utf-8"))
+        return _lines(raw.decode("utf-8-sig"))  # a byte order mark is not part of the first line
     except UnicodeDecodeError:
         return None
 
@@ -160,6 +164,8 @@ def changed_files(target: Path, base: str, exclude=()) -> tuple[str, list[dict[s
 
 
 def _relative(name: str, root: Path) -> str | None:
+    if os.sep == "/" and "\\" in name and not os.path.lexists(root / name):
+        name = name.replace("\\", "/")  # a report written on Windows
     path = Path(name)
     try:
         return (path if path.is_absolute() else root / path).resolve().relative_to(root).as_posix()
@@ -190,7 +196,8 @@ def _coverage_py(data: dict, root: Path) -> dict:
             if not (isinstance(line, str) and line.isascii() and line.isdigit() and int(line) > 0
                     and isinstance(contexts, list)):
                 raise TypeError(f"contexts must map line numbers to lists of test ids: {line!r:.40}")
-            if tests := {context.rsplit("|", 1)[0] for context in contexts if context}:
+            # pytest-cov appends the test phase; a static context, such as a platform label, prefixes the test.
+            if tests := {PYTEST_PHASE_RE.sub("", context) for context in contexts if context}:
                 entry["contexts"].setdefault(int(line), set()).update(tests)
     return files
 
@@ -259,18 +266,19 @@ def load_coverage(paths, target: Path, *, strict: bool = True) -> tuple[dict[str
             if (size := path.stat().st_size) > MAX_REPORT_BYTES:
                 raise ValueError(f"Coverage report {path} has {size} bytes, over the {MAX_REPORT_BYTES} the map reads; "
                                  "leave out test contexts or measure fewer files.")
-            text = path.read_text(encoding="utf-8", errors="replace")
+            raw = path.read_bytes()
         except OSError as exc:
             raise ValueError(f"Cannot read coverage report {path}: {exc.strerror or exc}") from None
         try:
-            parsed = _parse_coverage(text, root, path)
+            parsed = _parse_coverage(raw.decode("utf-8", "replace"), root, path)
         except (KeyError, TypeError, AttributeError) as exc:
             raise ValueError(f"Malformed coverage report {path}: {type(exc).__name__} {exc}") from None
         if parsed is None:
             if strict:
                 raise ValueError(f"Unrecognized coverage report: {path}; use coverage.py JSON, Istanbul JSON or lcov.")
             continue
-        used.append({"path": str(path), "format": parsed[0], "files": len(parsed[1])})
+        used.append({"path": str(path), "format": parsed[0], "files": len(parsed[1]),
+                     "sha256": hashlib.sha256(raw).hexdigest()})
         for name, entry in parsed[1].items():
             slot = merged.setdefault(name, {"executed": set(), "missing": set(), "contexts": {}})
             slot["executed"] |= entry["executed"]
@@ -292,6 +300,8 @@ def _mutant(item, index: int) -> dict:
     for key in ("mutated", "description"):  # some tools describe an edit without giving its text
         if not isinstance(item.get(key), (str, type(None))):
             raise ValueError(f"{where}.{key} must be a string or null.")
+    if item.get("mutated") is None and not item.get("description"):
+        raise ValueError(f"{where} needs mutated text or a description.")
     path = PurePosixPath(item["path"])
     if path.is_absolute() or ".." in path.parts or "\\" in item["path"] or not path.parts:
         raise ValueError(f"{where}.path must be a target-relative POSIX path.")
@@ -318,7 +328,8 @@ def _mutant(item, index: int) -> dict:
 def load_mutations(path: Path) -> dict:
     """Validated mutation results in the format agreed with the mutation gate."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = Path(path).read_bytes()
+        data = json.loads(raw)
     except OSError as exc:
         raise ValueError(f"Cannot read mutation results {path}: {exc.strerror or exc}") from None
     except ValueError as exc:
@@ -331,7 +342,11 @@ def load_mutations(path: Path) -> dict:
     if paths is not None and (not isinstance(paths, list) or not all(isinstance(item, str) for item in paths)):
         raise ValueError("Malformed mutation results: paths must be a list of target-relative paths.")
     snapshot = data.get("snapshot")
-    digest = snapshot.get("source_digest") if isinstance(snapshot, dict) else None
+    if snapshot is not None and not isinstance(snapshot, dict):
+        raise ValueError("Malformed mutation results: snapshot must be an object.")
+    digest = (snapshot or {}).get("source_digest")
+    if digest is not None and not (isinstance(digest, str) and DIGEST_RE.fullmatch(digest)):
+        raise ValueError("Malformed mutation results: snapshot.source_digest must be a SHA-256 hex digest or null.")
     mutants, seen = [], set()
     for index, item in enumerate(data["mutants"]):
         mutants.append(mutant := _mutant(item, index))
@@ -340,4 +355,4 @@ def load_mutations(path: Path) -> dict:
         seen.add(mutant["id"])
     return {"tool": data.get("tool") if isinstance(data.get("tool"), str) else None,
             "paths": None if paths is None else {PurePosixPath(item).as_posix() for item in paths},
-            "snapshot_digest": digest if isinstance(digest, str) else None, "mutants": mutants}
+            "snapshot_digest": digest, "sha256": hashlib.sha256(raw).hexdigest(), "mutants": mutants}

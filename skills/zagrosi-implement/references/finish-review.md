@@ -155,9 +155,8 @@ Findings and rulings become `review` events in
 ## Review map
 
 After the rulings, build the [review map](review-map.md) once from the last
-integration capture; never capture again for it. Build it again only after a
-later capture. A resumed session builds it before postflight unless
-`implementation/code_review/review-map.json` holds, under `integration`, the
-`run_id` of `implementation/verification/integration.json`. When you write a
-PR body under existing authorization, add the map's PR snippet. The map reports
-proof; it never gates completion.
+integration capture; never capture again for it. Build it again after a later
+capture, and a resumed session builds it again before postflight: it is cheap,
+and mutation results may have arrived since. When you write a PR body under
+existing authorization, add the map's PR snippet. The map reports proof; it
+never gates completion.

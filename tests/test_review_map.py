@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import sys
+import tracemalloc
 
 import pytest
 
@@ -127,7 +128,7 @@ def test_classifies_proven_weak_unproven(forge):
     assert result["summary"] == {"score": 61, "proven": 8, "weak": 2, "unproven": 3, "measured": 13,
                                  "survivors": 1}
     assert result["mutation"] == {"source": None, "loaded": True, "tool": "fixture", "detected": 2, "survived": 1,
-                                  "stale": 0, "ignored": 1}
+                                  "stale": 0, "ignored": 1, "matched_files": 1}
 
 
 def test_unscored_files_keep_their_reason(forge):
@@ -171,11 +172,12 @@ def test_stale_or_ignored_evidence_never_proves_a_line(forge):
 def test_multi_line_mutant_shows_execution_only_at_its_first_line(forge):
     texts = {"src/app.py": ["def f(x):", "    if x:", "        return 1", "    raise Boom()"]}
     coverage = {"src/app.py": {"executed": {1, 2, 3}, "missing": {4}, "contexts": {}}}
-    block = {**mutant("M1", 2, "\n".join(texts["src/app.py"][1:4]), "    pass", "detected", path="src/app.py"),
-             "end_line": 4}
+    block = {**mutant("M1", 2, "\n".join(texts["src/app.py"][1:4]), "    pass", "detected", path="src/app.py",
+                      killed_by=["t"]), "end_line": 4}
     result = build(forge, changes=[change("src/app.py", [2, 3, 4])], texts=texts, coverage=coverage,
                    mutations={"tool": None, "paths": None, "snapshot_digest": None, "mutants": [block]})
     assert ranges(result, "src/app.py") == [(2, 3, "proven", 2), (4, 4, "unproven", 1)]
+    assert [item["tests"] for item in result["files"][0]["ranges"]] == [["t"], []]  # no test ran line 4
 
 
 def test_comment_detection_follows_block_comments(forge):
@@ -187,7 +189,7 @@ def test_comment_detection_follows_block_comments(forge):
     coverage = {"src/wallet.rs": {"executed": {4, 5}, "missing": set(), "contexts": {}}}
     result = build(forge, changes=[change(path, range(1, len(lines) + 1)) for path, lines in texts.items()],
                    texts=texts, coverage=coverage, mutations=None)
-    assert ranges(result, "src/wallet.rs") == [(4, 6, "weak", 3)]
+    assert ranges(result, "src/wallet.rs") == [(4, 5, "weak", 2)]  # no report measures the closing brace
     assert ranges(result, "db/report.sql") == [(1, 3, "unproven", 3)]
 
 
@@ -352,7 +354,158 @@ def test_markdown_fences_survive_backticks_in_mutants(forge):
     assert "````diff\n--- src/app.py:1\n+++ mutant M1\n-s = '```'\n+s = ''\n````" in text
 
 
-LCOV = "TN:test_refund\nSF:src/billing.py\nDA:1,1\nDA:2,1\nDA:3,0\nDA:4,1\nend_of_record\n"
+def covered(*paths, executed=(1,), missing=(), contexts=None):
+    return {path: {"executed": set(executed), "missing": set(missing), "contexts": contexts or {}} for path in paths}
+
+
+def results(*mutants, digest=None, paths=None):
+    return {"tool": None, "paths": paths, "snapshot_digest": digest, "mutants": list(mutants)}
+
+
+def test_unproven_ranges_outrank_weak_ones(forge):
+    """A long covered range full of decisions still ranks below a line no test runs."""
+    texts = {"src/big.py": [f"v{i} = pay(i) if flag and ready else None" for i in range(40)], "src/edge.py": ["x = 1"]}
+    coverage = {**covered("src/big.py", executed=range(1, 41)), **covered("src/edge.py", executed=(), missing=(1,))}
+    result = build(forge, changes=[change(path, range(1, len(lines) + 1)) for path, lines in texts.items()],
+                   texts=texts, coverage=coverage, mutations=None)
+    assert [(spot["path"], spot["status"]) for spot in result["hotspots"]] == [("src/edge.py", "unproven"),
+                                                                               ("src/big.py", "weak")]
+    assert forge.review_map.pr_snippet(result).splitlines()[2] == "1. `src/edge.py:1` unproven"
+
+
+PAY = [
+    "def pay(amount):",
+    "    if amount:",
+    "        send(amount)",
+    "    else:  # default",                 # no statement of its own: takes line 5
+    "        hold(amount)",
+    "    note = '''",
+    "# refunded",                           # inside the string: part of line 6
+    "'''",
+    "    return note",
+    "    return None",                      # dead: coverage.py reports nothing here
+    "def tidy():",
+    "    global LIMIT",                     # compiles to nothing
+    "    LIMIT: int",                       # compiles to nothing
+    "    LIMIT = 1",
+    'def one(): """Doc."""; return go()',  # coverage.py skips docstring lines, so no report measures it
+]
+
+
+def test_python_lines_take_the_status_of_the_statement_coverage_py_reports(forge):
+    coverage = covered("src/pay.py", executed=(1, 2, 3, 6, 9, 11, 14), missing=(5,),
+                       contexts={6: {"tests/test_pay.py::test_note"}})
+    result = build(forge, changes=[change("src/pay.py", range(1, 16))], texts={"src/pay.py": PAY}, coverage=coverage,
+                   mutations=None)
+    assert ranges(result, "src/pay.py") == [(1, 3, "weak", 3), (4, 5, "unproven", 2), (6, 9, "weak", 4),
+                                            (10, 10, "unproven", 1), (11, 14, "weak", 2), (15, 15, "unproven", 1)]
+    inside = build(forge, changes=[change("src/pay.py", [7, 8])], texts={"src/pay.py": PAY}, coverage=coverage,
+                   mutations=None)
+    assert ranges(inside, "src/pay.py") == [(7, 8, "weak", 2)]
+    assert inside["files"][0]["ranges"][0]["tests"] == ["tests/test_pay.py::test_note"]
+
+
+def test_python_layout_survives_marks_and_deep_nesting(forge):
+    texts = {"src/bom.py": ['﻿"""Doc."""', "x = 1"], "src/deep.py": ["x = " + "1 + " * 100_000 + "1"]}
+    result = build(forge, changes=[change("src/bom.py", [1, 2]), change("src/deep.py", [1])], texts=texts,
+                   coverage={**covered("src/bom.py", executed=(2,)), **covered("src/deep.py")}, mutations=None)
+    assert ranges(result, "src/bom.py") == [(2, 2, "weak", 1)]
+    assert ranges(result, "src/deep.py") == [(1, 1, "weak", 1)]
+
+
+def test_other_languages_leave_out_lines_no_report_measures(forge):
+    """Istanbul and lcov measure statements only: imports, declarations and braces carry no status."""
+    texts = {"src/refund.ts": ["import { pay } from './pay';", "", "export interface Options {", "  amount: number;",
+                               "}", "", "export function refund(r: Options) {", "  return pay(r.amount);", "}"],
+             "src/types.ts": ["export type Cents = number;"]}
+    coverage = {**covered("src/refund.ts", executed=(8,)), **covered("src/types.ts", executed=())}
+    result = build(forge, changes=[change(path, range(1, len(lines) + 1)) for path, lines in texts.items()],
+                   texts=texts, coverage=coverage, mutations=None)
+    assert ranges(result, "src/refund.ts") == [(8, 8, "weak", 1)]
+    assert result["files"][0]["unmeasured"] == 6
+    assert {item["path"]: item["kind"] for item in result["unscored"]} == {"src/types.ts": "unmeasured"}
+    assert "### `src/refund.ts` · 1 weak · 6 unmeasured" in forge.review_map.render_markdown(result)
+
+
+def test_supplied_reports_earn_no_whole_file_credit(forge):
+    """A report not tied to the green run may predate the code: only a detected mutant proves a line then."""
+    supplied = build(forge, source="supplied")
+    assert ranges(supplied, "src/billing.py") == [(1, 1, "weak", 1), (5, 5, "proven", 1), (6, 11, "weak", 5),
+                                                  (12, 12, "unproven", 1), (14, 14, "weak", 1), (15, 15, "proven", 1)]
+    billing = next(item for item in supplied["files"] if item["path"] == "src/billing.py")
+    assert billing["ranges"][4]["reason"] == "executed per a supplied report, which earns no whole-file credit"
+
+
+def test_names_render_safely(forge):
+    """Git allows backticks, pipes and newlines in names; none may break the Markdown or the PR text."""
+    path, prose = "src/a`b|c\nd.py", "docs/x\ny.md"
+    survivor = mutant("M\n9", 1, "x = 1", "x = 2", "undetected", path=path)
+    result = build(forge, changes=[change(path, [1]), change(prose, [1])], texts={path: ["x = 1"], prose: ["a"]},
+                   coverage=covered(path, contexts={1: {"t|x\ny"}}), mutations=results(survivor))
+    text, snippet = forge.review_map.render_markdown(result), forge.review_map.pr_snippet(result)
+    for rendered in (text, snippet):
+        assert not any(line.startswith(("d.py", "9", "y.md")) for line in rendered.splitlines()), rendered
+    assert "### ``src/a`b|c\\nd.py`` · 1 weak" in text and "| 1 | ``src/a`b\\|c\\nd.py:1`` | weak |" in text
+    assert "`t\\|x\\ny`" in text and "+++ mutant M\\n9" in text and "- `docs/x\\ny.md`: prose" in text
+    assert "1. ``src/a`b|c\\nd.py:1`` weak" in snippet
+
+
+def test_a_survivor_spanning_ranges_renders_once(forge):
+    block = {**mutant("M1", 1, "a = 1\nb = 2\nc = 3", "pass", "undetected", path="src/app.py"), "end_line": 3}
+    result = build(forge, changes=[change("src/app.py", [1, 2, 3])], texts={"src/app.py": ["a = 1", "b = 2", "c = 3"]},
+                   coverage=covered("src/app.py", executed=(1, 3), missing=(2,)), mutations=results(block))
+    assert ranges(result, "src/app.py") == [(1, 1, "weak", 1), (2, 2, "unproven", 1), (3, 3, "weak", 1)]
+    assert forge.review_map.render_markdown(result).count("+++ mutant M1") == 1 and result["summary"]["survivors"] == 1
+
+
+def test_mutation_counts_cover_changed_lines_only(forge):
+    mutants = [mutant("M1", 2, "b = 0", "b = 3", "detected", path="src/app.py"),  # stale, on an unchanged line
+               mutant("M2", 2, "b = 2", "b = 3", "ignored", path="src/app.py"),
+               mutant("M3", 1, "a = 1", "a = 3", "detected", path="src/app.py")]
+    result = build(forge, changes=[change("src/app.py", [1])], texts={"src/app.py": ["a = 1", "b = 2"]},
+                   coverage=covered("src/app.py", executed=(1, 2)), mutations=results(*mutants))
+    assert {key: result["mutation"][key] for key in ("detected", "survived", "stale", "ignored")} == {
+        "detected": 1, "survived": 0, "stale": 0, "ignored": 0}
+
+
+def test_mutation_results_that_match_no_changed_file_are_flagged(forge):
+    elsewhere = build(forge, mutations=results(mutant("M1", 1, "x", "y", "detected", path="lib/other.py")))
+    assert elsewhere["mutation"]["matched_files"] == 0
+    assert "No changed code file appears in the mutation results" in forge.review_map.render_markdown(elsewhere)
+    assert build(forge)["mutation"]["matched_files"] == 1
+    assert "mutation results: check" not in forge.review_map.render_markdown(build(forge))
+
+
+def test_stale_spans_stop_at_the_end_of_the_file(forge):
+    """A span claimed far past the end of the file must not cost memory per claimed line."""
+    far = {**mutant("M1", 1, "x = 0", "x = 2", "detected", path="src/app.py"), "end_line": 300_000}
+    tracemalloc.start()
+    try:
+        result = build(forge, changes=[change("src/app.py", [1])], texts={"src/app.py": ["x = 1"]},
+                       coverage=covered("src/app.py"), mutations=results(far))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert result["mutation"]["stale"] == 1 and ranges(result, "src/app.py") == [(1, 1, "weak", 1)]
+    assert peak < 5_000_000
+
+
+def test_carriage_returns_inside_a_line_still_count(forge):
+    killed = mutant("M1", 1, "s = 'north\rsouth'", "s = ''", "detected", path="src/app.py")
+    result = build(forge, changes=[change("src/app.py", [1])], texts={"src/app.py": ["s = 'northsouth'"]},
+                   coverage=covered("src/app.py"), mutations=results(killed))
+    assert result["mutation"]["stale"] == 1 and ranges(result, "src/app.py") == [(1, 1, "weak", 1)]
+
+
+def test_mutated_files_count_without_a_coverage_report(forge):
+    line = "(defn value [x] (inc x))"
+    killed = mutant("M1", 1, line, "(defn value [x] (dec x))", "detected", "sealed", ["t"], path="src/value.clj")
+    result = build(forge, changes=[change("src/value.clj", [1])], texts={"src/value.clj": [line]}, coverage=None,
+                   mutations=results(killed, digest=DIGEST), source="none")
+    assert ranges(result, "src/value.clj") == [(1, 1, "proven", 1)] and not result["unscored"]
+
+
+LCOV ="TN:test_refund\nSF:src/billing.py\nDA:1,1\nDA:2,1\nDA:3,0\nDA:4,1\nend_of_record\n"
 # A coverage command that checks its environment and that stale reports are gone, then writes lcov. Its copy in
 # .coverage proves coverage.py data files are never read as reports.
 COVER = ("import os, pathlib, sys; folder = pathlib.Path(sys.argv[1]); "
@@ -473,10 +626,15 @@ def test_configured_coverage_command_is_offered_never_run(forge, capsys, project
     index.write_text(index.read_text().replace(
         "END_PROJECT_CONFIG", f"coverage_command: {json.dumps(configured)}\nEND_PROJECT_CONFIG"))
     integrate(forge, capsys, project)
-    code, result = review(forge, capsys, project)
-    assert code == 1 and "plan text never runs" in result["error"] and not ran.exists(), result
+    mutations = tmp_path / "mutation.json"
+    mutations.write_text(json.dumps({"version": 1, "kind": "forge-mutation-results", "mutants": []}))
+    code, result = review(forge, capsys, project, "--mutations", mutations, "--timeout", "1200")
+    assert code == 0 and result["coverage"] == "none" and not ran.exists(), result
+    assert "plan text never runs" in result["note"] and saved_map(planning)["coverage"]["source"] == "none"
     suggested = result["next_command"]
     assert suggested[2] == "review-map" and suggested[-len(configured) - 1:] == ["--", *configured]
+    assert suggested[suggested.index("--mutations") + 1] == str(mutations)
+    assert suggested[suggested.index("--timeout") + 1] == "1200"
     code, result = cli(forge, capsys, *suggested[2:])
     assert code == 0 and result["coverage"] == "captured" and ran.exists(), result
     assert review(forge, capsys, project, "--coverage", planning / "implementation/code_review/coverage/lcov.info")[0] == 0
@@ -559,11 +717,16 @@ def test_attestation_summary_binds_current_map(forge, capsys, project):
         "lines": {"proven": 0, "weak": 0, "unproven": 2, "measured": 2}, "mutants": {"detected": 0, "survived": 0},
         "coverage": "none",
         "hotspots": [{"path": "src/billing.py", "start": 2, "end": 3, "status": "unproven", "tags": ["money"]}]}
+    for change_summary in ({"score": 99}, {"score": 100, "proven": 2, "unproven": 0}):  # the ranges disagree
+        tampered = json.loads(raw)
+        tampered["summary"].update(change_summary)
+        path.write_text(json.dumps(tampered))
+        with pytest.raises(ValueError, match="Malformed review map"):
+            forge.review_map.attestation_summary(planning, target)
     tampered = json.loads(raw)
-    tampered["summary"]["score"] = 99
+    tampered["source_digest"] = "0" * 64  # another source snapshot than the receipt verified
     path.write_text(json.dumps(tampered))
-    with pytest.raises(ValueError, match="Malformed review map"):
-        forge.review_map.attestation_summary(planning, target)
+    assert forge.review_map.attestation_summary(planning, target) is None
     path.write_bytes(raw)
     integrate(forge, capsys, project)  # a newer capture of the same sources is another receipt
     assert forge.review_map.attestation_summary(planning, target) is None
@@ -573,6 +736,63 @@ def test_attestation_summary_binds_current_map(forge, capsys, project):
     path.write_text("{}")
     with pytest.raises(ValueError, match="Malformed review map"):
         forge.review_map.attestation_summary(planning, target)
+
+
+def test_reports_count_as_integration_only_when_the_capture_names_them(forge, capsys, project, tmp_path,
+                                                                     monkeypatch):
+    """Another job may write a report while the suite runs; only one the capture command named is its output."""
+    report = tmp_path / "reports/lcov.info"
+    monkeypatch.setenv("FORGE_TEST_REPORT", str(report))
+    integrate(forge, capsys, project, "import os, pathlib; report = pathlib.Path(os.environ['FORGE_TEST_REPORT']); "
+                                      f"report.parent.mkdir(); report.write_text({LCOV!r})")
+    code, result = review(forge, capsys, project, "--coverage", report)
+    assert code == 0 and result["coverage"] == "supplied", result
+
+
+def test_attestation_drops_a_map_whose_mutation_results_changed(forge, capsys, project):
+    planning, target, _ = project
+    integrate(forge, capsys, project)
+    mutations = planning / "implementation/verification/mutation.json"
+    mutations.write_text(json.dumps({"version": 1, "kind": "forge-mutation-results", "mutants": []}))
+    assert review(forge, capsys, project)[0] == 0
+    assert saved_map(planning)["mutation"]["sha256"] == hashlib.sha256(mutations.read_bytes()).hexdigest()
+    assert forge.review_map.attestation_summary(planning, target)
+    mutations.write_text(json.dumps({"version": 1, "kind": "forge-mutation-results", "tool": "rerun", "mutants": []}))
+    assert forge.review_map.attestation_summary(planning, target) is None
+
+
+def test_sources_changed_while_building_fail_the_map(forge, capsys, project, monkeypatch):
+    planning, target, _ = project
+    integrate(forge, capsys, project)
+    original = forge.review_map.build
+
+    def racing(*args, **kwargs):
+        result = original(*args, **kwargs)
+        write(target, "src/billing.py", "changed = True\n")  # an editor saves while the map is built
+        return result
+
+    monkeypatch.setattr(forge.review_map, "build", racing)
+    code, result = review(forge, capsys, project)
+    assert code == 1 and "changed while the map was built" in result["error"], result
+    assert not (planning / "implementation/code_review/review-map.json").exists()
+
+
+def test_a_failed_save_leaves_no_older_map_to_attest(forge, capsys, project, monkeypatch):
+    planning, target, _ = project
+    integrate(forge, capsys, project)
+    assert review(forge, capsys, project)[0] == 0
+    write_json = forge.review_map.storage.write_json
+
+    def failing(path, payload):
+        if Path(path).name == "review-map.json":
+            raise OSError("disk full")
+        write_json(path, payload)
+
+    monkeypatch.setattr(forge.review_map.storage, "write_json", failing)
+    code, result = review(forge, capsys, project)
+    assert code == 1 and "disk full" in result["error"], result
+    assert not (planning / "implementation/code_review/review-map.json").exists()
+    assert forge.review_map.attestation_summary(planning, target) is None
 
 
 def test_summaries_keep_the_top_three_hotspots(forge, capsys, project):
