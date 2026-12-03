@@ -1,5 +1,12 @@
 # Releases
 
+## 0.7.11 — Implement fits Codex's skill cap
+
+- Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included. [Implement](../skills/zagrosi-implement/SKILL.md) was 8,660 bytes, so Codex lost its closing completion gate: the final `postflight --phase implement` and "Require success". It is now 7,896 bytes: sentences its linked references already state are gone, and every rule stays.
+- A test fails when any `skills/*/SKILL.md` grows past 8,000 bytes.
+
+No model trials were run for this release.
+
 ## 0.7.10 — weakened-test integrity scan
 
 - New `integrity-scan` command lists what a change does to its own checks since the commit implementation started on:
