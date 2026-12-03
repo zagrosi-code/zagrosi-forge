@@ -13,12 +13,10 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 import hashlib
 import math
-import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
+import shlex
 import subprocess
-import tempfile
 from typing import Any
 
 from . import diffs as _diffs
@@ -490,23 +488,20 @@ def _checked(result: subprocess.CompletedProcess[bytes], doing: str) -> subproce
 
 @contextmanager
 def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str) -> Generator[dict[str, str], None, None]:
-    """Git's environment over a scratch copy of the index holding the untracked files Git does not ignore, added
-    with `add` options; the real index stays untouched."""
+    """Git's environment over a scratch copy of the index that reads hidden entries again and holds the untracked
+    files Git does not ignore, added with `add` options; the real index stays untouched."""
     from .mutable_inputs import _IGNORED_SOURCE_DIRECTORIES
 
     listed = _checked(_git(target_dir, "ls-files", "-z", "--others", "--exclude-standard"), "list the change")
-    index = _checked(_git(target_dir, "rev-parse", "--git-path", "index"), "list the change")
     # Like receipts, skip dependency and tool folders such as an unignored `venv/`.
     untracked = [name for name in listed.stdout.split(b"\0") if name
                  and not (text := name.decode("utf-8", "replace")).startswith(excluded) and _file_class(text)
                  and _IGNORED_SOURCE_DIRECTORIES.isdisjoint(text.split("/")[:-1])]
-    with tempfile.TemporaryDirectory() as scratch:
-        scratch_index = Path(scratch) / "index"
+    with ExitStack() as stack:
         with _refuse("integrity-git-failed"):
-            shutil.copyfile(target_dir / index.stdout.decode("utf-8", "replace").strip(), scratch_index)
+            revealed = stack.enter_context(_diffs.revealed_index(target_dir))
         # Pairing works per hunk, so neither `GIT_DIFF_OPTS` nor `diff.interHunkContext` may widen or merge them.
-        env = {**{key: value for key, value in os.environ.items() if key != "GIT_DIFF_OPTS"},
-               "GIT_INDEX_FILE": str(scratch_index)}
+        env = {key: value for key, value in revealed.items() if key != "GIT_DIFF_OPTS"}
         if untracked:
             _checked(_git(target_dir, "--literal-pathspecs", "-c", "core.splitIndex=false", "add", *add,
                           "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=b"\0".join(untracked)),
@@ -566,10 +561,18 @@ def _setup_start(planning_dir: Path) -> tuple[str | None, str | None]:
     return (base if isinstance(base, str) and base else None), tree
 
 
+def hidden_checks(target_dir: Path, excluded: tuple[str, ...] = ()) -> list[tuple[str, str, str]]:
+    """Test and config paths Git skips reading, each with its flag and the command that clears it."""
+    return [(path, flag, f"git update-index --no-{flag} -- {shlex.quote(path)}")
+            for path, flag in _diffs.hidden_paths(target_dir)
+            if _file_class(path) in {"test", "config"} and not path.startswith(excluded)]
+
+
 def _flags(planning_dir: Path, target_dir: Path, setup: tuple[str | None, str | None], base: str) -> list[dict[str, Any]]:
     """Scanning from another commit than setup's, or without its snapshot, leaves part of the change unscanned or
-    counts earlier edits as new, so either needs a reason too."""
+    counts earlier edits as new, so either needs a reason too; so does a test or config file Git skips reading."""
     (setup_base, tree), source, flags = setup, base, []
+    excluded = _excluded(planning_dir, target_dir)
     if setup_base is not None and base != setup_base:
         flags.append(_flag("base-moved", ".", None, f"Scan base moved from {setup_base[:12]} to {base[:12]}",
                            identity=f"{setup_base} {base}"))
@@ -578,7 +581,11 @@ def _flags(planning_dir: Path, target_dir: Path, setup: tuple[str | None, str | 
     elif tree is not None:
         flags.append(_flag("snapshot-lost", ".", None, f"Setup's snapshot {tree[:12]} of uncommitted edits is gone, "
                            "so edits made before the work count as new", identity=tree))
-    return _identify(flags) + scan(collect_changes(target_dir, source, _excluded(planning_dir, target_dir)))
+    with _refuse("integrity-git-failed"):
+        hidden = hidden_checks(target_dir, excluded)
+    flags.extend(_flag("hidden-index-state", path, None, f"Git skips reading this {flag} file until you run: {command}",
+                       identity=flag) for path, flag, command in hidden)
+    return _identify(flags) + scan(collect_changes(target_dir, source, excluded))
 
 
 def _report(planning_dir: Path, base: str, flags: list[dict[str, Any]], record: dict[str, Any]) -> dict[str, Any]:

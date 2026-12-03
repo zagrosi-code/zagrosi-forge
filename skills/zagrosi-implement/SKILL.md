@@ -15,10 +15,9 @@ allowed-tools:
 
 # Zagrosi Implement
 
-For a Git target, check `team status --target-dir "{target_dir}"` with Forge’s
-helper before work or resume.
-Follow [team coordination](../zagrosi-forge/references/collaboration.md) when configured or unavailable;
-reuse the same task across phases and delegated agents.
+For a Git target, run Forge’s `team status --target-dir "{target_dir}"` before
+work or resume and, unless it reports `unconfigured`, follow [team coordination](../zagrosi-forge/references/collaboration.md),
+reusing one task across phases and delegated agents.
 
 Use the least process that preserves correctness. Apply the all-depth
 [engineering standard](references/engineering.md). Use the admitted plan's depth
@@ -67,16 +66,14 @@ never infer or extend a cap yourself.
 1. Read index once, current section, original source excerpts, linked contracts,
    and relevant callers. Resolve assumptions that contradict the source first.
    For required [compatibility checks](references/compatibility.md), activate the
-   section and capture its passing baseline before source edits. Follow returned
-   actions when resuming.
+   section and capture its passing baseline before source edits.
 2. Test changed behavior first; confirm meaningful failure. Reuse refactor coverage;
    inspect cosmetic changes. If a meaningful test fails in mutable mode, save its
    result before source edits with `implement-progress --planning-dir "{planning_dir}" --section
    "{section}" --stage red --command "{test command}" --result "{observed failure}"`.
    Prose alone is not a recovery checkpoint.
-3. Follow the engineering standard's reuse, readability, measurement and
-   dependency-version rules; avoid speculative layers. Preserve validation,
-   authorization, integrity, ownership, and rollback.
+3. Follow the engineering standard; avoid speculative layers. Preserve
+   validation, authorization, integrity, ownership, and rollback.
 4. Capture targeted checks with `implement-verify --planning-dir "{planning_dir}"
    --target-dir "{target_dir}" --section "{section}" -- <command argv>`, as literal
    argv; set environment variables in the host shell first, never after `--`. First
@@ -113,7 +110,8 @@ Before the returned postflight action, run one
 for runnable user-facing changes. Review the diff and affected callers for
 justified cleanup. Reuse a fresh integration receipt from the last section;
 otherwise capture the full `test_command` once with `implement-verify`
-**without** `--section`. Then run the [whole-change review](references/finish-review.md).
+**without** `--section`. Then run the [whole-change review](references/finish-review.md);
+for one `lean` section, the [lean route](../zagrosi-forge/references/lean-route.md) covers it.
 Run one final postflight without `--run-tests`. Later edits need fresh receipts
 matching the final code and contracts; superseded ones stay in
 [receipt history](references/verification.md#receipt-history).
