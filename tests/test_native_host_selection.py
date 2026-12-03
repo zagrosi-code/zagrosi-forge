@@ -10,7 +10,7 @@ from forge_test_helpers import ROOT
 from test_native_workflow_trials import native, trials
 
 MANIFEST = ".codex-plugin/package-files.json"
-SKILLS = ("zagrosi-cleanup", "zagrosi-forge", "zagrosi-implement", "zagrosi-plan", "zagrosi-project", "zagrosi-usertest")
+SKILLS = ("zagrosi-cleanup", "zagrosi-debug", "zagrosi-forge", "zagrosi-implement", "zagrosi-plan", "zagrosi-project", "zagrosi-usertest")
 FAKE_CLAUDE = r'''
 import json, os, shutil, sys
 from pathlib import Path

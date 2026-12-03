@@ -39,9 +39,11 @@ artifacts before creating new ones. Preserve unrelated work.
 | Starting point | Load |
 |---|---|
 | Several independent products or planning units | [Project](../zagrosi-project/SKILL.md), then each ready unit |
-| Feature, bug, or coherent change without an admitted plan | [Plan](../zagrosi-plan/SKILL.md), then Implement |
+| Bug, failing test, crash or regression whose cause is unknown, or an unresolved `debug` case in `status` | [Debug](../zagrosi-debug/SKILL.md); it fixes through Plan and Implement |
+| Feature, bug with a known cause, or coherent change without an admitted plan | [Plan](../zagrosi-plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../zagrosi-plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation | [Implement](../zagrosi-implement/SKILL.md); resume persisted progress |
+| Small change the user routes to Direct, or a Direct `status.json` | [Direct](../zagrosi-implement/references/direct.md); convert in place if it outgrows Direct |
 | Simplify a repository or remove accumulated bad code | [Cleanup](../zagrosi-cleanup/SKILL.md) |
 | Test a running project or a change as its users would | [User test](../zagrosi-usertest/SKILL.md) |
 
@@ -52,7 +54,12 @@ For a small change, keep one compact section; do not split it into a project.
 Use `lean` unless the user requests `standard`/`deep` or material risk warrants
 more investigation. Explain a depth change briefly. Every depth preserves the
 same behavior, ownership, and verification obligations. [State-first](../zagrosi-implement/references/state-first.md)
-lean is opt-in: use it only when the user asks or `status.json` already exists.
+lean is opt-in: use it only when the user asks or a state-first `status.json` exists.
+[Direct](../zagrosi-implement/references/direct.md) is opt-in too. When a change
+meets all its criteria (a Git work tree; about 100 changed lines or fewer, no binary
+files; none of its risk triggers, such as a public contract, schema, migration, auth
+or payments; one owner), say so in one line, naming each, and keep the default route
+unless the user opts in.
 
 An implementation request authorizes moving through planning and implementation;
 continue without asking again at each phase. A plan, audit, or review-only request

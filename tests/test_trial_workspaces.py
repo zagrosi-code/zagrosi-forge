@@ -119,8 +119,17 @@ def test_hostile_global_attributes_cannot_reencode_fixture_baseline(tmp_path, mo
         staged = subprocess.run(["git", "show", f"HEAD:{name}"], cwd=workspace,
                                 capture_output=True, check=True).stdout
         assert staged == (workspace / name).read_bytes()
-    assert git(workspace, "config", "--local", "--get", "core.attributesFile") == os.devnull
     assert attributes.read_text() == "*.py working-tree-encoding=UTF-16\n"
+
+
+def test_trial_git_reads_no_user_excludes_or_attributes(tmp_path):
+    """Both point at an empty file: Windows Git refuses its null device as an exclude file."""
+    trial = tmp_path / "trial"
+    trials.prepare(trial, "cleanup")
+    workspace = trial / "workspace"
+    for name in ("core.excludesFile", "core.attributesFile"):
+        path = Path(git(workspace, "config", "--local", "--get", name))
+        assert path.is_file() and not path.read_bytes() and path.parent == workspace / ".git/info", name
 
 
 @pytest.mark.parametrize("depth", ["lean", "standard", "deep"])

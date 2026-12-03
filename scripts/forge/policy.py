@@ -300,7 +300,7 @@ COMMAND_CATALOG = [
     },
     {
         "name": "journey-status", "phase": "implement",
-        "summary": "Show checks for each journey.",
+        "summary": "Show journey checks.",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py journey-status --planning-dir planning/import --section section-01-import"],
     },
     {
@@ -350,7 +350,7 @@ COMMAND_CATALOG = [
     {
         "name": "plan-check-sections",
         "phase": "plan",
-        "summary": "Check section index and files.",
+        "summary": "Check section files.",
         "aliases": ["zagrosi-plan-check-sections", "deep-plan-check-sections"],
         "examples": ["python3 scripts/zagrosi_skills.py plan-check-sections --planning-dir planning/01-auth"],
     },
@@ -380,6 +380,16 @@ COMMAND_CATALOG = [
         "examples": ["python3 scripts/zagrosi_skills.py implement-progress --planning-dir planning/01-auth --section section-01-auth --stage red --command 'python3 -m pytest tests/test_auth.py' --result 'Observed regression failure'"],
     },
     {
+        "name": "debug-record", "phase": "debug",
+        "summary": "Save a debug entry.",
+        "aliases": [],
+        "examples": [
+            "python3 scripts/zagrosi_skills.py debug-record --planning-dir planning/fix-login --target-dir . --symptom 'Login returns 500 for Unicode names' -- python3 -m pytest tests/test_login.py -k unicode",
+            "python3 scripts/zagrosi_skills.py debug-record --planning-dir planning/fix-login --hypothesis 'The name is encoded twice' --falsifier 'An ASCII name also fails'",
+            "python3 scripts/zagrosi_skills.py debug-record --planning-dir planning/fix-login --cause 'The session encoder escapes an escaped name' --cites E2",
+        ],
+    },
+    {
         "name": "context-brief", "phase": "all",
         "summary": "Read bounded plan context.",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py context-brief --planning-dir planning/01-auth --section section-01-auth"],
@@ -397,7 +407,7 @@ COMMAND_CATALOG = [
     {
         "name": "implement-evidence-handoff",
         "phase": "implement",
-        "summary": "Verify and save privileged S26/S28 evidence.",
+        "summary": "Verify and save S26/S28 evidence.",
         "aliases": [],
         "examples": [
             "python3 scripts/zagrosi_skills.py implement-evidence-handoff --implementation-root /external/implementation --section S26"
@@ -463,7 +473,7 @@ COMMAND_CATALOG = [
     {
         "name": "capability-inventory",
         "phase": "utility",
-        "summary": "List tools and redacted Codex and Claude settings.",
+        "summary": "List tools and redacted host settings.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py capability-inventory --plugin-root ."],
     },
@@ -484,7 +494,7 @@ COMMAND_CATALOG = [
     {
         "name": "doctor",
         "phase": "release",
-        "summary": "Check package, skills and host support.",
+        "summary": "Check package, skills and hosts.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py doctor --plugin-root ."],
     },
@@ -505,7 +515,7 @@ COMMAND_CATALOG = [
     {
         "name": "self-update",
         "phase": "release",
-        "summary": "Refresh Codex config and plugin bytes.",
+        "summary": "Refresh the Codex install.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py self-update --plugin-root ."],
     },
@@ -554,7 +564,7 @@ COMMAND_CATALOG = [
     {
         "name": "traceability",
         "phase": "quality",
-        "summary": "Trace requirements into tests/sections.",
+        "summary": "Trace requirements to tests.",
         "aliases": [],
         "examples": ["python3 scripts/zagrosi_skills.py traceability --planning-dir planning/01-auth --strict"],
     },

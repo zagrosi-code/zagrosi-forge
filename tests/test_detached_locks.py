@@ -36,18 +36,14 @@ from forge_test_helpers import (
 pytestmark = DETACHED_POSIX_ONLY
 
 
-# The production root anchor is machine-wide: tests that really acquire it run on one xdist worker.
-REAL_GLOBAL_LOCK = pytest.mark.xdist_group("detached-global-lock")
-
-
 def test_each_test_locks_its_own_private_anchor() -> None:
     assert load_zagrosi_module().detached_contract.DETACHED_GLOBAL_LOCK_ANCHOR_ENV == DETACHED_LOCK_ANCHOR_ENV
     anchor = Path(os.environ[DETACHED_LOCK_ANCHOR_ENV])
     assert anchor.is_absolute() and anchor.is_dir() and anchor.stat().st_mode & 0o077 == 0
 
 
-@REAL_GLOBAL_LOCK
-def test_global_anchor_serializes_concurrent_setup_processes(tmp_path: Path, real_detached_lock) -> None:
+def test_global_anchor_serializes_concurrent_setup_processes(tmp_path: Path) -> None:
+    # Both children inherit this test's private anchor, so they contend only with each other.
     plugin_root = copy_implementation_plugin(tmp_path / "setup-global-contention")
     script = instrument_root_lifecycle_points(plugin_root)
     planning = tmp_path / "planning"
@@ -94,6 +90,14 @@ def test_global_anchor_serializes_concurrent_setup_processes(tmp_path: Path, rea
             env=environment,
         )
         await_pause(ready, first)
+        import fcntl
+
+        anchor_fd = os.open(os.environ[DETACHED_LOCK_ANCHOR_ENV], os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(anchor_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(anchor_fd)
         second = start(
             arguments,
             cwd=plugin_root,
@@ -264,11 +268,9 @@ def test_global_anchor_blocks_replacement_u_contender_until_original_holder_clos
     assert json.loads(reader_stdout)["completed_sections"] == [fixture.section]
 
 
-@REAL_GLOBAL_LOCK
 def test_global_and_u_lock_fds_are_noninheritable_closed_and_reverse_released(
     tmp_path: Path,
     monkeypatch,
-    real_detached_lock,
 ) -> None:
     module = load_zagrosi_module()
     root = tmp_path / "detached-root"
@@ -290,9 +292,8 @@ def test_global_and_u_lock_fds_are_noninheritable_closed_and_reverse_released(
         with ExitStack() as stack:
             stack.enter_context(module.locks.detached_global_lock(time.monotonic() + 2.0))
             stack.enter_context(module.locks.section_record_lock(root_fd, root))
-            # Other processes holding the global lock make non-blocking attempts repeat on the same descriptor.
-            locked_fds = list(dict.fromkeys(
-                file_fd for file_fd, operation in operations if operation & module.locks.fcntl.LOCK_EX))
+            # Nothing else holds this test's private anchor, so each lock is requested exactly once.
+            locked_fds = [file_fd for file_fd, operation in operations if operation & module.locks.fcntl.LOCK_EX]
             assert len(locked_fds) == 2
             assert all(os.get_inheritable(file_fd) is False for file_fd in locked_fds)
         unlock_fds = [file_fd for file_fd, operation in operations if operation == module.locks.fcntl.LOCK_UN]
@@ -304,8 +305,20 @@ def test_global_and_u_lock_fds_are_noninheritable_closed_and_reverse_released(
         os.close(root_fd)
 
 
-def test_global_anchor_unsupported_flock_fails_closed_and_closes_fd(monkeypatch, real_detached_lock) -> None:
-    module = load_zagrosi_module()
+def test_global_root_anchor_is_resolved_validated_and_released_without_a_kernel_lock(root_anchor_runtime) -> None:
+    module, requests = root_anchor_runtime.module, root_anchor_runtime.root_requests
+    assert module.locks.detached_global_lock_anchor()[:3] == (Path(os.sep), 0, 0o022)
+    with module.locks.detached_global_lock(time.monotonic() + 1.0) as require_authority:
+        require_authority()
+    fcntl = module.locks.fcntl
+    anchor_fd = requests[0][0]
+    assert requests == [(anchor_fd, fcntl.LOCK_EX | fcntl.LOCK_NB), (anchor_fd, fcntl.LOCK_UN)]
+    with pytest.raises(OSError):
+        os.fstat(anchor_fd)
+
+
+def test_global_anchor_unsupported_flock_fails_closed_and_closes_fd(monkeypatch, root_anchor_runtime) -> None:
+    module = root_anchor_runtime.module
     real_open = os.open
     opened: list[int] = []
 

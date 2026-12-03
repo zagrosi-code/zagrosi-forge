@@ -158,18 +158,19 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 # BEGIN RUNTIME MANIFEST
 RUNTIME_MANIFEST = {
     "forge/__init__.py": "f6b2a10e6ee7118cac49c823f53216f5952058d206db18bf681db53864afa73f",
-    "forge/actions.py": "bd3d752e46851ce08c38e0a117c61da93e72cf818cd659251d835eec13e347a9",
+    "forge/actions.py": "a91d847c56a610c0d13deefc88db8c3c7b671184e849ce414b5d8a111070fa65",
     "forge/artifacts.py": "a3aa143c22b20418a312343adacc9de5b898b01ce30c07fd745a708ad96eb4b3",
     "forge/authority.py": "dc3b592eeb2deba8e5778887f68c1435c4b04a7b215bc6b7f028c8a995563b41",
     "forge/build_measurements.py": "6ff2d3ac787003271ddfdc51e29d17836498d75947663bbd05ebd77299e76fa8",
     "forge/capabilities.py": "ebef1571dc7a3c2a2ea5a2559270e4fda63effc0aedfcd69e732332df1d1b10a",
     "forge/child_process.py": "eb9d2fc2a5b629a6d6fab96940e5c0baa935c78eb5dc2f53effe77eec7dfaf95",
-    "forge/cli.py": "7fdcecc6ed515ef793b3a61e9734363309f3b87633986118ae03bf2c9d1d7084",
+    "forge/cli.py": "a6c9b3ec2b35ff0aef83722a65579222eb8e6ce187ff29176dde2875ae2b9eac",
     "forge/codex_config.py": "9df770ee4f828c1664aa9a66beb2ec8ea73da8923ba84257350acfd031414ae9",
     "forge/command_args.py": "46ec41dc6480f0a0ba5220cc4d73044c5f6ddd70d80b5b7af1c0016c9c7fa8d7",
     "forge/compatibility.py": "c9c7159f6605d5f79378db7f3694cda7fbce9020abc6a773483c7aa632b58d4b",
     "forge/context.py": "d3ebde3c5384977ba62712d01ec84c766643f67adade93e62940c6e67cebc179",
     "forge/context_links.py": "f25cb14325975797f4b187dbb3c6f3d54cb03e84e9700114c455d95103a11004",
+    "forge/debugging.py": "653094ccfd048f0fcff64050e1a9b9d1b666e5c3bc1ad5c746d5aa1e1c97180d",
     "forge/delivery.py": "836bc1fb6fd465b50435c7e9555aa27b2470ac9be6ef8d99d2cf5e9acda4b360",
     "forge/delivery_artifacts.py": "7195dcb682cb51143e90dfd630ee8d1ad9f6cb8866204b4b31b37b52532c5169",
     "forge/delivery_cli.py": "5a9d51afe273d52e414d37eac0b269a0c02f8474cc11da7544d5ba75a214c13a",
@@ -183,11 +184,12 @@ RUNTIME_MANIFEST = {
     "forge/detached_record.py": "8a4d5725e8312a1e025152e1d35c20c08e1be09c97c326bd31752a9dce935632",
     "forge/detached_setup.py": "9e7f6e329ccd46ba17d8ef39b235668e41bc73ec3205461737a582e4044081f7",
     "forge/detached_state.py": "6a14bff32d2c3d2a93adef7c23a9230b36002db71f8234e04289eeae84fe661e",
-    "forge/diffs.py": "8ee0bd77fb807eeb418c40f30e8c61be10284546433d6c7504376b1f6d239c68",
-    "forge/doctor.py": "2301280b89671648542d8d2a211aaab2db793bbf6dff33525334d76f960271fb",
+    "forge/diffs.py": "b6a89b651a54075455cd15323531ffc6be3f826cbd261065b4f031534e68c607",
+    "forge/direct.py": "b01307115c0fd6339f30aaf1627b5ba610358ce2910ea7b78f225c25172b3803",
+    "forge/doctor.py": "f312f65bf653d12d8ce8f16e2e1cfa02e48b6b4a77d28a1c78d636b63cbb7aaf",
     "forge/evaluations.py": "302b70123f249a29d5e15b082b55335be1cc7e1ee5c4ce69514cc41bb2fe93ff",
     "forge/evidence.py": "b162cdd6f77960163dd7b2fc43fa572ccbd723f9777097c60cfdcd7d689c13ae",
-    "forge/flights.py": "b33daa531ee28ace230008288e0a394601b79ae102195e7d2d6e7ce7c10bea8f",
+    "forge/flights.py": "aa6d67d99f8fd2ff9d335dcbbfd9a8c90027b474537bfd6608bbe285a971965b",
     "forge/gates.py": "5fbd9a87344e780bde5b8c990038c0ccec3e8dbb39286e94525878a9b294f3aa",
     "forge/group_evidence.py": "47f3d70460767799b99b3f22982d82a30440647cb1eaef95dca2b8a0660b540a",
     "forge/handoff.py": "24161c84f4c9c3df75201ea50958198ab65ec63b4ff567992571b3f6fef241da",
@@ -199,17 +201,17 @@ RUNTIME_MANIFEST = {
     "forge/locks.py": "6e397a9f89373971dcac166c0fb71b14f8e736acac26d49ad99903fbcc9c7ff1",
     "forge/markdown.py": "0e7c24e75cced3f6d7eded892b9da1338e25a15815cd8b774b96668aa3d74d41",
     "forge/models.py": "939f0ff5b2936143e7265657dd51f3fc757d02a85cf68b796e8b939100efafec",
-    "forge/mutable_inputs.py": "a5fc0520d9066a09ac35aa6df735aac481b6204015cffbe66715922ddd2de600",
+    "forge/mutable_inputs.py": "c2b1d66d0771e0f54252935f0cfb2cccbb0cbe873b566d0489a96ecfeb5893c5",
     "forge/mutants.py": "17f00cee70b52bec2029e2d6edc5ffe20eb1d4d326d15481fec019eb71bcacbf",
     "forge/mutation.py": "49a40620d92a2eff50687583f0cccd0ae5d483f4cbe8af4562e26bfe34c7a4b0",
-    "forge/output.py": "d39ccc56a2fe8ef75122a0d0ea36709678d37eeb0119592fc430348d6cd547ef",
+    "forge/output.py": "7e19104fc1377423183f091ed91f03a7598739c3a9d265ad12648582532f90ce",
     "forge/ownership.py": "7dfda3deeb6f1c0e19ce9d1636507f628808ad4fbd9385e58dda8dc95e8fcca4",
     "forge/pinners.py": "6f5948c2d379fea95f67b6d1b5a6833c257e0c71101145ddb3b12a820afb4da3",
     "forge/planning_contract.py": "f03b34588061f6c315604b693ca4fc686eeb15e8df38bebac683f4588715b342",
     "forge/planning_snapshot.py": "4e38bb61e6c601cfdea492c1aa74e485792592f9b6594db58ce3fd2d3635d32e",
     "forge/planning_tools.py": "08e6ec098d3f81ccb7dafb165bc59236da899a8ecee2b7ae06ab468dca73b64e",
     "forge/plugin_cache.py": "78a040cf3839b0c9db92525d11fcfd208e6a548b5160a8572210fab0ff33d399",
-    "forge/policy.py": "3ef1b40c21973bba26b96e3f414d8265b7f17d8b361c927626b75dd4e7ebb669",
+    "forge/policy.py": "a771886aadf6f39730c475bb3d6526b852d6dfc2226c543ad78a0dcf26c78e16",
     "forge/processes.py": "c9dbfda15593d10f7904749252fe3bf05beb069cd3565a9a884ee52e2bd10e66",
     "forge/projects.py": "496988d203dc08dfcd96e0be894a4b7bee5b87848106ca84fa2b86c483c75dac",
     "forge/prompts.py": "fa667efc561de8e0a6146ce4a53edadad4999e30b87a1a4016f3c8ff2bb319b7",
@@ -219,18 +221,18 @@ RUNTIME_MANIFEST = {
     "forge/quality.py": "85068579c387aad2273d05d6bd6cb8ad62b29307bce755b96879c1e314b4ad71",
     "forge/recovery.py": "e3ccfd05e6f5d8177be70dcfa0a111c0665c2da876979c3c0437b56edbb1a667",
     "forge/resume.py": "083638cfd6f7183063f13ef0923484b18de75018310a4bb8908df4e00f73bf5d",
-    "forge/scheduling.py": "e241990ca4ea71efb8ff8385c8ab367e336694ddcb46cd12da668ee2c43a38f3",
+    "forge/scheduling.py": "2a3787066d4c99b648b69f9a1ec538f12f6a787ee64e50d098156461148d2033",
     "forge/scoring.py": "606e7701a437e73c456f1a182080da17b487caf41561deeade3aceaa1855b273",
     "forge/sealed.py": "aa4b1b898d4a5977acafb7f52c476b59e0ea245e8b13e2c541fd8cb42b7cd7d5",
     "forge/section_groups.py": "601b5bc793fed45477d7cba502c5a008af318045e06f1067821ab87fa0425d61",
     "forge/sections.py": "f236e0929ae1da8ebbca485e4298dc25595b51d97ebdf261ca69611fa6d72959",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "dfc3c0c391458d9031a647a0556b937a54ca074b38d70217edc51b8ccb240b2f",
+    "forge/sources.py": "d54e52021fe5fe2af34b0b7a9b0b199480f2e9793fdccbb9dd0306112b7ddb54",
     "forge/state.py": "4c47e323d0465be6462d2c7428267cfbdacd07670eed1f4405081ce97db55a2f",
-    "forge/state_first.py": "59b50fbb8eb5918b4dae6c125b56947404963f2fdcf3a293957adc1b0c12b7d3",
-    "forge/status.py": "a272a6753d82f1c347f67efb6c6498473638a79a80e07999bafe43530e307990",
-    "forge/storage.py": "fc7100b6437c556a324793079a4cee264d2b92344b2226d222cfa4a3fc4d8c4c",
+    "forge/state_first.py": "99b0fbaac16c6eaaa66d2dacb3b7dde0b5db945d2f4485ac367edb7d6fd5e77f",
+    "forge/status.py": "d7dd3ece4fc46328361e07515276118d03584102187ee40b1d84a9f25296b6aa",
+    "forge/storage.py": "08d0c4be275e78e26ba93a788a8807ed5e5dc1d648a5fb32e3802e6c40bd2a6b",
     "forge/team.py": "4ca07e16ba3aa1d3f58cd6f0fcf415829df4cb91524538bda20d96bf459e1713",
     "forge/team_cli.py": "d8c11f0c57365472e36aea3aef483db3c1329ae2a6fb3cd96e0cac0d5bb02acd",
     "forge/team_config.py": "e4581da413b707678f430dd57cf82743564e47d41260dcdad937130f052eab39",
@@ -244,13 +246,23 @@ RUNTIME_MANIFEST = {
     "forge/transaction_state.py": "1ee1194d0816d63b3c4afae1ffd21408ed6251a013a50eea934f894a87fc3c8b",
     "forge/unit12_adapter.py": "e46f06441ddce35225be69ea559ce910b9b71c5fa5d0c5f0e98677fd8298ba36",
     "forge/validation.py": "cf7e01e88c9b563dbc2f4f753c06e10c0f1b865f6b64ec2849db9f3d201c8224",
-    "forge/verification.py": "3219445b580dde839e1e5b8febf314f383bbe406383d9258de1088e5100fa586",
+    "forge/verification.py": "59be31fb63a3813b02a8e57c2415a1aa231827a6ce531e4d2762e28f29d3250e",
     "forge/verification_allowance.py": "a380e9271095e919b98ecd24d77e68e01e252897e613190810db6e09ef050c28",
-    "forge/workflows.py": "b0c82a59e2b1a01646cb63617aa28610ca2872985ddf459464cc63c3d3e761ba"
+    "forge/workflows.py": "b22e13bb4f6994b0d1af6b6b909186e6d99e18beab44568428761ff11c8f47b5"
 }
 # END RUNTIME MANIFEST
 
 _runtime = None
+
+
+def selects_handoff(raw_args: list[str]) -> bool:
+    """Whether argparse would run implement-evidence-handoff: top-level options take no values."""
+    for index, arg in enumerate(raw_args):
+        if arg == "--":
+            return raw_args[index + 1:index + 2] == ["implement-evidence-handoff"]
+        if not arg.startswith("-"):
+            return arg == "implement-evidence-handoff"
+    return False
 
 
 def exact_handoff_cli_shape(raw_args: list[str]) -> bool:
@@ -272,13 +284,14 @@ def load_runtime():
     if _runtime is None:
         package = bootstrap(RUNTIME_MANIFEST, Path(__file__).absolute(), __name__ + "_runtime")
         package.exact_handoff_cli_shape = exact_handoff_cli_shape
+        package.selects_handoff = selects_handoff
         _runtime = package
     return _runtime
 
 
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
-    handoff = "implement-evidence-handoff" in raw_args
+    handoff = selects_handoff(raw_args)
     if handoff and not exact_handoff_cli_shape(raw_args):
         return 2
     try:
