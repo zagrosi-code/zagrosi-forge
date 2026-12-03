@@ -3,10 +3,9 @@
 Ordinary plans only; state-first and detached runs keep their own rules.
 Section reviews cannot see how sections interact. Once the integration receipt
 is current, and before the final postflight, review the whole change once.
-Skip it for a plan with one section whose fresh-context review, on this
-review's [model tier](../../zagrosi-forge/references/providers.md#model-tiers),
-saw the final diff, and save `Not reviewed: one section, reviewed fresh` and
-that section's deferrals as its rulings.
+Skip it for a plan with one section whose fresh-context review saw the final
+diff, and save `Not reviewed: one section, reviewed fresh` and that section's
+deferrals as its rulings.
 
 `status` reports `whole_change_review.state` from saved events: `due` before
 any, `fixing` once findings are saved, `done` once rulings are saved;

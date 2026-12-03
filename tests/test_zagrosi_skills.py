@@ -107,13 +107,10 @@ def test_delegated_agents_pick_models_by_role() -> None:
                  ("When a Debug fix fails, give the next attempt, with its check and what was tried, to a fresh "
                   "subagent on the most capable tier, unless this session already runs on it."),
                  "`provider-review --model` takes only an exact model ID, never an alias.", "replaces the default",
-                 # The brief: fail visibly, matching the provider rule, which asks only when the user required
-                 # that provider and otherwise goes on with the gap noted.
-                 ("Never swap models silently. A tier's default is Forge's choice: if that model is unavailable or "
-                  "refused, run the step on the host default, say which tier was missing, and record the model that ran."),
-                 ("A model the user names is their selection: if it is unavailable or refused, or the host cannot "
-                  "choose a subagent's model, keep the error and ask before running the step on another, as for a "
-                  "required provider below. Otherwise, where the host cannot choose, run on its default."),
+                 # The brief: an unavailable tier fails visibly, and no step falls back to another model unasked.
+                 ("Never swap models silently. If a tier's model is unavailable or refused, keep the error, tell the "
+                  "user which tier failed, and ask before running that step on another model."),
+                 "run on its default, but ask first if the user named a model for that tier.",
                  "in the request or in agent instructions such as `CLAUDE.md` or `AGENTS.md`, replaces the default.",
                  # Claude Code's Agent result names no model, so the model passed is the next best record.
                  "Record the model that ran: the ID the host reports, else the model you passed, else `host default`.",
@@ -281,8 +278,7 @@ def test_finish_reviews_whole_change_once() -> None:
     assert "review the whole change once" in review
     assert "../../zagrosi-forge/references/providers.md#same-host-review" in review and "most capable" in review
     # A single section's fresh review already saw the whole change.
-    assert ("Skip it for a plan with one section whose fresh-context review, on this review's [model tier]"
-            "(../../zagrosi-forge/references/providers.md#model-tiers), saw the final diff, and save "
+    assert ("Skip it for a plan with one section whose fresh-context review saw the final diff, and save "
             "`Not reviewed: one section, reviewed fresh` and that section's deferrals as its rulings.") in review
     # Saved events, not capture times, decide where a resumed session continues.
     for resume in ("`whole_change_review.state`", "`whole_change_review.notes` holds them",

@@ -59,13 +59,10 @@ takes only an exact model ID, never an alias. A model the user names for a tier,
 in the request or in agent instructions such as `CLAUDE.md` or `AGENTS.md`,
 replaces the default.
 
-Never swap models silently. A tier's default is Forge's choice: if that model is
-unavailable or refused, run the step on the host default, say which tier was
-missing, and record the model that ran. A model the user names is their
-selection: if it is unavailable or refused, or the host cannot choose a
-subagent's model, keep the error and ask before running the step on another, as
-for a required provider below. Otherwise, where the host cannot choose, run on
-its default.
+Never swap models silently. If a tier's model is unavailable or refused, keep
+the error, tell the user which tier failed, and ask before running that step on
+another model. Where the host cannot choose a subagent's model, run on its
+default, but ask first if the user named a model for that tier.
 
 Record the model that ran: the ID the host reports, else the model you passed,
 else `host default`. Use `plan-setup --model` for a new plan's planner,
