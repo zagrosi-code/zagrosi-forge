@@ -1,5 +1,23 @@
 # Releases
 
+## 0.7.5 — bounded elicitation and decision logs
+
+- Project and Plan settle open choices in one short round, following a shared [elicitation guide](../skills/zagrosi-forge/references/elicitation.md) that replaces Project's six-line interview note:
+  - Each open choice is triaged by reversibility. A `reversible` choice is decided and logged; a `costly` or `irreversible` one is asked.
+  - A round asks at most five questions, each with a recommended answer and a one-line consequence.
+  - 2–3 approaches are offered only when the architecture is genuinely open.
+  - The defaults taken are listed so the user can override them.
+- Decisions go in a `## Decisions` table in the record that owns them: a split spec or the plan contract. Each `DEC-*` row names its `REQ-*` IDs, its reversibility, who decided it (`user` or `default`) and the rationale.
+- Plan postflight, Implement's plan admission and project postflight check every table whose header names `Reversibility` and `Decided by`: in the source spec, the plan and its sections, or the split specs.
+  - A `costly` or `irreversible` choice decided by `default` fails with `costly-default-decision`, even in a malformed row.
+  - A row with a missing or unknown requirement, an ID reused for another decision, an empty cell or another value also fails.
+  - Tables are read as GitHub renders them, so a row without outer pipes or with an escaped pipe is still checked.
+  - Free-form `DEC-*` notes, `decisions.md` ledgers and state-first plans stay unchecked, so existing plans keep passing.
+- A chat brief captured by Project no longer sends answers to a separate interview file.
+- `decision_findings` in `scripts/forge/decisions.py` accepts any records, so other routes can apply the same check. A route without requirement IDs passes `None`.
+
+No model trials were run for this release.
+
 ## 0.7.4 — whole-change review at Finish
 
 - For ordinary plans, Implement's Finish runs one [whole-change review](../skills/zagrosi-implement/references/finish-review.md) once the integration receipt is current, before the final postflight. A fresh-context reviewer, on the most capable model the host lets you choose, receives:
