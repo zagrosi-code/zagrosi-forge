@@ -1,5 +1,14 @@
 # Releases
 
+## 0.7.32 — one fresh review per lean run
+
+- At `lean`, a plan with several sections records each section with review status `deferred` instead of starting a fresh-context section review; the [whole-change review](../skills/zagrosi-implement/references/finish-review.md) at Finish replaces those reviews, never skips, and also receives the deferred sections' contracts. An N-section lean run now starts one fresh reviewer instead of N + 1. A one-section lean run keeps the [lean route](../skills/zagrosi-forge/references/lean-route.md)'s single fresh review, and `standard` and `deep` keep their section reviews.
+- `implement-record-section --review-status deferred` is refused as `review-not-deferrable` at `standard` or `deep` and for a one-section plan, and as `deferred-review-model` with `--review-model`, since no section reviewer ran. A deferred section still unlocks its successors, and on a lean plan with several sections the returned record command already says `deferred` and asks for no reviewer model.
+- Fail closed: once a recorded section is deferred, the final implement postflight adds a `whole-change-review` gate that fails until saved `Whole-change rulings:` from a review that ran name every deferred section. Missing rulings, findings without rulings, `Not reviewed` rulings, and rulings that skip a section or name only a longer section ID all fail it and list `uncovered_sections`. `status` lists `whole_change_review.deferred_sections` and its next action names the sections the rulings still miss. Runs without deferred sections get no new gate.
+- No cheaper reviewer tier: [model tiers](../skills/zagrosi-forge/references/providers.md#model-tiers) are unchanged, so the whole-change review stays on the most capable one.
+
+No model trials were run for this release.
+
 ## 0.7.22 — lean route card and gated references
 
 - A one-page [lean route](../skills/zagrosi-forge/references/lean-route.md) gives a one-section `lean` run its command sequence, a section skeleton that passes the strict lean plan gates, and when to read each longer reference. Its one review runs on the [most capable tier](../skills/zagrosi-forge/references/providers.md#model-tiers), and its commands record the models that planned, wrote and reviewed. At `lean`, Forge's router sends a feature or a fix with a known cause there first; the card turns away state-first, Direct, detached and sealed runs. Plan and Implement send one lean section there instead of the plan and section formats and, when its fresh review saw the final diff and the integrity scan flags nothing, the whole-change review; a lean run builds the [review map](../skills/zagrosi-implement/references/review-map.md) only for a PR body. Cleanup's route now excludes any request with a new feature, bug fix or intended behavior change.

@@ -365,7 +365,19 @@ def _implement_postflight_report(
         gates.append(_gates.direct_gate("integration-verification", integration["success"], integration))
         if (scan := integrity.postflight_report(planning_dir, target_dir)) is not None:
             gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
-        from . import mutation, sealed
+        from . import actions, mutation, sealed
+
+        review = actions.whole_change_review(planning_dir)
+        if review.get("deferred_sections"):
+            # No section review saw these sections, so only rulings from the whole-change review that name each close them.
+            uncovered = actions.uncovered_deferrals(review)
+            gates.append(_gates.direct_gate("whole-change-review", not uncovered, {
+                **{key: review[key] for key in ("state", "deferred_sections", "error") if key in review},
+                "uncovered_sections": uncovered,
+                "message": ("Sections recorded with review status deferred need rulings from a whole-change review that "
+                            "ran, naming each uncovered section: implement-progress --stage review --notes "
+                            "'Whole-change rulings: <model>: <rulings>'. Not reviewed covers none."),
+            }))
 
         gates.extend(gate for gate in (sealed.gate(planning_dir, target_dir, final=True),
                                        mutation.gate(planning_dir, target_dir)) if gate)

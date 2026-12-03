@@ -207,6 +207,20 @@ def compact_section_evidence(record: dict[str, Any]) -> str:
     return "; ".join(parts) if parts else "-"
 
 
+def review_deferrable(planning_dir: Path) -> bool:
+    """Only a lean plan with several sections leaves its section reviews to the whole-change review."""
+    from .artifacts import planning_depth
+
+    return (_markdown.is_lean_depth(planning_depth(planning_dir))
+            and len(_sections.check_section_progress(planning_dir).get("sections", [])) > 1)
+
+
+def deferred_sections(state: dict[str, Any]) -> list[str]:
+    """Recorded sections whose fresh review waits for the whole-change review."""
+    return sorted(section for section, record in state.get("completed_sections", {}).items()
+                  if isinstance(record, dict) and record.get("review_status") == _policy.DEFERRED_REVIEW)
+
+
 def completion_evidence_findings(planning_dir: Path, section: str, record: Any, *, target_dir: Path | None = None) -> list[_models.Finding]:
     """Use the same evidence contract for new records, legacy records, and readiness."""
     path = implementation_state_path(planning_dir)
@@ -226,7 +240,16 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
 
     verification_error = result_error(record.get("verification_result"))
     findings = []
-    if not passing_review:
+    if status == _policy.DEFERRED_REVIEW:
+        if not review_deferrable(planning_dir):
+            findings.append(_quality.finding(
+                "high", "review-not-deferrable", f"{section}: review status {status} needs a lean plan with more than "
+                "one section; review the section in a fresh context and record pass or fixed.", path))
+        if record.get("review_model"):
+            findings.append(_quality.finding(
+                "high", "deferred-review-model", f"{section}: no section reviewer ran for a {status} review, so drop "
+                "--review-model; the whole-change rulings name their reviewer's model.", path))
+    elif not passing_review:
         findings.append(_quality.finding("high", "missing-review-status", f"{section} lacks a passing review verdict.", path))
     if verification_error:
         findings.append(_quality.finding("high", "missing-verification", f"{section}: {verification_error}", path))

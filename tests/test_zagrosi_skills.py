@@ -495,6 +495,27 @@ def test_finish_reviews_whole_change_once() -> None:
     assert "the section or plan contract, or cleanup scope" in providers
 
 
+def test_lean_sections_defer_to_the_whole_change_review() -> None:
+    forge = load_zagrosi_module()
+    status = forge.policy.DEFERRED_REVIEW
+    # The documented status is the one the record command accepts.
+    parsed = forge.cli.build_parser().parse_args(["implement-record-section", "--sections-dir", "sections",
+                                                  "--section", "section-01-api", "--review-status", status])
+    assert parsed.review_status == status
+    _, body = skill_parts(ROOT / "skills/zagrosi-implement/SKILL.md")
+    review_step = " ".join(body.split("\n5. ", 1)[1].split("\n6. ", 1)[0].split())
+    assert (f"except at `lean` with several sections: record review status `{status}`; the whole-change review "
+            "covers them.") in review_step
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text(encoding="utf-8").split())
+    # This review replaces the deferred ones, so it never skips, sees their contracts and names each section.
+    for rule in (f"Never skip it when a section's review status is `{status}`",
+                 f"the contracts of `{status}` sections, which no section review saw",
+                 "Name every section `whole_change_review.deferred_sections` lists",
+                 "the final postflight's `whole-change-review` gate fails until rulings from a review that ran name "
+                 "each; `Not reviewed` covers none."):
+        assert rule in review, rule
+
+
 def test_finish_learns_from_the_run() -> None:
     review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
     # Learn follows the rulings, so finding-free, skipped and resumed reviews reach it too.
