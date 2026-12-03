@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from forge_test_helpers import MANUAL_WAIVER
 from test_coding_trials import trials, write_cleanup, write_review
 
 
@@ -87,7 +88,7 @@ def test_node_case_runs_native_tests_and_independent_oracle(tmp_path):
         ["implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(workspace)],
         ["implement-record-section", "--sections-dir", str(planning / "sections"), "--target-dir", str(workspace),
          "--section", "section-01-invoice-summary", "--file", "src/ledger.js", "--test-file", "tests/ledger.test.js",
-         "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "node --test tests/ledger.test.js: passed; independent oracle:1267 assertions"],
+         "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "node --test tests/ledger.test.js: passed; independent oracle:1267 assertions", *MANUAL_WAIVER],
     ):
         process = trials.execute(cli + command, workspace)
         assert process["returncode"] == 0, process
@@ -241,7 +242,7 @@ def test_resume_preserves_original_test_and_history_while_allowing_progress(tmp_
     process = trials.execute([sys.executable, str(trials.ROOT / "scripts/zagrosi_skills.py"),
                               "implement-record-section", "--sections-dir", str(workspace / ".planning/sections"),
                               "--target-dir", str(workspace), "--section", "section-01-invoice-summary",
-                              "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "python -m unittest discover -s tests: passed",
+                              "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "python -m unittest discover -s tests: passed", *MANUAL_WAIVER,
                               "--flight", "strict"], workspace)
     assert process["returncode"] == 0, process
     final = trials.execute([sys.executable, str(trials.ROOT / "scripts/zagrosi_skills.py"), "implement-verify",

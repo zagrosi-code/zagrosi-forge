@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, declare_test_command, simulate_detached_host
+from forge_test_helpers import MANUAL_WAIVER, ROOT, declare_test_command, seed_red, simulate_detached_host
 from test_compact_plan import SECTION, forge, invoke, make_plan
 
 
@@ -40,7 +40,7 @@ def record(forge, capsys, planning, target, *extra):
     return invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
                   "--target-dir", str(target), "--section", SECTION, "--review-status", "pass",
                   "--verification-source", "inspection", "--verification-outcome", "passed",
-                  "--verification", "Inspected the feature behavior and all changed callers.",
+                  "--verification", "Inspected the feature behavior and all changed callers.", *MANUAL_WAIVER,
                   "--file", "src/labels.py", "--flight", "off", *extra)
 
 
@@ -320,10 +320,11 @@ def test_missing_origin_with_saved_work_requires_original_receipt(forge, tmp_pat
     assert forge.compatibility.status(planning, target, SECTION)["stage"] == "candidate"
     assert verify(forge, capsys, planning, target, "candidate")[0] == 0
     if evidence == "progress":
+        check = [sys.executable, "-c", "import sys; sys.path.insert(0, 'src'); from labels import normalize; "
+                 "assert normalize(' Ada  Lovelace ') == 'Ada  Lovelace'"]
+        seed_red(planning, SECTION, check)
         assert invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning),
-                      "--target-dir", str(target), "--section", SECTION, "--", sys.executable, "-c",
-                      "import sys; sys.path.insert(0, 'src'); from labels import normalize; "
-                      "assert normalize(' Ada  Lovelace ') == 'Ada  Lovelace'")[0] == 0
+                      "--target-dir", str(target), "--section", SECTION, "--", *check)[0] == 0
         assert invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
                       "--target-dir", str(target), "--section", SECTION, "--review-status", "pass",
                       "--verification-receipt", str(forge.verification.receipt_path(planning, SECTION)),

@@ -57,6 +57,42 @@ resolves to.
 State-first plans declare no suite. Manual evidence stays labeled as attestation
 or inspection.
 
+## Red runs
+
+A section that changes behavior shows its check failing before the change:
+before source edits, capture it with `implement-verify --section`, failing for
+the missing behavior rather than a setup or collection error. Only the check's
+own failure counts: not exit 125, 126, 127 or 130, not a run whose inputs
+changed while it ran. An `implement-progress --stage red` note only helps
+resume. After the change, rerun the same argv, with its `--journey` if any. A
+last section's full-suite `--integration` run pairs only with a full-suite red:
+after a targeted red, rerun the targeted check last and record that receipt.
+Recording pairs the green with the latest earlier red of that argv on another
+source tree, saved as `red_run`; a manual green pairs with any captured red. It
+refuses `missing-red-run` without one, and `unchanged-since-red` when the check
+also failed on the green's own tree: the check is flaky or reads something
+outside the tree, and only a changed tree lifts it. Completion and postflight
+refuse a saved red run or waiver that contradicts its green as
+`invalid-red-evidence`.
+
+When no captured check can fail first, record a waiver instead:
+`implement-record-section ... --red-waiver KIND "REASON"`, saved as `red_waiver`.
+One that cannot stand is refused as `invalid-red-waiver`, naming the fix. A
+waiver never excuses `unchanged-since-red`.
+
+- `docs`: every `--file` and `--test-file`, at least one, is prose, such as
+  Markdown.
+- `config`: configuration only, taken on trust.
+- `refactor`: behavior-preserving, with the green's argv captured passing by
+  plain `implement-verify --section` before the change (a baseline;
+  compatibility `--stage baseline` runs do not count), or probes in
+  `{planning_dir}/differential-probes.json` for the
+  [differential check](../../cleanup/references/differential.md).
+- `manual`: an attestation or inspection green.
+
+Records saved before this gate have neither field. They stay complete, and
+[attestations](../../../docs/attestations.md) label them pre-gate.
+
 ## Receipt history
 
 Ordinary verification preserves superseded receipt bytes under

@@ -18,9 +18,9 @@ Prefix each with `python3 "{plugin_root}/scripts/zagrosi_skills.py"`; follow its
    `postflight --phase plan --planning-dir "{planning_dir}" --target-dir "{target_dir}" --depth lean --strict`.
 3. `implement-setup --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth lean`.
    For `required`, capture the baseline now.
-4. Write a failing test, then:
-   `implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage red --command "{test command}" --result "{observed failure}"`.
-5. Change the code; for `required`, rerun its checks with `--stage candidate`. Capture `test_command` once:
+4. Write a failing test and capture it failing (or `--red-waiver` at step 7; a refactor captures this passing):
+   `implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" --section "{section}" -- {test_command argv}`.
+5. Change the code; for `required`, rerun its checks with `--stage candidate`. Capture `test_command` passing:
    `implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" --section "{section}" --integration -- {test_command argv}`.
 6. Review in a fresh context on the [most capable tier](providers.md#model-tiers); wait
    for it: `nicodeen:reviewer`, else a subagent given `{plugin_root}/agents/reviewer.md`. Fix confirmed findings; capture again.

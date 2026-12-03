@@ -1,5 +1,14 @@
 # Releases
 
+## 0.8.4 — sections prove their check failed first
+
+- Recording a section needs a red run: an `implement-verify --section` capture of the green's check that failed on its own verdict (not exit 125, 126, 127 or 130, nor a run whose inputs changed while it ran) on an earlier, different source tree. The green reruns that argv after the change, and the record saves the pair as `red_run`. Without one, `implement-record-section` refuses `missing-red-run` with the commands that pass, and a check that also failed on the green's own tree as `unchanged-since-red`; completion and postflight refuse a saved red run or waiver that contradicts its green as `invalid-red-evidence`.
+- `implement-record-section --red-waiver KIND REASON` records why no check can fail first: `docs` (prose files only), `config`, `refactor` (the green's check captured passing before the change, or declared differential probes) or `manual` (attestation and inspection greens); one that cannot stand is refused as `invalid-red-waiver`. Records saved before this release have neither field and stay complete as pre-gate.
+- Section entries prefill `verify_section` with the current red's argv and list `--red-waiver`. Implement's step 2, the lean route and debug in ordinary plans capture the red with `implement-verify`; `implement-progress --stage red` is a resume note. `why` shows each record's red run or waiver. [Red runs](../skills/implement/references/verification.md#red-runs) has the rules.
+- Attestations lift `waiver` and `pre_gate`. `no-red-run` and `unchanged-since-red` are errors past the gate and warnings labelled `(pre-gate)` before it; `invalid-waiver` refuses a waiver on a pre-gate section or a manual one beside a captured green; collection and `invalid-red` treat exits 125 and 130 like 126 and 127 and skip runs with a capture error, while statements from earlier releases that hold such reds only warn. Certificates show a waiver before the work item's runs and label pre-gate work items.
+
+No model trials were run for this release.
+
 ## 0.8.3 — concurrent commands wait for each other
 
 - A command that finds another nicodeen command holding local state now waits up to 60 seconds for it, retrying with backoff, instead of giving up after 5. Team commands from linked worktrees of one clone hold the team lock across their board fetch and push, and section records hold the plan's state lock for their whole command, so on a slow machine the second command failed with `team-local-busy` or "Timed out waiting for state lock" while the first was still working. Installs keep their 30-second wait.

@@ -1,0 +1,288 @@
+"""A section's green reruns a captured red on a changed tree, or its record carries a waiver."""
+
+import json
+import shlex
+import sys
+
+import pytest
+
+from forge_test_helpers import ROOT
+from runtime_support import load_runtime
+from test_compact_plan import SECTION
+from test_verification_receipts import passing_plan
+
+# The check's verdict is the exit code written in verdict.txt, so a test sets red and green by editing the tree.
+CHECK = [sys.executable, "check.py"]
+OTHER = [sys.executable, "check.py", "--other"]
+
+
+@pytest.fixture
+def ws(tmp_path):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = passing_plan(tmp_path / "plan")
+    target = tmp_path / "repo"
+    target.mkdir()
+    (target / "check.py").write_text("import pathlib, sys\nsys.exit(int(pathlib.Path('verdict.txt').read_text()))\n")
+    (target / "verdict.txt").write_text("1")
+    return forge, planning, target
+
+
+def call(ws, capsys, *args):
+    code = ws[0].entrypoint.main([str(arg) for arg in args])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def verify(ws, capsys, argv=CHECK):
+    _, planning, target = ws
+    return call(ws, capsys, "implement-verify", "--planning-dir", planning, "--target-dir", target, "--section", SECTION,
+                "--", *argv)
+
+
+def record(ws, capsys, *extra, receipt=True):
+    """Record with the current receipt, the receipt at another path, or a manual result when receipt is False."""
+    _, planning, target = ws
+    if receipt is True:
+        receipt = planning / "implementation/verification" / f"{SECTION}.json"
+    evidence = (["--verification-receipt", receipt] if receipt else
+                ["--verification-source", "attestation", "--verification-outcome", "passed", "--verification", "Checked by hand"])
+    return call(ws, capsys, "implement-record-section", "--sections-dir", planning / "sections", "--target-dir", target,
+                "--section", SECTION, "--review-status", "pass", "--flight", "off", *evidence, *extra)
+
+
+def verdict(ws, value):
+    (ws[2] / "verdict.txt").write_text(str(value))
+
+
+def red_then_green(ws, capsys, argv=CHECK):
+    assert verify(ws, capsys, argv)[1]["outcome"] == "failed"
+    verdict(ws, 0)
+    code, result = verify(ws, capsys, argv)
+    assert code == 0, result
+
+
+def completed(ws):
+    return ws[0].state.completed_sections(ws[1])
+
+
+def test_green_rerunning_a_red_on_a_changed_tree_records_it(ws, capsys):
+    red = verify(ws, capsys)[1]
+    receipt = json.loads((ws[1] / "implementation/verification" / f"{SECTION}.json").read_text())
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys)
+    assert code == 0, result
+    assert result["record"]["red_run"] == {"command": CHECK, "exit_code": 1, "finished_at": receipt["finished_at"],
+                                           "source_digest": receipt["snapshot"]["source_digest"]}
+    assert red["outcome"] == "failed" and "red_waiver" not in result["record"]
+    assert SECTION in completed(ws)
+
+
+def test_green_without_a_red_is_refused_with_the_way_to_pass(ws, capsys):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys)
+    assert code == 1 and result["error_code"] == "missing-red-run"
+    assert "implement-verify" in result["error"] and "--red-waiver" in result["error"]
+    assert SECTION not in completed(ws)
+
+
+def test_green_of_another_check_names_the_red_to_rerun(ws, capsys):
+    assert verify(ws, capsys, OTHER)[1]["outcome"] == "failed"
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys)
+    assert code == 1 and result["error_code"] == "missing-red-run"
+    assert shlex.join(OTHER) in result["error"]
+
+
+def test_a_red_after_the_cited_green_does_not_count(ws, capsys):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    verdict(ws, 1)
+    assert verify(ws, capsys)[1]["outcome"] == "failed"  # Archives the green.
+    verdict(ws, 0)
+    [green] = (ws[1] / "implementation/verification/history" / SECTION).glob("*.json")
+    code, result = record(ws, capsys, receipt=green)
+    assert code == 1 and result["error_code"] == "missing-red-run", result
+
+
+@pytest.mark.parametrize("exit_code", [125, 126, 127, 130])
+def test_exits_without_a_verdict_are_no_red_run(ws, capsys, exit_code):
+    verdict(ws, exit_code)
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys)
+    assert code == 1 and result["error_code"] == "missing-red-run"
+    assert f"exit {exit_code}" in result["error"]
+
+
+def test_a_failing_run_that_rewrites_its_inputs_is_no_red(ws, capsys):
+    (ws[2] / "check.py").write_text("import pathlib, sys\npathlib.Path('generated.txt').write_text('x')\n"
+                                    "sys.exit(int(pathlib.Path('verdict.txt').read_text()))\n")
+    code, red = verify(ws, capsys)
+    assert code == 1 and red["outcome"] == "failed" and red["changed_components"] == ["source"]
+    assert red["error"].startswith("Inputs changed while the check ran (source)")
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys)
+    assert code == 1 and result["error_code"] == "missing-red-run" and "Inputs changed while" in result["error"]
+
+
+def entry(ws, capsys):
+    code, payload = call(ws, capsys, "next-section", "--planning-dir", ws[1], "--target-dir", ws[2], "--full-output")
+    assert code == 0, payload
+    return payload
+
+
+def test_section_entry_reruns_the_current_red_and_offers_the_waiver(ws, capsys):
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    payload = entry(ws, capsys)
+    assert payload["commands"]["verify_section"][-len(CHECK):] == CHECK
+    assert "--red-waiver" in payload["record_options"]
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    assert entry(ws, capsys)["commands"]["verify_section"][-2:] == ["<command>", "<argument>"]
+
+
+def test_a_journey_red_is_rerun_as_that_journey(ws, capsys):
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    path = ws[1] / "implementation/verification" / f"{SECTION}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "journey": "return"}))
+    assert entry(ws, capsys)["commands"]["verify_section"][-len(CHECK) - 3:] == ["--journey", "return", "--", *CHECK]
+    verdict(ws, 0)
+    assert verify(ws, capsys, OTHER)[0] == 0
+    code, result = record(ws, capsys)
+    assert code == 1 and result["error_code"] == "missing-red-run", result
+    assert f"--section {SECTION} --journey return -- {shlex.join(CHECK)}," in result["error"], result
+
+
+@pytest.mark.parametrize("receipt", ["[" * 100_000, "{", "[]", "null", "directory", "exit 127"])
+def test_entries_without_a_readable_red_keep_placeholders(ws, capsys, receipt):
+    path = ws[1] / "implementation/verification" / f"{SECTION}.json"
+    if receipt == "exit 127":
+        verdict(ws, 127)
+        assert verify(ws, capsys)[1]["outcome"] == "failed"
+    else:
+        path.parent.mkdir(parents=True)
+        path.mkdir() if receipt == "directory" else path.write_text(receipt)
+    commands = ws[0].actions.implementation_commands(ws[1], SECTION, target_dir=ws[2])["commands"]
+    assert commands["verify_section"][-3:] == ["--", "<command>", "<argument>"]
+
+
+def test_manual_green_pairs_with_a_red_on_another_tree(ws, capsys):
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    verdict(ws, 0)
+    code, result = record(ws, capsys, receipt=False)
+    assert code == 0, result
+    assert result["record"]["red_run"]["command"] == CHECK
+
+
+def test_a_check_passing_on_its_red_tree_is_refused_even_with_a_waiver(ws, capsys, tmp_path, monkeypatch):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("1")
+    (ws[2] / "check.py").write_text(f"import pathlib, sys\nsys.exit(int(pathlib.Path({str(outside)!r}).read_text()))\n")
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    outside.write_text("0")
+    assert verify(ws, capsys)[0] == 0
+    for extra in ([], ["--red-waiver", "config", "Settings only"]):
+        code, result = record(ws, capsys, *extra)
+        assert code == 1 and result["error_code"] == "unchanged-since-red", result
+        assert "--red-waiver" in result["error"] and f"{SECTION} -- {shlex.join(CHECK)} and" in result["error"]
+        assert "Only a changed source tree lifts this" in result["error"], result
+    (ws[2] / "notes.txt").write_text("changed\n")
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys)
+    assert code == 0 and result["record"]["red_run"]["exit_code"] == 1
+
+
+def test_docs_waiver_covers_prose_files_only(ws, capsys):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys, "--red-waiver", "docs", "README wording only", "--file", "README.md",
+                          "--file", "docs/guide.rst")
+    assert code == 0, result
+    assert result["record"]["red_waiver"] == {"kind": "docs", "reason": "README wording only"}
+    code, result = record(ws, capsys, "--red-waiver", "docs", "Mostly docs", "--file", "README.md", "--file", "check.py")
+    assert code == 1 and result["error_code"] == "invalid-red-waiver" and "check.py" in result["error"]
+    assert result["error"].startswith("Cannot record --red-waiver: ")
+    code, result = record(ws, capsys, "--red-waiver", "docs", "No files named")
+    assert code == 1 and result["error_code"] == "invalid-red-waiver" and "--red-waiver" in result["error"]
+
+
+@pytest.mark.parametrize("waiver", [("refactor", "Rename only"), ("manual", "Checked by hand"), ("config", "TBD"),
+                                    ("config", "  "), ("other", "Some reason")])
+def test_waivers_that_cannot_stand_are_refused(ws, capsys, waiver):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys, "--red-waiver", *waiver)
+    assert code == 1 and result["error_code"] == "invalid-red-waiver", result
+    assert result["error"].startswith("Cannot record --red-waiver: "), result
+    assert SECTION not in completed(ws)
+
+
+def test_refactor_waiver_with_a_baseline_names_it(ws, capsys):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    (ws[2] / "check.py").write_text((ws[2] / "check.py").read_text() + "# restructured\n")
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys, "--red-waiver", "refactor", "Same behavior, new structure")
+    assert code == 0, result
+    assert result["record"]["red_waiver"] == {"kind": "refactor", "reason": "Same behavior, new structure",
+                                              "coverage": "baseline"}
+
+
+def test_refactor_waiver_with_declared_probes_names_the_differential_check(ws, capsys, monkeypatch):
+    (ws[1] / "differential-probes.json").write_text("{}")  # Its validation is the differential check's own test.
+    monkeypatch.setattr(ws[0].differential, "load_probes", lambda planning: ({}, "0" * 64))
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys, "--red-waiver", "refactor", "Same behavior, new structure")
+    assert code == 0, result
+    assert result["record"]["red_waiver"]["coverage"] == "differential"
+
+
+def test_manual_waiver_needs_a_manual_green(ws, capsys):
+    code, result = record(ws, capsys, "--red-waiver", "manual", "Visual check only", receipt=False)
+    assert code == 0, result
+    assert result["record"]["red_waiver"] == {"kind": "manual", "reason": "Visual check only"}
+
+
+def edit_record(ws, change):
+    path = ws[1] / "implementation" / "zagrosi_implement_state.json"
+    state = json.loads(path.read_text())
+    change(state["completed_sections"][SECTION])
+    path.write_text(json.dumps(state))
+
+
+@pytest.mark.parametrize("files", [[None], 3, "README.md", ["README.md", 4]])
+def test_a_stored_docs_waiver_with_malformed_file_lists_is_a_finding(ws, capsys, files):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    assert record(ws, capsys, "--red-waiver", "docs", "README wording only", "--file", "README.md")[0] == 0
+    edit_record(ws, lambda saved: saved.update(files_changed=files))
+    saved = json.loads((ws[1] / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"]
+    findings = ws[0].state.completion_evidence_findings(ws[1], SECTION, saved[SECTION])
+    assert [finding.code for finding in findings] == ["invalid-red-evidence"], findings
+    assert SECTION not in completed(ws)
+
+
+def test_stored_proofs_are_checked_and_records_without_one_predate_the_gate(ws, capsys):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    assert record(ws, capsys, "--red-waiver", "config", "Settings only")[0] == 0
+    edit_record(ws, lambda saved: saved["red_waiver"].update(kind="bogus"))
+    assert SECTION not in completed(ws)
+    findings = ws[0].state.completion_evidence_findings(ws[1], SECTION, json.loads(
+        (ws[1] / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"][SECTION])
+    assert [(finding.code, SECTION in finding.message) for finding in findings] == [("invalid-red-evidence", True)]
+    edit_record(ws, lambda saved: saved.pop("red_waiver"))
+    assert SECTION in completed(ws)
+
+
+def test_detached_records_refuse_a_waiver(ws, capsys, tmp_path):
+    code, result = call(ws, capsys, "implement-record-section", "--sections-dir", ws[1] / "sections",
+                        "--implementation-root", tmp_path / "detached", "--section", SECTION, "--commit", "abc123",
+                        "--flight", "off", "--red-waiver", "config", "Settings only")
+    assert code == 1 and result["error_code"] == "invalid-red-waiver" and "--red-waiver" in result["error"]
+    assert not (tmp_path / "detached").exists()

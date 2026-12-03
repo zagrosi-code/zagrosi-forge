@@ -13,8 +13,8 @@ import sys
 
 import pytest
 
-from attestation_support import (LATER, PLAN, STATEMENT, check, commit, finish, finished_repository, forge, git,
-                                 new_repository, record_section, run)
+from attestation_support import (LATER, PLAN, STATEMENT, WAIVER, as_pre_gate, check, commit, finish,
+                                 finished_repository, forge, git, new_repository, record_section, run)
 from forge_test_helpers import ROOT, without_user_excludes
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
@@ -246,15 +246,79 @@ def test_verify_accepts_fresh_statement(runtime, copy):
     assert report["errors"] == [] and report["warnings"] == [] and report["records_checked"] is True
 
 
-def test_verify_warns_for_section_without_red_run(runtime, tmp_path):
+def test_waived_section_builds_and_verifies(runtime, tmp_path):
+    """A section recorded with a waiver needs no red run; its statement carries the waiver."""
     repo = new_repository(tmp_path / "repo")
     record_section(runtime, repo, red=False)
     finish(runtime, repo)
     commit(repo, "implementation")
     assert build(runtime, repo)[0] == 0
+    kind, reason = WAIVER
+    entry = statement(repo)["predicate"]["sections"][SECTION]
+    assert (entry["red"], entry["pre_gate"], entry["waiver"]) == ([], False, {"kind": kind, "reason": reason})
     commit(repo, "evidence")
     code, result = verify(runtime, repo)
-    assert code == 0 and result["statements"][0]["warnings"] == [f"no-red-run: {SECTION}"], result
+    assert code == 0 and result["statements"][0]["warnings"] == [], result
+
+
+def test_verify_warns_for_pre_gate_section_without_red_run(runtime, tmp_path):
+    """A record saved before the red-run gate has neither red run nor waiver: labelled pre-gate, it only warns."""
+    repo = new_repository(tmp_path / "repo")
+    record_section(runtime, repo, red=False)
+    as_pre_gate(repo)
+    finish(runtime, repo)
+    commit(repo, "implementation")
+    assert build(runtime, repo)[0] == 0
+    entry = statement(repo)["predicate"]["sections"][SECTION]
+    assert entry["pre_gate"] is True and "waiver" not in entry
+    commit(repo, "evidence")
+    code, result = verify(runtime, repo)
+    assert code == 0 and result["statements"][0]["warnings"] == [f"no-red-run: {SECTION} (pre-gate)"], result
+
+
+def test_build_refuses_a_section_whose_red_run_is_gone(runtime, tmp_path):
+    """Past the gate only a captured red of the green's check counts; the declared red is a resume note."""
+    repo = new_repository(tmp_path / "repo")
+    record_section(runtime, repo)
+    finish(runtime, repo)
+    delete_red_archive(repo)
+    commit(repo, "implementation")
+    code, result = build(runtime, repo)
+    assert (code, result["error_code"], result["errors"]) == (1, "invalid-predicate", [f"no-red-run: {SECTION}"]), result
+
+
+RED = {"kind": "captured", "command": ["check"], "source_digest": "a" * 64, "exit_code": 1, "outcome": "failed"}
+GREEN = {**RED, "source_digest": "b" * 64, "exit_code": 0, "outcome": "passed"}
+SAME_TREE = {**RED, "source_digest": GREEN["source_digest"]}
+OTHER = {**RED, "command": ["other"]}
+DECLARED, INSPECTED = {"kind": "declared"}, {"kind": "inspection"}
+CONFIG, MANUAL = {"kind": "config", "reason": "Settings only."}, {"kind": "manual", "reason": "Read the page."}
+
+
+@pytest.mark.parametrize(("entry", "errors", "warnings"), [
+    ({"red": [RED], "green": GREEN, "pre_gate": False}, [], []),
+    ({"red": [DECLARED, OTHER], "green": GREEN, "pre_gate": False}, ["no-red-run: S"], []),
+    ({"red": [OTHER], "green": INSPECTED, "pre_gate": False}, [], []),  # Any captured red precedes a manual green.
+    ({"red": [RED, SAME_TREE], "green": GREEN, "pre_gate": False}, ["unchanged-since-red: S"], []),
+    ({"red": [RED, {**SAME_TREE, "command": ["other"]}], "green": GREEN, "pre_gate": False}, [], []),  # Another check.
+    ({"red": [SAME_TREE], "green": GREEN, "pre_gate": False, "waiver": CONFIG}, ["unchanged-since-red: S"], []),
+    ({"red": [], "green": GREEN, "pre_gate": False, "waiver": CONFIG}, [], []),
+    ({"red": [], "green": INSPECTED, "pre_gate": False, "waiver": MANUAL}, [], []),
+    ({"red": [], "green": GREEN, "pre_gate": False, "waiver": MANUAL},
+     ["invalid-waiver: S waives a captured green as manual"], []),
+    ({"red": [], "green": GREEN, "pre_gate": True, "waiver": CONFIG},
+     ["invalid-waiver: S is pre-gate yet records a waiver"], []),
+    ({"red": [DECLARED], "green": GREEN, "pre_gate": True}, [], []),  # Before the gate any red counted.
+    ({"red": [SAME_TREE], "green": GREEN, "pre_gate": True}, [], ["unchanged-since-red: S (pre-gate)"]),
+    ({"red": [], "green": GREEN}, [], ["no-red-run: S (pre-gate)"]),  # Older releases built no pre_gate field.
+    # Collection before the gate lifted exits 125 and 130 as reds; past it they are no red at all.
+    ({"red": [{**RED, "exit_code": 130}], "green": GREEN}, [], ["invalid-red: S has a red run that gave no verdict (pre-gate)"]),
+    ({"red": [RED], "late_red": [{**RED, "exit_code": 125}], "green": GREEN, "pre_gate": False},
+     ["invalid-red: S has a red run that passed or gave no verdict"], []),
+    ({"red": [{**RED, "exit_code": 127}], "green": GREEN}, ["invalid-red: S has a red run that passed or gave no verdict"], []),
+])
+def test_red_findings_follow_the_gate(runtime, entry, errors, warnings):
+    assert runtime.attestation.red_findings("S", {"late_red": [], **entry}) == (errors, warnings)
 
 
 def test_verify_changed_since_and_predicate_output(runtime, copy, tmp_path):
@@ -355,7 +419,8 @@ def test_red_runs_at_boundaries(runtime, attested, red, late, expected):
     data = statement(attested)
     times = {"green": entry(data)["green"]["started_at"], "integration": data["predicate"]["integration"]["started_at"]}
     declared = lambda at: [{"kind": "declared", "command": None, "result": None, "recorded_at": times[at]}] if at else []
-    entry(data).update(red=declared(red), late_red=declared(late))
+    # The section's captured red stays: past the red-run gate a section without one fails `no-red-run`.
+    entry(data).update(red=[first_red(data, "captured"), *declared(red)], late_red=declared(late))
     assert [error.split(":")[0] for error in runtime.attestation.statement_errors(data) if "red" in error] == expected
 
 
@@ -399,6 +464,25 @@ def test_ignored_planning_folder_is_checked_only_where_present(runtime, tmp_path
     assert code == 0 and report["records_checked"] is False and report["warnings"] == [unchecked], result
     code, result = verify(runtime, checkout, "--statement", str(checkout / STATEMENT), "--require-records")
     assert code == 1 and result["statements"][0]["errors"] == [unchecked]
+
+
+@pytest.mark.parametrize(("exit_code", "error"), [(125, False), (130, False), (127, True), (0, True)])
+def test_older_statements_keep_reds_their_release_lifted(runtime, copy, exit_code, error):
+    """Collection before the gate lifted exits 125 and 130 as reds, so an older statement may still hold them."""
+    def older(data):
+        data["predicate"]["builder"].update(version="0.0.1")
+        entry(data).pop("pre_gate")
+        first_red(data, "captured").update(exit_code=exit_code)
+
+    rewrite(copy, older)
+    code, result = verify(runtime, copy)
+    [report] = result["statements"]
+    invalid = [message for message in report["errors"] + report["warnings"] if message.startswith("invalid-red:")]
+    if error:
+        assert code == 1 and invalid == [f"invalid-red: {SECTION} has a red run that passed or gave no verdict"], result
+    else:
+        assert code == 0 and invalid == [f"invalid-red: {SECTION} has a red run that gave no verdict (pre-gate)"], result
+        assert invalid[0] in report["warnings"]
 
 
 def test_verify_skips_recollection_across_versions(runtime, copy):
@@ -469,11 +553,20 @@ def first_red(data: dict, kind: str) -> dict:
 
 
 CONTENT_EDITS = {
-    "dropped-red-entry": lambda data: entry(data)["red"].pop(),
+    "dropped-red-entry": lambda data: entry(data)["red"].remove(first_red(data, "declared")),
+    "dropped-captured-red": lambda data: entry(data)["red"].remove(first_red(data, "captured")),
     "dropped-late-red": lambda data: entry(data)["late_red"].pop(),
     "late-red-after-integration": lambda data: entry(data)["late_red"][0].update(recorded_at=LATER),
     "passing-red": lambda data: first_red(data, "captured").update(exit_code=0),
     "unrunnable-red": lambda data: first_red(data, "captured").update(exit_code=127),
+    "escaped-red": lambda data: first_red(data, "captured").update(exit_code=125),
+    "cancelled-red": lambda data: first_red(data, "captured").update(exit_code=130),
+    "same-tree-red": lambda data: first_red(data, "captured").update(source_digest=entry(data)["green"]["source_digest"]),
+    "manual-waiver": lambda data: entry(data).update(waiver={"kind": "manual", "reason": "Checked by hand."}),
+    "waived-pre-gate": lambda data: entry(data).update(pre_gate=True, waiver={"kind": "config", "reason": "Settings."}),
+    "uncovered-refactor-waiver": lambda data: entry(data).update(waiver={"kind": "refactor", "reason": "Renames."}),
+    "forged-pre-gate": lambda data: entry(data).update(pre_gate=True),
+    "dropped-pre-gate": lambda data: entry(data).pop("pre_gate"),
     "red-after-green": lambda data: first_red(data, "captured").update(finished_at=LATER),
     "declared-red-extra-time": lambda data: first_red(data, "declared").update(finished_at=5),
     "failed-green": lambda data: entry(data)["green"].update(exit_code=1),
@@ -511,6 +604,15 @@ SOURCE_EDITS = {
     ("late-red-after-integration", f"late-red-out-of-order: {SECTION}"),
     ("passing-red", f"invalid-red: {SECTION}"),
     ("unrunnable-red", f"invalid-red: {SECTION}"),
+    ("escaped-red", f"invalid-red: {SECTION}"),
+    ("cancelled-red", f"invalid-red: {SECTION}"),
+    ("dropped-captured-red", f"no-red-run: {SECTION}$"),
+    ("same-tree-red", f"unchanged-since-red: {SECTION}$"),
+    ("manual-waiver", f"invalid-waiver: {SECTION} waives a captured green as manual"),
+    ("waived-pre-gate", f"invalid-waiver: {SECTION} is pre-gate"),
+    ("uncovered-refactor-waiver", f"schema: /sections/{SECTION}/waiver: must match exactly one"),
+    ("forged-pre-gate", f"recollect-mismatch: sections/{SECTION}$"),
+    ("dropped-pre-gate", f"recollect-mismatch: sections/{SECTION}$"),
     ("red-after-green", f"red-after-green: {SECTION}"),
     ("declared-red-extra-time", f"recollect-mismatch: sections/{SECTION}$"),
     ("failed-green", f"failed-green: {SECTION}"),

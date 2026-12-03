@@ -79,7 +79,7 @@ def result_error(result) -> str | None:
             return "Captured verification requires a command and exit code zero."
     elif source in ("attestation", "inspection"):
         evidence = result.get("evidence")
-        if not isinstance(evidence, list) or not any(isinstance(value, str) and value.strip().lower() not in {"", "none", "n/a", "tbd", "todo", "pending"} for value in evidence):
+        if not isinstance(evidence, list) or not any(markdown.substantive(value) for value in evidence):
             return "Attestation and inspection require substantive evidence."
     else:
         return "Unknown verification evidence source."
@@ -146,6 +146,15 @@ def _failure_error(result) -> str | None:
 def failing_receipt_error(receipt, planning_dir: Path, target_dir: Path, section: str) -> str | None:
     """Why a receipt cannot show that this section's check fails against current inputs, or None."""
     return _receipt_status(receipt, planning_dir, target_dir, section, outcome_error=_failure_error)[0]
+
+
+def _drift_error(result: dict, planning_dir: Path, target_dir: Path, section: str | None) -> tuple[str | None, list[str] | None]:
+    """Why a captured failure is no verdict of the tree it started on, with the changed components, or None."""
+    error, changed = _receipt_status(result, planning_dir, target_dir, section, outcome_error=lambda _: None)
+    if error and changed:
+        error = (f"Inputs changed while the check ran ({', '.join(changed)}), by the check or another edit, so this "
+                 "failure is no red run. Check git status, ignore or clean what the check writes, then capture again.")
+    return error, changed
 
 
 def section_result(args, planning_dir: Path, target_dir: Path) -> dict:
@@ -495,6 +504,10 @@ def implement_verify(args) -> int:
                           "evidence": markdown.normalize_repeated(args.evidence)}
             result.update(version=1, completed_at=storage.now_iso(), snapshot=before, **identity)
             error, changed = _receipt_status(result, planning, target, args.section)
+            if command and result["outcome"] == "failed" and not result.get("error"):
+                drift, moved = _drift_error(result, planning, target, args.section)
+                if drift:
+                    result["error"], changed = drift, moved
             error = result.get("error") or error
             if error and result["outcome"] == "passed":
                 result.update(outcome="failed", error=error)

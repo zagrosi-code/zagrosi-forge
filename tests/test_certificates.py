@@ -13,8 +13,8 @@ import time
 
 import pytest
 
-from attestation_support import (PLAN, SECOND, STATEMENT, add_section, commit, finish, finished_repository, forge, git,
-                                 new_repository, record_section, run)
+from attestation_support import (PLAN, SECOND, STATEMENT, WAIVER, add_section, as_pre_gate, commit, finish,
+                                 finished_repository, forge, git, new_repository, record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
@@ -299,7 +299,8 @@ def hostile(data: dict) -> dict:
     """Each recorded string the page shows, set to hostile text or a private path."""
     predicate = data["predicate"]
     entry = predicate["sections"][SECTION]
-    entry.update(notes=f"{HOSTILE} C:\\Users\\alice\\clients\\acme\\x.py GET /users/42/orders", journeys=[HOSTILE])
+    entry.update(notes=f"{HOSTILE} C:\\Users\\alice\\clients\\acme\\x.py GET /users/42/orders", journeys=[HOSTILE],
+                 waiver={"kind": "refactor", "reason": f"{HOSTILE} /Users/alice/clients/acme/w.py", "coverage": "baseline"})
     entry["green"]["command"] = ["/Users/alice/clients/acme/repo/.venv/bin/python", HOSTILE, "/home/runner/w/y.py",
                                  "--path=/usr/bin:/home/alice/bin", "/mnt/c/Users/alice/z.py"]
     for red in entry["red"] + entry["late_red"]:
@@ -328,7 +329,7 @@ def test_hostile_strings_stay_inert(runtime, attested):
     text = visible(page)
     for shown in ("[U+202E]", "[U+0000]", "[U+2028]", "[U+034F]", "[U+FE0F]", "[U+3164]", "&quot;quoted&quot;",
                   "javascript:alert(1)", "&lt;/script&gt;", "~/…/python", "~/…/x.py", "~/…/y.py", "~/…/bin",
-                  "~/…/z.py", "GET /users/42/orders"):
+                  "~/…/z.py", "~/…/w.py", "GET /users/42/orders"):
         assert shown in text, shown
     assert "alice" not in text and "acme" not in text
     assert json.loads(runtime.certificate.embedded(page)) == data
@@ -369,9 +370,49 @@ def test_deferred_reviews_read_as_deferred_to_the_whole_change_review(runtime, t
     assert code == 0, result
 
 
-def test_every_review_verdict_the_schema_allows_has_client_text(runtime):
+def test_waived_and_pre_gate_work_items_say_so(runtime, tmp_path):
+    """A waiver shows before a work item's runs, never as "None recorded"; a pre-gate work item is labelled."""
+    repo = new_repository(tmp_path / "repo")
+    add_section(repo)
+    record_section(runtime, repo, red=False)
+    record_section(runtime, repo, red=False, section=SECOND)
+    as_pre_gate(repo, SECOND)
+    finish(runtime, repo)
+    commit(repo, "implementation")
+    code, result = run(runtime, "attest-build", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
+    assert code == 0, result
+    commit(repo, "evidence")
+    code, built = build(runtime, repo)
+    assert code == 0, built
+    page = visible(certificate(repo).read_bytes())
+    waived, pre_gate = page.split("<h3>Work item ")[1:]
+    kind, reason = WAIVER
+    assert f'<p class="waiver">Red run waived ({kind}): {reason}</p>' in waived and "None recorded" not in waived
+    assert waived.index("Red run waived") < waived.index("Passing after the change:")
+    assert "<p>Pre-gate: recorded before red runs were required, so no red run or waiver was checked" in pre_gate
+    assert "None recorded" in pre_gate
+    assert "A waived red run, its coverage and a pre-gate label are the builder's word alone." in page
+    code, result = verify(runtime, repo)
+    assert code == 0, result
+
+
+@pytest.mark.parametrize(("waiver", "shown"), [
+    ({"kind": "refactor", "reason": "Renames <b>.", "coverage": "differential"},
+     "Red run waived (refactor; recorded coverage: the differential check): Renames &lt;b&gt;."),
+    ({"kind": "docs", "reason": "Prose.", "coverage": "x"}, "Red run waived (docs): Prose."),  # Only refactors name one.
+])
+def test_waivers_name_a_refactors_coverage(runtime, attested, waiver, shown):
+    entry = statement(attested)["predicate"]["sections"][SECTION]
+    entry.update(red=[], waiver=waiver)
+    item = "".join(runtime.certificate._work_item(SECTION, entry))
+    assert f'<p class="waiver">{shown}</p>' in item and "None recorded" not in item and "Pre-gate" not in item
+
+
+def test_every_review_verdict_and_coverage_the_schema_allows_has_client_text(runtime):
     schema = json.loads((ROOT / "scripts/forge/schemas/forge-evidence-v1.schema.json").read_text(encoding="utf-8"))
     assert set(schema["$defs"]["section"]["properties"]["review"]["enum"]) <= set(runtime.certificate.REVIEWS)
+    [refactor] = [shape for shape in schema["$defs"]["waiver"]["oneOf"] if "coverage" in shape["properties"]]
+    assert set(refactor["properties"]["coverage"]["enum"]) <= set(runtime.certificate.COVERAGE)
 
 
 def test_private_path_warnings_name_checkout_and_home(runtime, tmp_path, monkeypatch):

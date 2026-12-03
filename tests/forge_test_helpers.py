@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 from functools import cache
 import os
@@ -172,6 +173,21 @@ def write_test_command(planning_dir: Path, declared: str) -> None:
 def declare_test_command(planning_dir: Path, *argv: str) -> None:
     """Make argv the plan's declared test_command, the only command an integration receipt may run."""
     write_test_command(planning_dir, shlex.join(argv))
+
+
+# A manual green (attestation or inspection) has no captured red run, so its record states why.
+MANUAL_WAIVER = ("--red-waiver", "manual", "Fixture behavior checked by hand")
+
+
+def seed_red(planning_dir: Path, section: str, argv: list[str]) -> Path:
+    """Archive a captured failing run of argv on an earlier tree: the red run a captured green reruns."""
+    raw = json.dumps({"version": 1, "source": "captured", "outcome": "failed", "exit_code": 1, "command": argv,
+                      "started_at": "2000-01-01T00:00:00+00:00", "finished_at": "2000-01-01T00:00:00+00:00",
+                      "snapshot": {"source_digest": "0" * 64}}).encode()
+    path = planning_dir / "implementation/verification/history" / section / f"{hashlib.sha256(raw).hexdigest()}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return path
 
 
 def write_required_plan_artifacts(planning_dir: Path) -> None:

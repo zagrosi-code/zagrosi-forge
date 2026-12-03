@@ -13,17 +13,20 @@ attests. Other files in those folders stay source. The predicate, which keeps it
 
 - the plan's requirements and manifest sections, and which sections cover each requirement;
 - each section's red runs (failed captures and declared `red` events saved before its green run; a
-  capture that exits 126 or 127 never ran, so it is not red), late red runs (saved after it and
-  before the integration run, such as Finish fixes), its green run, review verdict (`pass`, `fixed`,
-  or `deferred` to the Finish review on a `lean` plan with several sections), recorded notes
-  (deviations), compatibility mode and journeys;
+  capture that exits 125, 126, 127 or 130, or that carries a capture error such as inputs changing
+  while it ran, gave no verdict, so it is not red), late red runs (saved after it and before the
+  integration run, such as Finish fixes), its green run, its red-run `waiver` if any (`kind`,
+  `reason` and a refactor's `coverage`), `pre_gate` (true for a record saved before the red-run
+  gate, with neither red run nor waiver), review verdict (`pass`, `fixed`, or `deferred` to the
+  Finish review on a `lean` plan with several sections), recorded notes (deviations), compatibility
+  mode and journeys;
 - the integration run and the Finish whole-change rulings with the reviewer's model;
 - the SHA-256 of every planning file and receipt it was lifted from.
 
 A captured run carries its argv, exit code, times and digests of the source snapshot and output
-tails. A declared red carries only the text it was saved with: for red evidence with an exit code,
-run the failing test with `implement-verify --section` before the fix; its receipt is kept as red
-when the passing capture replaces it. The schema is
+tails. A declared red carries only the text it was saved with and proves no red run: capture the
+failing test with `implement-verify --section` before the fix, then rerun the same argv after it;
+its receipt is kept as red when the passing capture replaces it. The schema is
 [scripts/forge/schemas/forge-evidence-v1.schema.json](../scripts/forge/schemas/forge-evidence-v1.schema.json);
 consumers ignore fields they do not know.
 
@@ -52,7 +55,8 @@ with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupporte
 `external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
 path with characters other than letters, digits, `.`, `_`, `-` and `/`), `unproven-sections`
 (blocked or disputed sections, each named with its reason, wait for the user's ruling), `incomplete-sections`,
-`failed-integration`, `stale-integration` (also when a capture failed after the integration run),
+`failed-integration`, `stale-integration` (also when a red run or declared `red` event comes after
+the integration run),
 `missing-finish-review`, `invalid-record` (also a run that finishes before it starts),
 `invalid-schema` (the schema file differs from its pinned digest), `invalid-predicate`,
 `untracked-record` (some records committed, others not) or `converted-record` (Git converts a
@@ -76,9 +80,12 @@ digest is the `gitTree` in `source.tree`), `invalid-time` (a date the calendar l
 finishes before it starts), `duplicate-requirement` and `duplicate-section` (a name listed twice),
 `unbuilt-section`, `unknown-section`, `uncovered-requirement`,
 `unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a red run that passed or
-never ran), `red-after-green`, `late-red-out-of-order` and `uncovered-deferred-review` (a `deferred`
-section the Finish rulings, saved after its record by a review that ran, do not declare as
-`{model}: Reviewed: section-01-api, section-02-ui.`). Against the
+gave no verdict), `no-red-run` (no waiver, and no captured red of the green's argv on another source
+tree, or for a manual green no captured red at all), `unchanged-since-red` (a captured red of the
+green's argv on the green's own tree), `invalid-waiver` (a waiver on a pre-gate section, or a
+`manual` one beside a captured green), `red-after-green`, `late-red-out-of-order` and
+`uncovered-deferred-review` (a `deferred` section the Finish rulings, saved after its record by a
+review that ran, do not declare as `{model}: Reviewed: section-01-api, section-02-ui.`). Against the
 checkout: `tree-mismatch` when HEAD's tree without statements differs from the subject,
 `dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones but not
 untracked bytecode in `__pycache__/`, and `invalid-evidence-path` for a statement name that holds
@@ -90,7 +97,10 @@ planning folder is in the checkout, verify rehashes every listed record (`missin
 the records no longer collect); `records_checked` says it did, and the errors say whether they
 matched. Recollection needs the
 release that built the statement; another release checks the digests and warns
-`recollect-skipped`. A section without red runs warns `no-red-run`; a checkout without the planning
+`recollect-skipped`. Pre-gate sections only warn, labelled `(pre-gate)`: `no-red-run`
+without any red run, `unchanged-since-red`, and `invalid-red` for a red run that exited 125 or
+130, which releases before the gate collected; a statement built before the gate has no
+`pre_gate` and reads as pre-gate. A checkout without the planning
 folder warns `records-not-checked`. `--require-records` turns `records-not-checked` and
 `recollect-skipped` into errors. Verify only reads data: it never runs a recorded command.
 
@@ -193,9 +203,10 @@ on GitHub-hosted runners.
 
 A certificate turns a verified statement into one HTML page a client can read: what was delivered
 (the Git tree, plan, nicodeen version and dates), each requirement with the work items (sections)
-covering it, each work item's failing run before the change, passing run after it and late red
-runs, the integration run, the Finish rulings with the reviewer's model, the records' SHA-256, and
-what the certificate does not prove. A panel gives the statement's SHA-256 and the commands that
+covering it, each work item's failing run before the change (or, first, the waiver recorded
+instead, or a pre-gate label), passing run after it and late red runs, the integration run, the
+Finish rulings with the reviewer's model, the records' SHA-256, and what the certificate does not
+prove. A panel gives the statement's SHA-256 and the commands that
 recheck it. The page embeds the statement as inert JSON, so the one file is both the report and
 its proof.
 

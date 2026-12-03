@@ -13,13 +13,13 @@ import stat
 from . import artifacts, json_schema, markdown, models, mutable_inputs, planning_contract, sections, state, state_first
 from . import storage
 from .actions import NOT_REVIEWED, WHOLE_CHANGE_RULINGS
-from .direct import UNRUNNABLE
+from .red_runs import precedes, red_problem
 
 BUILDER_ID = "https://github.com/zagrosi-code/zagrosi-forge"
 PREDICATE_TYPE = f"{BUILDER_ID}/attestations/evidence/v1"
 SCHEMA_PATH = Path(__file__).with_name("schemas") / "forge-evidence-v1.schema.json"
 # The runtime verifies only Python sources; this digest binds the schema bytes to them.
-SCHEMA_SHA256 = "1f099314745064fe7d67c812f546bd4614e298b6028256ebeb30a9febb842592"
+SCHEMA_SHA256 = "d81c85f61d48724566014313b5257d818e99115e220c2b1390ac279a8228c575"
 # Forge's records are small; anything larger, or not a regular file, is refused unread.
 RECORD_LIMIT = 16 * 1024 * 1024
 MODEL = re.compile(r"\S+")
@@ -178,7 +178,7 @@ def red_time(run: dict) -> str:
 
 
 def _failures(records: Records, planning: Path, section: str, events: list) -> list[dict]:
-    """Failed captures for `section`, archived or still in place, and its declared `red` events, oldest first."""
+    """Red runs for `section`, archived or still in place, and its declared `red` events, oldest first."""
     from .verification import receipt_path
 
     history = planning / "implementation" / "verification" / "history" / section
@@ -187,12 +187,11 @@ def _failures(records: Records, planning: Path, section: str, events: list) -> l
                                          receipt_path(planning, section)]):
         data = records.read(path)
         try:
-            run = _run(records.load(path, data), str(path))
-            # A check that never ran (exit 126 or 127, as Direct counts it) proves nothing.
-            failed = (run["kind"] == "captured" and run["outcome"] == "failed"
-                      and type(run["exit_code"]) is int and run["exit_code"] not in (0, *UNRUNNABLE))
-            if not failed:
+            result = records.load(path, data)
+            # A pass, a run with no verdict (exit 125, 126, 127 or 130) or one whose inputs changed proves nothing.
+            if red_problem(result) is not None:
                 continue
+            run = _run(result, str(path))
         except EvidenceError:
             continue  # History keeps legacy and partial bytes; they prove nothing either way.
         records.keep(path, data)
@@ -266,7 +265,7 @@ def collect(planning: Path, target: Path) -> dict:
         red, late_red = [], []
         if green_start is not None:
             for run in _failures(records, planning, name, events):
-                if (time := moment(red_time(run))) <= green_start:
+                if precedes(time := moment(red_time(run)), green_start, green["kind"] == "captured"):
                     red.append(run)
                 elif integration_start is not None and time <= integration_start:
                     late_red.append(run)
@@ -276,11 +275,15 @@ def collect(planning: Path, target: Path) -> dict:
         journeys = record.get("journeys") or {}
         if not isinstance(journeys, dict):
             raise EvidenceError("invalid-record", f"{name} journeys must be an object of acceptance journey IDs.")
+        waiver = record.get("red_waiver")
         entries[name] = {
             "requirements": sorted(set(covered) & set(requirements)), "red": red, "late_red": late_red,
             "green": green, "review": record.get("review_status"), "recorded_at": record.get("completed_at"),
             "notes": record.get("notes"), "compatibility": _compatibility(record.get("compatibility")),
             "journeys": sorted(journeys),
+            # Records saved before the red-run gate carry neither a red run nor a waiver.
+            "pre_gate": record.get("red_run") is None and waiver is None,
+            **({"waiver": waiver} if waiver is not None else {}),
         }
     return {"plan": {"depth": depth, "requirements": sorted(requirements), "sections": names},
             "sections": entries, "integration": integration, "finish_review": _rulings(events),

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from forge_test_helpers import ROOT, declare_test_command
+from forge_test_helpers import ROOT, declare_test_command, seed_red
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -232,6 +232,7 @@ def run(forge, capsys, *args):
 
 def record_section(forge, capsys, planning: Path, repo: Path) -> None:
     """Capture integration, then record the plan's one section as Finish expects."""
+    seed_red(planning, SECTION, [sys.executable, "check.py"])
     code, verified = run(forge, capsys, "implement-verify", "--planning-dir", str(planning), "--target-dir", str(repo),
                          "--section", SECTION, "--integration", "--", sys.executable, "check.py")
     assert code == 0, verified
@@ -783,6 +784,31 @@ def test_why_answers_non_forge_lines_with_plain_blame(forge, history, capsys):
     assert labels(found) == [("section-01-parse", "exact", "high")]
     assert found["answers"][0]["planning_dir"] == str((repo / "plans/blame").resolve())
     assert code == 1 and beyond["error"] == "src/app.py has 17 lines; line 99 is outside it."
+
+
+def test_why_shows_the_red_run_or_waiver_each_record_keeps(forge, history, capsys):
+    repo, planning, base = history
+    path = planning / "implementation/zagrosi_implement_state.json"
+    state = json.loads(path.read_text())
+    red = {"command": ["python", "-m", "pytest", "tests/test_app.py"], "exit_code": 1,
+           "finished_at": "2026-12-01T09:30:00+00:00", "source_digest": "a" * 64}
+    waiver = {"kind": "refactor", "reason": "Renames only.", "coverage": "baseline"}
+    state["completed_sections"]["section-01-parse"]["red_run"] = red
+    state["completed_sections"]["section-02-render"].update(red_waiver=waiver, red_run=["not", "a", "run"])
+    path.write_text(json.dumps(state))
+    forge.provenance.record_map(planning, repo, base=base)
+    lines = {"section-01-parse": "def parse(text):", "section-02-render": "    joined = ', '.join(values)"}
+
+    answers = {name: why(forge, capsys, repo, at(repo, "src/app.py", line), planning)["answers"][0]["evidence"]
+               for name, line in lines.items()}
+    assert (answers["section-01-parse"]["red_run"], answers["section-01-parse"]["red_waiver"]) == (red, None)
+    assert (answers["section-02-render"]["red_run"], answers["section-02-render"]["red_waiver"]) == (None, waiver)
+    arguments = ["--planning-dir", str(planning), "--target-dir", str(repo)]
+    for line, expected in ((lines["section-01-parse"], "    red run: exit 1 `python -m pytest tests/test_app.py` at "
+                            "2026-12-01T09:30:00+00:00\n"),
+                           (lines["section-02-render"], "    red waiver: refactor (baseline): Renames only.\n")):
+        assert forge.entrypoint.main(["--pretty", "why", at(repo, "src/app.py", line), *arguments]) == 0
+        assert expected in capsys.readouterr().out
 
 
 def test_pretty_why_prints_the_chain(forge, history, capsys):

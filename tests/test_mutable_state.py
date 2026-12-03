@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, hold_lock_for, run_cmd
+from forge_test_helpers import MANUAL_WAIVER, ROOT, hold_lock_for, run_cmd
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -20,7 +20,7 @@ def forge():
 
 def record(planning, section=SECTION, *args):
     return run_cmd("implement-record-section", "--sections-dir", str(planning / "sections"),
-                   "--section", section, "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest -q",
+                   "--section", section, "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest -q", *MANUAL_WAIVER,
                    "--flight", "off", *args)
 
 
@@ -216,6 +216,7 @@ def test_concurrent_independent_records_preserve_both(tmp_path):
 import sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+from forge_test_helpers import MANUAL_WAIVER
 from runtime_support import load_runtime
 forge = load_runtime(Path(sys.argv[2]))
 load = forge.state.load_implementation_state
@@ -226,7 +227,7 @@ def slow_read(path):
 forge.state.load_implementation_state = slow_read
 raise SystemExit(forge.entrypoint.main([
     "implement-record-section", "--sections-dir", sys.argv[3], "--section", sys.argv[4],
-    "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest -q", "--flight", "off",
+    "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest -q", *MANUAL_WAIVER, "--flight", "off",
 ]))
 ''')
     processes = [subprocess.Popen([sys.executable, str(worker), str(ROOT / "tests"),

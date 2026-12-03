@@ -17,7 +17,7 @@ from . import mutable_inputs, output, policy, storage
 from .actions import uncovered_deferrals
 from .attestation_records import BUILDER_ID, PREDICATE_TYPE, EvidenceError, Records, collect, is_link, moment
 from .attestation_records import finishes_before_start, plan_files, predicate_errors, red_time, run_start
-from .direct import UNRUNNABLE
+from .red_runs import NO_VERDICT, precedes
 from .handoff_wire import reject_json_constant
 from .json_schema import pointer
 from .policy import DEFERRED_REVIEW
@@ -317,6 +317,41 @@ def _repeated(names: list[str]) -> list[str]:
     return [name for name, count in Counter(names).items() if count > 1]
 
 
+# Collection before the red-run gate still lifted these exits as reds, so older statements may hold them.
+LIFTED_BEFORE_GATE = frozenset({125, 130})
+
+
+def red_findings(name: str, entry: dict) -> tuple[list[str], list[str]]:
+    """Errors and warnings about a section's red run: its green reruns a captured red of the same check on another
+    tree (any captured red, for a manual green), or a waiver stands in. Pre-gate sections, and statements built
+    before the gate, only warn."""
+    pre_gate, waiver, green = entry.get("pre_gate", True), entry.get("waiver"), entry["green"]
+    captured = green["kind"] == "captured"
+    pairing = [red for red in entry["red"]
+               if red["kind"] == "captured" and (not captured or red["command"] == green["command"])]
+    same = [red for red in pairing if captured and red["source_digest"] == green["source_digest"]]
+    errors, findings = [], []
+    verdictless = [red for red in entry["red"] + entry["late_red"] if red["kind"] == "captured"
+                   and (red["exit_code"] in (0, *NO_VERDICT) or red["outcome"] != "failed")]
+    if any(not (pre_gate and red["exit_code"] in LIFTED_BEFORE_GATE and red["outcome"] == "failed")
+           for red in verdictless):
+        errors.append(f"invalid-red: {name} has a red run that passed or gave no verdict")
+    elif verdictless:
+        findings.append(f"invalid-red: {name} has a red run that gave no verdict")
+    if waiver is not None and pre_gate:
+        errors.append(f"invalid-waiver: {name} is pre-gate yet records a waiver")
+    if waiver is not None and waiver["kind"] == "manual" and captured:
+        errors.append(f"invalid-waiver: {name} waives a captured green as manual")
+    if same:
+        findings.append(f"unchanged-since-red: {name}")
+    # Before the gate any red counted, a declared one included.
+    if waiver is None and not (entry["red"] if pre_gate else [red for red in pairing if red not in same]):
+        findings.append(f"no-red-run: {name}")
+    if pre_gate:
+        return errors, [f"{finding} (pre-gate)" for finding in findings]
+    return errors + findings, []
+
+
 def statement_errors(statement) -> list[str]:
     """Check a statement on its own: envelope, schema and the evidence chain it claims."""
     if not isinstance(statement, dict) or statement.get("_type") != STATEMENT_TYPE:
@@ -358,14 +393,13 @@ def statement_errors(statement) -> list[str]:
     for name, entry in entries.items():
         if not _passed(entry["green"]):
             errors.append(f"failed-green: {name}")
-        if any(red["kind"] == "captured" and (red["exit_code"] in (0, *UNRUNNABLE) or red["outcome"] != "failed")
-               for red in entry["red"] + entry["late_red"]):
-            errors.append(f"invalid-red: {name} has a red run that passed or never ran")
-        start = moment(run_start(entry["green"]) or entry["recorded_at"])
-        if any(moment(red_time(red)) > start for red in entry["red"]):
+        start, captured = moment(run_start(entry["green"]) or entry["recorded_at"]), entry["green"]["kind"] == "captured"
+        if any(not precedes(moment(red_time(red)), start, captured) for red in entry["red"]):
             errors.append(f"red-after-green: {name}")
-        if any(not (finish and start < moment(red_time(red)) <= moment(finish)) for red in entry["late_red"]):
+        if any(precedes(moment(red_time(red)), start, captured)
+               or not (finish and moment(red_time(red)) <= moment(finish)) for red in entry["late_red"]):
             errors.append(f"late-red-out-of-order: {name} has a late red run outside its green and integration runs")
+        errors += red_findings(name, entry)[0]
     return errors
 
 
@@ -460,7 +494,7 @@ def verify_statement(path: Path, target: Path, *, require_records: bool = False,
     if errors:
         return report, None
     predicate = statement["predicate"]
-    warnings += [f"no-red-run: {name}" for name, entry in predicate["sections"].items() if not entry["red"]]
+    warnings += [warning for name, entry in predicate["sections"].items() for warning in red_findings(name, entry)[1]]
     if (tree := source_tree(target)) != predicate["source"]["tree"]:
         errors.append(f"tree-mismatch: statement binds {predicate['source']['tree']}, HEAD has {tree}: verify at the "
                       "commit that last changed the statement, or rebuild it for this one")

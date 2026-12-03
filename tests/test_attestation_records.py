@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
-from attestation_support import (LATER, PLAN, STATEMENT, check, finish, finished_repository, forge, git,
+from attestation_support import (LATER, PLAN, STATEMENT, check, commit, finish, finished_repository, forge, git,
                                  new_repository, record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
@@ -82,12 +84,19 @@ def test_collect_keeps_a_failed_section_capture_left_in_place(runtime, tmp_path)
     assert f"{PLAN}/implementation/verification/{SECTION}.json" in collected["records"]
 
 
-def test_collect_ignores_checks_that_never_ran(runtime, tmp_path):
-    """A command that cannot start exits 126 or 127 and proves nothing, as in Direct."""
+@pytest.mark.parametrize(("argv", "exit_code"), [
+    (("nicodeen-no-such-command",), 127),  # The command never started.
+    ((sys.executable, "-c", "raise SystemExit(125)"), 125),  # As a pass whose descendants escaped cleanup exits.
+    ((sys.executable, "-c", "raise SystemExit(130)"), 130),  # As a cancelled run exits.
+    ((sys.executable, "-c", "open('written.py', 'w').close(); raise SystemExit(1)"), 1),  # It changed its inputs.
+])
+def test_collect_ignores_failures_that_are_no_red_run(runtime, tmp_path, argv, exit_code):
+    """Exits 125, 126, 127 and 130 are no verdict of the check, and a run that changed its inputs proves nothing."""
     repo = new_repository(tmp_path / "repo")
     result = run(runtime, "implement-verify", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo),
-                 "--section", SECTION, "--", "nicodeen-no-such-command")[1]
-    assert result["exit_code"] == 127, result
+                 "--section", SECTION, "--", *argv)[1]
+    assert (result["outcome"], result["exit_code"]) == ("failed", exit_code), result
+    assert exit_code != 1 or result["error"].startswith("Inputs changed while the check ran"), result
     record_section(runtime, repo, red=False)
     finish(runtime, repo)
     assert runtime.attestation_records.collect(repo / PLAN, repo)["sections"][SECTION]["red"] == []
@@ -98,6 +107,60 @@ def test_collect_refuses_a_failed_capture_after_integration(runtime, copy):
     with pytest.raises(runtime.attestation_records.EvidenceError) as raised:
         runtime.attestation_records.collect(copy / PLAN, copy)
     assert raised.value.code == "stale-integration" and "after the integration run" in str(raised.value)
+
+
+def test_collect_ignores_a_run_with_no_verdict_after_integration(runtime, finished, copy):
+    """Only a red run after integration stales it; a cancelled run is no red run."""
+    result = run(runtime, "implement-verify", "--planning-dir", str(copy / PLAN), "--target-dir", str(copy),
+                 "--section", SECTION, "--", sys.executable, "-c", "raise SystemExit(130)")[1]
+    assert result["exit_code"] == 130, result
+    collect = runtime.attestation_records.collect
+    assert collect(copy / PLAN, copy)["sections"] == collect(finished / PLAN, finished)["sections"]
+
+
+def test_collect_counts_a_red_from_the_second_a_manual_green_was_recorded(runtime, tmp_path):
+    """Records keep whole seconds, so collection compares a manual green's reds as the red-run gate does."""
+    repo = new_repository(tmp_path / "repo")
+    red = json.loads(Path(check(runtime, repo, 1, "--section", SECTION)["receipt_path"]).read_text())
+    (repo / "labels.py").write_text("labels = True\n")
+    code, result = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"),
+                       "--target-dir", str(repo), "--section", SECTION, "--review-status", "pass", "--flight", "off",
+                       "--verification-source", "inspection", "--verification-outcome", "passed",
+                       "--verification", "Opened the labels page")
+    assert code == 0 and result["record"]["red_run"]["finished_at"] == red["finished_at"], result
+    # Recorded within the second the red run ended, as a fast record can be.
+    second = datetime.fromisoformat(red["finished_at"]).replace(microsecond=0).isoformat()
+    state = repo / PLAN / "implementation/zagrosi_implement_state.json"
+    saved = json.loads(state.read_text())
+    saved["completed_sections"][SECTION]["completed_at"] = second
+    state.write_text(json.dumps(saved, indent=2, sort_keys=True) + "\n")
+    finish(runtime, repo)
+    entry = runtime.attestation_records.collect(repo / PLAN, repo)["sections"][SECTION]
+    assert [run["finished_at"] for run in entry["red"]] == [red["finished_at"]] and entry["late_red"] == [], entry
+    commit(repo, "implementation")
+    code, built = run(runtime, "attest-build", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
+    assert code == 0, built
+
+
+def test_a_receipt_collection_skips_is_no_red_run_to_the_gate(runtime, finished):
+    """A run that finishes before it starts orders nothing, for collection and the red-run gate alike."""
+    [red] = (finished / PLAN / "implementation/verification/history" / SECTION).glob("*.json")
+    data = json.loads(red.read_text())
+    assert runtime.red_runs.red_problem(data) is None
+    assert "finishes before it starts" in runtime.red_runs.red_problem(data | {"started_at": LATER})
+
+
+@pytest.mark.parametrize(("waiver", "valid"), [
+    ({"kind": "docs", "reason": "Prose only."}, True), ({"kind": "config", "reason": "Settings only."}, True),
+    ({"kind": "manual", "reason": "Read the page."}, True),
+    ({"kind": "refactor", "reason": "Renames.", "coverage": "baseline"}, True),
+    ({"kind": "refactor", "reason": "Renames.", "coverage": "differential"}, True),
+    ({"kind": "refactor", "reason": "Renames."}, False), ({"kind": "refactor", "reason": "Renames.", "coverage": "x"}, False),
+    ({"kind": "config", "reason": ""}, False), ({"kind": "skip", "reason": "Later."}, False), (None, False),
+])
+def test_schema_admits_each_waiver_kind(runtime, waiver, valid):
+    schema = json.loads(SCHEMA.read_text())
+    assert (runtime.json_schema.errors(waiver, schema["$defs"]["waiver"], schema) == []) is valid
 
 
 def test_collect_skips_unreadable_history(runtime, finished, copy):

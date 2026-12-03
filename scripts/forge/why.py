@@ -524,6 +524,8 @@ def _section_answer(repository: _Repository, source: dict[str, Any], name: str) 
                         **({"path": str(path)} if path.is_file() else {})},
             "receipt_matches_map": bool(receipt) and _provenance.evidence_digest(record) == entry.get("evidence"),
             "red": [_event(event) for event in events if event.get("stage") == "red"],
+            # The record's own proof that its check failed first, or the waiver standing in for one.
+            **{key: record[key] if isinstance(record.get(key), dict) else None for key in ("red_run", "red_waiver")},
             "green": [_event(event) for event in events if event.get("stage") == "green"],
             "rulings": rulings,
         },
@@ -671,6 +673,13 @@ def _where(item: dict[str, Any]) -> str:
     return f"{item['file']}:{_lines(item['recorded_lines'])} {item['status']}" + (f" -> {spans}" if spans else "")
 
 
+def _run_line(label: str, run: dict[str, Any], status: str, time: str) -> str:
+    command = run.get("command")
+    return (f"    {label}: {status}"
+            + (f" `{' '.join(map(str, command)) if isinstance(command, list) else command}`" if command else "")
+            + (f" at {run[time]}" if run.get(time) else ""))
+
+
 def _section_text(answer: dict[str, Any]) -> list[str]:
     evidence = answer["evidence"]
     lines = [f"    {item['id']} ({item['status']}): {item['summary']}" for item in answer["requirements"]]
@@ -679,12 +688,13 @@ def _section_text(answer: dict[str, Any]) -> list[str]:
                  if item.get("reversibility") or item.get("decided_by") else "") for item in answer["decisions"]]
     for stage in ("red", "green"):
         lines += [f"    {stage}: {' '.join(str(value) for value in event.values())}" for event in evidence[stage]]
-    receipt = evidence["receipt"]
-    if receipt:
-        command = receipt.get("command")
-        lines.append(f"    receipt: {receipt.get('outcome', 'unknown')}"
-                     + (f" `{' '.join(command) if isinstance(command, list) else command}`" if command else "")
-                     + (f" at {receipt['completed_at']}" if receipt.get("completed_at") else ""))
+    if red_run := evidence["red_run"]:
+        lines.append(_run_line("red run", red_run, f"exit {red_run.get('exit_code')}", "finished_at"))
+    if waiver := evidence["red_waiver"]:
+        lines.append(f"    red waiver: {waiver.get('kind')}" + (f" ({waiver['coverage']})" if waiver.get("coverage") else "")
+                     + f": {waiver.get('reason')}")
+    if receipt := evidence["receipt"]:
+        lines.append(_run_line("receipt", receipt, receipt.get("outcome", "unknown"), "completed_at"))
     lines += [f"    test: {_where(item)}" for item in answer["tests"]]
     lines.append(f"    review: {evidence['review_status'] or 'not recorded'}")
     lines += [f"    ruling: {ruling}" for ruling in evidence["rulings"]]

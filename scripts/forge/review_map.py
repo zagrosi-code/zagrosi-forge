@@ -107,6 +107,12 @@ def sensitive_tags(path: str, lines) -> list[str]:
     return sorted(tags)
 
 
+def is_prose(name: str) -> bool:
+    """Documentation by suffix, or by a conventional name such as LICENSE without one."""
+    path = PurePosixPath(name)
+    return path.suffix.lower() in PROSE_SUFFIXES or (not path.suffix and path.name.upper() in PROSE_NAMES)
+
+
 def _unscored_kind(item: dict, lines: list[str] | None, measured: bool) -> str | None:
     path = PurePosixPath(item["path"])
     if item["kind"] == "deleted":
@@ -117,7 +123,7 @@ def _unscored_kind(item: dict, lines: list[str] | None, measured: bool) -> str |
         return "non-text"
     if is_test_path(item["path"]):
         return "tests"
-    if path.suffix.lower() in PROSE_SUFFIXES or (not path.suffix and path.name.upper() in PROSE_NAMES):
+    if is_prose(item["path"]):
         return "prose"
     if path.name in GENERATED_NAMES or path.suffix == ".lock":
         return "generated"

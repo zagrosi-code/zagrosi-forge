@@ -38,6 +38,8 @@ HOME_PATH = re.compile(rf"(?<![\w.\\/~-])(?:(?:/mnt/[a-z])?/Users/{_PART}+|/home
 REVIEWS = {"pass": "passed review", "fixed": "passed review after fixes",
            "deferred": "deferred to the whole-change review"}
 COMPATIBILITY = {"required": "required", "not_required": "not required", None: "not recorded"}
+COVERAGE = {"baseline": "its check passing before the change", "differential": "the differential check"}
+NO_RED = "None recorded: no failing run came before the passing one."
 STYLE = """\
 :root{color-scheme:light;--ink:#1d2327;--muted:#56606a;--line:#d5dce1;--accent:#1f5f4a;--wash:#f3f6f5}
 *{box-sizing:border-box}
@@ -57,6 +59,7 @@ table{border-collapse:collapse;width:100%}
 th,td{border-bottom:1px solid var(--line);padding:.4rem .5rem;text-align:left;vertical-align:top}
 article{border:1px solid var(--line);border-radius:8px;padding:0 1rem 1rem;margin:1rem 0;break-inside:avoid}
 .text{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--wash);border-left:3px solid var(--line);padding:.5rem .75rem}
+.waiver{border-left:3px solid #d9bf72;background:#fcf7e8;padding:.5rem .75rem;overflow-wrap:anywhere}
 .limits{border:1px solid #d9bf72;background:#fcf7e8;border-radius:8px;padding:0 1rem}
 footer{margin-top:2rem;color:var(--muted);font-size:.85rem}
 @media (max-width:36rem){dl{grid-template-columns:1fr}dt{margin-top:.5rem}h1{font-size:1.6rem}}
@@ -118,6 +121,18 @@ def _runs(title: str, runs: list[dict], empty: str | None) -> list[str]:
             *([] if runs else [f"<li>{empty}</li>"]), "</ul>"]
 
 
+def _red_gate(entry: dict) -> list[str]:
+    """The waiver recorded instead of a red run, shown first, or the label of a section recorded before red runs were
+    required; a statement without `pre_gate` predates them."""
+    if (waiver := entry.get("waiver")) is not None:
+        # The schema gives every refactor waiver a coverage; other kinds name none.
+        coverage = f"; recorded coverage: {COVERAGE[waiver['coverage']]}" if waiver["kind"] == "refactor" else ""
+        return [f'<p class="waiver">Red run waived ({_text(waiver["kind"])}{coverage}): {_text(waiver["reason"])}</p>']
+    if entry.get("pre_gate", True):
+        return ["<p>Pre-gate: recorded before red runs were required, so no red run or waiver was checked then.</p>"]
+    return []
+
+
 def _work_item(name: str, entry: dict) -> list[str]:
     covers = ", ".join(_code(requirement) for requirement in entry["requirements"]) or "no requirement"
     journeys = ", ".join(_code(journey) for journey in entry["journeys"]) or "none"
@@ -127,7 +142,8 @@ def _work_item(name: str, entry: dict) -> list[str]:
         f"<p>Covers {covers}; {REVIEWS.get(entry['review'], _text(entry['review']))}; recorded "
         f"{_time(entry['recorded_at'])}. Compatibility checks: {COMPATIBILITY.get(entry['compatibility'], 'not recorded')}. "
         f"User journeys: {journeys}.</p>",
-        *_runs("Failing before the change:", entry["red"], "None recorded: no failing run came before the passing one."),
+        *_red_gate(entry),
+        *_runs("Failing before the change:", entry["red"], None if entry.get("waiver") is not None else NO_RED),
         *_runs("Passing after the change:", [entry["green"]], None),
         *_runs("Failing during the final review, before the integration run:", entry["late_red"], None),
         *([] if entry["notes"] is None else ["<p>Notes recorded, such as deviations:</p>",
@@ -264,7 +280,8 @@ def render(statement: dict) -> bytes:
         "one. Only a signature checked with gh attestation verify ties it to the workflow that signed it.</li>",
         "<li>The records are files the builder's tools wrote. Rechecking shows that the statement, the records and "
         "the delivered files agree, not that the runs happened as recorded or on exactly these files. Times come "
-        "from the builder's clock. Runs reported by the builder and checks by hand were not captured at all.</li>",
+        "from the builder's clock. Runs reported by the builder and checks by hand were not captured at all. A waived "
+        "red run, its coverage and a pre-gate label are the builder's word alone.</li>",
         "<li>Paths in home folders show here as ~/…/NAME; the embedded statement keeps them whole.</li>",
         "</ul>",
         "</section>",

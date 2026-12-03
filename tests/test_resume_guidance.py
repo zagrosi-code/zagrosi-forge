@@ -14,7 +14,7 @@ import pytest
 
 from attestation_support import PLAN, commit, new_repository
 from detached_test_support import make_detached_record_fixture, tree_bytes_metadata_snapshot
-from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, expanded_section_prompt, run_cmd, run_raw, write_non_topological_section_fixture
+from forge_test_helpers import DETACHED_POSIX_ONLY, MANUAL_WAIVER, ROOT, expanded_section_prompt, run_cmd, run_raw, write_non_topological_section_fixture
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_workflows import workspace
@@ -290,7 +290,7 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     def record(section: str) -> tuple[int, dict]:
         return run("implement-record-section", "--sections-dir", str(sections), "--target-dir", str(target),
                    "--section", section, "--review-status", "pass", "--verification-source", "attestation",
-                   "--verification-outcome", "passed", "--verification", "Checked the storage contract by hand.", "--flight", "off")
+                   "--verification-outcome", "passed", "--verification", "Checked the storage contract by hand.", *MANUAL_WAIVER, "--flight", "off")
 
     def status() -> dict:
         return run("status", "--path", str(planning))[1]
