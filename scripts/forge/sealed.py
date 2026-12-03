@@ -44,6 +44,8 @@ FILTER_OPTIONS = frozenset({
 })
 ATTACHED_FILTERS = ("-k", "-m", "-o")  # Python tools also accept -kEXPR, -mEXPR and -oNAME=VALUE.
 INTERPRETER = re.compile(r"(python|pypy)[\d.]*(\.exe)?|py(\.exe)?", re.IGNORECASE)
+RUNNER_CACHES = frozenset({".pytest_cache", ".mypy_cache", ".ruff_cache"})
+QUOTING = ("implementation/code_review", "implementation/verification")  # Records that quote revealed tests.
 COST = {"tokens": "about 15,000-50,000 for one fresh-context test-author run at Plan (estimate)",
         "time": "about 2-6 minutes at Plan; at Finish, one sealed-test run plus the mutation gate"}
 
@@ -216,6 +218,11 @@ def _bytecode(name: str) -> bool:
     return name.endswith((".pyc", ".pyo")) or "__pycache__" in PurePosixPath(name).parts
 
 
+def _runner_cache(name: str) -> bool:
+    """Bytecode and test-runner caches, which a sealed run may leave in a sealed folder."""
+    return _bytecode(name) or not RUNNER_CACHES.isdisjoint(PurePosixPath(name).parts)
+
+
 def _cache(name: str) -> bool:
     return _bytecode(name) or any(part in mutable_inputs._IGNORED_SOURCE_DIRECTORIES for part in PurePosixPath(name).parts)
 
@@ -359,7 +366,8 @@ def _extra(target: Path, archive: Archive) -> list[str]:
             here = Path(directory)
             for name in [*directories, *names]:
                 relative = (here / name).relative_to(target).as_posix()
-                if (here / name).is_symlink() or (name in names and relative not in archive.files and not _bytecode(relative)):
+                if (here / name).is_symlink() or (name in names and relative not in archive.files
+                                                  and not _runner_cache(relative)):
                     extra.append(relative)
     return sorted(extra)
 
@@ -377,23 +385,36 @@ def _purge_bytecode(target: Path, archive: Archive) -> None:
                 directories.remove(name)
 
 
-def _history(target: Path, archive: Archive, allowed: set[str]) -> list[str]:
+def _history(target: Path, archive: Archive, allowed: set[str], quoting: list[str]) -> list[str]:
     """Commits since the base that add or drop the canary outside folders an earlier reveal wrote."""
     if _git(target, "rev-parse", "--verify", "-q", "HEAD").returncode != 0:
         return []
     base = archive.base
     known = base is not None and _git(target, "cat-file", "-e", f"{base}^{{commit}}").returncode == 0
     scope = [f"{base}..HEAD"] if known else ["HEAD"]  # An unknown base widens the scan to all of HEAD.
-    paths = [":(top)", *(f":(exclude,literal){folder}" for folder in sorted(allowed))]
+    paths = [":(top)", *(f":(exclude,literal){folder}" for folder in sorted(allowed)),
+             *(f":(top,exclude,literal){path}" for path in quoting)]
     return _checked_git(target, "log", "--format=%H", f"-S{archive.canary}", *scope, "--", *paths).split()
 
 
-def _leaks(planning: Path, target: Path, archive: Archive, allowed: set[str]) -> list[dict]:
+def _quoting(planning: Path, target: Path) -> tuple[set[Path], list[str]]:
+    """Review and verification records, which quote revealed tests, as planning folders and Git paths from the top."""
+    folders = {planning / name for name in QUOTING}
+    top = Path(_checked_git(target, "rev-parse", "--show-toplevel").strip()).resolve()
+    paths = (folder.resolve() for folder in folders)
+    return folders, sorted(path.relative_to(top).as_posix() for path in paths if path.is_relative_to(top))
+
+
+def _leaks(planning: Path, target: Path, archive: Archive, allowed: set[str], *, revealed: bool) -> list[dict]:
+    """Canary copies; once this seal was revealed, review and verification records may quote it."""
+    quoting, paths = _quoting(planning, target) if revealed else (set(), [])
     leaks = [{"kind": "source", "path": name} for name in _copies(planning, target, archive)]
-    for directory, _, names in os.walk(planning):
-        leaks.extend({"kind": "planning", "path": (Path(directory) / name).relative_to(planning).as_posix()}
-                     for name in sorted(names) if _contains(Path(directory) / name, archive.canary.encode()))
-    leaks.extend({"kind": "history", "commit": commit} for commit in _history(target, archive, allowed))
+    for directory, directories, names in os.walk(planning):
+        here = Path(directory)
+        directories[:] = [name for name in directories if here / name not in quoting]
+        leaks.extend({"kind": "planning", "path": (here / name).relative_to(planning).as_posix()}
+                     for name in sorted(names) if _contains(here / name, archive.canary.encode()))
+    leaks.extend({"kind": "history", "commit": commit} for commit in _history(target, archive, allowed, paths))
     leaks.extend({"kind": "path", "path": folder} for folder in archive.folders
                  if folder not in allowed and os.path.lexists(target / folder))
     return leaks
@@ -540,20 +561,21 @@ def reveal(args) -> int:
             if not status["sections_recorded_complete"]:
                 raise SealError("sealed-reveal-early", "Reveal at Finish, after every section is recorded complete.",
                                 remaining_sections=status["remaining_sections"])
-            if leaks := _leaks(planning, target, archive, _allowed(planning, record, archive)):
-                raise SealError("sealed-tests-leaked", "Sealed tests were seen or copied before reveal; reseal new tests.",
-                                leaks=leaks)
             previous = _reveal_record(planning)
             again = previous.get("commitment") == record["commitment"]
+            if leaks := _leaks(planning, target, archive, _allowed(planning, record, archive), revealed=again):
+                raise SealError("sealed-tests-leaked", "Sealed tests were seen or copied before reveal; reseal new tests.",
+                                leaks=leaks)
+            # The record comes first, so a reveal stopped midway is finished by the next one, not refused as a leak.
+            storage.write_json(_receipt_path(planning, "sealed-reveal"), {
+                "version": 1, "commitment": record["commitment"], "files": sorted(archive.files),
+                "folders": archive.folders, "revealed_at": again and previous.get("revealed_at") or storage.now_iso()})
             restored = []
             for name, data in archive.files.items():
                 verification._check_managed_path(target, target / name)
                 if _edited(target, {name: data}):
                     storage.write_bytes(target / name, data)
                     restored.append(name)
-            storage.write_json(_receipt_path(planning, "sealed-reveal"), {
-                "version": 1, "commitment": record["commitment"], "files": sorted(archive.files),
-                "folders": archive.folders, "revealed_at": again and previous.get("revealed_at") or storage.now_iso()})
         return {"success": True, "commitment": record["commitment"], "files": sorted(archive.files), "run": archive.run,
                 **({"restored": restored} if again and restored else {})}
 

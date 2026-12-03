@@ -424,6 +424,8 @@ def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--report", help="Report the command writes, relative to the target: Stryker JSON, PIT mutations.xml or cosmic-ray dump.")
     p.add_argument("--timeout", type=float, default=540, help="Seconds for the baseline or the tool run.")
     p.add_argument("--estimate", action="store_true", help="Count mutants and project the time without writing a record.")
+    p.add_argument("--keep-env", action="append", default=[], metavar="NAME",
+                   help="Pass this variable to the copy although its name looks secret; repeat for more (recorded by name).")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Test command, or the mutation tool's with --report, after --.")
     p.set_defaults(func=invoke_command, handler=("mutation", "run"))
 

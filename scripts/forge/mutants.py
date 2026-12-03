@@ -1,7 +1,8 @@
 """Built-in Python mutants for changed lines: operator, constant, condition and return swaps.
 
 Edits are made in the source text at AST and token positions, so formatting and line
-numbers survive; mutants that do not compile are discarded.
+numbers survive. Listing mutants is cheap; `build` makes one mutated file and reports
+whether it still compiles.
 """
 
 from __future__ import annotations
@@ -132,10 +133,10 @@ def _edits(source: _Source, tree: ast.AST):
 
 
 def mutants(text: str, lines: set[int]) -> list[dict]:
-    """Compiling mutants that touch one of the given 1-based lines, in source order.
+    """Mutants that touch one of the given 1-based lines, in source order, before any is built.
 
-    Each carries the review-map fields: line, end_line, operator, description, and the
-    original and mutated text of those lines; `source` is the whole mutated file.
+    Each carries the review-map fields line, end_line, operator, description and the original
+    text of those lines; `edit` holds the (start, end, replacement) that `build` applies.
     Raises SyntaxError when the text does not parse with this interpreter.
     """
     tree = ast.parse(text)
@@ -144,18 +145,22 @@ def mutants(text: str, lines: set[int]) -> list[dict]:
     results = []
     for start, end, replacement, operator in sorted(set(_edits(source, tree))):
         line, end_line = source.line(start), source.line(max(start, end - 1))
-        if not lines.intersection(range(line, end_line + 1)):
-            continue
-        mutated = text[:start] + replacement + text[end:]
-        try:
-            compile(mutated, "<mutant>", "exec")
-        except (SyntaxError, ValueError, RecursionError):
-            continue
-        shift = len(BREAK.findall(replacement)) - len(BREAK.findall(text[start:end]))
-        results.append({"line": line, "end_line": end_line, "operator": operator,
-                        "description": "negate condition" if operator == "condition"
-                        else f"{' '.join(text[start:end].split())[:60]} -> {replacement or '(removed)'}",
-                        "original": "\n".join(current[line - 1:end_line]),
-                        "mutated": "\n".join(split_lines(mutated)[line - 1:end_line + shift]),
-                        "source": mutated})
+        if lines.intersection(range(line, end_line + 1)):
+            results.append({"line": line, "end_line": end_line, "operator": operator,
+                            "description": "negate condition" if operator == "condition"
+                            else f"{' '.join(text[start:end].split())[:60]} -> {replacement or '(removed)'}",
+                            "original": "\n".join(current[line - 1:end_line]), "edit": (start, end, replacement)})
     return results
+
+
+def build(text: str, mutant: dict) -> tuple[str, str, bool]:
+    """The mutated file, the mutant's lines in it, and whether the file still compiles."""
+    start, end, replacement = mutant["edit"]
+    mutated = text[:start] + replacement + text[end:]
+    try:
+        compile(mutated, "<mutant>", "exec")
+        compiles = True
+    except (SyntaxError, ValueError, RecursionError):
+        compiles = False
+    shift = len(BREAK.findall(replacement)) - len(BREAK.findall(text[start:end]))
+    return mutated, "\n".join(split_lines(mutated)[mutant["line"] - 1:mutant["end_line"] + shift]), compiles

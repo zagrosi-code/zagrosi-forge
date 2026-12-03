@@ -366,6 +366,37 @@ def test_reveal_writes_identical_files_and_restores_edits(forge, capsys, project
     assert status == 0 and again["restored"] == [SEALED] and (project.target / SEALED).read_text() == text
 
 
+def test_a_repeat_reveal_ignores_review_records_that_quote_the_tests(forge, capsys, project):
+    project.planning = make_plan(project.target / "docs/plan", "standard")
+    assert seal(forge, capsys, project)[0] == 0
+    assert reveal(forge, capsys, project)[0] == 0
+    quoted = (project.target / SEALED).read_text()
+    review = project.planning / "implementation/code_review"
+    review.mkdir(parents=True)
+    (review / "whole-change.diff").write_text(quoted)
+    git(project.target, "add", "-A")
+    git(project.target, "commit", "-qm", "change and its review records")
+    (project.target / SEALED).write_text(quoted.replace("'aDA')", "normalize('aDA'))"))
+    status, again = sealed(forge, capsys, project, "reveal")
+    assert status == 0 and again["restored"] == [SEALED], again
+
+
+def test_a_stopped_reveal_finishes_on_the_next(forge, capsys, project, monkeypatch):
+    assert seal(forge, capsys, project)[0] == 0
+    record(forge, capsys, project)
+
+    def stopped(path, _data):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(forge.storage, "write_bytes", stopped)
+        status, failed = sealed(forge, capsys, project, "reveal")
+    assert status == 1 and "disk full" in failed["error"], failed
+    status, revealed = sealed(forge, capsys, project, "reveal")
+    assert status == 0 and revealed["files"] == [SEALED], revealed
+
+
 def test_edited_sealed_test_fails_the_run_and_the_final_gate(forge, capsys, project):
     assert seal(forge, capsys, project)[0] == 0
     assert reveal(forge, capsys, project)[0] == 0
@@ -410,6 +441,17 @@ def test_sealed_folders_hold_only_sealed_files(forge, capsys, project, extra):
     assert refused["extra"] == (["tests/sealed"] if extra == "linked" else ["tests/sealed/__init__.py"])
 
 
+def test_runner_caches_may_sit_in_sealed_folders(forge, capsys, project):
+    assert seal(forge, capsys, project)[0] == 0
+    assert reveal(forge, capsys, project)[0] == 0
+    fix_source(project)
+    cache = project.target / "tests/sealed/.pytest_cache/v/cache"
+    cache.mkdir(parents=True)
+    (cache / "lastfailed").write_text("{}")
+    status, result = sealed(forge, capsys, project, "run")
+    assert status == 0 and result["outcome"] == "passed", result
+
+
 def test_planted_bytecode_cannot_stand_in_for_a_sealed_test(forge, capsys, project):
     assert seal(forge, capsys, project)[0] == 0
     assert reveal(forge, capsys, project)[0] == 0
@@ -437,21 +479,33 @@ def test_final_gate_requires_a_fresh_passing_sealed_run(forge, capsys, project):
     assert final_gates(forge, capsys, project)["sealed-tests"]["payload"]["error_code"] == "sealed-run-stale"
 
 
-@pytest.mark.parametrize("depth,choice,policy", [
-    ("lean", None, None), ("standard", None, "required"), ("deep", None, "required"),
-    ("standard", "off", "off"), ("lean", "on", "required"),
+@pytest.mark.parametrize("depth,choice,policy,detached", [
+    ("lean", None, None, False), ("standard", None, "required", False), ("deep", None, "required", False),
+    ("standard", "off", "off", False), ("lean", "on", "required", False),
+    ("standard", None, None, True), ("standard", "on", None, True),
 ])
-def test_plan_setup_saves_the_seal_policy_and_shows_its_cost(forge, capsys, tmp_path, depth, choice, policy):
+def test_plan_setup_saves_the_seal_policy_and_shows_its_cost(forge, capsys, tmp_path, depth, choice, policy, detached):
     spec = tmp_path / "plan/spec.md"
     spec.parent.mkdir()
     spec.write_text("REQ-001: Normalize whitespace in an input string.\n")
     status, setup = invoke(forge, capsys, "plan-setup", "--file", spec, "--depth", depth, "--flight", "off",
-                           "--target-dir", repository(tmp_path / "repo"), *(("--sealed-tests", choice) if choice else ()))
+                           "--target-dir", repository(tmp_path / "repo"), *(("--sealed-tests", choice) if choice else ()),
+                           *(("--for-detached",) if detached else ()))
     assert status == 0, setup
     saved = json.loads((spec.parent / "zagrosi_plan_config.json").read_text())
     assert saved.get("sealed_tests", {}).get("policy") == policy
     assert setup["sealed_tests"]["policy"] == (policy or "off")
     assert {"tokens", "time"} <= setup["sealed_tests"]["cost"].keys()
+    assert any("Sealed tests stay off" in warning for warning in setup["warnings"]) == (detached and choice == "on")
+
+
+def test_state_first_plans_say_sealed_tests_stay_off(forge, capsys, tmp_path):
+    spec = tmp_path / "plan/spec.md"
+    spec.parent.mkdir()
+    spec.write_text("REQ-001: Normalize whitespace in an input string.\n")
+    _, setup = invoke(forge, capsys, "plan-setup", "--file", spec, "--depth", "lean", "--state-first", "--flight", "off",
+                      "--target-dir", repository(tmp_path / "repo"), "--sealed-tests", "on")
+    assert any("Sealed tests need the standard plan" in warning for warning in setup["warnings"]), setup
 
 
 def test_policy_is_off_without_git_and_can_change_until_sealed(forge, capsys, tmp_path):
@@ -475,6 +529,14 @@ def test_a_sealed_plan_keeps_its_policy(forge, capsys, project):
                            "--target-dir", project.target, "--sealed-tests", "off")
     assert status == 0 and setup["sealed_tests"]["policy"] == "required", setup
     assert "stay required" in setup["warnings"][0] and config(project)["sealed_tests"]["commitment"]
+
+
+def test_admission_reads_the_seal_from_the_given_target(forge, capsys, project, tmp_path):
+    assert seal(forge, capsys, project)[0] == 0
+    data = config(project)
+    data["sealed_tests"]["target_dir"] = str(tmp_path / "removed-worktree")
+    save_config(project, data)
+    assert implement_setup(forge, capsys, project)["sealed_tests"] == {"commitment": data["sealed_tests"]["commitment"]}
 
 
 def test_auto_policy_checks_depth_before_git_and_survives_missing_git(forge, monkeypatch, tmp_path):

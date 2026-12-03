@@ -121,8 +121,23 @@ def report(kind):
     return "reports/cosmic-ray.jsonl", "\n".join(lines) + "\n"
 
 
+def built(forge, text, lines):
+    """Listed mutants with the file, lines and compile result `build` gives each."""
+    return [{**item, **dict(zip(("source", "mutated", "compiles"), forge.mutants.build(text, item)))}
+            for item in forge.mutants.mutants(text, lines)]
+
+
+def symlinks_work(folder):
+    try:
+        (folder / "probe-link").symlink_to(folder, target_is_directory=True)
+    except OSError:
+        return False
+    (folder / "probe-link").unlink()
+    return True
+
+
 def test_mutants_change_only_the_given_lines(forge):
-    found = forge.mutants.mutants(PRICING + "label = f\"{1 < 2}\"\nname = 'é'; flag = a < b; n = 5\n", {2, 3, 5, 6})
+    found = built(forge, PRICING + "label = f\"{1 < 2}\"\nname = 'é'; flag = a < b; n = 5\n", {2, 3, 5, 6})
     assert {(item["line"], item["operator"], item["mutated"].strip()) for item in found} == {
         (2, "condition", "if not (member and total >= 100):"), (2, "boolean", "if member or total >= 100:"),
         (2, "compare", "if member and total > 100:"), (2, "constant", "if member and total >= 101:"),
@@ -130,8 +145,8 @@ def test_mutants_change_only_the_given_lines(forge):
         (6, "compare", "name = 'é'; flag = a <= b; n = 5"), (6, "constant", "name = 'é'; flag = a < b; n = 6"),
     }
     assert all(item["original"] == PRICING.splitlines()[item["line"] - 1] for item in found if item["line"] < 5)
-    assert all(compile(item["source"], "<mutant>", "exec") for item in found)
-    assert forge.mutants.mutants("ready = not done and count == 0\n", {1})[0]["mutated"] == "ready = done and count == 0"
+    assert all(item["compiles"] and compile(item["source"], "<mutant>", "exec") for item in found)
+    assert built(forge, "ready = not done and count == 0\n", {1})[0]["mutated"] == "ready = done and count == 0"
     with pytest.raises(SyntaxError):
         forge.mutants.mutants("def broken(:\n", {1})
 
@@ -139,15 +154,18 @@ def test_mutants_change_only_the_given_lines(forge):
 def test_mutants_skip_annotations_guards_and_f_strings_and_count_lines_like_python(forge):
     text = ("def check(x: Literal[1] = 1) -> Literal[True]:\n    return f\"{x + 1}\"\n\f\n"
             "if __name__ == '__main__':\r\n    check(2)\n")
-    found = forge.mutants.mutants(text, set(range(1, 6)))
+    found = built(forge, text, set(range(1, 6)))
     assert [(item["line"], item["operator"], item["mutated"].strip()) for item in found] == [
         (1, "constant", "def check(x: Literal[1] = 2) -> Literal[True]:"), (2, "return", "return None"),
         (5, "constant", "check(3)")]
 
 
-def test_mutants_that_do_not_compile_are_discarded(forge, monkeypatch):
+def test_mutants_are_listed_before_they_are_built(forge, monkeypatch):
     monkeypatch.setattr(forge.mutants, "_edits", lambda source, tree: iter([(8, 9, "===", "compare"), (10, 11, "2", "constant")]))
-    assert [item["mutated"] for item in forge.mutants.mutants("return_ = 1\n", {1})] == ["return_ = 2"]
+    listed = forge.mutants.mutants("return_ = 1\n", {1})
+    assert all("source" not in item and "mutated" not in item for item in listed)
+    assert [(item["mutated"], item["compiles"]) for item in built(forge, "return_ = 1\n", {1})] == [
+        ("return_ === 1", False), ("return_ = 2", True)]
 
 
 def test_strong_tests_pass_and_the_record_follows_review_map_v1(forge, capsys, project):
@@ -251,8 +269,10 @@ def test_report_paths_and_rows_are_checked(forge, capsys, project, tmp_path):
     (project.target / "node_modules").mkdir()
     status, result = gate(forge, capsys, project, "--report", "../outside.json", suite=[sys.executable, "-c", "pass"])
     assert status == 1 and "relative to the target" in result["error"], result
-    status, result = gate(forge, capsys, project, "--report", "node_modules/report.json", suite=[sys.executable, "-c", "pass"])
-    assert status == 1 and result["error_code"] == "mutation-report-invalid", result
+    if symlinks_work(tmp_path):  # Without symlink rights node_modules is left out of the copy instead of linked.
+        status, result = gate(forge, capsys, project, "--report", "node_modules/report.json",
+                              suite=[sys.executable, "-c", "pass"])
+        assert status == 1 and result["error_code"] == "mutation-report-invalid", result
     name, content = report("stryker")
     (tmp_path / "tool.py").write_text(TOOL)
     (tmp_path / "report.src").write_text(content.replace('"Survived"', '"Weird"'))
@@ -301,16 +321,81 @@ def test_changed_lines_follow_renames_whatever_the_diff_settings(forge, tmp_path
         "src/moved.py": {2, 8}, "src/new.py": {1, 2}}
 
 
-def test_the_copy_holds_ignored_files_but_not_env_files(forge, capsys, project):
+def test_changed_lines_skip_merged_upstream_and_generated_files(forge, tmp_path):
+    target = sealed_tests.repository(tmp_path / "repo")
+    git(target, "branch", "upstream")
+    (target / "src/plan.py").write_text("planned = 1\n")
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "plan")  # The seal's base is a branch commit upstream lacks.
+    base = git(target, "rev-parse", "HEAD")
+    (target / "src/new.py").write_text("first = 1\nsecond = 2\n")
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "feature")
+    git(target, "checkout", "-q", "upstream")
+    (target / "src/extra.py").write_text("extra = 1\n")
+    (target / "src/labels.py").write_text("def normalize(value):\n    return value.lower()\n")
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "upstream")
+    git(target, "checkout", "-q", "-")
+    git(target, "merge", "-q", "--no-edit", "upstream")
+    (target / "src/new.py").write_text("first = 1\nsecond = 3\n")
+    (target / "src/schema_pb2.py").write_text("# Generated by the protocol buffer compiler.  DO NOT EDIT!\nvalue = 1\n")
+    (target / "src/view.vue").write_text("<template><p>{{ total }}</p></template>\n")
+    archive = forge.sealed.Archive(canary="", files={}, folders=[], run=[], threshold=0.6, base=base)
+    assert forge.mutation.changed_lines(target / "plan", target, archive) == {"src/new.py": {1, 2}, "src/view.vue": {1}}
+    forge.mutation._mark(target, ["src/view.vue", "src/new.py"])
+    assert (target / "src/view.vue").read_text() == "<template><p>{{ total }}</p></template>\n"
+    assert (target / "src/new.py").read_text().endswith("# forge mutation control\n")
+
+
+def test_the_copy_holds_ignored_and_tracked_env_files_and_kept_variables(forge, capsys, project, monkeypatch):
     build(forge, capsys, project, STRONG + (
-        "\n    def test_generated(self):\n        import os\n        from src._version import VERSION\n"
-        "        self.assertEqual(VERSION, '1')\n        self.assertFalse(os.path.exists('.env'))\n"))
+        "\n    def test_environment(self):\n        import os\n        from src._version import VERSION\n"
+        "        self.assertEqual(VERSION, '1')\n        self.assertFalse(os.path.exists('.env'))\n"
+        "        self.assertTrue(os.path.exists('.env.example'))\n"
+        "        self.assertEqual(os.environ.get('FORGE_TEST_TOKEN'), 'kept')\n"))
     with (project.target / ".gitignore").open("a") as ignore:
         ignore.write("src/_version.py\n.env\n")
     (project.target / "src/_version.py").write_text("VERSION = '1'\n")
     (project.target / ".env").write_text("FORGE_TEST_TOKEN=do-not-copy\n")
+    (project.target / ".env.example").write_text("FORGE_TEST_TOKEN=\n")
+    git(project.target, "add", ".env.example")
+    monkeypatch.setenv("FORGE_TEST_TOKEN", "kept")
     status, result = gate(forge, capsys, project)
+    assert status == 1 and result["error_code"] == "mutation-baseline-failed", result
+    assert "FORGE_TEST_TOKEN" in result["dropped_env"] and "--keep-env" in result["error"]
+    status, result = gate(forge, capsys, project, "--keep-env", "FORGE_TEST_TOKEN")
     assert status == 0 and result["outcome"] == "passed", result
+    assert receipt(project)["kept_env"] == ["FORGE_TEST_TOKEN"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX interpreter path")
+def test_virtual_environments_stay_out_and_run_from_the_target(forge, capsys, project):
+    build(forge, capsys, project, STRONG + (
+        "\n    def test_no_environment(self):\n        import os\n        self.assertFalse(os.path.exists('.venv'))\n"))
+    interpreter = project.target / ".venv/bin/python"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.symlink_to(sys.executable)
+    (project.target / ".venv/.gitignore").write_text("*\n")  # As uv and virtualenv write it.
+    status, result = gate(forge, capsys, project, suite=[".venv/bin/python", "-m", "unittest", "discover", "-s", "tests"])
+    assert status == 0 and result["outcome"] == "passed", result
+    assert receipt(project)["command"][0] == ".venv/bin/python"
+
+
+def test_links_the_copy_cannot_make_become_notes(forge, capsys, project, monkeypatch):
+    build(forge, capsys, project, STRONG)
+    (project.target / "docs").mkdir()
+    try:
+        (project.target / "docs/latest").symlink_to("../src", target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    def refused(*_args, **_kwargs):
+        raise OSError("symlink rights needed")
+
+    monkeypatch.setattr(forge.mutation.Path, "symlink_to", refused)
+    status, result = gate(forge, capsys, project, "--estimate")
+    assert status == 0 and any(note.startswith("Link left out of the copy: docs/latest") for note in result["copy_notes"]), result
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX signals")

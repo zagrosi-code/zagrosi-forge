@@ -179,6 +179,9 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
             target = _storage.resolve_path(args.target_dir or os.getcwd())
             if policy := sealed.default_policy(choice or "auto", config["depth_mode"], target):
                 config["sealed_tests"] = {"policy": policy}
+        elif choice == "on":
+            warnings.append("Sealed tests stay off: plan-setup turns them on only for a plan it drafts, "
+                            "not a detached or already written one.")
         _storage.write_json(config_path, config)
     elif choice in {"on", "off"}:
         warnings.extend(sealed.change_policy(config_path, config, choice, planning_dir))
@@ -285,7 +288,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
     if progress["state"] in {"invalid_index", "no_index"}:
         return _output.print_json({"success": False, "section_progress": progress}, 1)
 
-    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile)
+    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
     if not admission["success"]:
         return _output.print_json({**admission, "error": "Forge planning admission failed; finish zagrosi-plan before implementation."}, 1)
 
@@ -392,7 +395,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
     planning_dir = sections_dir.parent
     state = _state.load_implementation_state(planning_dir)
     target_dir = mutable_inputs.target_directory(planning_dir, getattr(args, "target_dir", None))
-    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile)
+    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
     if not admission["success"]:
         return _output.print_json({**admission, "error": "Forge planning admission failed; finish zagrosi-plan before recording implementation."}, 1)
     progress = _sections.check_section_progress(planning_dir)

@@ -44,7 +44,8 @@ Keep sealed folders out of formatters and rewriting hooks. Teams share seals wit
 ## Finish order
 
 Follow it before Implement's integration capture. Every source change makes the
-receipts stale, so after any change rerun steps 2 to 4 in order.
+receipts stale, so after any change rerun the sealed run, the integration capture
+and the mutation gate, in that order; the review is not repeated.
 
 1. Record every section, then reveal:
    `sealed-tests reveal --planning-dir "{planning_dir}" --target-dir "{target_dir}"`.
@@ -55,9 +56,13 @@ receipts stale, so after any change rerun steps 2 to 4 in order.
 3. Capture integration verification and review the whole change; the one fix
    wave fixes code and never edits sealed tests.
 4. `mutation-gate --planning-dir "{planning_dir}" --target-dir "{target_dir}" -- {full test command}`
-   mutates changed lines outside tests in a copy of the target. `--estimate`
-   projects the time; run it in the background or with a longer shell timeout.
-   Leave source-byte checks, such as hash or manifest tests, out of the command.
+   mutates changed lines outside tests and generated files in a copy of the
+   target, counting from the seal's base or the newest upstream merge since.
+   `--estimate` projects the time; run it in the background or with a longer
+   shell timeout. Leave source-byte checks, such as hash or manifest tests, out
+   of the command. The copy holds no virtual environment, so run Python through
+   the target's interpreter (`.venv/bin/python -m pytest`), and drops variables
+   named like secrets unless `--keep-env NAME` passes one.
    For other languages, or after `mutation-untested`, pass the project's tool and
    its report, for example
    `--report reports/mutation/mutation.json -- npx stryker run --reporters json --mutate={changed_ranges}`
@@ -78,9 +83,10 @@ which the plan keeps, and the Finish summary names each reseal.
 The seal is tamper-evident and leak-detecting, not secret: an agent with your
 file access can read Git objects. The commitment catches an edited archive or
 plan record, and `implement-setup` pins the seal so a dropped record fails too;
-the canary, sealed folder and history checks catch copies; reveal waits until
-every section is recorded; the gates catch edited or added sealed tests and a
-missing, failed or stale run. The guard refuses common selection options; step 2
+the canary, sealed folder and history checks catch copies before the first
+reveal (later reveals skip review and verification records, which quote the
+tests); reveal waits until every section is recorded; the gates catch edited or
+added sealed tests, test-runner caches aside, and a missing, failed or stale run. The guard refuses common selection options; step 2
 covers configuration that skips tests. The mutation gate checks which mutants
 ran on the current change; their statuses are local evidence, like other receipts.
 
