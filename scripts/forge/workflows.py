@@ -345,6 +345,9 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
             compatibility.activate(planning_dir, target_dir, selected)
         mutable_inputs.prepared_contract(planning_dir, target_dir)
         if not state_path.exists():
+            if repo.get("available"):
+                # Finish's whole-change review diffs from here (skills/zagrosi-implement/references/finish-review.md).
+                state["start"] = {"commit": repo["head"], "branch": repo["branch"], "dirty": repo["dirty_files"]}
             _storage.write_json(state_path, state)
         _storage.write_json(config_path, config)
     if payload["success"] and selected:

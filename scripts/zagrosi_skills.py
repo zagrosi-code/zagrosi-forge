@@ -158,13 +158,13 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 # BEGIN RUNTIME MANIFEST
 RUNTIME_MANIFEST = {
     "forge/__init__.py": "f6b2a10e6ee7118cac49c823f53216f5952058d206db18bf681db53864afa73f",
-    "forge/actions.py": "bd3d752e46851ce08c38e0a117c61da93e72cf818cd659251d835eec13e347a9",
+    "forge/actions.py": "a91d847c56a610c0d13deefc88db8c3c7b671184e849ce414b5d8a111070fa65",
     "forge/artifacts.py": "a3aa143c22b20418a312343adacc9de5b898b01ce30c07fd745a708ad96eb4b3",
     "forge/authority.py": "dc3b592eeb2deba8e5778887f68c1435c4b04a7b215bc6b7f028c8a995563b41",
     "forge/build_measurements.py": "6ff2d3ac787003271ddfdc51e29d17836498d75947663bbd05ebd77299e76fa8",
     "forge/capabilities.py": "ebef1571dc7a3c2a2ea5a2559270e4fda63effc0aedfcd69e732332df1d1b10a",
     "forge/child_process.py": "eb9d2fc2a5b629a6d6fab96940e5c0baa935c78eb5dc2f53effe77eec7dfaf95",
-    "forge/cli.py": "69b44908507b1e3db29318cd599daed903253daffd76425922d50e005b2ba111",
+    "forge/cli.py": "5ec520ef874723cd526c571db7f8f0fc64fb940490be6da4fdc3495a3ac0a64b",
     "forge/codex_config.py": "9df770ee4f828c1664aa9a66beb2ec8ea73da8923ba84257350acfd031414ae9",
     "forge/command_args.py": "46ec41dc6480f0a0ba5220cc4d73044c5f6ddd70d80b5b7af1c0016c9c7fa8d7",
     "forge/compatibility.py": "c9c7159f6605d5f79378db7f3694cda7fbce9020abc6a773483c7aa632b58d4b",
@@ -184,7 +184,7 @@ RUNTIME_MANIFEST = {
     "forge/detached_record.py": "8a4d5725e8312a1e025152e1d35c20c08e1be09c97c326bd31752a9dce935632",
     "forge/detached_setup.py": "9e7f6e329ccd46ba17d8ef39b235668e41bc73ec3205461737a582e4044081f7",
     "forge/detached_state.py": "6a14bff32d2c3d2a93adef7c23a9230b36002db71f8234e04289eeae84fe661e",
-    "forge/diffs.py": "8ee0bd77fb807eeb418c40f30e8c61be10284546433d6c7504376b1f6d239c68",
+    "forge/diffs.py": "b6a89b651a54075455cd15323531ffc6be3f826cbd261065b4f031534e68c607",
     "forge/doctor.py": "f312f65bf653d12d8ce8f16e2e1cfa02e48b6b4a77d28a1c78d636b63cbb7aaf",
     "forge/evaluations.py": "302b70123f249a29d5e15b082b55335be1cc7e1ee5c4ce69514cc41bb2fe93ff",
     "forge/evidence.py": "b162cdd6f77960163dd7b2fc43fa572ccbd723f9777097c60cfdcd7d689c13ae",
@@ -225,11 +225,11 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "f236e0929ae1da8ebbca485e4298dc25595b51d97ebdf261ca69611fa6d72959",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "5c1908eca0d0bceb5803e99d8bd1656c26f7cc93236b923a86aeef0ca9d60f14",
+    "forge/sources.py": "18abd796a83bc0be8c817d6e1884792bc3b35bbea36618184f901b5c43c52669",
     "forge/state.py": "4c47e323d0465be6462d2c7428267cfbdacd07670eed1f4405081ce97db55a2f",
     "forge/state_first.py": "59b50fbb8eb5918b4dae6c125b56947404963f2fdcf3a293957adc1b0c12b7d3",
     "forge/status.py": "126e385d1d9bf0281409c181f08fb4ebafd0fb613b12f392786c9bebd95357b7",
-    "forge/storage.py": "fc7100b6437c556a324793079a4cee264d2b92344b2226d222cfa4a3fc4d8c4c",
+    "forge/storage.py": "08d0c4be275e78e26ba93a788a8807ed5e5dc1d648a5fb32e3802e6c40bd2a6b",
     "forge/team.py": "4ca07e16ba3aa1d3f58cd6f0fcf415829df4cb91524538bda20d96bf459e1713",
     "forge/team_cli.py": "d8c11f0c57365472e36aea3aef483db3c1329ae2a6fb3cd96e0cac0d5bb02acd",
     "forge/team_config.py": "e4581da413b707678f430dd57cf82743564e47d41260dcdad937130f052eab39",
@@ -245,11 +245,21 @@ RUNTIME_MANIFEST = {
     "forge/validation.py": "cf7e01e88c9b563dbc2f4f753c06e10c0f1b865f6b64ec2849db9f3d201c8224",
     "forge/verification.py": "3219445b580dde839e1e5b8febf314f383bbe406383d9258de1088e5100fa586",
     "forge/verification_allowance.py": "a380e9271095e919b98ecd24d77e68e01e252897e613190810db6e09ef050c28",
-    "forge/workflows.py": "dc29e525b02830301f1b7305cd24a6844ef216018cf57d3a3ebff2a82472cd93"
+    "forge/workflows.py": "6f52de0d755a8612aa78b286c7fd0c2ca7c71298181e2ef2f9c0e3f4622059bf"
 }
 # END RUNTIME MANIFEST
 
 _runtime = None
+
+
+def selects_handoff(raw_args: list[str]) -> bool:
+    """Whether argparse would run implement-evidence-handoff: top-level options take no values."""
+    for index, arg in enumerate(raw_args):
+        if arg == "--":
+            return raw_args[index + 1:index + 2] == ["implement-evidence-handoff"]
+        if not arg.startswith("-"):
+            return arg == "implement-evidence-handoff"
+    return False
 
 
 def exact_handoff_cli_shape(raw_args: list[str]) -> bool:
@@ -271,13 +281,14 @@ def load_runtime():
     if _runtime is None:
         package = bootstrap(RUNTIME_MANIFEST, Path(__file__).absolute(), __name__ + "_runtime")
         package.exact_handoff_cli_shape = exact_handoff_cli_shape
+        package.selects_handoff = selects_handoff
         _runtime = package
     return _runtime
 
 
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
-    handoff = "implement-evidence-handoff" in raw_args
+    handoff = selects_handoff(raw_args)
     if handoff and not exact_handoff_cli_shape(raw_args):
         return 2
     try:
