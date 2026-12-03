@@ -377,6 +377,17 @@ def _implement_postflight_report(
             "pending_sections": recording_status["pending_sections"],
             "message": "Retry completion recording to resolve pending or failed postflight checks.",
         }))
+    if final and recording_status["unproven_sections"]:
+        progress_path = planning_dir / "implementation" / "forge-progress.json"
+        gates.append(_gates.direct_gate("unproven-sections", False, {
+            "findings": [_quality.finding("high", f"section-{entry['outcome']}", _output.unproven_summary(section, entry),
+                                          progress_path, f"Ask the user to rule: {_state.RULING}.").to_dict()
+                         for section, entry in recording_status["unproven_sections"].items()],
+            "message": "Blocked and disputed sections are unproven: report them first and claim only recorded sections done.",
+        }))
+        # An unproven plan never reaches Finish, so its recorded work still faces Finish's test-integrity scan.
+        if (scan := integrity.postflight_report(planning_dir, target_dir)) is not None:
+            gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
     return _gates.flight_payload(
         phase="implement",
         stage="postflight",

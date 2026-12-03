@@ -6,6 +6,7 @@ import hashlib
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
+import math
 import re
 import shlex
 import stat
@@ -63,6 +64,10 @@ def _archive_receipts(planning: Path, paths) -> None:
             storage.write_bytes(archive, raw)
 
 
+def _argv(command) -> bool:
+    return isinstance(command, list) and bool(command) and all(isinstance(value, str) and value for value in command)
+
+
 def result_error(result) -> str | None:
     if not isinstance(result, dict) or result.get("version") != 1:
         return "Legacy verification has no explicit outcome; record an attestation, inspection, or captured result."
@@ -70,8 +75,7 @@ def result_error(result) -> str | None:
         return f"Verification outcome is {result.get('outcome', 'unknown')}, not passed."
     source = result.get("source")
     if source == "captured":
-        command = result.get("command")
-        if type(result.get("exit_code")) is not int or result["exit_code"] != 0 or not isinstance(command, list) or not command or not all(isinstance(value, str) and value for value in command):
+        if type(result.get("exit_code")) is not int or result["exit_code"] != 0 or not _argv(result.get("command")):
             return "Captured verification requires a command and exit code zero."
     elif source in ("attestation", "inspection"):
         evidence = result.get("evidence")
@@ -82,9 +86,9 @@ def result_error(result) -> str | None:
     return None
 
 
-def _receipt_status(receipt, planning_dir: Path, target_dir: Path,
-                    section: str | None = None) -> tuple[str | None, list[str] | None]:
-    if error := result_error(receipt):
+def _receipt_status(receipt, planning_dir: Path, target_dir: Path, section: str | None = None,
+                    *, outcome_error=result_error) -> tuple[str | None, list[str] | None]:
+    if error := outcome_error(receipt):
         return error, None
     try:
         previous = receipt.get("snapshot")
@@ -117,6 +121,31 @@ def _receipt_status(receipt, planning_dir: Path, target_dir: Path,
 
 def receipt_error(receipt, planning_dir: Path, target_dir: Path, section: str | None = None) -> str | None:
     return _receipt_status(receipt, planning_dir, target_dir, section)[0]
+
+
+def _failure_error(result) -> str | None:
+    """Only a captured run shows that a check fails; manual evidence cannot."""
+    if not isinstance(result, dict) or result.get("version") != 1 or result.get("source") != "captured":
+        return "Cite a receipt captured by implement-verify; manual evidence cannot show that a check fails."
+    if result.get("outcome") not in {"failed", "timed_out"}:
+        return f"Verification outcome is {result.get('outcome', 'unknown')}, not failed or timed_out."
+    exit_code, seconds = result.get("exit_code"), result.get("seconds")
+    if not _argv(result.get("command")) or type(exit_code) is not int:
+        return "A failing capture needs a command and an exit code; capture it again."
+    if result["outcome"] == "timed_out":
+        # _capture stores 124 and the elapsed seconds for a run it stopped at its timeout.
+        if exit_code != 124 or type(seconds) not in (int, float) or not (math.isfinite(seconds) and seconds > 0):
+            return "A timed-out capture needs exit code 124 and its elapsed seconds; capture it again."
+    # child_process reports 125 for a pass whose descendants escaped cleanup, 127 for a command that never
+    # started and 130 for a cancelled run: none is the check's own verdict.
+    elif exit_code in (0, 125, 127, 130):
+        return "A failed capture needs the check's own nonzero exit code; capture it again."
+    return None
+
+
+def failing_receipt_error(receipt, planning_dir: Path, target_dir: Path, section: str) -> str | None:
+    """Why a receipt cannot show that this section's check fails against current inputs, or None."""
+    return _receipt_status(receipt, planning_dir, target_dir, section, outcome_error=_failure_error)[0]
 
 
 def section_result(args, planning_dir: Path, target_dir: Path) -> dict:
@@ -197,6 +226,171 @@ def integration_report(planning_dir: Path, target_dir: Path) -> dict:
                and receipt.get("source") == "captured" and "seconds" in receipt else {})}
 
 
+REDACTED = "[REDACTED]"
+# Keys print with real or escaped line breaks (`\n`, or `\\n` for JSON inside JSON), on one line with spaces as
+# `echo $KEY` does, sometimes behind a line prefix such as pytest's `E   + ` or a container name, and the tail
+# limit can cut them at either end. A cut that lands inside the prefix of the first kept line, a prefix that
+# changes from line to line, or under 16 characters of body after a cut end still leaves that part.
+_BREAK = r"(?:\r?\n|(?:\\{1,2}r)?\\{1,2}n)"
+_LABEL = r"[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
+_BEGIN = rf"(?:^(?P<prefix>[^\r\n]*?))?-----BEGIN {_LABEL}"
+_NEXT_LINE = rf"{_BREAK}(?:(?P=prefix))?[ \t]*+"
+_KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
+             rf"(?={_BREAK}|\Z))")
+_BODY_LINE = rf"(?>{_NEXT_LINE}[A-Za-z0-9+/=]{{16,}}+[ \t]*+(?={_BREAK}|\Z))"
+# Unexpanded variables, template fields and empty markers explain a failure; they are never secrets.
+_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|\{\{.*\}\}|<[^<>]*>|(?i:undefined|null|nil|none)")
+_AUTHORIZATION = re.compile(r"(?i)(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:proxy-)?authorization\\?[\"']?[ \t]*"
+                            r"(?P<separator>[:=])[ \t]*\\?[\"']?(?:(?P<scheme>[a-z][\w-]*)[ \t]+)?(?P<credential>[^\s\"'\\,;]+)")
+
+
+def _authorization(match: re.Match) -> str:
+    credential = match["credential"]
+    if (credential == REDACTED or len(credential) < 8 or _PLACEHOLDER.fullmatch(credential)
+            or (match["separator"] == ":" and not match["scheme"] and credential.isalpha() and credential.islower())):
+        return match[0]
+    return match[0][:match.start("credential") - match.start()] + REDACTED
+
+
+_SECRETS = [
+    (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_NEXT_LINE}-----END {_LABEL}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
+    (re.compile(rf"-----BEGIN {_LABEL}[ \t]++[A-Za-z0-9+/=]{{16,}}+(?:[ \t]++[A-Za-z0-9+/=]++)*+[ \t]++-----END {_LABEL}"),
+     REDACTED),
+    (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_BODY_LINE}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
+    (re.compile(rf"^(?P<prefix>[^\r\n]{{0,64}}?[ \t]*+)(?>[A-Za-z0-9+/=]++[ \t]*+{_BREAK}(?P=prefix))+-----END {_LABEL}",
+                re.MULTILINE), rf"\g<prefix>{REDACTED}"),
+    (_AUTHORIZATION, _authorization),
+    (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
+    (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
+    (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
+    (re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}"
+                r"|sk-[\w-]{20,}|[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|A(?:KI|SI)A[A-Z0-9]{16}|AIza[\w-]{35}"
+                r"|npm_[A-Za-z0-9]{20,}|pypi-[\w-]{20,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*"
+                r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII), REDACTED),
+]
+# `name=value`, `"name": "value"` and `name: value` pairs; the name decides, and values need 8+ characters.
+_ASSIGNMENT = re.compile(r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]*)(?P<close>\\?[\"'])?[ \t]*"
+                         r"(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*", re.ASCII)
+_QUOTED = re.compile(r"(?P<quote>[\"'])(?P<value>(?:(?!(?P=quote))[^\\\r\n]|\\[^\r\n])*)")
+_ESCAPED = re.compile(r"\\(?P<quote>[\"'])(?P<value>(?:[^\\\r\n]|\\(?!(?P=quote)))*)")
+_BARE = re.compile(r"(?:[^\s\"'`\\&;,]|[&;,](?![A-Za-z_][\w.-]*=))+", re.ASCII)
+_OWN_LINE = re.compile(r"[ \t]*(?:(?:-|export)[ \t]+)?")
+_LINE_VALUE_END = re.compile(r"(?<![ \t])[ \t]++(?:#|\(|[A-Za-z_][\w.-]*=)", re.ASCII)
+_PATH = re.compile(r"(?:~|\.\.?)?(?:/[\w.@+-]+)+/?")
+# Traceback source such as `token = get_token(client)` or `os.environ["TOKEN"]`: calls and subscripts that close.
+_CODE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:(?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])(?:\.[A-Za-z_]\w*)*)+")
+_OPENING = re.compile(r"([\"'])-{0,2}\Z")
+_NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+_SECRET_STEMS = ("CREDENTIAL", "PASSPHRASE", "PASSWD", "PASSWORD", "SECRET")
+_KEY_QUALIFIERS = ("ACCESS", "ACCOUNT", "ADMIN", "API", "APP", "AUTH", "CLIENT", "CRYPTO", "DECRYPTION", "DEPLOY",
+                   "ENCRYPTION", "FERNET", "HMAC", "JWT", "LICENSE", "MASTER", "PRIVATE", "ROOT", "SECRET", "SECURITY",
+                   "SERVER", "SERVICE", "SESSION", "SHARED", "SIGNING", "STORAGE", "SUBSCRIPTION", "WEBHOOK", "WRITE")
+_NOT_SECRET_LAST = {"ARN", "AT", "COUNT", "DATE", "DIR", "DIRECTORY", "ENABLED", "ENDPOINT", "ENV", "ERROR", "EXCEPTION",
+                    "EXPIRES", "EXPIRY", "FIELD", "FILE", "FOLDER", "FORMAT", "HEADER", "HOST", "ID", "LENGTH", "LIMIT",
+                    "LOCATION", "MODE", "NAME", "ON", "PATH", "PORT", "PREFIX", "PROVIDER", "REF", "REGION", "SIZE",
+                    "TIME", "TIMESTAMP", "TTL", "TYPE", "URI", "URL", "USER", "USERNAME", "VAR", "VERSION", "WARNING"}
+_FILE_SUFFIXES = {"c", "cfg", "conf", "cpp", "cs", "css", "env", "go", "h", "html", "ini", "java", "js", "json", "jsx",
+                  "kt", "lock", "log", "md", "mjs", "php", "py", "rb", "rs", "sh", "sql", "toml", "ts", "tsx", "txt",
+                  "xml", "yaml", "yml"}
+# File locations such as `auth.py:42` or `config/sa.json`, and attribute chains such as `user.auth_token`.
+_LOCATION = re.compile(rf"(?:[\w.@+-]*/)*[\w.@+-]+\.(?:{'|'.join(sorted(_FILE_SUFFIXES))})(?::\d+)*", re.ASCII)
+_ATTRIBUTES = re.compile(r"(?:[a-z_][a-z0-9_]*|[A-Z_][A-Z0-9_]*)(?:\.(?:[a-z_][a-z0-9_]*|[A-Z_][A-Z0-9_]*))+")
+# The tail limit can cut a secret's name off; a first word that still holds a long value or a token goes too.
+_CUT_PAIR = re.compile(r"[\w.-]*(?:=\\?[\"']?|\\?[\"'][ \t]*:[ \t]*\\?[\"'])(?P<value>[^\s\"'\\=][^\s\"'\\]{7,})", re.ASCII)
+_CUT_TOKEN = re.compile(r"(?:(?=\S*[A-Za-z])(?=\S*[0-9])[A-Za-z0-9_+/-]{20,}=*|[\w-]*\.eyJ[\w-]{5,}\.[\w-]*)(?=\s|\Z)",
+                        re.ASCII)
+# A tail that starts inside a key keeps none of its header, and none of its footer when the command stopped before
+# printing it: a partial first line, base64 lines behind one repeated prefix, then any footer. The first full line
+# needs 40+ characters that mix cases and digits, which hex digests and words alone on a line do not.
+_CUT_LINE_END = rf"[ \t]*+(?={_BREAK}|[\"'\\]|\Z)"
+_CUT_KEY = re.compile(
+    rf"(?:[^\r\n]*?[ \t])?[A-Za-z0-9+/=]*+{_BREAK}(?P<prefix>[^\r\n]{{0,64}}?)(?=[A-Za-z0-9+/=]*?[a-z])"
+    rf"(?=[A-Za-z0-9+/=]*?[A-Z])(?=[A-Za-z0-9+/=]*?[0-9])[A-Za-z0-9+/=]{{40,}}+{_CUT_LINE_END}"
+    rf"(?:{_BREAK}(?P=prefix)[A-Za-z0-9+/=]{{16,}}+{_CUT_LINE_END})*+"
+    rf"(?:(?:{_BREAK}(?P=prefix)[A-Za-z0-9+/=]++)?{_BREAK}(?P=prefix)[ \t]*+-----END {_LABEL})?")
+
+
+def _secret_name(name: str) -> bool:
+    words = [word.upper() for word in _NAME_WORD.findall(name)]
+    if words[-2:] == ["SECRET", "ID"]:  # Vault AppRole's credential
+        return True
+    if (not words or words[-1] in _NOT_SECRET_LAST
+            or ("." in name and name.rpartition(".")[2].lower() in _FILE_SUFFIXES)):
+        return False
+    last = words[-1]
+    key = last.endswith("KEY") and (last[:-3].endswith(_KEY_QUALIFIERS)
+                                    or (last == "KEY" and len(words) > 1 and words[-2].endswith(_KEY_QUALIFIERS)))
+    return (key or last in {"AUTH", "PAT"} or (len(words) > 1 and (last == "PASS" or "PWD" in words))
+            or any(word.endswith("TOKEN") or any(stem in word for stem in _SECRET_STEMS) for word in words))
+
+
+def _value_span(text: str, match: re.Match, own_line: bool) -> tuple[int, int, bool]:
+    """Return where a pair's value starts and ends, and whether it was unquoted."""
+    start, name = match.end(), match.start("name")
+    line_end = text.find("\n", start)
+    # Windows output ends its lines with \r\n; the \r stays with the line ending.
+    line_end = len(text) if line_end < 0 else line_end - text.endswith("\r", 0, line_end)
+    opening = _OPENING.search(text, max(0, name - 3), name)
+    if opening and not match["close"] and not match["colon"]:
+        # A quoted `NAME=value`, as in `-e "PASSWORD=..."` or `'--password=...'`, runs to its closing quote.
+        end = text.find(opening[1], start, line_end)
+        end = line_end if end < 0 else end
+        return start, end - 1 if text[start:end].endswith("\\") else end, False
+    if quoted := _QUOTED.match(text, start) or _ESCAPED.match(text, start):
+        return quoted.start("value"), quoted.end("value"), False
+    end = bare.end() if (bare := _BARE.match(text, start)) else start
+    if own_line:
+        # A pair on its own line, as in `env` or YAML output, may hold spaces up to a comment, a note in
+        # parentheses or the next pair.
+        stop = _LINE_VALUE_END.search(text, start, line_end)
+        end = stop.start() if stop else line_end
+    return start, start + len(text[start:end].rstrip().rstrip(",;)]}>")), True
+
+
+def _redact_assignments(text: str) -> str:
+    parts, done, position = [], 0, 0
+    while match := _ASSIGNMENT.search(text, position):
+        position = match.end()
+        if not _secret_name(match["name"]):
+            continue
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        own_line = _OWN_LINE.fullmatch(text, line_start, match.start("name")) is not None
+        start, end, bare = _value_span(text, match, own_line)
+        value = text[start:end]
+        if (len(value) < 8 or text.startswith(REDACTED, start) or _PLACEHOLDER.fullmatch(value)
+                or (_PATH.fullmatch(value) and "." in value.rpartition("/")[2]) or _LOCATION.fullmatch(value)
+                # `token: expected a JWT` is prose, not a pair.
+                or bare and ((code := _CODE.match(text, start)) and code.end() >= end or _ATTRIBUTES.fullmatch(value)
+                             or match["colon"] and not own_line and value.isalpha() and value.islower())):
+            continue
+        parts += [text[done:start], REDACTED]
+        done = position = end
+    return "".join(parts) + text[done:]
+
+
+def redact(text: str, *, cut: bool = False) -> str:
+    """Replace secrets in captured output with a marker; deterministic and idempotent, and only secrets change,
+    so line endings stay as captured.
+
+    `cut` says the text is a tail whose start the output limit removed.
+    """
+    if cut and (key := _CUT_KEY.match(text)):
+        text = REDACTED + text[key.end():]
+    for _ in range(4):
+        previous = text
+        for pattern, replacement in _SECRETS:
+            text = pattern.sub(replacement, text)
+        text = _redact_assignments(text)
+        if text == previous:
+            break
+    if cut:
+        if (pair := _CUT_PAIR.match(text)) and not pair["value"].startswith(REDACTED):
+            return text[:pair.start("value")] + REDACTED + text[pair.end("value"):]
+        if token := _CUT_TOKEN.match(text):
+            return REDACTED + text[token.end():]
+    return text
+
+
 def _capture(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None) -> dict:
     """Run one explicit argv; env adds variables to the inherited environment."""
     from .child_process import execute
@@ -207,7 +401,8 @@ def _capture(command: list[str], target: Path, timeout: float, env: dict[str, st
             "started_at": started.isoformat(), "finished_at": datetime.now(timezone.utc).isoformat(),
             "command": command, "exit_code": result["returncode"],
             "outcome": "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed",
-            "stdout_tail": result["stdout"], "stderr_tail": result["stderr"],
+            "stdout_tail": redact(result["stdout"], cut=result.get("stdout_truncated", False)),
+            "stderr_tail": redact(result["stderr"], cut=result.get("stderr_truncated", False)),
             **{key: result[key] for key in ("seconds", "stdout_bytes", "stderr_bytes", "stdout_truncated", "stderr_truncated", "termination_error") if key in result}}
 
 

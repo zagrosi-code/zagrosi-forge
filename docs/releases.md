@@ -1,12 +1,45 @@
 # Releases
 
-## 0.7.26 — differential check for behavior-preserving cleanup
+## 0.7.27 — differential check for behavior-preserving cleanup
 
 - New `differential-check` helper command. It runs the probes declared in `{planning_dir}/differential-probes.json` on the base and on the change and compares canonicalized results. The base is the merge base with `--base`, by default the default branch; an unchanged tree is refused as proving nothing, and so is a default branch that already holds commits made since implement-setup. Both sides are copies made the way the mutation gate makes them, secrets dropped unless kept with `--keep-env`; in the base copy every path the change touched returns to the base commit. Plan text never runs unseen: the first call lists every probe in full, every example input included, and returns `next_command` with `--approve` and the probes' digest; probes too large to list in full are refused.
 - Two probe kinds: **command probes** (literal argv, stdin and input files; exit code, stdout and stderr compared after declared `paths`, `timestamps`, `addresses` or regex normalizations) and **Python callable probes** (`module:function` with examples or a corpus; without either, up to 100 inputs generated from type hints of primitive and container types, edge samples first, fixed seed). Each probe runs twice on the base, which must agree with itself. A callable whose module or code lies outside the copy is refused before it is imported or called; a result with no comparable state and a probe file that would replace a copy's file are errors.
 - Divergences are findings with a reproducer: the probe and the input, with both results. The record under `implementation/verification/differential.json` claims equivalence only for the exercised inputs it lists, and binds the probes, the base commit and the current sources by digest.
 - When probes are declared, final `postflight --phase implement` adds a `differential-equivalence` gate that fails on a divergence, a probe error, a missing or stale record (probes, base or sources changed), an edited record, or a record whose probes file was deleted.
 - The [cleanup skill](../skills/zagrosi-cleanup/SKILL.md) points to the new [differential check reference](../skills/zagrosi-cleanup/references/differential.md).
+
+No model trials were run for this release.
+
+## 0.7.25 — honest blocked and disputed outcomes
+
+- An ordinary section can now end `blocked`, when something it needs is missing, or `disputed`, when its contract is wrong, instead of done: `implement-progress --stage blocked|disputed --reason "<one line>"` cites `--receipt`, `--requirement` or both. The receipt must be this section's current `implement-verify --section` capture that failed with the check's own nonzero exit, or that `implement-verify` stopped at its timeout (exit 124 with the elapsed seconds), against current inputs; the requirement must be a `REQ-*` the section names. Manual evidence, other paths, stale or passing receipts, exits 125, 127 and 130, which are not the check's verdict, and placeholder or multi-line reasons are refused. The progress event keeps the reason and evidence, including the receipt's SHA-256. State-first and detached plans refuse outcomes.
+- An outcome stands, even after inputs change, until `--stage started` reopens the section; until then that section takes no other progress stage, not even a new outcome, and `implement-record-section` refuses it. A section with required compatibility checks must be activated first, so an outcome never blocks its activation.
+- Unproven sections never count complete. `status`, `next-section`, `implement-setup` and section records list `unproven_sections` with their reasons and evidence and never offer them in `ready_sections`, so a host cannot dispatch them as parallel work. When nothing else is ready, `next_section` still names one, and its entry stops with only the postflight command. Final postflight fails `unproven-sections` with one `section-blocked` or `section-disputed` finding per section and still runs the test-integrity scan. `attest-build` refuses with `unproven-sections`, naming each with its reason. `--pretty` lists them as `Unproven:` lines before other details.
+- [Blocked or disputed](../skills/zagrosi-implement/references/verification.md#blocked-or-disputed) says how to end a section; at Finish, list unproven sections first, claim only recorded sections done and ask the user to rule.
+
+No model trials were run for this release.
+
+## 0.7.24 — redacted receipts, visible index flags
+
+- Verification receipts redact secrets from their stdout and stderr tails before anything is written: private-key blocks (also JSON-escaped, behind a line prefix such as pytest's `E   + `, or cut by the 2,000-byte tail limit), known token formats, `Authorization` and `Bearer` credentials, URL passwords, and `name=value` or `"name": "value"` pairs whose name marks a secret. Failure lines, paths, `file:line` locations, traceback source and values under 8 characters stay, and the same output always redacts the same way.
+- The integrity scan reads the files Git's assume-unchanged or skip-worktree flags hide. A hidden test or config file is a blocking `hidden-index-state` flag that names the command clearing it, and its edits are scanned like any other. Patch-scope lists hidden edits, and Direct refuses to start or record while a test or config file is hidden. Files a sparse checkout leaves out count as hidden too, since an agent can set one up.
+- The README offers Codex and Claude reviews only. Since Google's 2026-06-18 cutoff, free, Google AI Pro and Ultra logins no longer reach the Gemini CLI; Code Assist Standard or Enterprise, Google Cloud and paid API-key logins still do, and `provider-review` still runs them.
+
+No model trials were run for this release.
+
+## 0.7.23 — proof-carrying pull requests
+
+- `attest-build` writes an [in-toto Statement v1](attestations.md) for a finished compact plan to `.forge/evidence/<planning path>.intoto.json`. Its subject is the Git tree without statements, so committing the statement keeps it valid. Its predicate, `https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1` ([schema](../scripts/forge/schemas/forge-evidence-v1.schema.json)), lists:
+  - the requirements and the sections covering each
+  - each section's red runs before its green run, late red runs before integration, green run, review, notes and compatibility mode
+  - the integration run and the Finish rulings with the reviewer's model
+  - the SHA-256 of every planning file and receipt it was lifted from
+
+  Build refuses, each with an error code and the next step, a dirty tree, unfinished sections, a failed or stale integration run, a capture that failed after it, missing rulings, partly committed records, records Git converts on checkout, runs that finish before they start, statement paths Git ignores, planning paths that signing would split, and plans another checkout could not resolve. It warns when a recorded string names the checkout or home folder.
+- `attest-verify` rechecks statements offline: the tree as the only subject, a clean checkout, the schema, real dates and runs that finish after they start, every section built and every requirement covered with none unknown, passing runs, and red runs that failed in order; a capture that never ran (exit 126 or 127) is not red. Where the planning folder is present it rehashes every record and, under the Forge release that built the statement, recollects the predicate. It reads statements as data, refuses repeated keys, `NaN`, out-of-range numbers, nesting past 64 levels and files over 16 MiB, and never runs a recorded command. `--changed-since`, `--predicate-output` and `--require-records` serve CI; `--pretty` lists each statement with its problems, and refusals with their dirty paths or remaining sections.
+- [Attestations](attestations.md) gives a GitHub Actions recipe: pull requests and pushes run the same strict checks, one changed statement each, and print the report on failure; pushes to the default branch sign keylessly with `actions/attest@v4`; consumers check with `gh attestation verify` pinned to the signing workflow and `refs/heads/main`. This repository does not sign its own statements yet.
+- Implement's [Finish](../skills/zagrosi-implement/references/finish-review.md) ends with an attest step when commits are authorized: build, verify and commit the statement after the final postflight.
+- Receipts ignore statements under `.forge/evidence/`, so a statement committed after the integration capture keeps them current.
 
 No model trials were run for this release.
 
