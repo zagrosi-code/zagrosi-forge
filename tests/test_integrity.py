@@ -751,9 +751,11 @@ def test_hidden_index_state_reveals_skip_worktree_edits_and_deletions(forge, cap
         ("threshold-loosened", "pytest.ini"), ("test-deleted", "tests/test_labels.py")], payload
 
 
-def test_hidden_index_state_leaves_a_sparse_checkout_alone(forge, capsys, tmp_path, repo):
+def test_hidden_index_state_counts_tests_a_sparse_checkout_leaves_out(forge, capsys, tmp_path, repo):
+    # An agent can set up a sparse checkout itself, so a test it leaves out is hidden like any other.
     planning = make_plan(tmp_path / "plan")
     git(repo, "sparse-checkout", "set", "src")
     assert not (repo / "tests/test_labels.py").exists()
     code, payload = scan(forge, capsys, planning, repo, "--base", "HEAD")
-    assert code == 0 and payload["flags"] == [], payload
+    assert code == 1 and [(flag["kind"], flag["path"]) for flag in payload["flags"]] == [
+        ("hidden-index-state", "tests/test_labels.py"), ("test-deleted", "tests/test_labels.py")], payload
