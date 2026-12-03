@@ -19,6 +19,7 @@ from . import markdown as _markdown
 from . import models as _models
 from . import output as _output
 from . import pinners as _pinners
+from . import policy as _policy
 from . import sections as _sections
 from . import secure_io as _secure_io
 from . import storage as _storage
@@ -39,7 +40,7 @@ def _record_predecessors(planning_dir, root_fd, config, args):
     if not artifact_payload["success"]:
         raise _models.DetachedImplementationError(
             "incomplete-plan-artifacts",
-            "Forge planning process is incomplete; finish zagrosi-plan before recording implementation.",
+            f"Planning is incomplete; finish {_policy.skill_ref('plan')} before recording implementation.",
             findings=artifact_payload.get("findings", []),
         )
     section = args.section

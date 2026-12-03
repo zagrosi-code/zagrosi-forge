@@ -265,7 +265,7 @@ def review_capabilities(args: argparse.Namespace) -> int:
     }
     recommendations = ["Use the active agent to review every non-trivial plan and implementation section; no separate model CLI is required."]
     if configured_mode == "skip":
-        recommendations.append("Review mode is skip; do not skip review for non-trivial or deep Forge work.")
+        recommendations.append("Review mode is skip; do not skip review for non-trivial or deep work.")
     if configured_mode == "external_llm" and not any(item["available"] for item in external.values()):
         recommendations.append("External review mode is configured but no external CLI candidate was detected; use active-agent review.")
     elif configured_mode == "external_llm":

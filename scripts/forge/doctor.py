@@ -12,11 +12,12 @@ import sys
 from . import CLI_PATH
 from . import hosts as _hosts
 from . import models as _models
+from . import policy as _policy
 from . import quality as _quality
 from . import storage as _storage
 
 
-SKILL_NAMES = ("zagrosi-forge", "zagrosi-project", "zagrosi-plan", "zagrosi-implement", "zagrosi-cleanup", "zagrosi-usertest")
+SKILL_NAMES = tuple(_policy.SKILLS.values())
 
 
 def metadata_object(path: Path, code: str, findings: list) -> dict:
@@ -52,7 +53,7 @@ def claude_metadata_findings(plugin_root: Path) -> list[_models.Finding]:
         if not path.exists():
             continue  # The shared required-file check reports missing metadata.
         metadata = metadata_object(path, f"invalid-claude-{name}-json", findings)
-        expected_name = "zagrosi-forge" if name == "plugin" else "zagrosi"
+        expected_name = _policy.PLUGIN if name == "plugin" else _policy.MARKETPLACE
         if metadata.get("name") != expected_name:
             findings.append(_quality.finding("high", f"claude-{name}-name", f"Claude {name} name must be {expected_name}.", path))
         if name == "plugin":
@@ -60,9 +61,9 @@ def claude_metadata_findings(plugin_root: Path) -> list[_models.Finding]:
                 findings.append(_quality.finding("high", "claude-skill-root", "Claude must use the shared root skills directory.", path))
             continue
         plugins = metadata.get("plugins")
-        entries = [item for item in plugins if isinstance(item, dict) and item.get("name") == "zagrosi-forge"] if isinstance(plugins, list) else []
+        entries = [item for item in plugins if isinstance(item, dict) and item.get("name") == _policy.PLUGIN] if isinstance(plugins, list) else []
         if len(entries) != 1:
-            findings.append(_quality.finding("high", "claude-marketplace-plugin", "Claude marketplace must contain exactly one zagrosi-forge entry.", path))
+            findings.append(_quality.finding("high", "claude-marketplace-plugin", f"Claude marketplace must contain exactly one {_policy.PLUGIN} entry.", path))
         elif entries[0].get("source") not in (".", "./"):
             findings.append(_quality.finding("high", "claude-marketplace-source", "Claude marketplace source must be './'.", path))
     return findings
@@ -87,26 +88,26 @@ def doctor(args: argparse.Namespace) -> int:
 
     manifest_path = plugin_root / ".codex-plugin" / "plugin.json"
     manifest = metadata_object(manifest_path, "invalid-plugin-json", findings)
-    if manifest_path.exists() and manifest.get("name") != "zagrosi-forge":
-        findings.append(_quality.finding("medium", "plugin-name", "Plugin package name should be zagrosi-forge.", manifest_path))
+    if manifest_path.exists() and manifest.get("name") != _policy.PLUGIN:
+        findings.append(_quality.finding("medium", "plugin-name", f"Plugin package name should be {_policy.PLUGIN}.", manifest_path))
 
     marketplace_path = plugin_root / ".agents" / "plugins" / "marketplace.json"
     marketplace = metadata_object(marketplace_path, "invalid-marketplace-json", findings)
     marketplace_entry: dict[str, Any] = {}
     if marketplace_path.exists():
-        if marketplace.get("name") != "zagrosi":
-            findings.append(_quality.finding("medium", "marketplace-name", "Marketplace name should be zagrosi.", marketplace_path))
+        if marketplace.get("name") != _policy.MARKETPLACE:
+            findings.append(_quality.finding("medium", "marketplace-name", f"Marketplace name should be {_policy.MARKETPLACE}.", marketplace_path))
         plugins = marketplace.get("plugins")
         if not isinstance(plugins, list):
             findings.append(_quality.finding("high", "marketplace-plugins", "marketplace.json must contain a plugins array.", marketplace_path))
         else:
             for item in plugins:
-                if isinstance(item, dict) and item.get("name") == "zagrosi-forge":
+                if isinstance(item, dict) and item.get("name") == _policy.PLUGIN:
                     marketplace_entry = item
                     break
             if not marketplace_entry:
                 findings.append(
-                    _quality.finding("high", "marketplace-plugin-entry", "Marketplace must include zagrosi-forge.", marketplace_path)
+                    _quality.finding("high", "marketplace-plugin-entry", f"Marketplace must include {_policy.PLUGIN}.", marketplace_path)
                 )
     if marketplace_entry:
         source = marketplace_entry.get("source")
@@ -115,7 +116,7 @@ def doctor(args: argparse.Namespace) -> int:
                 _quality.finding(
                     "medium",
                     "marketplace-plugin-source",
-                    "zagrosi-forge marketplace source should be local with path './'.",
+                    f"{_policy.PLUGIN} marketplace source should be local with path './'.",
                     marketplace_path,
                 )
             )
@@ -149,8 +150,8 @@ def doctor(args: argparse.Namespace) -> int:
         text = _storage.read_text(skill_path)
         if f"name: {skill_name}" not in text[:300]:
             findings.append(_quality.finding("high", "skill-frontmatter", f"{skill_name} frontmatter name is missing or stale.", skill_path))
-        if skill_name in {"zagrosi-project", "zagrosi-plan", "zagrosi-implement"} and "scripts/zagrosi_skills.py" not in text:
-            findings.append(_quality.finding("medium", "skill-helper-reference", f"{skill_name} does not reference the Zagrosi helper script.", skill_path))
+        if skill_name in {_policy.SKILLS[role] for role in ("project", "plan", "implement")} and "scripts/zagrosi_skills.py" not in text:
+            findings.append(_quality.finding("medium", "skill-helper-reference", f"{skill_name} does not reference scripts/zagrosi_skills.py.", skill_path))
 
     if sys.version_info < (3, 11):
         findings.append(_quality.finding("critical", "python-version", "Python 3.11 or newer is required."))
@@ -160,12 +161,12 @@ def doctor(args: argparse.Namespace) -> int:
         "python": sys.version.split()[0],
         "marketplace": {
             "name": marketplace.get("name"),
-            "plugin": _hosts.PLUGIN_ID if marketplace_entry else None,
+            "plugin": _policy.PLUGIN_ID if marketplace_entry else None,
             "path": str(marketplace_path),
         },
         "version": version,
         "skills": list(SKILL_NAMES),
-        "plugin_scoped_skills": [f"zagrosi-forge:{name}" for name in SKILL_NAMES],
+        "plugin_scoped_skills": list(_policy.SKILL_REFS),
         "host": _hosts.detect_host(),
     }
     if version:

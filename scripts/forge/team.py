@@ -250,7 +250,7 @@ def mutate(context, action, *, identity=None, generation=None, paths=None, bindi
         snapshot = context["snapshot"]
         if (not upgrade_protocol or action not in {"start", "update"} or not expect
                 or snapshot.board["version"] != 1):
-            raise TeamError("team-protocol-upgrade", "Upgrade a v1 board with start/update, --upgrade-protocol and its exact reviewed --expect revision. All participants need a compatible Forge client.")
+            raise TeamError("team-protocol-upgrade", "Upgrade a v1 board with start/update, --upgrade-protocol and its exact reviewed --expect revision. All participants need a compatible nicodeen client.")
         if snapshot.revision != expect:
             raise TeamError("team-upgrade-changed", "The board changed; review its current revision before consenting to the protocol upgrade again.")
     identity = identity or uuid.uuid4().hex
@@ -320,7 +320,7 @@ def mutate(context, action, *, identity=None, generation=None, paths=None, bindi
             context["checkout"]["pending"] = {**pending, **receipt}
             context["local"].save(context["state"])
 
-        message = f"Forge team {action}: {identity}\n\n{reason or note or row['task']}"
+        message = f"{policy.PRODUCT} team {action}: {identity}\n\n{reason or note or row['task']}"
         try:
             published = transport.write(board, snapshot.revision, remember, message=message)
         except TeamError as exc:
@@ -397,7 +397,7 @@ def onboard(context, action, remote, name):
                 pending["receipt"] = receipt
                 local.save(state)
             observed = (transport.retry(pending["receipt"]) if pending.get("receipt")
-                        else transport.write(new_board(pending["board_id"]), None, remember, message="Forge team initialized"))
+                        else transport.write(new_board(pending["board_id"]), None, remember, message=f"{policy.PRODUCT} team initialized"))
         if observed.board["board_id"] != pending["board_id"]:
             raise TeamError("team-board-replaced", "Another team board appeared during setup; inspect it before joining.")
         local.write_marker(pending["board_id"], ref)
@@ -416,7 +416,7 @@ def onboard(context, action, remote, name):
         transport.release(pending_init["receipt"])
     return {**roster(context), "joined": True,
             "next_action": f"Review and commit {marker_file(ref)} so teammates can discover this board." if action == "init"
-                           else "Continue through Forge; publish a task and reserve paths before editing."}
+                           else f"Continue through {policy.PRODUCT}; publish a task and reserve paths before editing."}
 
 
 def leave(context, *, abandon=False):

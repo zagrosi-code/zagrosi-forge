@@ -71,7 +71,7 @@ def test_update_check_reports_current_claude_plugin(tmp_path):
 
     assert status["host"] == "codex" and status["claude"]["current"] is True
     assert status["restart_required"] is False
-    assert status["next_steps"][0] == "Codex config and Zagrosi Forge plugin cache are already current."
+    assert status["next_steps"][0] == "Codex config and nicodeen plugin cache are already current."
     assert any(step.startswith("Claude Code:") and "already current" in step for step in status["next_steps"])
     assert not any(UPDATE in step for step in status["next_steps"])
 
@@ -86,7 +86,7 @@ def test_stale_claude_plugin_alone_requires_restart(tmp_path):
 
     assert status["cache"]["current"] is True and status["config"]["current"] is True
     assert status["restart_required"] is True
-    assert status["next_steps"][0] == "Codex config and Zagrosi Forge plugin cache are already current."
+    assert status["next_steps"][0] == "Codex config and nicodeen plugin cache are already current."
     assert status["next_steps"][1].startswith("Claude Code: installed 0.0.1 (user) differs")
 
 

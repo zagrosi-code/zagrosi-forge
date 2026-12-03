@@ -125,6 +125,21 @@ def test_claude_only_staging_installs_natively_without_codex(tmp_path, fake_cli)
     assert [path.name for path in user.iterdir()] == ["settings.json"] and (user / "settings.json").read_text() == "{}"
 
 
+def test_staging_and_session_flags_name_the_package_under_test(tmp_path, fake_cli):
+    source = package(tmp_path / "source")
+    (source / "scripts/forge").mkdir()
+    (source / "scripts/forge/policy.py").write_text('PLUGIN = "renamed"\n')
+    members = json.loads((source / MANIFEST).read_text())
+    (source / MANIFEST).write_text(json.dumps(sorted([*members, "scripts/forge/policy.py"])))
+    result = native.prepare_live(source, tmp_path / "staging", hosts=("claude",))
+    namespace = result["marketplace_name"]
+    assert result["plugin"] == "renamed" and ["claude", "plugin", "install", f"renamed@{namespace}"] in fake_cli()
+    flags = native.live_flags({**result, "marketplace": str(tmp_path / "staging")})
+    assert f"plugins.renamed@{namespace}.enabled=true" in flags
+    # The user's own installs, current and Forge-era, stay off in trial sessions.
+    assert {f"plugins.{identity}.enabled=false" for identity in ("zagrosi-forge@zagrosi", native.plugin_layout.plugin_id())} <= set(flags)
+
+
 def test_two_host_staging_keeps_each_catalog_separate(tmp_path, fake_cli, monkeypatch):
     # Codex also reads .claude-plugin catalogs, so its marketplace must contain only its own.
     monkeypatch.setenv("FAKE_CODEX_ALLOWED", "1")
@@ -149,7 +164,7 @@ def test_claude_install_rejects_mismatched_or_escaped_copies(tmp_path, fake_cli,
 def test_native_trials_expect_every_packaged_skill():
     packaged = sorted(path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md"))
     assert list(SKILLS) == packaged
-    assert trials.EXPECTED_SKILLS == {"zagrosi-forge:" + name for name in packaged}
+    assert trials.plugin_layout.skill_ids(ROOT) == {f"{trials.plugin_layout.plugin(ROOT)}:{name}" for name in packaged}
 
 
 def test_single_host_matrix_continues_on_the_same_host():

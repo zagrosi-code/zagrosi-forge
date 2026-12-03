@@ -374,7 +374,7 @@ def next_plan_action(
     if progress.get("state") in {"has_index", "partial"}:
         return "write missing concise section files"
     if progress.get("state") == "complete":
-        return "run zagrosi-implement"
+        return f"run {_policy.skill_ref('implement')}"
     return "run plan postflight"
 
 

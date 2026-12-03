@@ -72,6 +72,41 @@ TEAM_REFS = ("refs/heads/nicodeen/team", "refs/heads/forge/team")
 REF_NAMESPACES = ("refs/nicodeen/", "refs/forge/")
 
 
+# Product identity: plugin, marketplace, repository and skill names live only here.
+PRODUCT = "nicodeen"
+
+
+PLUGIN = "zagrosi-forge"
+
+
+MARKETPLACE = "zagrosi"
+
+
+PLUGIN_ID = f"{PLUGIN}@{MARKETPLACE}"
+
+
+REPOSITORY = "zagrosi-code/zagrosi-forge"
+
+
+REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
+
+
+SKILLS = {"entry": "zagrosi-forge", "project": "zagrosi-project", "plan": "zagrosi-plan",
+          "implement": "zagrosi-implement", "cleanup": "zagrosi-cleanup", "usertest": "zagrosi-usertest"}
+
+
+def skill_ref(role: str) -> str:
+    """A skill's plugin-scoped name, as messages cite it."""
+    return f"{PLUGIN}:{SKILLS[role]}"
+
+
+SKILL_REFS = tuple(skill_ref(role) for role in SKILLS)
+
+
+# A split's next command may name the plan skill the way earlier releases did.
+PLAN_INVOCATIONS = (skill_ref("plan"), "zagrosi-plan")
+
+
 REVIEW_BOARD_PASSES = [
     "architecture",
     "test-strategy",
@@ -576,11 +611,11 @@ COMMAND_CATALOG = [
         "examples": ["python3 scripts/zagrosi_skills.py traceability --planning-dir planning/01-auth --strict"],
     },
     {
-        "name": "forge-score",
+        "name": "score",
         "phase": "quality",
         "summary": "Score plan quality.",
-        "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py forge-score --planning-dir planning/01-auth --depth standard"],
+        "aliases": ["forge-score"],
+        "examples": ["python3 scripts/zagrosi_skills.py score --planning-dir planning/01-auth --depth standard"],
     },
     {
         "name": "eval-suite",
@@ -704,7 +739,7 @@ SUCCESS_GATE_PAYLOAD_KEYS = (
 LOCAL_GATE_COMMANDS = frozenset({
     "doctor", "status", "codebase-evidence", "lint-interview", "lint-project-manifest", "lint-plan",
     "lint-sections", "traceability", "lint-evidence", "lint-artifact-schema",
-    "lint-review-integration", "lint-plan-artifacts", "lint-implementation-readiness", "forge-score",
+    "lint-review-integration", "lint-plan-artifacts", "lint-implementation-readiness", "forge-score", "score",
 })
 
 

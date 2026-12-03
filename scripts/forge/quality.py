@@ -103,8 +103,8 @@ def write_findings_export(payload: dict[str, Any], output_path: Path, export_for
                 {
                     "tool": {
                         "driver": {
-                            "name": "Zagrosi Forge",
-                            "informationUri": "https://github.com/zagrosi-code/zagrosi-forge",
+                            "name": _policy.PRODUCT,
+                            "informationUri": _policy.REPOSITORY_URL,
                         }
                     },
                     "results": [
@@ -191,7 +191,7 @@ def add_budget_finding(
                 f"{artifact_label} has {actual_words} words; budget is {budget_words}.",
                 path,
                 "Delete repetition; keep only decisions, evidence, contracts, tests, risks, and acceptance criteria. "
-                "Forge counts each run of letters, digits or underscores as a word, so paths and IDs count several times.",
+                "nicodeen counts each run of letters, digits or underscores as a word, so paths and IDs count several times.",
             )
         )
 

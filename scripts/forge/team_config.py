@@ -267,7 +267,7 @@ class LocalTeam:
                     acquired = True
                 except OSError:
                     if time.monotonic() >= deadline:
-                        raise TeamError("team-local-busy", "Another Forge process is updating local team state; retry shortly.")
+                        raise TeamError("team-local-busy", "Another nicodeen process is updating local team state; retry shortly.")
                     time.sleep(.02)
             self._held = True
             yield self

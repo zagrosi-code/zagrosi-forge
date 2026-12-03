@@ -24,6 +24,7 @@ from . import gates as _gates
 from . import hosts as _hosts
 from . import output as _output
 from .plugin_cache import materialize_plugin_cache, plugin_cache_status
+from . import policy as _policy
 from . import storage as _storage
 
 DOCTOR_TIMEOUT_SECONDS = 60
@@ -155,9 +156,9 @@ def update_check(args: argparse.Namespace) -> int:
             1,
         )
 
-    plugin_name = str(manifest.get("name") or "zagrosi-forge")
+    plugin_name = str(manifest.get("name") or _policy.PLUGIN)
     plugin_version = str(manifest.get("version") or "0.0.0")
-    cache_path = plugin_cache_path(codex_home, "zagrosi", plugin_name, plugin_version)
+    cache_path = plugin_cache_path(codex_home, _policy.MARKETPLACE, plugin_name, plugin_version)
     try:
         cache = plugin_cache_status(plugin_root, cache_path)
     except (OSError, ValueError) as exc:
@@ -185,7 +186,7 @@ def update_check(args: argparse.Namespace) -> int:
         next_steps.append(f"Run {command} to refresh Codex config and plugin cache.")
         next_steps.append("Restart Codex after self-update reports changed cache or config.")
     else:
-        next_steps.append("Codex config and Zagrosi Forge plugin cache are already current.")
+        next_steps.append(f"Codex config and {_policy.PRODUCT} plugin cache are already current.")
     # Codex steps keep their text and position; each Claude Code step names its host.
     next_steps.extend(["Claude Code: installed plugin is already current."] if claude["current"]
                       else _hosts.claude_plugin_steps(claude))
@@ -197,7 +198,7 @@ def update_check(args: argparse.Namespace) -> int:
         "plugin_root": str(plugin_root),
         "config_path": str(config_path),
         "codex_home": str(codex_home),
-        "plugin": _hosts.PLUGIN_ID,
+        "plugin": _policy.PLUGIN_ID,
         "plugin_name": plugin_name,
         "plugin_version": plugin_version,
         "host": host,
@@ -221,7 +222,7 @@ def update_check(args: argparse.Namespace) -> int:
 
 
 def verify_codex_install(codex_home: Path, require_codex: bool) -> dict[str, Any]:
-    required = [f"zagrosi-forge:{name}" for name in SKILL_NAMES]
+    required = list(_policy.SKILL_REFS)
     codex = shutil.which("codex")
     if not codex:
         payload = {
@@ -265,7 +266,7 @@ def install_codex(args: argparse.Namespace) -> int:
     plugin_root = _storage.resolve_path(args.plugin_root)
     config_path = _storage.absolute_path_no_follow(args.config) if args.config else default_codex_config_path()
     codex_home = codex_home_for_config(config_path, bool(args.config))
-    plugin_id = _hosts.PLUGIN_ID
+    plugin_id = _policy.PLUGIN_ID
     operation = "self-update" if getattr(args, "command", "") == "self-update" else "install-codex"
     if args.verify_codex and args.no_verify_codex:
         return _output.print_json(
@@ -340,9 +341,9 @@ def install_codex(args: argparse.Namespace) -> int:
             },
             1,
         )
-    plugin_name = str(manifest.get("name") or "zagrosi-forge")
+    plugin_name = str(manifest.get("name") or _policy.PLUGIN)
     plugin_version = str(manifest.get("version") or "0.0.0")
-    cache_path = plugin_cache_path(codex_home, "zagrosi", plugin_name, plugin_version)
+    cache_path = plugin_cache_path(codex_home, _policy.MARKETPLACE, plugin_name, plugin_version)
     try:
         with nullcontext() if args.dry_run else _storage.file_lock(config_path, timeout_seconds=30):
             original = _codex_config.read_config(config_path)
@@ -366,7 +367,7 @@ def install_codex(args: argparse.Namespace) -> int:
     changed = config_changed or bool(cache.get("changed"))
 
     verification: dict[str, Any]
-    required_skills = [f"zagrosi-forge:{name}" for name in SKILL_NAMES]
+    required_skills = list(_policy.SKILL_REFS)
     if args.dry_run or args.no_verify_codex:
         verification = {
             "status": "skipped",
@@ -394,12 +395,12 @@ def install_codex(args: argparse.Namespace) -> int:
                     "codex_home": str(codex_home),
                     "plugin_root": str(plugin_root),
                     "plugin": plugin_id,
-                    "marketplace": "zagrosi",
+                    "marketplace": _policy.MARKETPLACE,
                     "cache": cache,
                     "backup_path": str(backup_path) if backup_path else None,
                     "changes": changes,
                     "verification": verification,
-                    "error": "Codex did not report the Zagrosi Forge skills after install.",
+                    "error": f"Codex did not report the {_policy.PRODUCT} skills after install.",
                 },
                 1,
             )
@@ -410,7 +411,7 @@ def install_codex(args: argparse.Namespace) -> int:
     elif changed:
         next_steps.append("Restart Codex so the plugin cache and marketplace are reloaded.")
     else:
-        next_steps.append("Codex config and Zagrosi Forge plugin cache are already current.")
+        next_steps.append(f"Codex config and {_policy.PRODUCT} plugin cache are already current.")
     next_steps.append("Use " + ", ".join(f"${skill}" for skill in required_skills) + " in Codex.")
     if _hosts.detect_host() == "claude":
         next_steps.append(_hosts.CLAUDE_INSTALL_STEP)
@@ -426,7 +427,7 @@ def install_codex(args: argparse.Namespace) -> int:
         "plugin_root": str(plugin_root),
         "plugin": plugin_id,
         "plugin_version": plugin_version,
-        "marketplace": "zagrosi",
+        "marketplace": _policy.MARKETPLACE,
         "cache": cache,
         "backup_path": str(backup_path) if backup_path else None,
         "changes": changes,

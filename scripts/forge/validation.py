@@ -414,7 +414,7 @@ def plan_artifact_findings(planning_dir: Path, *, allow_compact: bool = True) ->
                 _quality.finding(
                     "critical",
                     f"missing-{key}",
-                    f"Missing Forge {label}. Complete zagrosi-plan before implementation.",
+                    f"Missing {label}. Complete {_policy.skill_ref('plan')} before implementation.",
                     expected,
                 )
             )
@@ -425,7 +425,7 @@ def plan_artifact_findings(planning_dir: Path, *, allow_compact: bool = True) ->
                 _quality.finding(
                     "critical",
                     f"empty-{key}",
-                    f"Forge {label} is empty. Complete zagrosi-plan before implementation.",
+                    f"The {label} is empty. Complete {_policy.skill_ref('plan')} before implementation.",
                     path,
                 )
             )
@@ -436,7 +436,7 @@ def plan_artifact_findings(planning_dir: Path, *, allow_compact: bool = True) ->
                 _quality.finding(
                     "critical",
                     f"placeholder-{key}",
-                    f"Forge {label} still contains placeholder text.",
+                    f"The {label} still contains placeholder text.",
                     path,
                     "Replace setup stubs with the completed planning artifact before implementation.",
                 )
@@ -453,7 +453,7 @@ def plan_artifact_findings(planning_dir: Path, *, allow_compact: bool = True) ->
             _quality.finding(
                 "critical",
                 "missing-review",
-                "Missing Forge plan review file under reviews/.",
+                "Missing plan review file under reviews/.",
                 reviews_dir,
                 "Run the review step and write at least one concrete review artifact before implementation.",
             )
@@ -469,7 +469,7 @@ def plan_artifact_findings(planning_dir: Path, *, allow_compact: bool = True) ->
                     _quality.finding(
                         "critical",
                         "placeholder-review",
-                        f"Forge review contains placeholder text: {review_path.name}.",
+                        f"Plan review contains placeholder text: {review_path.name}.",
                         review_path,
                     )
                 )
@@ -478,7 +478,7 @@ def plan_artifact_findings(planning_dir: Path, *, allow_compact: bool = True) ->
                     _quality.finding(
                         "high",
                         "review-missing-verdict",
-                        f"Forge review lacks a passing verdict and reviewed scope: {review_path.name}.",
+                        f"Plan review lacks a passing verdict and reviewed scope: {review_path.name}.",
                         review_path,
                         "Resolve blocked findings; record pass/fixed with reviewed scope or a supported legacy review summary.",
                     )
@@ -636,7 +636,7 @@ def lint_artifact_schema(args: argparse.Namespace) -> int:
                     f"invalid-{name}-table",
                     f"{path.name} does not contain the required columns: {', '.join(required)}.",
                     path,
-                    "Use the Forge governance table schema so automated checks can reason over the artifact.",
+                    "Use the nicodeen governance table schema so automated checks can reason over the artifact.",
                 )
             )
     sections_state = _sections.check_section_progress(planning_dir)

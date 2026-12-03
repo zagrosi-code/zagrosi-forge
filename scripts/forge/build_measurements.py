@@ -120,7 +120,7 @@ def _telemetry(path):
             totals = _claude_result(event)
             complete = event.get("subtype") == "success" and not event.get("is_error")
     if not isinstance(identity, str) or not identity or not provider:
-        raise ValueError("No native session or Forge provider review identity was found.")
+        raise ValueError("No native session or provider review identity was found.")
     if totals is None:
         totals = {key: _sum(message[key] for message in messages.values()) for key in TOKENS}
     return (provider, identity), totals, complete, identified
@@ -328,7 +328,7 @@ def run(args):
         known = (set(state_first.load_status(planning)["sections"]) if state_first.active(planning)
                  else set(sections.check_section_progress(planning)["sections"]))
         if not known:
-            raise ValueError("Select a Forge planning directory with sections.")
+            raise ValueError("Select a planning directory with sections.")
         observations = Observations()
         _read_checks(planning, known, observations)
         groups = _groups(args.group, planning, known, observations)

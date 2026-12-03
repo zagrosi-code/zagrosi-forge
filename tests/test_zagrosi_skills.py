@@ -4,11 +4,17 @@ import json
 import os
 import re
 from pathlib import Path
+import subprocess
+
+import pytest
 
 from forge_test_helpers import (
     ROOT,
+    load_zagrosi_module,
     run_cmd,
+    run_text,
 )
+from test_compact_plan import make_plan
 
 
 def test_new_commands_are_discoverable() -> None:
@@ -315,3 +321,41 @@ def test_skills_preapprove_only_safe_helper_commands() -> None:
         rules = re.findall(r"^  - (.+)$", frontmatter.split("allowed-tools:", 1)[1], re.MULTILINE)
         assert rules == expected, skill
         assert 'python3 "{plugin_root}/scripts/zagrosi_skills.py"' in body, skill
+
+
+def test_runtime_text_help_and_team_status_say_nicodeen(tmp_path: Path) -> None:
+    help_text = run_text("--help")
+    assert "nicodeen" in help_text and "Forge" not in help_text
+    assert "Forge" not in run_text("score", "--help")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=30)
+    assert run_text("--pretty", "team", "status", "--target-dir", str(tmp_path)).startswith("nicodeen team: unconfigured")
+
+
+def test_runtime_text_report_and_sarif_say_nicodeen(tmp_path: Path) -> None:
+    planning = make_plan(tmp_path / "planning")
+    report = Path(run_cmd("report", "--planning-dir", str(planning))["output"]).read_text()
+    assert "nicodeen" in report and "Forge" not in report
+    sarif = tmp_path / "findings.sarif"
+    run_cmd("lint-plan", "--planning-dir", str(planning), "--export", str(sarif), "--export-format", "sarif")
+    assert json.loads(sarif.read_text())["runs"][0]["tool"]["driver"]["name"] == "nicodeen"
+
+
+def test_runtime_text_score_keeps_its_forge_score_alias(tmp_path: Path) -> None:
+    planning = make_plan(tmp_path / "planning")
+    score = run_cmd("score", "--planning-dir", str(planning))
+    assert score == run_cmd("forge-score", "--planning-dir", str(planning)) and "forge_score" in score
+
+
+@pytest.mark.parametrize("command", ["score", "forge-score"])
+def test_runtime_text_score_and_its_alias_share_the_local_read_cache(command: str, monkeypatch, capsys) -> None:
+    forge = load_zagrosi_module()
+    cached = []
+
+    def record(_args):
+        cached.append(forge.session._CLI_CONTEXT.get()["texts"] is not None)
+        return forge.output.print_json({"success": True})
+
+    monkeypatch.setattr(forge.scoring, "forge_score", record)
+    assert forge.entrypoint.main([command, "--planning-dir", "."]) == 0
+    capsys.readouterr()
+    assert cached == [True]

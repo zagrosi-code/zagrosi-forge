@@ -1,4 +1,4 @@
-name: Validate Zagrosi Forge
+name: Validate nicodeen
 
 on:
   pull_request:
@@ -55,11 +55,11 @@ jobs:
           python scripts/zagrosi_skills.py lint-plan --planning-dir examples/saas/01-authentication --depth standard --strict
           python scripts/zagrosi_skills.py lint-sections --planning-dir examples/saas/01-authentication --depth standard --strict
           python scripts/zagrosi_skills.py traceability --planning-dir examples/saas/01-authentication --strict
-          python scripts/zagrosi_skills.py forge-score --planning-dir examples/saas/01-authentication --depth standard --strict
+          python scripts/zagrosi_skills.py score --planning-dir examples/saas/01-authentication --depth standard --strict
           python scripts/zagrosi_skills.py lint-plan --planning-dir examples/typescript-app/01-auth --depth standard --strict
           python scripts/zagrosi_skills.py lint-sections --planning-dir examples/typescript-app/01-auth --depth standard --strict
           python scripts/zagrosi_skills.py traceability --planning-dir examples/typescript-app/01-auth --strict
-          python scripts/zagrosi_skills.py forge-score --planning-dir examples/typescript-app/01-auth --depth standard --strict
+          python scripts/zagrosi_skills.py score --planning-dir examples/typescript-app/01-auth --depth standard --strict
       - name: Run eval suite
         run: python scripts/zagrosi_skills.py eval-suite --examples-dir examples --check-snapshots --output examples/evals/latest.json
 

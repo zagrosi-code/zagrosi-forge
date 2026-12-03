@@ -252,7 +252,7 @@ def html_report(args: argparse.Namespace) -> int:
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Zagrosi Forge Report</title>
+  <title>nicodeen report</title>
   <style>
     body {{ font-family: system-ui, sans-serif; margin: 2rem; line-height: 1.45; }}
     table {{ border-collapse: collapse; width: 100%; margin: 1rem 0; }}
@@ -261,9 +261,9 @@ def html_report(args: argparse.Namespace) -> int:
   </style>
 </head>
 <body>
-  <h1>Zagrosi Forge Report</h1>
+  <h1>nicodeen report</h1>
   <p>Planning directory: <code>{html.escape(str(planning_dir))}</code></p>
-  <p class="score">Forge Score: {score}</p>
+  <p class="score">Score: {score}</p>
   <h2>Components</h2>
   <table>{rows}</table>
   <h2>Traceability</h2>

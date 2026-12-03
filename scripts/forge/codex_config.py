@@ -12,6 +12,8 @@ import stat
 import tempfile
 import tomllib
 
+from . import policy as _policy
+
 
 CONFIG_ERROR = "Cannot safely edit this Codex configuration; use the native plugin installer."
 
@@ -90,8 +92,8 @@ def expected_codex_config(existing: str, plugin_root: Path) -> tuple[str, list[s
     original = _parse(existing)
     expected = deepcopy(original)
     tables = (
-        (("marketplaces", "zagrosi"), {"source_type": "local", "source": str(plugin_root)}),
-        (("plugins", "zagrosi-forge@zagrosi"), {"enabled": True}),
+        (("marketplaces", _policy.MARKETPLACE), {"source_type": "local", "source": str(plugin_root)}),
+        (("plugins", _policy.PLUGIN_ID), {"enabled": True}),
     )
     for path, entries in tables:
         table = expected

@@ -169,7 +169,7 @@ def test_advanced_operational_commands_and_snapshots(tmp_path: Path) -> None:
         str(ROOT),
         "--pretty",
     )
-    assert "ZAGROSI FORGE PREFLIGHT: PLAN" in pretty
+    assert "nicodeen PREFLIGHT: PLAN" in pretty
     assert "[PASS] doctor" in pretty
 
     post = run_cmd(
@@ -185,7 +185,7 @@ def test_advanced_operational_commands_and_snapshots(tmp_path: Path) -> None:
     assert "forge-score" in {gate["name"] for gate in post["gates"]}
 
     pretty_score = run_text("forge-score", "--planning-dir", str(planning), "--depth", "fast", "--pretty")
-    assert "ZAGROSI FORGE SCORE" in pretty_score
+    assert "nicodeen SCORE" in pretty_score
     assert "Components:" in pretty_score
 
     impl_pre = run_cmd(
@@ -253,7 +253,7 @@ def test_advanced_operational_commands_and_snapshots(tmp_path: Path) -> None:
     report_path = tmp_path / "report.html"
     report = run_cmd("report", "--planning-dir", str(planning), "--depth", "fast", "--output", str(report_path))
     assert report["success"] is True
-    assert "Zagrosi Forge Report" in report_path.read_text()
+    assert "nicodeen report" in report_path.read_text()
 
     trial = run_cmd(
         "e2e-trial-record",

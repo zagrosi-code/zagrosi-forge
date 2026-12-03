@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import policy
+
 
 def add_team_commands(sub, invoke_command):
     parser = sub.add_parser("team", help="Coordinate work with engineers using the same Git repository.")
@@ -47,7 +49,7 @@ def add_team_commands(sub, invoke_command):
             command.add_argument("--task", required=True)
         if action in {"start", "update"}:
             command.add_argument("--upgrade-protocol", action="store_true",
-                                 help="Publish protocol v2; all participants need a compatible Forge client.")
+                                 help="Publish protocol v2; all participants need a compatible nicodeen client.")
             command.add_argument("--expect", help="Exact v1 board revision reviewed for this protocol upgrade.")
         if action in {"start", "update", "recover"}:
             command.add_argument("--host", choices=["codex", "claude", "other"], default=None)
@@ -163,7 +165,7 @@ def run(args):
                   "error_code": "team-local-error", "error": "The local team operation failed; preserve its state and inspect repository access.",
                   "failure_type": type(exc).__name__}
     if (session._CLI_CONTEXT.get() or {}).get("pretty"):
-        lines = [f"Forge team: {result.get('status', 'unknown')}"]
+        lines = [f"{policy.PRODUCT} team: {result.get('status', 'unknown')}"]
         for key, label in (("revision", "Board revision"), ("planning_dir", "Planning directory"),
                            ("sections_dir", "Sections directory")):
             if result.get(key):

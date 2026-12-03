@@ -502,7 +502,7 @@ def tdd_skeletons(args: argparse.Namespace) -> int:
             ext = {"pytest": "py", "vitest": "ts", "go": "go", "rust": "rs"}[args.framework]
             filename = f"test_skeleton.{ext}"
             if args.framework == "pytest":
-                body = "\n\n".join(f"def {name}():\n    \"\"\"Generated from Forge TDD plan. Replace with real red test.\"\"\"\n    raise AssertionError(\"red test not implemented\")" for name in tests if name.startswith("test_"))
+                body = "\n\n".join(f"def {name}():\n    \"\"\"Generated from the nicodeen TDD plan. Replace with real red test.\"\"\"\n    raise AssertionError(\"red test not implemented\")" for name in tests if name.startswith("test_"))
             elif args.framework == "vitest":
                 body = "import { describe, it, expect } from 'vitest';\n\n" + "\n\n".join(f"it('{name}', () => {{\n  expect.fail('red test not implemented');\n}});" for name in tests)
             elif args.framework == "go":

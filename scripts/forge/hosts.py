@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 import os
 
+from . import policy as _policy
 from . import storage as _storage
 
-PLUGIN_ID = "zagrosi-forge@zagrosi"
-CLAUDE_INSTALL_STEP = ("Claude Code: this command configures Codex only; install Forge there with "
-                       f"`claude plugin marketplace add zagrosi-code/zagrosi-forge`, then `claude plugin install {PLUGIN_ID}`.")
+CLAUDE_INSTALL_STEP = (f"Claude Code: this command configures Codex only; install {_policy.PRODUCT} there with "
+                       f"`claude plugin marketplace add {_policy.REPOSITORY}`, then `claude plugin install {_policy.PLUGIN_ID}`.")
 
 
 def detect_host(environ: Mapping[str, str] | None = None) -> str:
@@ -69,7 +69,7 @@ def claude_plugin_status(source_version: str) -> dict[str, Any]:
         # Not `error`: pretty output treats any nested `error` string as a failed gate.
         return {**unknown, "registry_error": f"Could not read the Claude Code plugin registry: {exc}"}
     plugins = data.get("plugins") if isinstance(data, dict) else None
-    rows = plugins.get(PLUGIN_ID, []) if isinstance(plugins, dict) else None
+    rows = plugins.get(_policy.PLUGIN_ID, []) if isinstance(plugins, dict) else None
     if not isinstance(rows, list) or not all(map(_known_row, rows)):
         return {**unknown, "registry_error": "The Claude Code plugin registry has an unrecognized format."}
     installs: dict[bool, list[dict[str, Any]]] = {True: [], False: []}
@@ -91,4 +91,4 @@ def claude_plugin_steps(status: dict[str, Any]) -> list[str]:
     stale = ", ".join(dict.fromkeys(f"{item['version']} ({item['scope']})" for item in status["installs"]
                                     if item["version"] != status["source_version"]))
     return [f"Claude Code: installed {stale} differs from source {status['source_version']}; run "
-            f"`claude plugin marketplace update zagrosi`, then `claude plugin update {PLUGIN_ID}`, and restart Claude Code."]
+            f"`claude plugin marketplace update {_policy.MARKETPLACE}`, then `claude plugin update {_policy.PLUGIN_ID}`, and restart Claude Code."]

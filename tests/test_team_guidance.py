@@ -66,7 +66,7 @@ def test_readable_preparation_returns_workspace_without_editing_clearance(reposi
     assert forge.entrypoint.main([*command, '--pretty']) == 0
     readable = capsys.readouterr()
     assert not readable.err
-    assert 'Forge team: prepared' in readable.out
+    assert 'nicodeen team: prepared' in readable.out
     assert 'Editing clearance: not established' in readable.out
     assert forge.entrypoint.main(command) == 0
     prepared = json.loads(capsys.readouterr().out)
@@ -112,6 +112,6 @@ def test_readable_preparation_failure_remains_actionable(repositories, capsys):
                                  '--planning-dir', str(planning), '--pretty']) == 1
     captured = capsys.readouterr()
     assert not captured.err
-    assert 'Forge team: unavailable' in captured.out
+    assert 'nicodeen team: unavailable' in captured.out
     assert 'Editing clearance: not established' in captured.out
     assert 'contract' in captured.out.lower()

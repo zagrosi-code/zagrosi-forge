@@ -84,6 +84,7 @@ def test_plugin_under_test_cannot_replace_evaluator_or_fixture(tmp_path, has_rou
     plugin = tmp_path / "previous"
     (plugin / "scripts/forge").mkdir(parents=True)
     (plugin / "scripts/zagrosi_skills.py").write_text("raise RuntimeError('must not judge itself')")
+    (plugin / "scripts/forge/policy.py").write_text("raise RuntimeError('must not judge itself')")
     (plugin / "scripts/forge/old.py").write_text("OLD = True")
     (plugin / "tools").mkdir()
     (plugin / "tools/coding_trials.py").write_text("raise RuntimeError('foreign evaluator')")
@@ -104,6 +105,23 @@ def test_plugin_under_test_cannot_replace_evaluator_or_fixture(tmp_path, has_rou
     assert result["plugin_provenance"]["success"]
     assert not result["workflow"]["success"]
     assert "must not judge itself" not in result["workflow"]["process"]["stderr"]
+    assert not list(plugin.rglob("__pycache__"))
+
+
+def test_trials_read_snapshot_names_as_literals_without_running_them(tmp_path):
+    plugin = tmp_path / "renamed"
+    (plugin / "scripts/forge").mkdir(parents=True)
+    (plugin / "scripts/forge/policy.py").write_text(
+        "from pathlib import Path\nPath(__file__).with_name('ran').touch()\n"
+        'PLUGIN: str = "renamed"\nSKILLS = {"entry": "router", "implement": "impl"}\n')
+    trials.prepare(tmp_path / "trial", "cleanup", plugin_root=plugin)
+    assert str(plugin / "skills/impl/references/engineering.md") in (tmp_path / "trial/prompt.md").read_text()
+    assert not (plugin / "scripts/forge/ran").exists() and not list(plugin.rglob("__pycache__"))
+    computed = tmp_path / "computed"
+    (computed / "scripts/forge").mkdir(parents=True)
+    (computed / "scripts/forge/policy.py").write_text('PLUGIN = "renamed" + "-plugin"\n')
+    with pytest.raises(ValueError, match="PLUGIN must be a literal"):
+        trials.prepare(tmp_path / "computed-trial", "cleanup", plugin_root=computed)
 
 
 def test_matrix_invokes_its_own_evaluator(tmp_path, monkeypatch):

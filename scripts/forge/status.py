@@ -101,7 +101,7 @@ def _status(args: argparse.Namespace) -> int:
     plan_config_payload = _storage.load_json(plan_config) if plan_config.exists() else {}
     if not isinstance(plan_config_payload, dict):
         raise ValueError(f"Planning configuration must be an object: {plan_config}")
-    next_action = "start zagrosi-project or zagrosi-plan"
+    next_action = f"start {_policy.skill_ref('project')} or {_policy.skill_ref('plan')}"
     details: dict[str, Any] = {}
     if has_plan:
         next_action = _artifacts.next_plan_action(plan_artifacts or {}, section_progress, plan_config_payload)

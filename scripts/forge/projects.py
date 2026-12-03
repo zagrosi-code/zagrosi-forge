@@ -44,7 +44,7 @@ def write_chat_requirements(planning_dir: Path, brief: str) -> tuple[Path, bool]
     path = unique_markdown_path(planning_dir, "requirements")
     content = (
         "# Project Brief\n\n"
-        "Source: chat brief captured by Zagrosi Project.\n\n"
+        f"Source: chat brief captured by {_policy.skill_ref('project')}.\n\n"
         f"{brief.strip()}\n\n"
         "## Interview Notes\n\n"
         "Detailed interview answers belong in `zagrosi_project_interview.md`.\n"
@@ -357,12 +357,12 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
 
         for path in _ownership.extract_file_paths(row["boundary"]):
             boundary_owners.setdefault(path, set()).add(split)
-        if "zagrosi-plan" not in row["command"].lower() or split not in row["command"] or "spec.md" not in row["command"]:
+        if not any(name in row["command"].lower() for name in _policy.PLAN_INVOCATIONS) or split not in row["command"] or "spec.md" not in row["command"]:
             findings.append(
                 _quality.finding(
                     "medium",
                     "invalid-next-command",
-                    f"{split} lacks its exact Zagrosi Plan spec command.",
+                    f"{split} lacks its exact {_policy.skill_ref('plan')} spec command.",
                     manifest_path,
                 )
             )
@@ -537,7 +537,7 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
             "dependencies": ["dependency", "dependencies", "depends on", "blocks"],
             "execution-order": ["execution order", "run order", "sequence"],
             "parallelization": ["parallel", "concurrent"],
-            "zagrosi-plan-commands": ["$zagrosi-plan", "zagrosi-plan", "$deep-plan", "deep-plan"],
+            "zagrosi-plan-commands": [*_policy.PLAN_INVOCATIONS, "deep-plan"],
             "cross-cutting-concerns": ["cross-cutting", "shared", "common"],
         },
         manifest_path,

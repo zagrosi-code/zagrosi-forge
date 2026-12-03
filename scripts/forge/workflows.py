@@ -274,7 +274,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
 
     admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile)
     if not admission["success"]:
-        return _output.print_json({**admission, "error": "Forge planning admission failed; finish zagrosi-plan before implementation."}, 1)
+        return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before implementation."}, 1)
 
     readiness = _state.mutable_admitted_readiness(planning_dir, state=state, profile=args.profile,
                                                 progress=progress, admission=admission, target_dir=target_dir)
@@ -375,7 +375,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
     target_dir = mutable_inputs.target_directory(planning_dir, getattr(args, "target_dir", None))
     admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile)
     if not admission["success"]:
-        return _output.print_json({**admission, "error": "Forge planning admission failed; finish zagrosi-plan before recording implementation."}, 1)
+        return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before recording implementation."}, 1)
     progress = _sections.check_section_progress(planning_dir)
     known = set(progress.get("sections", []))
     if args.section not in known:

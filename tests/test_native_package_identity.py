@@ -48,7 +48,8 @@ def native_matrix(tmp_path, monkeypatch):
               "plugin_root": str(source), "plugin_sha256": trials.plugin_files(source),
               "package_identity": identity(source), "evaluator_sha256": trials.evaluator_identity(),
               "installation": {"codex_plugin": str(codex), "claude_plugin": str(claude),
-                               "marketplace_name": "fixture", "marketplace": str(source)},
+                               "marketplace_name": "fixture", "plugin": trials.plugin_layout.plugin(source),
+                               "marketplace": str(source)},
               "total_timeout": 10, "timeout": 5}
     for row in record["rows"]:
         trial = directory / row["id"]
@@ -105,7 +106,7 @@ def test_unchanged_claude_install_reaches_its_session(native_matrix, monkeypatch
     def session(*args, **kwargs):
         roots.append(kwargs["plugin_root"])
         return {"success": True, "final_text": "Bonjour", "plugin_actions": [],
-                "registered_skills": sorted(trials.EXPECTED_SKILLS)}
+                "registered_skills": sorted(trials.plugin_layout.skill_ids(ROOT))}
 
     monkeypatch.setattr(trials, "run_session", session)
     result = trials.run(directory, "claude-unsupported")

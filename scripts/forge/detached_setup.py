@@ -23,6 +23,7 @@ from . import models as _models
 from . import output as _output
 from . import pinners as _pinners
 from . import planning_snapshot as _planning_snapshot
+from . import policy as _policy
 from . import recovery as _recovery
 from . import sections as _sections
 from . import secure_io as _secure_io
@@ -367,7 +368,7 @@ def detached_implement_setup(args: argparse.Namespace) -> int:
             return _output.print_json({"success": False, "section_progress": progress}, 1)
         artifact_payload = _validation.plan_artifacts_payload(planning_dir, argparse.Namespace(profile=args.profile, strict=True, allow_compact=False))
         if not artifact_payload["success"]:
-            artifact_payload["error"] = "Forge planning process is incomplete; finish zagrosi-plan before implementation."
+            artifact_payload["error"] = f"Planning is incomplete; finish {_policy.skill_ref('plan')} before implementation."
             return _output.print_json(artifact_payload, 1)
 
         lock_deadline = time.monotonic() + _detached_contract.DETACHED_LOCK_TIMEOUT_SECONDS

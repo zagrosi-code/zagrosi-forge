@@ -5,6 +5,7 @@ from pathlib import Path
 
 from forge_test_helpers import (
     ROOT,
+    load_zagrosi_module,
     run_cmd,
     run_raw,
     run_text,
@@ -228,7 +229,7 @@ def test_status_reports_plan_artifact_sequence(tmp_path: Path) -> None:
 
     documented_detached_plan(tmp_path, "lean")
     status = run_cmd("status", "--path", str(tmp_path))
-    assert status["next_action"] == "run zagrosi-implement"
+    assert status["next_action"] == f"run {load_zagrosi_module().policy.skill_ref('implement')}"
 
 
 def test_status_exposes_plan_artifact_state(tmp_path: Path) -> None:

@@ -66,8 +66,9 @@ def test_load_scenarios_exclude_archived_protocol_and_deduplicate_references():
         assert len(paths) == len(set(paths))
         assert not any("detached-protocol.md" in path for path in paths)
         assert scenario["words"] == sum(len((ROOT / "skills" / path).read_text().split()) for path in paths)
-    assert "zagrosi-implement/references/detached-frozen.md" in loads["scenarios"]["implement_detached"]["paths"]
-    assert "zagrosi-implement/references/detached-frozen.md" not in loads["scenarios"]["implement_mutable"]["paths"]
+    frozen = benchmark.plugin_layout.skills(ROOT)["implement"] + "/references/detached-frozen.md"
+    assert frozen in loads["scenarios"]["implement_detached"]["paths"]
+    assert frozen not in loads["scenarios"]["implement_mutable"]["paths"]
 
 
 def test_existing_config_cannot_silently_override_benchmark_metadata(tmp_path):

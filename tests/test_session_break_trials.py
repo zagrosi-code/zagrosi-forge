@@ -136,8 +136,8 @@ def plugin(tmp_path, name="plugin", *, state_first=True):
     (root / "skills/zagrosi-forge").mkdir(parents=True)
     (root / "skills/zagrosi-forge/SKILL.md").write_text("# Forge\n")
     if state_first:
-        (root / breaks.STATE_REFERENCE).parent.mkdir(parents=True)
-        (root / breaks.STATE_REFERENCE).write_text("# State-first lean\n")
+        (root / breaks.state_reference(root)).parent.mkdir(parents=True)
+        (root / breaks.state_reference(root)).write_text("# State-first lean\n")
     return root
 
 
@@ -276,7 +276,7 @@ def test_forge_state_loads_its_own_snapshot_and_instruction(tmp_path, writer):
     manifest = read(directory / "matrix.json")
     assert manifest["plugin_root"] == str(tmp_path / "plugin") and manifest["state_plugin_root"] == str(state)
     assert manifest["identity"]["state_plugin"] == breaks.plugin_files(state) and manifest["sections"] == {"import-preview": 5}
-    instruction = breaks.STATE_FIRST.format(reference=state / breaks.STATE_REFERENCE)
+    instruction = breaks.STATE_FIRST.format(reference=state / breaks.state_reference(state))
     for arm, root in (("forge-lean", tmp_path / "plugin"), ("forge-state", state)):
         trial = directory / f"import-preview-lean-1-{arm}"
         assert read(trial / "trial.json")["plugin_root"] == str(root) and not read(trial / "trial.json")["plain_agent"]
@@ -284,7 +284,7 @@ def test_forge_state_loads_its_own_snapshot_and_instruction(tmp_path, writer):
             text = (trial / f"session-{session}.md").read_text()
             assert f"Use Forge at lean depth from {root};" in text
             assert text.startswith(instruction) is (arm == "forge-state")
-    (state / breaks.STATE_REFERENCE).write_text("# Changed\n")
+    (state / breaks.state_reference(state)).write_text("# Changed\n")
     with pytest.raises(ValueError, match="state_plugin:skills/zagrosi-implement/references/state-first.md"):
         breaks.run(directory)
     assert writer["calls"]() == []
@@ -440,12 +440,14 @@ def test_derived_briefs_drop_each_clause_and_reject_drifted_fixtures(case):
         checks.derived_brief(brief, case)
 
 
-def test_protocol_texts_match_the_orchestrator():
+def test_protocol_texts_match_the_orchestrator(tmp_path):
     text = " ".join((ROOT / "examples/evals/session-break-protocol.md").read_text().split())
+    # The protocol ran on Forge-era snapshots, so its reference is the one such a snapshot resolves to.
+    reference = breaks.state_reference(plugin(tmp_path))
     plans = [f"{number}. {step}" for steps in breaks.PLANS.values() for number, step in enumerate(steps, 1)]
     clauses = [clause["clarification"].rstrip(".") for rows in checks.CLAUSES.values() for clause in rows]
     state_first = breaks.STATE_FIRST.split("{reference}")
-    for expected in [breaks.NOTES, *state_first, breaks.STATE_REFERENCE, breaks.FIRST_SESSION, breaks.SECOND_SESSION,
+    for expected in [breaks.NOTES, *state_first, reference, breaks.FIRST_SESSION, breaks.SECOND_SESSION,
                      *plans, *clauses]:
         assert expected in text, expected
 

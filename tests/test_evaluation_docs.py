@@ -1,7 +1,8 @@
 """Evaluation documents name only harness flags and helper subcommands that exist."""
+import argparse
 import re
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, load_zagrosi_module
 
 PROTOCOL = ROOT / "examples/evals/session-break-protocol.md"
 PROPOSAL = ROOT / "docs/proposals/state-first-lean.md"
@@ -30,8 +31,10 @@ def test_protocol_commands_match_the_harness():
 
 
 def test_proposal_names_existing_helper_commands():
-    cli = "".join((ROOT / "scripts/forge" / name).read_text() for name in ("cli.py", "team_cli.py"))
-    subcommands = set(re.findall(r'add_parser\(\s*"([a-z][a-z-]*)"', cli))
+    parser = load_zagrosi_module().cli.build_parser()
+    # Aliases count: the frozen proposal names `forge-score`, which still runs as `score`.
+    subcommands = {name for action in parser._actions if isinstance(action, argparse._SubParsersAction)
+                   for name in action.choices}
     text = PROPOSAL.read_text()
     current = {"plan-setup", "postflight", "implement-setup", "implement-verify", "implement-progress",
                "implement-record-section", "lint-plan", "traceability", "forge-score", "status"}

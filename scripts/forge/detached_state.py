@@ -447,7 +447,7 @@ def detached_section_evidence_values(section: str, values: list[str]) -> list[st
         if name in reserved_names or relative in reserved_paths:
             raise _models.DetachedImplementationError(
                 "reserved-evidence-row",
-                "Section 26 and Section 28 privileged handoff evidence rows are derived by Forge and cannot be caller supplied.",
+                "Section 26 and Section 28 privileged handoff evidence rows are derived by nicodeen and cannot be caller supplied.",
                 evidence_row=value,
             )
     required = _detached_contract.REQUIRED_PRIVILEGED_SECTION_EVIDENCE.get(section)

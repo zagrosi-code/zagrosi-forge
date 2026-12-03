@@ -13,7 +13,7 @@ from . import markdown, mutable_inputs, ownership, policy, team_git, team_plans,
 def read_report(path):
     report = team_git.decode_json(team_plans._read(Path(path), team_plans.BUNDLE_LIMIT))
     if not isinstance(report, dict) or type(report.get("success")) is not bool or not isinstance(report.get("handoff"), dict):
-        raise ValueError("Expected a Forge section-group handoff or verification report.")
+        raise ValueError("Expected a section-group handoff or verification report.")
     return report
 
 
@@ -54,7 +54,7 @@ def describe(repo, plan, target, selected, pr, *, check_checkout=False):
 
 def validate_identity(repo, identity, *, checkout_target=None):
     if not isinstance(identity, dict) or identity.get("schema") != "forge-section-group-v1":
-        raise ValueError("Expected a Forge section-group handoff.")
+        raise ValueError("Expected a section-group handoff.")
     sha = team_git._oid(identity.get("commit_sha"))
     if checkout_target is not None:
         if sha != repo.head:

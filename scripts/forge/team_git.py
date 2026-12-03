@@ -289,7 +289,7 @@ class GitBoard:
             raise TeamError("team-write-unknown", "The retained team commit does not match its receipt; preserve it before recovery.")
         return self._publish(receipt, board)
 
-    def write(self, board, expected, remember, message="Forge team update"):
+    def write(self, board, expected, remember, message=f"{_policy.PRODUCT} team update"):
         board = validate_board(board)
         self.pin()
         raw = json.dumps(board, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")) + "\n"
@@ -304,7 +304,7 @@ class GitBoard:
         if signing["returncode"] == 0 and signing["stdout"].strip() == "true":
             args.append("-S")
         revision = _oid(_output(self.repo.root, *args,
-                               prompt=message + "\n\nForge operation: " + uuid.uuid4().hex + "\n", identity=True))
+                               prompt=message + f"\n\n{_policy.PRODUCT} operation: " + uuid.uuid4().hex + "\n", identity=True))
         receipt = {"revision": revision, "expected": expected, "board_id": board["board_id"]}
         # The receipt alone does not keep its commit alive through Git cleanup.
         # Retain it even if remember raises after persisting the receipt.
