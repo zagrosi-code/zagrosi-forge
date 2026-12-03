@@ -1,5 +1,26 @@
 # Releases
 
+## 0.7.7 — sturdier whole-change review
+
+- The helpers read the [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s saved progress. `status` reports `whole_change_review.state`, with the saved findings and rulings as `whole_change_review.notes`:
+  - `due` before anything is saved
+  - `fixing` once the findings are saved, each marked confirmed or disputed, which now happens before any fix
+  - `done` once the rulings are saved
+  - `unreadable` when the progress file cannot be read, naming it for repair
+
+  Saved rulings end the review for the plan, even when a capture ran after them, so a resumed session only captures integration if needed and runs postflight. With findings but no rulings, a resumed session finishes their fix wave instead of reviewing again, and captures again only when its fixes changed files since the current receipt.
+- Implement setup saves the commit it started from, with its branch and `git status --porcelain` lines, when it creates the implementation state; `status` reports them as `whole_change_review.start`. A malformed saved start is ignored and reported as `start_error`. Plans set up earlier have no saved start and diff from the commit the work started on. The whole-change diff runs from the start commit within the target directory, or from the empty tree in a repository without commits, or from the parent of the earliest plan commit the start already contains. Dirty paths holding no owned file are left out, and the rest are named to the reviewer. After merging, pulling or rebasing the branch the work merges into, the diff runs from its merge base with `HEAD` when the start commit precedes it, unless plan commits already landed there. Fetching uses that branch's remote copy, never a feature branch's own, and a failed fetch falls back to its remote-tracking branch, or to the local branch without a remote.
+- The fix wave never edits plan or section files, because that stales their records. Under team coordination, a fix in a file no section owns expands the reservation first. Such a fix records its failing check under the last section and is named to the re-reviewer and in the rulings. A revert waits for any running capture. When a verification allowance cannot cover the next capture, confirmed defects are deferred, or the user is asked to extend it for a revert.
+- A packet-only review above the 256 KiB cap is split by responsibility and still counts as one review. When the user asks for two providers, both review once, their results merge before fixing, and the host's model re-reviews the fixes.
+- Section records take every justified review deferral as one `--notes` string, and the whole-change rulings carry them, including `Not reviewed` ones.
+
+## 0.7.6 — exact Git paths and handoff routing
+
+- `patch-scope` and `implementation-drift` read Git's changed-file lists with `-z`, so non-ASCII, spaced and quoted names reach ownership checks exactly as Git stores them. Each byte of invalid UTF-8 or of a control character, such as a newline or a terminal escape, comes back as `\xNN` text and a backslash as `\\`, so names never print raw and two names never read alike. Before, an owned `src/café.py` came back C-quoted as `"src/caf\303\251.py"`: out of scope, with the owned path reported missing. `--diff-file` also decodes Git's quoting and reads spaced names whole from `diff --git`, `+++` and `rename to`/`copy to` header lines.
+- Only an argv that selects `implement-evidence-handoff` must match the handoff's exact shape. Before, any argument equal to that name, such as `status --path implement-evidence-handoff`, exited 2 with no output. Global options and `--` still select the handoff, so those forms stay refused.
+
+No model trials were run for this release.
+
 ## 0.7.5 — debug route
 
 - New [`zagrosi-debug`](../skills/zagrosi-debug/SKILL.md) skill. Forge routes a bug, failing test, crash or regression whose cause is unknown to it: no fix without a proven root cause. A known cause still goes to Plan.

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -16,14 +17,8 @@ def invoke(forge, capsys, *args):
     return code, json.loads(capsys.readouterr().out)
 
 
-@pytest.mark.parametrize("depth", ["lean", "standard", "deep"])
-def test_completed_handoff_reuses_fresh_receipt(tmp_path, capsys, monkeypatch, depth):
-    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
-    planning = make_plan(tmp_path / "plan", depth)
-    target = tmp_path / "repo"
-    target.mkdir()
-    source = target / "source.py"
-    source.write_text("value = 1\n")
+def complete_plan(forge, capsys, planning: Path, target: Path, depth: str = "lean"):
+    """Set up the only section, capture its integration receipt and record it; return setup argv and record."""
     setup = ("implement-setup", "--sections-dir", str(planning / "sections"),
              "--target-dir", str(target), "--depth", depth, "--flight", "off")
     code, payload = invoke(forge, capsys, *setup)
@@ -36,6 +31,18 @@ def test_completed_handoff_reuses_fresh_receipt(tmp_path, capsys, monkeypatch, d
                             "--target-dir", str(target), "--section", SECTION, "--review-status", "pass",
                             "--verification-receipt", receipt["receipt_path"], "--flight", "off")
     assert code == 0, recorded
+    return setup, recorded
+
+
+@pytest.mark.parametrize("depth", ["lean", "standard", "deep"])
+def test_completed_handoff_reuses_fresh_receipt(tmp_path, capsys, monkeypatch, depth):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = make_plan(tmp_path / "plan", depth)
+    target = tmp_path / "repo"
+    target.mkdir()
+    source = target / "source.py"
+    source.write_text("value = 1\n")
+    setup, recorded = complete_plan(forge, capsys, planning, target, depth)
     assert forge.verification.integration_report(planning, target)["success"]
     monkeypatch.setattr(forge.verification, "_capture", lambda *_a, **_kw: pytest.fail("Handoff repeated tests"))
     results = [recorded]
@@ -47,9 +54,9 @@ def test_completed_handoff_reuses_fresh_receipt(tmp_path, capsys, monkeypatch, d
     for result in results:
         assert result["integration_verification"]["success"]
         action = result["next_action"]
-        # The same condition finish-review.md resumes on; the review comes before postflight.
-        assert "unless its rulings are newer than the integration receipt" in action
-        assert action.index("whole-change review") < action.index("postflight")
+        # Nothing is saved yet, so the whole-change review comes before postflight.
+        assert result["whole_change_review"]["state"] == "due"
+        assert action.index("run the whole-change review") < action.index("postflight")
         assert "verify_integration" not in result["commands"]
         postflight = result["commands"]["postflight"]
         assert "--run-tests" not in postflight
@@ -61,7 +68,138 @@ def test_completed_handoff_reuses_fresh_receipt(tmp_path, capsys, monkeypatch, d
         assert not result["integration_verification"]["success"]
         assert "verify_integration" in result["commands"]
         action = result["next_action"]
-        assert action.index("capture") < action.index("whole-change review") < action.index("postflight")
+        assert action.index("capture") < action.index("run the whole-change review") < action.index("postflight")
+
+
+def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    actions = forge.actions
+    planning = make_plan(tmp_path / "plan")
+    target = tmp_path / "repo"
+    target.mkdir()
+    source = target / "source.py"
+    source.write_text("value = 1\n")
+    # Keep Git from finding a checkout above a --basetemp inside one.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    complete_plan(forge, capsys, planning, target)
+    # Section records keep deferrals for the whole-change rulings; --notes holds one string, so all of them.
+    notes = actions.implementation_commands(planning, SECTION, target_dir=target)["record_options"]["--notes"]
+    assert notes.startswith("One string holding every justified review deferral")
+    # finish-review.md saves exactly the markers the helper reads.
+    guide = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    for marker, values in ((actions.WHOLE_CHANGE_FINDINGS, "{findings}"), (actions.WHOLE_CHANGE_RULINGS, "{rulings}")):
+        assert f"--stage review --notes '{marker} {{model}}: {values}'" in guide
+
+    def status():
+        code, result = invoke(forge, capsys, "status", "--path", str(planning))
+        assert code == 0, result
+        return result["whole_change_review"], result["next_action"], result["commands"]
+
+    def save(stage, note):
+        code, saved = invoke(forge, capsys, "implement-progress", "--planning-dir", str(planning),
+                             "--section", SECTION, "--stage", stage, "--notes", note)
+        assert code == 0, saved
+
+    def capture():
+        code, receipt = invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning),
+                               "--target-dir", str(target), "--", sys.executable, "-c", "pass")
+        assert code == 0, receipt
+
+    # A target outside Git saves no start commit.
+    assert status()[0] == {"state": "due", "start": None, "notes": []}
+    save("review", "section review: no findings")  # only marked review events count
+    save("red", f"{actions.WHOLE_CHANGE_RULINGS} m: misfiled")
+    assert status()[0]["state"] == "due"
+    findings = f"{actions.WHOLE_CHANGE_FINDINGS} m: one confirmed defect"
+    save("review", findings)
+    review, action, commands = status()
+    # A resumed session reads the saved findings from status.
+    assert review == {"state": "fixing", "start": None, "notes": [findings]}
+    assert "never review the whole change again" in action and "re-review only the fixes" in action
+    assert "run the whole-change review" not in action and "whole_change_review.notes" in action
+    # A current receipt already covers fixes made before it, so only new fixes need a capture.
+    assert "only if that changes files" in action and "verify_integration" not in commands
+    source.write_text("value = 2\n")
+    review, action, commands = status()
+    assert review["state"] == "fixing" and "verify_integration" in commands and "after the fixes" in action
+    assert action.index("capture") < action.index("rulings") < action.index("postflight")
+    # A session lost after capturing its fixes resumes at the re-review, not another full run.
+    capture()
+    review, action, commands = status()
+    assert review["state"] == "fixing" and "only if that changes files" in action and "verify_integration" not in commands
+    rulings = f"{actions.WHOLE_CHANGE_RULINGS} m: 1 fixed"
+    save("review", rulings)
+    review, action, commands = status()
+    assert review["state"] == "done" and review["notes"] == [findings, rulings]
+    assert action.startswith("postflight") and "whole_change_review.notes" in action and "verify_integration" not in commands
+    source.write_text("value = 3\n")
+    review, action, commands = status()
+    assert review["state"] == "done" and "verify_integration" in commands
+    assert "run the whole-change review" not in action and action.index("capture") < action.index("postflight")
+    # Rulings older than the receipt still end the review: recaptures never repeat it.
+    capture()
+    review, action, commands = status()
+    assert review["state"] == "done" and action.startswith("postflight") and "verify_integration" not in commands
+    progress = forge.storage.progress_path(planning / "implementation")
+    assert progress.name == "nicodeen-progress.json"
+    progress.write_text("{")
+    review, action, _ = status()
+    assert review["state"] == "unreadable" and review["error"] and review["path"] == str(progress)
+    assert action.startswith("repair")
+
+
+def test_malformed_start_is_never_passed_on(tmp_path):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = make_plan(tmp_path / "plan")
+    path = forge.state.implementation_state_path(planning)
+    path.parent.mkdir(parents=True)
+    # Agents hand the saved commit to git, where this would act as an option.
+    path.write_text(json.dumps({"completed_sections": {}, "start": {"commit": "--output=x", "branch": None, "dirty": []}}))
+    review = forge.actions.whole_change_review(planning)
+    # Ignored, not sent for repair: the same file holds every section record, and progress still sets the state.
+    assert review["state"] == "due" and review["start"] is None and str(path) in review["start_error"]
+
+
+def test_setup_saves_start_commit_once(tmp_path, capsys):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = make_plan(tmp_path / "plan")
+    target = tmp_path / "repo"
+    target.mkdir()
+
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=Forge", "-c", "user.email=forge@example.invalid",
+                               "-c", "commit.gpgsign=false", *args], cwd=target, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    (target / "source.py").write_text("value = 1\n")
+    git("add", "source.py")
+    git("commit", "-qm", "base")
+    (target / "notes.txt").write_text("predates the work\n")
+    start = {"commit": git("rev-parse", "HEAD"), "branch": git("branch", "--show-current"), "dirty": ["?? notes.txt"]}
+    setup, _ = complete_plan(forge, capsys, planning, target)
+    assert forge.state.load_implementation_state(planning)["start"] == start
+    git("commit", "--allow-empty", "-qm", "later")
+    code, payload = invoke(forge, capsys, *setup)
+    assert code == 0, payload
+    # Finish diffs from the commit implement first saw; setup never rewrites it.
+    assert payload["whole_change_review"]["start"] == start
+
+
+def test_setup_in_repository_without_commits_saves_null_start(tmp_path, capsys):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = make_plan(tmp_path / "plan")
+    target = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(target)], check=True, capture_output=True)
+    (target / "source.py").write_text("value = 1\n")
+    code, payload = invoke(forge, capsys, "implement-setup", "--sections-dir", str(planning / "sections"),
+                           "--target-dir", str(target), "--depth", "lean", "--flight", "off")
+    assert code == 0, payload
+    branch = subprocess.run(["git", "branch", "--show-current"], cwd=target, check=True,
+                            capture_output=True, text=True).stdout.strip()
+    # finish-review.md diffs a null start from the empty tree.
+    assert forge.state.load_implementation_state(planning)["start"] == {"commit": None, "branch": branch,
+                                                                        "dirty": ["?? source.py"]}
 
 
 @pytest.mark.parametrize("receipt", [None, "{", '{"source":"captured","outcome":"failed","exit_code":1}'])

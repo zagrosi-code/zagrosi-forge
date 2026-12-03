@@ -172,6 +172,7 @@ def git_info(target_dir: Path) -> dict[str, Any]:
     root = Path(root_result.stdout.strip())
     branch_result = git(["branch", "--show-current"], root)
     branch = branch_result.stdout.strip() if branch_result.returncode == 0 else ""
+    head_result = git(["rev-parse", "--verify", "--quiet", "HEAD"], root)
     status_result = git(["status", "--porcelain"], root)
     dirty = [line for line in status_result.stdout.splitlines() if line.strip()] if status_result.returncode == 0 else []
     protected = branch in {"main", "master"} or branch.startswith(("release/", "release-", "hotfix/", "hotfix-"))
@@ -180,6 +181,7 @@ def git_info(target_dir: Path) -> dict[str, Any]:
         "available": True,
         "root": str(root),
         "branch": branch or None,
+        "head": head_result.stdout.strip() if head_result.returncode == 0 else None,
         "is_protected_branch": protected,
         "working_tree_clean": not dirty,
         "dirty_files": dirty,
