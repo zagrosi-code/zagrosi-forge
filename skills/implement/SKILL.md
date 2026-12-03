@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Build admitted nicodeen sections with minimal code, targeted TDD/review, resumable records, and final verification.
+description: Build admitted nicodeen plans with minimal code, targeted TDD/review, resumable records, final verification. Use when building or resuming one. Not for unplanned work.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -40,11 +40,11 @@ Run every helper command, including returned argv arrays, with the exact prefix
 ## Mode
 
 Only with `--implementation-root`, read [detached-frozen.md](references/detached-frozen.md)
-fully and obey it. Before reading, require a regular single-link file with
+fully and obey it; never load it otherwise. Before reading, require a regular single-link file with
 complete-file SHA-256 `7fd68a2065771bfec66e28b3bb49598f14cd1371c3b2b75e5946942ef0fc5b83`;
-stop on mismatch. Setup rechecks it. Do not load that large reference otherwise.
-Detached execution uses that pinned protocol's evidence wire format; the mutable
-receipt commands below apply only to ordinary implementation.
+stop on mismatch. Setup rechecks it.
+Detached runs use its pinned evidence format; receipt commands below serve
+only ordinary runs.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-setup --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth "{depth}"
@@ -125,8 +125,8 @@ completion; superseded ones stay in [receipt history](references/verification.md
 
 For externally run checks or inspection-only changes, label the source
 and outcome (`attestation` or `inspection`, `passed`) with actual evidence;
-never present these as captured execution. Legacy free text remains readable but
-cannot prove new completion. Manual evidence cannot replace a required compatibility
+never present these as captured execution. Legacy free text is readable but
+proves no new completion. Manual evidence cannot replace a required compatibility
 pair. Failed, skipped, or unknown checks block completion.
 
 ```bash

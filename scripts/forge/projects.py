@@ -8,6 +8,7 @@ import argparse
 import re
 
 from . import artifacts as _artifacts
+from . import decisions as _decisions
 from . import markdown as _markdown
 from . import models as _models
 from . import ownership as _ownership
@@ -45,9 +46,7 @@ def write_chat_requirements(planning_dir: Path, brief: str) -> tuple[Path, bool]
     content = (
         "# Project Brief\n\n"
         f"Source: chat brief captured by {_policy.skill_ref('project')}.\n\n"
-        f"{brief.strip()}\n\n"
-        "## Interview Notes\n\n"
-        "Detailed interview answers belong in `zagrosi_project_interview.md`.\n"
+        f"{brief.strip()}\n"
     )
     path.write_text(content, encoding="utf-8")
     return path, True
@@ -412,16 +411,17 @@ def _lint_spec_declarations(text, path, split, ownership, findings):
             ))
 
 
-def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract, budgets, findings):
+def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract, budgets, findings) -> tuple[Path, str] | None:
+    """Lint one split spec; return it as a decision record when it exists."""
     split_dir = planning_dir / split
     spec_path = split_dir / "spec.md"
     if not split_dir.exists():
         findings.append(_quality.finding("medium", "missing-split-dir", f"Split directory is missing: {split}", split_dir))
-        return
+        return None
     spec_text = _storage.read_text(spec_path) if spec_path.exists() else ""
     if not spec_text.strip():
         findings.append(_quality.finding("medium", "missing-split-spec", f"Split spec is missing or empty: {split}/spec.md", spec_path))
-        return
+        return None
     if modern_contract:
         _quality.add_budget_finding(findings, _markdown.word_count(spec_text), budgets["spec"], f"{split}/spec.md", "split-spec-too-large", spec_path)
     spec_ids = set(_markdown.requirement_ids(spec_text))
@@ -465,6 +465,7 @@ def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract,
         spec_path,
         "low",
     )
+    return spec_path, spec_text
 
 
 def lint_project_manifest(args: argparse.Namespace) -> int:
@@ -543,8 +544,9 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
         manifest_path,
     )
 
-    for split in splits:
-        _lint_split_spec(planning_dir, split, ownership, rows is not None, modern_contract, budgets, findings)
+    records = [record for split in splits
+               if (record := _lint_split_spec(planning_dir, split, ownership, rows is not None, modern_contract, budgets, findings))]
+    findings.extend(_decisions.decision_findings(records, set(ownership.owners) | set(source_ids) or None))
 
     payload = _quality.quality_from_args(
         "project-manifest",

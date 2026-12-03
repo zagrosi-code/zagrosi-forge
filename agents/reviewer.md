@@ -38,7 +38,8 @@ If an input is missing, review what you can and name the gap under Limits.
 - Security and integrity: validation, authorization, path and command handling,
   secrets and rollback.
 - Tests: whether each assertion fails for a plausible wrong implementation, and
-  which changed behavior no test exercises.
+  which changed behavior no test exercises. For each integrity-scan flag you
+  are given, rule whether the request needs that loosening; if not, report it.
 - Readability and reuse. Trace a changed caller. Point out a name that confuses
   states or units, a branch that obscures error order, or a shared helper that
   changes a caller's contract. Show the decision a maintainer could get wrong.

@@ -1,6 +1,6 @@
 ---
 name: nicodeen
-description: Take a software request through the appropriate nicodeen workflow, from a brief or existing plan to verified code. Use for end-to-end feature work, fixes, or continuing nicodeen work in Codex or Claude Code.
+description: Take a software request through the appropriate nicodeen workflow, from a brief or existing plan to verified code. Use when asked to build a feature, fix a bug, change code across files, or continue nicodeen work in Codex or Claude Code. Not for typo fixes, one-line edits or questions about code.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
