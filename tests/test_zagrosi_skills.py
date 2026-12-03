@@ -686,7 +686,9 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
                  "For `required`, capture the baseline now", "rerun its checks with `--stage candidate`",
                  "With no flag and a review that saw the final diff", "Deferred: {deferrals}",
                  "otherwise follow the [whole-change review]", "from any confirmed finding, debug lesson or surprise",
-                 "(../../zagrosi-implement/references/review-map.md): proof for a PR body"):
+                 "(../../zagrosi-implement/references/review-map.md): proof for a PR body",
+                 # This review replaces the whole-change review, so it runs on that role's tier.
+                 "Review in a fresh context on the [most capable tier](providers.md#model-tiers)"):
         assert rule in rules, rule
 
     # Run the card's commands in order on a fresh Git target, doing each step's work before its command:
@@ -709,6 +711,7 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
               "planning_dir": str(planning), "sections_dir": str(planning / "sections"),
               "section": "section-01-contract", "test command": shlex.join(check),
               "observed failure": "ImportError: no trim_label", "file": "src/labels.py",
+              "model": "writer-model", "review model": "reviewer-model",
               "test file": "tests/test_labels.py", "deferrals": "none"}
     steps = card.split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
     called = []
@@ -744,3 +747,7 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
                       "postflight"]
     # The saved rulings close the whole-change review; a reworded note would leave it due without failing a gate.
     assert forge.actions.whole_change_review(planning)["state"] == "done"
+    # The models that planned, wrote and reviewed are on record, as model tiers require.
+    assert json.loads((planning / "zagrosi_plan_config.json").read_text())["model"] == "writer-model"
+    saved = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"]
+    assert (saved[values["section"]]["model"], saved[values["section"]]["review_model"]) == ("writer-model", "reviewer-model")
