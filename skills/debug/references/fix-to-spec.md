@@ -37,7 +37,10 @@ Run each `debug-record` below with the symptom's `--planning-dir` and
 [verification allowance](../../implement/references/verification.md#allowance);
 pass `--allowance-seconds TOTAL` only when the user sets one. A symptom or fix
 the allowance cut short is refused with that reason; evidence it cut short, and
-a run that could not observe the tree, are kept with a `warnings` entry.
+a symptom or evidence run that could not observe the tree, are kept with a
+`warnings` entry. A fix needs its tree, so it is refused until the tree can be
+observed, and a reproduction or pass whose tree could not be observed carries
+none.
 
 1. Write a regression check that fails for this cause, and capture it failing:
    `debug-record --evidence "{what it shows}" -- {check}`. A symptom whose
@@ -54,10 +57,10 @@ a run that could not observe the tree, are kept with a `warnings` entry.
    unchanged since its latest failing run (a failed fix's included), a
    reproduction not captured on the check's tree since then, and a requirement
    the plan lacks or whose contract does not hold. The tree is the target's
-   code: plan and spec edits are no change. After a failed fix, a change
-   outside it, such as rebuilt ignored output, needs the check captured
-   passing as `--evidence` first; the fix names that run as `seen_passing`
-   and warns, since a flaky check can pass by chance.
+   code: plan and spec edits are no change. Once a fix failed on this tree, a
+   change outside it, such as rebuilt ignored output, needs the check captured
+   passing here as `--evidence` since its last failing run; the fix names that
+   run as `seen_passing` and warns, since a flaky check can pass by chance.
 5. Finish through Implement. `traceability` lists each fix under its
    requirement and flags a fix whose requirement has gone.
 

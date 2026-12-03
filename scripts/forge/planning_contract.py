@@ -8,7 +8,8 @@ from . import markdown as _markdown
 from . import policy as _policy
 from . import storage as _storage
 
-DELTA_BULLET_RE = re.compile(r"( {0,3})(?:[-*+]|\d{1,9}[.)])[ \t]+(?=\S)")
+DELTA_BULLET_RE = re.compile(r"( {0,3})(?:[-*+]|\d{1,9}[.)]) +(?=\S)")
+THEMATIC_BREAK_RE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
 
 
 def _unfenced(lines: list[str]) -> list[int]:
@@ -126,8 +127,8 @@ def spec_delta_requirements(planning_dir: Path) -> set[str]:
     unfenced = _unfenced(lines)
     # Headings inside fenced examples neither open nor close the block.
     headings = [number for number in unfenced if re.match(r"#{1,2}\s", lines[number - 1])]
-    start = next((number for number in headings
-                  if re.fullmatch(r"##\s+Spec deltas\s*", lines[number - 1].strip(), re.IGNORECASE)), None)
+    start = max((number for number in headings
+                 if re.fullmatch(r"##\s+Spec deltas\s*", lines[number - 1].strip(), re.IGNORECASE)), default=None)
     if start is None:
         return set()
     if any(number > start for number in headings):
@@ -135,12 +136,17 @@ def spec_delta_requirements(planning_dir: Path) -> set[str]:
     # Each delta starts a top-level bullet; its wrapped lines, nested bullets, later IDs and lines outside any bullet
     # are references.
     bullets: set[int] = set()
-    column = None  # Where the open delta's text starts: a bullet indented that far nests in it.
-    for number in unfenced:
-        if (number > start and (bullet := DELTA_BULLET_RE.match(lines[number - 1]))
-                and (column is None or len(bullet[1]) < column)):
+    column, blank = None, False  # Where the open delta's text starts: a bullet indented that far nests in it.
+    for number in (number for number in unfenced if number > start):
+        line = lines[number - 1].expandtabs(4)
+        indent = len(line) - len(line.lstrip(" "))
+        bullet = None if THEMATIC_BREAK_RE.fullmatch(line) else DELTA_BULLET_RE.match(line)
+        if bullet and (column is None or indent < column):
             bullets.add(number)
             column = bullet.end()
+        elif not bullet and line.strip() and blank and column is not None and indent < column:
+            column = None  # A paragraph after a blank line closes the list.
+        blank = not line.strip()
     if ids:
         # A spec that names its requirements needs no contract span to find them.
         return {match[0] for number in bullets if (match := _policy.REQ_ID_RE.search(lines[number - 1]))}

@@ -7,8 +7,8 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from . import (artifacts, mutable_inputs, output, planning_contract, policy, sections, state_first, storage,
-               verification, verification_allowance)
+from . import (artifacts, mutable_inputs, output, planning_contract, policy, state_first, storage, verification,
+               verification_allowance)
 from .state import load_implementation_config
 
 PREFIX = {"symptom": "S", "hypothesis": "H", "evidence": "E", "cause": "C", "fix": "F", "escalation": "X", "lesson": "L"}
@@ -122,7 +122,9 @@ def _well_formed(entry: dict[str, Any]) -> bool:
             and ident[1:].isascii() and ident[1:].isdigit()
             and ("run" not in entry or isinstance(run, dict) and RUN_KEYS <= run.keys()
                  and type(run["exit_code"]) is int and run["outcome"] in RUN_OUTCOMES
-                 and all(isinstance(run.get(key, ""), str) for key in ("target", "tree", "tree_after", "unobserved"))
+                 and all(isinstance(run.get(key, ""), str)
+                         for key in ("target", "tree", "tree_after", "unobserved", "unobserved_after"))
+                 and ("unobserved_after" not in run or "tree" in run)
                  and isinstance(run["command"], list) and bool(run["command"])
                  and all(isinstance(part, str) for part in run["command"]))
             and (kind != "symptom" or "run" in entry)
@@ -182,8 +184,10 @@ def _changed(red: dict[str, Any], check: dict[str, Any]) -> bool:
 
 
 def _on_tree(run: dict[str, Any], check: dict[str, Any]) -> bool:
-    """The run saw the tree the check runs on, before or after its own writes; runs saved before trees were kept count."""
-    return "tree" not in check or "tree" not in run or check["tree"] in (run["tree"], run.get("tree_after"))
+    """The run saw the tree the check runs on, before or after its own writes; a run that could not observe its tree
+    saw none, while runs saved before trees were kept count."""
+    return "unobserved" not in run and (
+        "tree" not in check or "tree" not in run or check["tree"] in (run["tree"], run.get("tree_after")))
 
 
 def _admit(entries: list[dict[str, Any]], entry: dict[str, Any], check: dict[str, Any] | None) -> None:
@@ -214,39 +218,50 @@ def _admit(entries: list[dict[str, Any]], entry: dict[str, Any], check: dict[str
         raise ValueError(f"{ESCALATE_AFTER} fixes failed since the last escalation. Stop: question the design, use "
                          "a stronger model or ask the user, and record --escalation with its --route first.")
     if kind == "fix" and check:
+        if "unobserved" in check:
+            raise ValueError(f"The tree in {check['target']} could not be observed ({check['unobserved']}), so the fix "
+                             "gates could not tell which runs saw it. Make it observable, such as by ignoring an "
+                             "untracked entry it names, or record a new --symptom whose --target-dir holds what a link "
+                             "reaches.")
         _reproduced(case, check)  # Refuses a check this fix cannot stand on.
 
 
+def _reds(case: list[dict[str, Any]], check: dict[str, Any]) -> list[int]:
+    """Where the check failed in this case, in the same directory and after any passing fix, so its green proves the
+    fix; a failed fix's own run counts, so the next attempt needs a change too."""
+    passed = max((index for index, item in enumerate(case) if item["kind"] == "fix" and item["outcome"] == "passed"),
+                 default=-1)
+    return [index for index, item in enumerate(case)
+            if index > passed and "run" in item and _same(item["run"], check) and _failed(item["run"])]
+
+
 def _seen_passing(case: list[dict[str, Any]], red: int, check: dict[str, Any]) -> dict[str, Any] | None:
-    """The check captured passing on its tree since the failed fix at `red`: the one sign of a change the tree cannot
-    show, such as rebuilt ignored output. None after any other red run, so a chance pass of a flaky check never stands
-    in for a change before a fix was tried."""
-    if case[red]["kind"] != "fix":
-        return None
-    return next((item for item in reversed(case[red + 1:]) if "run" in item and _same(item["run"], check)
-                 and _finished(item["run"], "passed") and _on_tree(item["run"], check)), None)
+    """The latest evidence of the check passing on its tree, which that run bound, since the red run at `red`."""
+    return next((item for item in reversed(case[red + 1:]) if item["kind"] == "evidence" and "tree" in item.get("run", {})
+                 and _same(item["run"], check) and _finished(item["run"], "passed") and _on_tree(item["run"], check)),
+                None)
 
 
 def _reproduced(case: list[dict[str, Any]],
                 check: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """The evidence a fix with this check stands on: the reproduction, None when the check is the reproduction itself,
-    and the check seen passing when the tree is unchanged since a failed fix, else None."""
+    and the check seen passing when the tree is unchanged since a fix failed on it, else None."""
     runs = [(index, item) for index, item in enumerate(case) if "run" in item]
-    # The check must have failed in this case, in the same directory and after any passing fix, so its green proves the fix;
-    # a failed fix's own run counts, so the next attempt needs a change too.
-    passed = max((index for index, item in enumerate(case) if item["kind"] == "fix" and item["outcome"] == "passed"), default=-1)
-    red = [index for index, item in runs if index > passed and _same(item["run"], check) and _failed(item["run"])]
+    red = _reds(case, check)
     if not red:
         raise ValueError("Capture the check failing first, in the same target and after any passing fix: record it as "
                          "--evidence after --, then fix and record --fix with the same check.")
-    last = case[red[-1]]
-    changed = _changed(last["run"], check)
-    seen = None if changed else _seen_passing(case, red[-1], check)
-    if not changed and seen is None:
-        hint = (" After a failed fix, a change outside the observed tree, such as rebuilt ignored output, needs "
-                "the check captured passing as --evidence first." if last["kind"] == "fix" else "")
-        raise ValueError(f"Nothing changed since {last['id']} failed: fix at the source, then record --fix with the "
-                         f"same check.{hint}")
+    last, seen = case[red[-1]], None
+    if not _changed(last["run"], check):
+        # Once a fix failed on this very tree, the check seen passing here since stands in for a change the tree cannot
+        # show, such as rebuilt ignored output. Before that, a chance pass of a flaky check never does.
+        tried = any(case[index]["kind"] == "fix" and not _changed(case[index]["run"], check) for index in red)
+        seen = _seen_passing(case, red[-1], check) if tried else None
+        if seen is None:
+            hint = (" After a failed fix, a change outside the observed tree, such as rebuilt ignored output, needs "
+                    "the check captured passing as --evidence first." if tried else "")
+            raise ValueError(f"Nothing changed since {last['id']} failed: fix at the source, then record --fix with the "
+                             f"same check.{hint}")
     reproduction = case[0]["run"]
     if _same(reproduction, check):
         return None, seen
@@ -295,18 +310,30 @@ def _append(record: dict[str, Any], entry: dict[str, Any], planning: Path, case_
 
 def _tree(planning: Path, target: Path) -> dict[str, str]:
     """The target's code tree without the plan's own files, so no plan or spec edit fixes code. When the tree cannot be
-    observed, such as through a link that leaves the target, the reason instead: the run binds no tree."""
+    observed, such as through a link that leaves the target, or the plan's own files are unknown because the plan
+    cannot be read, the reason instead: the run binds no tree."""
     try:
-        spec = artifacts.requirement_source_spec(planning)
-        if target.is_relative_to(planning):  # The plan shares the directory with the code: only its own files stay out.
-            names = sections.check_section_progress(planning).get("sections", [])
-            own = (*mutable_inputs.planning_records(planning, names), planning / state_first.PLAN)
-        else:
-            own = (planning,)
-        tree = state_first.observe_tree(planning, target, (*own, *((spec,) if spec else ())))
-        return {"tree": mutable_inputs.digest(tree)}
+        own = _own_files(planning, target)
+    except (OSError, ValueError) as exc:
+        return {"unobserved": f"the plan could not be read: {_reason(exc)}"}
+    try:
+        return {"tree": mutable_inputs.digest(state_first.observe_tree(planning, target, own))}
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return {"unobserved": str(exc) or type(exc).__name__}
+        return {"unobserved": _reason(exc)}
+
+
+def _reason(exc: Exception) -> str:
+    return str(exc) or type(exc).__name__
+
+
+def _own_files(planning: Path, target: Path) -> tuple[Path, ...]:
+    """What the debug tree leaves out beyond bookkeeping: the plan's directory and its spec, or, when the plan holds its
+    target and shares it with the code, the plan's own files and a state-first plan.md."""
+    if target.is_relative_to(planning):
+        return (*mutable_inputs.plan_files(planning, []),
+                *((planning / state_first.PLAN,) if state_first.active(planning) else ()))
+    spec = artifacts.requirement_source_spec(planning)
+    return (planning, *((spec,) if spec else ()))
 
 
 def _plan_target(planning: Path) -> Path | None:
@@ -352,8 +379,10 @@ def _capture(planning: Path, command: list[str], target: Path, timeout: float, t
     except TimeoutError as exc:
         raise ValueError(f"{exc}. Another {policy.PRODUCT} command is using this plan; retry once it finishes. "
                          "Nothing was recorded.") from exc
-    trees = ({"tree": before["tree"], "tree_after": after["tree"]} if "tree" in before and "tree" in after
-             else {"unobserved": before.get("unobserved", after.get("unobserved"))})
+    # The tree the command ran on binds the run even when the tree after it cannot be observed.
+    trees = ({"tree": before["tree"], **({"tree_after": after["tree"]} if "tree" in after
+                                         else {"unobserved_after": after["unobserved"]})}
+             if "tree" in before else {"unobserved": before["unobserved"]})
     run = {"command": command, "target": str(target), "outcome": result["outcome"], **verification._capture_summary(result),
            **({"termination_error": result["termination_error"]} if "termination_error" in result else {}), **trees}
     return run, allowance.report()
@@ -367,15 +396,30 @@ def _cut_short(subject: str, run: dict[str, Any], limit: float | None) -> str | 
             "with --allowance-seconds, then capture it again.")
 
 
-def _warnings(entry: dict[str, Any], limit: float | None) -> list[str]:
-    """What a recorded entry leaves unproven: a run with no tree to check fixes against, evidence the allowance cut
-    short, or a fix that stands on its check passing since a failed fix, as a flaky check can by chance."""
+def _warnings(entry: dict[str, Any], limit: float | None, entries: list[dict[str, Any]]) -> list[str]:
+    """What a recorded entry leaves unproven: a run with no tree, or none after it, to check fixes against; evidence
+    the allowance cut short; a fix that stands on runs with no tree, or with none after them, or on its check passing
+    since a failed fix, as a flaky check can by chance. `entries` is the saved record, the entry last."""
     run = entry.get("run") or {}
     warnings = [f"The tree was not observed ({run['unobserved']}), so this run binds none: a fix that stands on it "
                 "is checked neither for a changed tree nor for a reproduction on its check's tree."
                 ] if "unobserved" in run else []
+    if "unobserved_after" in run:
+        warnings.append(f"The tree after this run was not observed ({run['unobserved_after']}), so what the run "
+                        "wrote counts as a change for the next fix.")
     if entry["kind"] == "evidence" and (cut := _cut_short("evidence", run, limit)):
         warnings.append(cut)
+    if entry["kind"] == "fix" and run:
+        case = _case(entries)[:-1]
+        red = case[_reds(case, run)[-1]]
+        stood = [red, *(item for item in case if item["id"] == entry.get("reproduction"))]
+        if unbound := [item["id"] for item in stood if "tree" not in item["run"]]:
+            warnings.append(f"{entry['id']} stands on {' and '.join(unbound)}, which bound no tree, so the fix gates "
+                            f"could not check them against the tree {entry['id']} ran on.")
+        if "unobserved_after" in red["run"] and red["run"]["tree"] != run["tree"]:
+            warnings.append(f"{entry['id']} stands on {red['id']}, whose tree after it ran was not observed, so what "
+                            f"{red['id']} wrote may be all that changed since; a flaky check can pass by chance, so "
+                            "rerun it to be sure.")
     if "seen_passing" in entry:
         warnings.append(f"The tree is unchanged since the last failed fix, so {entry['id']} stands on "
                         f"{entry['seen_passing']}, its check passing since; a flaky check can pass both by chance, so "
@@ -412,8 +456,8 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     brief = {key: value for key, value in entry.items() if key not in {"kind", "recorded_at", "previous", "digest"}}
     for key in ("run", "reproduction"):  # A fix saved before 0.7.31 kept its whole reproduction run.
         if isinstance(brief.get(key), dict):
-            brief[key] = {name: brief[key][name] for name in ("command", "target", "exit_code", "outcome", "unobserved")
-                          if name in brief[key]}
+            brief[key] = {name: brief[key][name] for name in (
+                "command", "target", "exit_code", "outcome", "unobserved", "unobserved_after") if name in brief[key]}
     return brief
 
 
@@ -479,7 +523,8 @@ def requirement_fixes(planning_dir: Path) -> dict[str, list[dict[str, Any]]]:
         if entry["kind"] == "fix" and "req" in entry:
             linked.setdefault(entry["req"], []).append({
                 "fix": entry["id"], "case": case, "outcome": entry["outcome"], "spec_delta": entry.get("spec_delta", False),
-                "held": entry["outcome"] == "passed" and last[case] == entry["id"]})
+                "held": entry["outcome"] == "passed" and last[case] == entry["id"],
+                **({"seen_passing": entry["seen_passing"]} if "seen_passing" in entry else {})})
     return linked
 
 
@@ -574,7 +619,7 @@ def debug_record(args) -> int:
                                             lambda saved: _append(saved, entry, planning, case[0]["id"] if case else None))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return output.print_json({"success": False, "record_path": str(path), **spent, "error": str(exc)}, 1)
-    warnings = _warnings(entry, limit)
+    warnings = _warnings(entry, limit, record["entries"])
     return output.print_json({"success": True, "record_path": str(path), "entry": entry, **spent,
                               **({"warnings": warnings} if warnings else {}),
                               "debug": summary(path, record["entries"], _takes_req(planning))})

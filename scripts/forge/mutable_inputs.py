@@ -345,6 +345,17 @@ def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
     return records
 
 
+def plan_files(planning_dir: Path, names: list[str]) -> set[Path]:
+    """The plan's records with its generated state directories (`.nicodeen`, or Forge-era `.forge`), section files and
+    source brief, which are never code."""
+    records = planning_records(planning_dir, names)
+    records.update(planning_dir / state for state in policy.STATE_DIRS)
+    records.update((planning_dir / "sections").glob("*.md"))
+    if spec := artifacts.requirement_source_spec(planning_dir):
+        records.add(spec)
+    return records
+
+
 def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | None = None) -> dict:
     """Bind verification to source files and link identities, without traversing linked directories."""
     prepared = prepared_contract(planning_dir, target_dir)
