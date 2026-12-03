@@ -15,7 +15,7 @@ Forge is a Claude Code and Codex plugin that takes a task from brief to tested,
 reviewed change.
 
 - **Plans first:** requirements, owned files and the tests that prove them.
-- **Builds test-first** and saves progress to disk; another session or host resumes it.
+- **Builds test-first**, saves progress to disk and [attests](docs/attestations.md) the result; another session or host resumes it.
 - **Behavior-preserving cleanup:** passing checks run before the edit and replay unchanged after.
 - **Optional second opinions:** Codex, Claude or Gemini review one packet; one agent writes.
 
@@ -165,7 +165,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" status --path "/absolute/path/
 python3 "{plugin_root}/scripts/zagrosi_skills.py" next-section --planning-dir "/absolute/path/to/planning/01-auth" --target-dir "/absolute/path/to/target project" --pretty
 ```
 
-Older Forge artifacts and aliases still load.
+Older artifacts and aliases still load.
 [Detached execution](skills/zagrosi-implement/references/detached-frozen.md) needs
 Darwin/arm64 and APFS for privileged handoff.
 

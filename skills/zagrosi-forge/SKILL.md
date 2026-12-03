@@ -84,7 +84,8 @@ For a PR that delivers part of a larger plan, use [section groups](../../docs/se
 to reserve and verify its sections. For stacked PRs or environment handoffs, use
 [delivery status](../../docs/delivery.md) to identify changed parents and cite each
 outcome. When reporting effort, use [build measurements](../../docs/build-measurements.md)
-and identify any missing observations.
+and identify any missing observations. To bind a finished compact plan's evidence
+to its PR, use [attestations](../../docs/attestations.md).
 
 Finish with the result, actual verification, remaining limitations, and the saved
 artifact location. Name runnable user-facing changes no user test exercised.

@@ -124,3 +124,18 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-
 
 Findings and rulings become `review` events in
 `implementation/forge-progress.json`. Report the rulings with the Finish summary.
+
+## Attest
+
+Compact plans only. Once the final postflight succeeds and the user has
+authorized commits, commit the change, then build and verify its
+[attestation](../../../docs/attestations.md) and commit the statement it writes:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir "{planning_dir}" --target-dir "{target_dir}"
+python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --target-dir "{target_dir}" --statement "{statement_path}"
+```
+
+Report build refusals by `error_code`; never edit records or statements to
+pass. After a base merge, capture integration again, then rebuild, verify and
+commit the statement.
