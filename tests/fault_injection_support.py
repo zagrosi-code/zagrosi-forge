@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import re
+import subprocess
 import textwrap
+import time
 from pathlib import Path
 
 from detached_test_support import (
@@ -12,6 +15,51 @@ from forge_test_helpers import (
     ROOT,
     run_script_raw,
 )
+
+
+# A paused runtime child exits on its own when a failed test never releases it.
+PAUSE_UNTIL_RELEASED = (
+    '        ready.write_text("ready\\n")\n'
+    '        deadline = time.monotonic() + float(os.environ.get("ZAGROSI_TEST_PAUSE_SECONDS", "60"))\n'
+    '        while not release.exists():\n'
+    '            if time.monotonic() >= deadline:\n'
+    '                os.write(2, b"Test pausepoint was never released\\n")\n'
+    '                os._exit(124)\n'
+    '            time.sleep(0.01)\n'
+)
+
+
+@contextmanager
+def paused_children(release: Path):
+    """Start runtime children that may pause; release and reap them even after a failed assertion."""
+    children: list[subprocess.Popen[str]] = []
+
+    def start(argv: list[str], **options) -> subprocess.Popen[str]:
+        child = subprocess.Popen(argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+        children.append(child)
+        return child
+
+    try:
+        yield start
+    finally:
+        release.write_text("release\n")
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            with child:
+                pass
+
+
+
+def await_pause(ready: Path, child: subprocess.Popen[str], seconds: float = 60.0) -> None:
+    """Wait for a paused child's ready file; a child that exits first fails with its output."""
+    deadline = time.monotonic() + seconds
+    while not ready.exists():
+        if child.poll() is not None:
+            stdout, stderr = child.communicate()
+            raise AssertionError(f"Child exited {child.returncode} before its pausepoint: {stderr}{stdout}")
+        assert time.monotonic() < deadline, f"Child did not reach its pausepoint within {seconds} seconds"
+        time.sleep(0.01)
 
 
 def instrument_runtime_modules(
@@ -66,7 +114,7 @@ def instrument_runtime_modules(
 
 
 def instrument_record_crashpoints(plugin_root: Path) -> Path:
-    insertion = '''\n\ndef _test_record_crashpoint(name: str) -> None:\n    if name == "state-cas-fsync" and os.environ.get("ZAGROSI_TEST_FORCE_ROLLBACK") == "1":\n        Path(os.environ["ZAGROSI_TEST_FORCE_ROLLBACK_PATH"]).write_bytes(b'{"schema":"test-record-gate-v1","verdict":"DRIFT"}\\n')\n    requested = os.environ.get("ZAGROSI_TEST_RECORD_CRASHPOINT")\n    if requested == name:\n        os.kill(os.getpid(), signal.SIGKILL)\n    pausepoint = os.environ.get("ZAGROSI_TEST_RECORD_PAUSEPOINT")\n    if pausepoint == name:\n        ready = Path(os.environ["ZAGROSI_TEST_RECORD_READY"])\n        release = Path(os.environ["ZAGROSI_TEST_RECORD_RELEASE"])\n        ready.write_text("ready\\n")\n        while not release.exists():\n            time.sleep(0.01)\n\ndef _test_precreate_adopted_pinner(root_fd: int, transaction_fd: int, pinner_path: str) -> None:\n    mode = os.environ.get("ZAGROSI_TEST_RECORD_ADOPT_PREEXISTING")\n    if mode not in {"1", "wrong"}:\n        return\n    staged, raw = load_canonical_json_at(transaction_fd, "pinner.json")\n    published = staged if mode == "1" else {**staged, "notes": "wrong preexisting bytes"}\n    write_canonical_json_at(root_fd, pinner_path, published, immutable=True)\n    reopened = read_single_link_regular_at(root_fd, pinner_path, cap=DETACHED_JSON_CAP, require_mode=0o600)\n    if mode == "1" and reopened != raw:\n        raise AssertionError("adopted test pinner bytes changed")\n'''
+    insertion = '''\n\ndef _test_record_crashpoint(name: str) -> None:\n    if name == "state-cas-fsync" and os.environ.get("ZAGROSI_TEST_FORCE_ROLLBACK") == "1":\n        Path(os.environ["ZAGROSI_TEST_FORCE_ROLLBACK_PATH"]).write_bytes(b'{"schema":"test-record-gate-v1","verdict":"DRIFT"}\\n')\n    requested = os.environ.get("ZAGROSI_TEST_RECORD_CRASHPOINT")\n    if requested == name:\n        os.kill(os.getpid(), signal.SIGKILL)\n    pausepoint = os.environ.get("ZAGROSI_TEST_RECORD_PAUSEPOINT")\n    if pausepoint == name:\n        ready = Path(os.environ["ZAGROSI_TEST_RECORD_READY"])\n        release = Path(os.environ["ZAGROSI_TEST_RECORD_RELEASE"])\n''' + PAUSE_UNTIL_RELEASED + '''\ndef _test_precreate_adopted_pinner(root_fd: int, transaction_fd: int, pinner_path: str) -> None:\n    mode = os.environ.get("ZAGROSI_TEST_RECORD_ADOPT_PREEXISTING")\n    if mode not in {"1", "wrong"}:\n        return\n    staged, raw = load_canonical_json_at(transaction_fd, "pinner.json")\n    published = staged if mode == "1" else {**staged, "notes": "wrong preexisting bytes"}\n    write_canonical_json_at(root_fd, pinner_path, published, immutable=True)\n    reopened = read_single_link_regular_at(root_fd, pinner_path, cap=DETACHED_JSON_CAP, require_mode=0o600)\n    if mode == "1" and reopened != raw:\n        raise AssertionError("adopted test pinner bytes changed")\n'''
     replacements = {
         '        _write_all(file_fd, raw)\n'
         '        os.fsync(file_fd)\n': (
@@ -238,7 +286,7 @@ def instrument_record_crashpoints(plugin_root: Path) -> Path:
 
 
 def instrument_root_lifecycle_points(plugin_root: Path) -> Path:
-    insertion = '''\n\ndef _test_root_lifecycle_point(name: str) -> None:\n    if os.environ.get("ZAGROSI_TEST_ROOT_CRASHPOINT") == name:\n        os.kill(os.getpid(), signal.SIGKILL)\n    if os.environ.get("ZAGROSI_TEST_ROOT_PAUSEPOINT") == name:\n        ready = Path(os.environ["ZAGROSI_TEST_ROOT_READY"])\n        release = Path(os.environ["ZAGROSI_TEST_ROOT_RELEASE"])\n        ready.write_text("ready\\n")\n        while not release.exists():\n            time.sleep(0.01)\n'''
+    insertion = '''\n\ndef _test_root_lifecycle_point(name: str) -> None:\n    if os.environ.get("ZAGROSI_TEST_ROOT_CRASHPOINT") == name:\n        os.kill(os.getpid(), signal.SIGKILL)\n    if os.environ.get("ZAGROSI_TEST_ROOT_PAUSEPOINT") == name:\n        ready = Path(os.environ["ZAGROSI_TEST_ROOT_READY"])\n        release = Path(os.environ["ZAGROSI_TEST_ROOT_RELEASE"])\n''' + PAUSE_UNTIL_RELEASED
     replacements = {
         '                os.fsync(temporary_fd)\n                os.close(temporary_fd)\n': (
             '                os.fsync(temporary_fd)\n'

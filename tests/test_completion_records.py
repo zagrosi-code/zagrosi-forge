@@ -13,6 +13,7 @@ from detached_test_support import (
     write_test_admission_pinner,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     load_zagrosi_module,
     run_cmd,
     run_raw,
@@ -541,6 +542,7 @@ def test_mutable_implement_setup_propagates_preflight_failure(tmp_path: Path) ->
     assert "lint-implementation-readiness" in payload["blocking_gates"]
 
 
+@DETACHED_POSIX_ONLY
 def test_detached_implement_setup_propagates_preflight_failure_without_planning_writes(
     tmp_path: Path,
 ) -> None:

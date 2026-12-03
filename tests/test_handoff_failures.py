@@ -19,8 +19,11 @@ from detached_test_support import (
     replace_file,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     load_zagrosi_module,
 )
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 @pytest.mark.parametrize(

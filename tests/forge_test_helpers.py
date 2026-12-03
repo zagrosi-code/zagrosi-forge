@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -38,6 +40,11 @@ IMPLEMENTATION_SOURCE_RELATIVE_PATHS = {
 
 
 DETACHED_CONTRACT_RELATIVE_PATH = Path("skills/zagrosi-implement/references/detached-frozen.md")
+
+# The runtime reads this private global-lock anchor; conftest sets one per test.
+DETACHED_LOCK_ANCHOR_ENV = "ZAGROSI_TEST_DETACHED_LOCK_ANCHOR"
+# Detached execution locks with POSIX fcntl, which Windows lacks.
+DETACHED_POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="Detached execution requires POSIX fcntl locks")
 
 # Leave room for the runtime's 120-second gate deadline and its cleanup.
 CLI_TIMEOUT_SECONDS = 180

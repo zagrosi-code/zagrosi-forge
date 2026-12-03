@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from detached_test_support import make_detached_record_fixture, tree_bytes_metadata_snapshot
-from forge_test_helpers import ROOT, expanded_section_prompt, run_cmd, run_raw, write_non_topological_section_fixture
+from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, expanded_section_prompt, run_cmd, run_raw, write_non_topological_section_fixture
 from test_compact_plan import SECTION, make_plan
 
 
@@ -101,6 +101,7 @@ def test_status_accepts_mutable_implementation_state_path(tmp_path):
     assert payload["next_action"] == f"implement {SECTION}"
 
 
+@DETACHED_POSIX_ONLY
 def test_detached_status_returns_authority_check_without_recovery(tmp_path):
     fixture = make_detached_record_fixture(tmp_path)
     before = tree_bytes_metadata_snapshot(fixture.implementation_root)
