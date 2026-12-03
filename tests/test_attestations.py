@@ -116,7 +116,7 @@ def naive_red_time(repo: Path) -> None:
 @pytest.mark.parametrize(("case", "code", "words"), [
     ("not-git", "not-git", "must be a Git work tree"), ("no-commit", "not-git", "has no commit"),
     ("missing-plan", "unsupported-plan", "No planning folder at "),
-    ("unsupported-plan", "unsupported-plan", f"{PLAN} needs a compact plan"),
+    ("unsupported-plan", "unsupported-plan", f"{Path(PLAN)} needs a compact plan"),
     ("external-plan-file", "external-plan-file", ""),
     ("failed-integration", "failed-integration", "implement-verify without --section"),
     ("untracked-record", "untracked-record", ""), ("linked-evidence", "invalid-evidence-path", ""),

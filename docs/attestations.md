@@ -192,6 +192,10 @@ on GitHub-hosted runners.
 - The push that creates the default branch has no earlier commit, and a force push can leave
   `before` unreachable, so the sign job fails with `invalid-revision` and signs nothing.
 - Sparse checkouts count as dirty: their skip-worktree files could hide edits.
+- On Windows, run `git config core.longpaths true` before you add or check out planning records,
+  including on CI runners. Receipt archives under `implementation/verification/history/` have
+  64-character names, so a deep checkout passes the 260-character path limit. Without the setting,
+  Git cannot add these files, and status reports them as changed.
 - Verify ignores fields the schema does not name and cannot recheck `built_at`, yet a signature
   covers both.
 - Records are rechecked only where the planning folder is committed; otherwise verify checks the

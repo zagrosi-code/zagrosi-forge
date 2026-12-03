@@ -35,7 +35,9 @@ def run(runtime, *args: str) -> tuple[int, dict]:
 
 
 def git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    assert result.returncode == 0, f"git {' '.join(args)} exited {result.returncode}: {result.stderr}"
+    return result.stdout.strip()
 
 
 def commit(repo: Path, message: str = "change") -> None:
@@ -51,6 +53,7 @@ def new_repository(repo: Path, *, ignore: str = "") -> Path:
     git(repo, "config", "user.name", "Forge tests")
     git(repo, "config", "commit.gpgsign", "false")
     git(repo, "config", "core.autocrlf", "false")  # Records keep the bytes they were written with.
+    git(repo, "config", "core.longpaths", "true")  # Receipt archives pass Windows' 260-character limit in pytest's tmp.
     (repo / "source.py").write_text("value = 1\n")
     if ignore:
         (repo / ".gitignore").write_text(ignore)
