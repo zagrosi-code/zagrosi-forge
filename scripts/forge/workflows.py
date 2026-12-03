@@ -229,7 +229,7 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
     elif section_progress["state"] in {"has_index", "partial"}:
         resume_step = 19
         resume_label = "write_sections"
-    elif files["plan"] and (reviews or config.get("review_mode") == "skip"):
+    elif files["plan"] and (reviews or artifacts["review"] or config.get("review_mode") == "skip"):
         resume_step = 18
         resume_label = "create_section_index"
     elif files["plan"]:

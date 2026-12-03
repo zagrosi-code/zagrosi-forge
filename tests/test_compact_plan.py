@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -137,6 +138,56 @@ def test_compact_views_preserve_physical_multisection_plans(forge, tmp_path, cap
     assert code == 0, payload
     assert forge.artifacts.implementation_plan_path(planning) == planning / "codex-plan.md"
     assert forge.artifacts.planning_artifact_text(planning, "review").startswith("Verdict: pass")
+
+
+def unfinished_plan(path: Path) -> tuple[Path, Path]:
+    """A physical compact plan with an embedded review, whose manifest names sections not written yet."""
+    planning = make_plan(path, "deep")
+    index = planning / "sections/index.md"
+    marker, rest = index.read_text().split("END_FORGE_META -->\n", 1)
+    section = planning / "sections" / f"{SECTION}.md"
+    plan = planning / "codex-plan.md"
+    plan.write_text(marker + "END_FORGE_META -->\n" + section.read_text())
+    index.write_text(rest.replace("END_MANIFEST", "section-02-other\nEND_MANIFEST"))
+    section.unlink()
+    return planning, plan
+
+
+def resume_label_without_sections(forge, capsys, planning: Path) -> str:
+    shutil.rmtree(planning / "sections")  # With no section index yet, plan-setup resumes from the review too.
+    code, setup = invoke(forge, capsys, "plan-setup", "--file", str(planning / "spec.md"), "--plugin-root", str(ROOT),
+                         "--flight", "off", "--depth", "deep")
+    assert code == 0, setup
+    return setup["resume_label"]
+
+
+@pytest.mark.parametrize("verdict", ["pass", "fixed"])
+def test_recorded_embedded_review_is_honored_before_the_sections_are_complete(forge, tmp_path, capsys, verdict):
+    planning, plan = unfinished_plan(tmp_path / "planning")
+    plan.write_text(plan.read_text().replace("Verdict: pass", f"Verdict: {verdict}"))
+
+    found = invoke(forge, capsys, "status", "--path", str(planning))[1]
+    assert found["next_action"] == "write missing concise section files"
+    # Only the review is honored; the incomplete manifest still holds back every other plan artifact.
+    assert found["plan_artifacts"]["review"] == str(plan)
+    assert [found["plan_artifacts"][name] for name in ("spec", "research", "tdd", "integration_notes")] == [None] * 4
+    code, payload = invoke(forge, capsys, "lint-plan-artifacts", "--planning-dir", str(planning), "--strict")
+    assert code == 1 and "invalid-compact-plan" in {item["code"] for item in payload["findings"]}, payload
+    assert resume_label_without_sections(forge, capsys, planning) == "create_section_index"
+
+
+@pytest.mark.parametrize("edit", [
+    lambda text: text.replace("Verdict: pass", "Verdict: blocked"),
+    lambda text: text.replace("Reviewed:", "Unreviewed:"),
+    lambda text: text + "\n## Review\nVerdict: pass\nReviewed: a second look at the contract.\n",
+], ids=["blocked", "no-scope", "repeated-heading"])
+def test_embedded_review_is_asked_for_again_unless_it_passes_without_other_errors(forge, tmp_path, capsys, edit):
+    planning, plan = unfinished_plan(tmp_path / "planning")
+    plan.write_text(edit(plan.read_text()))
+
+    asked = invoke(forge, capsys, "status", "--path", str(planning))[1]
+    assert asked["next_action"] == "review plan and record the verdict" and asked["plan_artifacts"]["review"] is None
+    assert resume_label_without_sections(forge, capsys, planning) == "review_plan"
 
 
 def test_detached_artifact_gate_does_not_admit_the_new_compact_shape(forge, tmp_path):
