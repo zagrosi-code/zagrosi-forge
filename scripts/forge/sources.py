@@ -26,7 +26,7 @@ TEST_MANIFEST = {
     "test_acceptance_journeys.py": "03a853b408e8171736947aaa5b2c5ae2751d808783f55ba331fc4d4b8a2985f2",
     "test_adapter_loading.py": "d8c4086464c3cd401caa2d6887b6f4ebbb44d863620f02086507d90da60a8b7c",
     "test_attestation_records.py": "5e0d5ad32b9033f27b447c15622cf618c1d215bbccbad360785d626c6f7171f7",
-    "test_attestations.py": "081d3f435f39141524070be6527daae5ddbfad73020099c551990d8c757d1149",
+    "test_attestations.py": "55e7c167699f9ee80c2c4d8f333ce40ac0f1e3f6c9bac289639ba49d2b449a66",
     "test_benchmark_forge.py": "1436b31c5fc07824a903fb4a2f5bccf565059dbffa67151da7819b932c2383eb",
     "test_build_measurements.py": "cd0f59794123f81011180818d6752804aa5da73f5945326f33979f4d16609daf",
     "test_cache_publication.py": "218df403a40b42fe170ee816d0dd5de2df7f58106ac79e7d4dd55983f0698aff",

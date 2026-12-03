@@ -122,7 +122,6 @@ def naive_red_time(repo: Path) -> None:
     ("untracked-record", "untracked-record", ""), ("linked-evidence", "invalid-evidence-path", ""),
     ("comma-in-plan-name", "invalid-evidence-path", ""), ("naive-red-time", "invalid-record", ""),
     ("ignored-evidence", "invalid-evidence-path", "Git ignores .forge/evidence/"),
-    ("wrong-case", "invalid-evidence-path", "as Git does: planning/feature"),
     ("failure-after-integration", "stale-integration", "after the integration run"),
     ("malformed-config", "invalid-record", ""),
 ])
@@ -162,11 +161,6 @@ def test_build_refuses_with_code(runtime, tmp_path, case, code, words):
         commit(repo)
     elif case == "ignored-evidence":
         finished_repository(runtime, repo, ignore=".forge/\n")
-    elif case == "wrong-case":
-        new_repository(repo)
-        plan = PLAN.capitalize()
-        if not (repo / plan).is_dir():
-            pytest.skip("Only case-insensitive file systems find a folder under another case")
     elif case == "failure-after-integration":
         finished_repository(runtime, repo)
         check(runtime, repo, 1, "--section", SECTION)

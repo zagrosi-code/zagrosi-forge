@@ -198,9 +198,6 @@ def build(args) -> int:
         planning_path = planning.resolve().relative_to(target).as_posix()
         if not STATEMENT_NAME.fullmatch(planning_path):
             return _refuse("invalid-evidence-path", f"{NAME_RULE}; rename the planning folder: {planning_path}")
-        # A case-insensitive file system opens the folder under any case; records and CI need Git's.
-        if (named := _git(planning, "rev-parse", "--show-prefix").decode().strip().rstrip("/")) != planning_path:
-            return _refuse("invalid-evidence-path", f"Name the planning folder as Git does: {named}")
         destination = target / EVIDENCE / f"{planning_path}.intoto.json"
         if any(is_link(path) for path in (destination, *destination.parents) if path.is_relative_to(target)):
             return _refuse("invalid-evidence-path", f"Write statements to real folders, never through links: {destination}")

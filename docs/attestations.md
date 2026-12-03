@@ -48,14 +48,13 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir pl
 
 It writes `.forge/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
 with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupported-plan`,
-`external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, a planning
-folder named in another case than Git's, or a planning path with characters other than letters,
-digits, `.`, `_`, `-` and `/`), `incomplete-sections`, `failed-integration`, `stale-integration`
-(also when a capture failed after the integration run), `missing-finish-review`, `invalid-record`,
-`invalid-schema` (the schema file differs from its pinned digest), `invalid-predicate`,
-`untracked-record` (some records committed, others not) or `converted-record` (Git converts a
-committed record, such as its line endings, on checkout). Commit the statement on its own, after
-the change. Building signs nothing and uses no network.
+`external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
+path with characters other than letters, digits, `.`, `_`, `-` and `/`), `incomplete-sections`,
+`failed-integration`, `stale-integration` (also when a capture failed after the integration run),
+`missing-finish-review`, `invalid-record`, `invalid-schema` (the schema file differs from its pinned
+digest), `invalid-predicate`, `untracked-record` (some records committed, others not) or
+`converted-record` (Git converts a committed record, such as its line endings, on checkout). Commit
+the statement on its own, after the change. Building signs nothing and uses no network.
 
 Statements are meant to be published. They hold commands, notes and rulings, never captured output.
 A `private-path` warning gives the JSON pointer of each predicate string that contains this
