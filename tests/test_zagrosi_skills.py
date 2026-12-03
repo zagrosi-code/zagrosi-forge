@@ -158,6 +158,9 @@ def test_reviewer_agent_is_read_only_packaged_and_requested() -> None:
     assert sorted(fields) == ["description", "name", "tools"]
     assert {tool.strip() for tool in fields["tools"].split(",")} == {"Read", "Grep", "Glob"}
     assert "path:line" in body and "Distinguishing check" in body
+    # Implement's Finish sends the whole change, so the reviewer must accept that scope.
+    assert "plan contract" in body and "review focus" in body and "between sections" in body
+    assert "diff of the fixes" in body  # Finish re-reviews its own fixes once
     assert "agents/forge-reviewer.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
     for skill in ("zagrosi-implement", "zagrosi-cleanup"):
         assert "providers.md#same-host-review" in (ROOT / "skills" / skill / "SKILL.md").read_text(), skill
@@ -216,6 +219,45 @@ def delegation_text(path: str) -> tuple[str, str]:
     return " ".join(source.read_text().split()), f"[delegated agents]({target}#delegated-agents)"
 
 
+def test_finish_reviews_whole_change_once() -> None:
+    _, body = skill_parts(ROOT / "skills/zagrosi-implement/SKILL.md")
+    finish = " ".join(body.split("\n## Finish\n", 1)[1].split())
+    link = "[whole-change review](references/finish-review.md)"
+    # The reviewer needs current integration results, and its fixes must reach the final postflight.
+    assert finish.index("`implement-verify`") < finish.index(link) < finish.index("Run one final postflight")
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    assert "Ordinary plans only" in review  # state-first and detached keep their own writers
+    assert "review the whole change once" in review
+    assert "../../zagrosi-forge/references/providers.md#same-host-review" in review and "most capable" in review
+    # A single section's fresh review already saw the whole change.
+    assert "Skip it for a plan with one section whose fresh-context review saw the final diff" in review
+    # Receipts ignore only implementation/code_review.
+    for given in ("original request", "`REQ-*`", "deviations", "`{planning_dir}/implementation/code_review/whole-change.diff`",
+                  "untracked", "Keep every review file",
+                  "a file saved elsewhere in the target stales them", "checks run", "review focus",
+                  "Withhold your own claims"):
+        assert given in review, given
+    fix = review.split("## Fix once", 1)[1].split("## Rulings", 1)[0]
+    steps = ("Verify each finding", "Fix confirmed defects in one wave", "--stage red", "capture integration again",
+             "one fresh reviewer on the same model", "revert that fix and its check", "Start no further round.")
+    assert [fix.index(step) for step in steps] == sorted(fix.index(step) for step in steps)
+    for rule in ("free of quotation marks, apostrophes", "a file no section owns", "postflight rejects a stale one",
+                 "never fixed"):
+        assert rule in fix, rule
+    assert "one ruling: fixed, disputed with evidence, or deferred with a reason" in review
+    for record in ("deferrals that section records' notes keep", "host default",
+                   "--stage review --notes 'Whole-change rulings: {model}: {rulings}'", "`No findings.`",
+                   "`Not reviewed: {reason}`"):
+        assert record in review, record
+    # Helpers name the same condition (tests/test_workflow_handoff.py), so a resumed session reads one rule.
+    assert "Rulings newer than the integration receipt" in review and "`completed_at`" in review
+    providers = " ".join(PROVIDERS.read_text().split())
+    assert "No vote counting, automatic model substitution, or repeated review loops." in providers
+    assert ("[whole-change review](../../zagrosi-implement/references/finish-review.md) re-reviews only its own "
+            "fixes, once.") in providers
+    assert "the section or plan contract, or cleanup scope" in providers
+
+
 def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
     # Headless `claude -p` stops background agents still running 10 minutes after the last turn.
     _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
@@ -226,7 +268,8 @@ def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
                    "Headless `claude -p` offers it", "10 minutes after the last turn"):
         assert phrase in rule, phrase
     for path in ("zagrosi-implement/SKILL.md", "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md",
-                 "zagrosi-implement/references/state-first.md", "zagrosi-usertest/SKILL.md"):
+                 "zagrosi-implement/references/state-first.md", "zagrosi-implement/references/finish-review.md",
+                 "zagrosi-usertest/SKILL.md"):
         text, link = delegation_text(path)
         assert f"In Claude Code, run {link} in the foreground when offered." in text, path
     text, link = delegation_text("zagrosi-implement/references/compatibility.md")

@@ -118,10 +118,10 @@ Before the returned postflight action, run one
 for runnable user-facing changes. Review the diff and affected callers for
 justified cleanup. Reuse a fresh integration receipt from the last section;
 otherwise capture the full `test_command` once with `implement-verify`
-**without** `--section`. Run one final postflight without `--run-tests`. The
-receipt must match final code and contracts; later edits require refreshed
-verification. Only current receipts determine completion; superseded ones stay in
-[receipt history](references/verification.md#receipt-history).
+**without** `--section`. Then run the [whole-change review](references/finish-review.md).
+Run one final postflight without `--run-tests`. Later edits require refreshed
+verification: only receipts matching final code and contracts determine
+completion; superseded ones stay in [receipt history](references/verification.md#receipt-history).
 
 For externally run checks or inspection-only changes, label the source
 and outcome (`attestation` or `inspection`, `passed`) with actual evidence;

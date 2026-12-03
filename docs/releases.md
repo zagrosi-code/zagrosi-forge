@@ -1,5 +1,26 @@
 # Releases
 
+## 0.7.4 — whole-change review at Finish
+
+- For ordinary plans, Implement's Finish runs one [whole-change review](../skills/zagrosi-implement/references/finish-review.md) once the integration receipt is current, before the final postflight. A fresh-context reviewer, on the most capable model the host lets you choose, receives:
+  - the request
+  - the plan contract
+  - recorded deviations
+  - the whole diff
+  - check results
+  - a review focus on interactions between sections
+
+  The writer's own claims are withheld. In a [Claude-hosted run](proposals/state-first-lean.md), a fresh-context reviewer still found three medium defects after every gate passed. A plan with one section skips the review when that section's fresh-context review saw the final diff.
+- Confirmed defects get one fix wave:
+  - Each behavioral fix starts from a saved failing check.
+  - Integration is captured again while one re-review checks the fixes.
+  - A fix that the re-review or the capture shows broken is reverted with its check, not repaired.
+
+  Every finding ends fixed, disputed with evidence, or deferred with a reason, including deferrals kept in section notes. The rulings and the reviewer's model are saved once as a `Whole-change rulings` progress event, or `Not reviewed` with the reason.
+- `forge-reviewer` accepts the whole-change scope and its fix re-review, and checks contracts that one section changes and another relies on.
+- Once every section is recorded, the helpers' next action names the whole-change review before postflight, with the condition for skipping it: rulings newer than the integration receipt.
+- Receipts no longer count `implementation/forge-progress.json.lock`. Before, progress saved after a capture, such as the rulings, staled the receipt when the target could see the planning folder. A receipt captured while that lock was visible goes stale once after upgrading.
+
 ## 0.7.3 — clean detached refusal on Windows
 
 - Detached implementation (`--implementation-root`) and `implement-evidence-handoff` refuse on hosts without POSIX semantics, such as Windows, instead of crashing with `ModuleNotFoundError: No module named 'fcntl'`. Detached commands exit 1 with `unsupported-detached-platform`. The handoff answers in its closed envelope with `HANDOFF_PLATFORM_UNAVAILABLE` and exit 3. Both refuse before opening the implementation root or loading lock code.

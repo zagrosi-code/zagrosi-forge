@@ -46,7 +46,10 @@ def test_completed_handoff_reuses_fresh_receipt(tmp_path, capsys, monkeypatch, d
         results.append(result)
     for result in results:
         assert result["integration_verification"]["success"]
-        assert "postflight" in result["next_action"]
+        action = result["next_action"]
+        # The same condition finish-review.md resumes on; the review comes before postflight.
+        assert "unless its rulings are newer than the integration receipt" in action
+        assert action.index("whole-change review") < action.index("postflight")
         assert "verify_integration" not in result["commands"]
         postflight = result["commands"]["postflight"]
         assert "--run-tests" not in postflight
@@ -57,7 +60,8 @@ def test_completed_handoff_reuses_fresh_receipt(tmp_path, capsys, monkeypatch, d
         assert code == 0, result
         assert not result["integration_verification"]["success"]
         assert "verify_integration" in result["commands"]
-        assert "capture" in result["next_action"]
+        action = result["next_action"]
+        assert action.index("capture") < action.index("whole-change review") < action.index("postflight")
 
 
 @pytest.mark.parametrize("receipt", [None, "{", '{"source":"captured","outcome":"failed","exit_code":1}'])
