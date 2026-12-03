@@ -5,13 +5,30 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import stat
 import subprocess
 
 from . import artifacts, context, ownership, sections, session, storage
 
-_IGNORED_SOURCE_DIRECTORIES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+# Bytecode and the caches test runners leave beside sources; they are inputs only where Git tracks them.
+CACHE_DIRECTORIES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
+BYTECODE_SUFFIXES = (".pyc", ".pyo")
+_IGNORED_SOURCE_DIRECTORIES = {".git", ".venv", "venv", "node_modules", *CACHE_DIRECTORIES}
+
+
+def cache_artifact(name: str) -> bool:
+    """Bytecode, or anything in a cache folder, by its relative POSIX path."""
+    return name.endswith(BYTECODE_SUFFIXES) or not CACHE_DIRECTORIES.isdisjoint(PurePosixPath(name).parts)
+
+
+def _link_mode(path: Path) -> int:
+    """A link target's mode, or 0 when it is missing or unresolvable: Windows reports a link it cannot
+    resolve with errors such as WinError 123 or EINVAL, not FileNotFoundError."""
+    try:
+        return path.stat().st_mode
+    except OSError:
+        return 0
 
 
 def digest(value) -> str:
@@ -45,10 +62,7 @@ def _code_observation(target_dir: Path, path: Path) -> str | None:
     if path != target_dir and not path.parent.resolve().is_relative_to(target_dir):
         raise ValueError(f"Observed code path must stay within the target directory: {name}")
     if path.is_symlink():
-        try:
-            linked_mode = path.stat().st_mode
-        except FileNotFoundError:
-            linked_mode = 0
+        linked_mode = _link_mode(path)
         if not linked_mode or stat.S_ISDIR(linked_mode):
             return "link:" + digest({"link": os.readlink(path), "target_type": "directory" if linked_mode else "missing"})
     if not path.resolve().is_relative_to(target_dir):
@@ -59,7 +73,7 @@ def _code_observation(target_dir: Path, path: Path) -> str | None:
                 child.name: _code_observation(target_dir, child)
                 for child in sorted(path.iterdir())
                 if not (child.name in _IGNORED_SOURCE_DIRECTORIES and child.is_dir())
-                and not child.name.endswith((".pyc", ".pyo"))
+                and not child.name.endswith(BYTECODE_SUFFIXES)
             })
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(descriptor, "rb") as handle:
@@ -212,7 +226,7 @@ def _filesystem_paths(target_dir: Path, *, include_directories: bool) -> list[Pa
         directories[:] = [name for name in directories if name not in _IGNORED_SOURCE_DIRECTORIES]
         paths.extend(Path(directory) / name for name in directories
                      if include_directories or (Path(directory) / name).is_symlink())
-        paths.extend(Path(directory) / name for name in files if not name.endswith((".pyc", ".pyo")))
+        paths.extend(Path(directory) / name for name in files if not name.endswith(BYTECODE_SUFFIXES))
     return paths
 
 
@@ -249,6 +263,8 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
                 (target_dir / parent).is_symlink() for parent in relative.parents if parent.parts
             ):
                 raise ValueError(f"Observed repository boundary must stay within the target directory: {relative}")
+            if tag == b"?" and cache_artifact(relative.as_posix()):
+                continue  # As in the walk without Git: a test run writes these.
             path = target_dir / relative
             paths.setdefault(path, [])
             if metadata:
@@ -274,10 +290,7 @@ def source_identities(target_dir: Path, paths: dict[Path, list[str]], observed: 
         if path.is_symlink():
             if not path.parent.resolve().is_relative_to(target_dir):
                 raise ValueError(f"Observed code path must stay within the target directory: {name}")
-            try:
-                linked_mode = path.stat().st_mode
-            except FileNotFoundError:
-                linked_mode = 0
+            linked_mode = _link_mode(path)
             if not linked_mode or stat.S_ISDIR(linked_mode):
                 # Bind the entry, never enumerate linked directories or read outside source roots.
                 identities[name] = {"content": None, "mode": stat.S_IMODE(path.lstat().st_mode),

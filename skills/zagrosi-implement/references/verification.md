@@ -47,8 +47,10 @@ version may differ.
 `implement-verify` refuses other argv before running it, and postflight rejects
 a receipt with another command. Shell syntax such as `&&`, `|` or `>` cannot
 bind, since its literal words would run only the first program: declare one
-program, such as `sh -c "..."`, while planning. Changing `test_command` after
-sections are recorded stales their records: re-verify and re-record each one.
+program, such as `sh -c "..."`, while planning. When `test_command` cannot
+bind, `status` gives the refusal's reason as `test_command_error`. Changing
+`test_command` after sections are recorded stales their records: re-verify and
+re-record each one.
 The binding covers argv, not environment variables or which executable a name
 resolves to.
 State-first plans declare no suite. Manual evidence stays labeled as attestation
