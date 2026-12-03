@@ -52,8 +52,9 @@ cannot pass. Keep source IDs exactly; for a brief without IDs, source links must
 cover its visible content. Do not hide mappings in comments or fences.
 
 The Contract supplies implementation, tests and acceptance without repeating them
-under separate headings. Dependencies/order stay in the index. Add `## Decisions`
-or `## Risks` only for material detail; short evidence can hold those facts.
+under separate headings. Dependencies/order stay in the index. Log triaged
+choices under `## Decisions` as a [decision log](../../zagrosi-forge/references/elicitation.md#log);
+add `## Risks` only for material detail; short evidence can hold other facts.
 Depth still controls investigation and review, including compatibility, security,
 alternatives and consequential failure modes. Legacy Goal/Tests first/Implementation
 contract/Acceptance sections remain supported; detached plans use their physical route.

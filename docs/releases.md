@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.11 — completion needs every section, the declared suite and returned reviews
+## 0.7.14 — completion needs every section, the declared suite and returned reviews
 
 - Final `postflight --phase implement` now fails `implementation-progress` until every section is recorded complete, and its error names the sections that remain, also in `--pretty`. Before, it passed while sections were still unbuilt: the gate only deferred state lint, and a stale record, such as one left by a renamed section, sent it through state lint, which blocks unrecorded sections only under `--flight strict`. A section record's own flight still defers that lint. Detached runs finish through their pinned protocol; this postflight is for ordinary plans.
 - In an ordinary plan, a captured integration receipt must run the declared `test_command` as literal argv. Only the program's directory, Windows suffix or Python version may differ. `implement-verify` refuses other argv before running it, and postflight rejects a receipt with another command. Before, any passing command, even `true`, could stand in for the suite there. Direct, state-first and attestation receipts declare no suite and are unchanged.
@@ -10,6 +10,46 @@
   - The binding covers argv, not environment variables or which executable a name resolves to.
 - [Delegated agents](../skills/zagrosi-forge/references/providers.md#delegated-agents) is host-neutral: wait for every delegated agent and every background check or capture before editing what it inspects, recording its result or finishing. Never record review `pass` while that review is pending; an agent that fails, times out or is stopped returned no result. Claude Code's foreground option stays as advice where `Agent` offers it.
   - Implement, Finish, state-first, Direct, Cleanup, research, user tests and Debug escalation link to it. Compatibility waits for derived checks before the baseline, and Finish's fix wave waits for its re-review before reverting a fix.
+
+No model trials were run for this release.
+
+## 0.7.13 — skill trigger evals
+
+- Every skill description now says when to use the skill and what it is not for, so a host picks Forge for features, fixes and plans and leaves typo fixes, one-line edits and questions alone. Implement shortens three sentences, keeping their rules, to stay under its 1,000-word budget.
+- [`evals/`](../evals) holds trigger cases for `claude plugin eval`, one `case.yaml` each: a new multi-file service should start the router, a pasted stack trace should start Debug, and a one-line typo fix in code should start no Forge skill. Run them with `--tag triggers`, as [the eval guide](../examples/evals/README.md#trigger-evals) shows.
+- A test checks each description's clauses, 1,024-character limit and plain YAML form, and that each case's Skill grader names one real skill or forbids them all. Run results stay out of Git.
+- Routing still rests on descriptions alone: no SessionStart hook routes requests.
+
+No model trials were run for this release: eval runs could not authenticate from the release session.
+## 0.7.12 — bounded elicitation and decision logs
+
+- Project and Plan settle open choices in one short round, following a shared [elicitation guide](../skills/zagrosi-forge/references/elicitation.md) that replaces Project's six-line interview note:
+  - Each open choice is triaged by reversibility. A `reversible` choice is decided and logged; a `costly` or `irreversible` one is asked.
+  - A round asks at most five questions, each with a recommended answer and a one-line consequence.
+  - 2–3 approaches are offered only when the architecture is genuinely open.
+  - The defaults taken are listed so the user can override them.
+- Decisions go in a `## Decisions` table in the record that owns them: a split spec or the plan contract. Each `DEC-*` row names its `REQ-*` IDs, its reversibility, who decided it (`user` or `default`) and the rationale.
+- Plan postflight, Implement's plan admission and project postflight check every table whose header names `Reversibility` and `Decided by`: in the source spec, the plan and its sections, or the split specs.
+  - A `costly` or `irreversible` choice decided by `default` fails with `costly-default-decision`, even in a malformed row.
+  - A row with a missing or unknown requirement, an ID reused for another decision, an empty cell or another value also fails. A log cites requirements and never declares them, so an ID that only the source spec's logs name is unknown.
+  - Tables are read as GitHub renders them, so a row without outer pipes or with an escaped pipe is still checked, while a table in a fenced or indented code block is an example and is skipped.
+  - Free-form `DEC-*` notes, `decisions.md` ledgers and state-first plans stay unchecked, so existing plans keep passing.
+- A chat brief captured by Project no longer sends answers to a separate interview file.
+- `decision_findings` in `scripts/forge/decisions.py` accepts any records, so other routes can apply the same check. A route without requirement IDs passes `None`.
+
+No model trials were run for this release.
+
+## 0.7.11 — decide by examples
+
+- Plan can settle a requirement with several plausible meanings through concrete examples instead of an abstract question ([guide](../skills/zagrosi-forge/references/examples.md)). The agent writes 2–3 interpretations and candidate inputs with each interpretation's predicted outcome; `examples-round` picks one round of 5–12 examples:
+  - every pair of interpretations disagrees on at least one example; outcomes that differ only in case, spacing or a final period agree
+  - one example per edge kind (`empty`, `boundary`, `error`, `concurrency`) unless the round waives it with a reason
+  - each pre-filled with the recommended result
+
+  It refuses interpretations no candidate separates, a missing edge kind, a round that cannot fit in 12 examples, a second round and outcomes that read as answer labels. Example IDs continue after the highest `EX-n` or `ex-n` in the planning Markdown, so their journeys never reuse an acceptance journey ID. The round is saved in `examples-round.json` with a digest of what the user saw; `--show` repeats it.
+- Claude Code asks the examples as structured question pages, four per page with the recommended result first; Codex shows a pre-checked Markdown checklist. The user approves (✓), picks another result, rejects the shown results (✗) or gives their own. Prepared team plans carry only Markdown, so they refuse both commands: answer and bind the round before `team prepare`.
+- `examples-record` turns the answers into acceptance journey rows that Implement captures before recording a section, one `REQ-… clarified by examples:` line per requirement, and decision log rows such as `| DEC-002 | REQ-001 | Reject AMB-1 interpretation B: … | costly | user | EX-01 answer: … |`, numbered after the plan's highest `DEC-n`. Examples where every interpretation agrees rule nothing out; a corrected shared result gets its own row. A ✗ leaves its ambiguity unruled, with nothing to bind, until the user gives the right result.
+- When `examples-round.json` exists, the plan postflight `traceability` gate reads the spec, plan and sections, never generated reports. It requires recorded answers (`examples-unanswered`), an unedited round (`invalid-examples-round`), a ruling for each ambiguity (`ambiguity-unruled`) and every binding (`example-test-gap`, `example-clarification-gap`, `example-decision-gap`), and names clarifications and decision rows a rerecord no longer supports (`example-clarification-stale`, `example-decision-stale`), leaving IDs outside the round alone. Plans without the file are unaffected.
 
 No model trials were run for this release.
 
@@ -44,6 +84,7 @@ No model trials were run for this release.
 - `tools/trial_matrix.py compare --direct` adds a Direct arm beside current lean and plain on the `summary` and `retry-queue` cases. The arm's prompt starts Direct with the case request, and its verdict counts only a Direct record or one converted from Direct. Direct stays opt-in until a run meets the [default bar](../examples/evals/coding/README.md#direct-arm).
 
 No model trials were run for this release.
+
 ## 0.7.8 — release gate covers skill-linked docs
 
 - The release check (`tools/sync_release.py --check --base`) now asks for a new version when a change reaches files that agents and skills load through relative Markdown links, not only `agents/`, `skills/` and `scripts/`. Before, a fix to `docs/delivery.md`, which the Forge router links, shipped under the old version, so Claude Code installs kept the stale copy.

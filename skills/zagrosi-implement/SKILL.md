@@ -1,6 +1,6 @@
 ---
 name: zagrosi-implement
-description: Build admitted Forge sections with minimal code, targeted TDD/review, resumable records, and final verification.
+description: Build admitted Forge plans with minimal code, targeted TDD/review, resumable records, final verification. Use when building or resuming one. Not for unplanned work.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -40,11 +40,11 @@ Run every helper command, including returned argv arrays, with the exact prefix
 ## Mode
 
 Only with `--implementation-root`, read [detached-frozen.md](references/detached-frozen.md)
-fully and obey it. Before reading, require a regular single-link file with
+fully and obey it; never load it otherwise. Before reading, require a regular single-link file with
 complete-file SHA-256 `6d748a53abd0b8c5a18c4fc253c37437412478fdec63ba2c3f3cb47c40bcd95f`;
-stop on mismatch. Setup rechecks it. Do not load that large reference otherwise.
-Detached execution follows that pinned protocol through completion; the mutable
-receipt commands and postflight below apply only to ordinary implementation.
+stop on mismatch. Setup rechecks it.
+Detached runs follow it through completion; receipt commands and postflight
+below serve only ordinary runs.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-setup --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth "{depth}"
@@ -125,8 +125,8 @@ completion; superseded ones stay in [receipt history](references/verification.md
 
 For externally run checks or inspection-only changes, label the source
 and outcome (`attestation` or `inspection`, `passed`) with actual evidence;
-never present these as captured execution. Legacy free text remains readable but
-cannot prove new completion. Manual evidence cannot replace a required compatibility
+never present these as captured execution. Legacy free text is readable but
+proves no new completion. Manual evidence cannot replace a required compatibility
 pair. Failed, skipped, or unknown checks block completion.
 
 ```bash

@@ -20,3 +20,6 @@ implementation/deep_implement_state.json
 
 # Development-only TypeScript contract compiler
 tools/node_modules/
+
+# Trigger eval results from claude plugin eval
+evals/results/
