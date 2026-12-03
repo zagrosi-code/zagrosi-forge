@@ -263,6 +263,9 @@ _NOT_SECRET_LAST = {"ARN", "AT", "COUNT", "DATE", "DIR", "DIRECTORY", "ENABLED",
 _FILE_SUFFIXES = {"c", "cfg", "conf", "cpp", "cs", "css", "env", "go", "h", "html", "ini", "java", "js", "json", "jsx",
                   "kt", "lock", "log", "md", "mjs", "php", "py", "rb", "rs", "sh", "sql", "toml", "ts", "tsx", "txt",
                   "xml", "yaml", "yml"}
+# File locations such as `auth.py:42` or `config/sa.json`, and attribute chains such as `user.auth_token`.
+_LOCATION = re.compile(rf"(?:[\w.@+-]*/)*[\w.@+-]+\.(?:{'|'.join(sorted(_FILE_SUFFIXES))})(?::\d+)*", re.ASCII)
+_ATTRIBUTES = re.compile(r"(?:[a-z_][a-z0-9_]*|[A-Z_][A-Z0-9_]*)(?:\.(?:[a-z_][a-z0-9_]*|[A-Z_][A-Z0-9_]*))+")
 # The tail limit can cut a secret's name off; a first word that still holds a long value or a token goes too.
 _CUT_PAIR = re.compile(r"[\w.-]*(?:=\\?[\"']?|\\?[\"'][ \t]*:[ \t]*\\?[\"'])(?P<value>[^\s\"'\\=][^\s\"'\\]{7,})", re.ASCII)
 _CUT_TOKEN = re.compile(r"(?:(?=\S*[A-Za-z])(?=\S*[0-9])[A-Za-z0-9_+/-]{20,}=*|[\w-]*\.eyJ[\w-]{5,}\.[\w-]*)(?=\s|\Z)",
@@ -325,9 +328,9 @@ def _redact_assignments(text: str) -> str:
         start, end, bare = _value_span(text, match, own_line)
         value = text[start:end]
         if (len(value) < 8 or text.startswith(REDACTED, start) or _PLACEHOLDER.fullmatch(value)
-                or (_PATH.fullmatch(value) and "." in value.rpartition("/")[2])
+                or (_PATH.fullmatch(value) and "." in value.rpartition("/")[2]) or _LOCATION.fullmatch(value)
                 # `token: expected a JWT` is prose, not a pair.
-                or bare and ((code := _CODE.match(text, start)) and code.end() >= end
+                or bare and ((code := _CODE.match(text, start)) and code.end() >= end or _ATTRIBUTES.fullmatch(value)
                              or match["colon"] and not own_line and value.isalpha() and value.islower())):
             continue
         parts += [text[done:start], REDACTED]
