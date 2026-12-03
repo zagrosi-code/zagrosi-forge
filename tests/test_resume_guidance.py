@@ -18,7 +18,7 @@ from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, expanded_section_promp
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_workflows import workspace
-from test_integrity import add_skip, git
+from test_integrity import add_skip, git, hide
 from test_state_first import cli, ready, write_workspace
 
 
@@ -222,11 +222,16 @@ def test_blocked_outcome_needs_a_reason_and_evidence(tmp_path, capsys):
     refused("outcome-evidence", "blocked", "--reason", reason, "--receipt", str(receipt.with_name("integration.json")))
     verify("--source", "attestation", "--outcome", "failed", "--evidence", "The check fails on my machine.")
     refused("outcome-evidence", "blocked", *cite)
-    verify("--timeout", "0.5", "--", sys.executable, "-c", "import time; time.sleep(5)")
+    # A timed-out capture redacts its tails like any other; the token is joined at run time to stay out of the repository.
+    token = "gh" + "p_" + "a1B2c3D4e5" * 4
+    verify("--timeout", "2", "--", sys.executable, "-c",
+           "import time; print('GITHUB_TOKEN=' + 'gh' + 'p_' + 'a1B2c3D4e5' * 4, flush=True); time.sleep(30)")
+    assert json.loads(receipt.read_text())["stdout_tail"].rstrip() == "GITHUB_TOKEN=[REDACTED]"
     code, payload = outcome("blocked", *cite)
     assert code == 0, payload
     cited = payload["event"]["evidence"]["receipt"]
     assert (cited["outcome"], cited["exit_code"]) == ("timed_out", 124) and cited["seconds"] < 5, cited
+    assert token not in receipt.read_text() + progress.read_text()
 
     (tmp_path / "state-first").mkdir()
     planning = ready(run, write_workspace(tmp_path / "state-first"))
@@ -341,19 +346,29 @@ def test_unproven_sections_never_complete_and_are_reported_apart(tmp_path, capsy
     assert saved["unproven_sections"] == {} and saved["next_section"] == dependent
 
 
-def test_unproven_stop_still_faces_the_test_integrity_scan(tmp_path, capsys):
+@pytest.mark.parametrize("loosen", ["skip", "hidden"])
+def test_unproven_stop_still_faces_the_test_integrity_scan(tmp_path, capsys, loosen):
     run = cli(load_runtime(ROOT / "scripts/zagrosi_skills.py"), capsys)
     planning, repo = make_plan(tmp_path / "plan"), tmp_path / "repo"
-    (repo / "tests").mkdir(parents=True)
-    (repo / "tests/test_labels.py").write_text("def test_trim_edges():\n    assert ' Ada '.strip() == 'Ada'\n")
+    test_file = repo / "tests/test_labels.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_trim_edges():\n    assert ' Ada '.strip() == 'Ada'\n")
     for argv in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "initial")):
         git(repo, *argv)
     assert run("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(repo), "--flight", "off")[0] == 0
-    add_skip(repo)
+    if loosen == "skip":
+        add_skip(repo)
+    else:  # Gutted behind assume-unchanged, the test is gone from `git status` but not from the scan.
+        hide(repo, "assume-unchanged", "tests/test_labels.py")
+        test_file.write_text("def test_trim_edges():\n    pass\n")
+        assert git(repo, "status", "--porcelain").stdout == b""
     assert run("implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "disputed",
                "--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")[0] == 0
     code, payload = run("postflight", "--phase", "implement", "--planning-dir", str(planning), "--target-dir", str(repo))
     assert code == 1 and {"unproven-sections", "test-integrity"} <= set(payload["blocking_gates"]), payload["blocking_gates"]
+    if loosen == "hidden":
+        gate = next(gate for gate in payload["gates"] if gate["name"] == "test-integrity")
+        assert "hidden-index-state" in {flag["kind"] for flag in gate["payload"]["flags"]}, gate["payload"]
 
 
 def test_unproven_sections_print_apart(tmp_path, capsys):
