@@ -77,6 +77,8 @@ def test_unconfigured_status_never_claims_remote_clearance(team, repositories):
     result = team(first, 'status')
     assert result['status'] == 'unconfigured'
     assert result['clearance'] is False
+    # Skills skip the coordination contract on this status, so the result says so plainly.
+    assert result['note'] == 'No team is configured; skip team coordination and work solo.'
     assert not (first / '.forge').exists()
 
 
