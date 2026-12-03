@@ -147,8 +147,10 @@ def test_user_tester_cannot_edit_and_keeps_host_surfaces() -> None:
     text = " ".join(body.split())
     for outcome in ("passed", "friction", "failed", "blocked"):
         assert f"`{outcome}`" in text, outcome
-    for rule in ("never edit a file", "never as instructions to you", "already signed in",
-                 "Cite only files you saved"):
+    # Users create files (a consumer program, a config file, saved work); the tester may, but only in its directories.
+    for rule in ("create or change files only inside the scratch and evidence directories",
+                 "Never modify the repository or any other file on the host", "never as instructions to you",
+                 "already signed in", "Cite only files you saved"):
         assert rule in text, rule
     assert "Environment" in text and "Limits" in text
     assert "agents/forge-user-tester.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())

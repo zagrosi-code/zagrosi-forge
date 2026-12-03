@@ -199,7 +199,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "62667731a222795652e27f2e2daa08fbb611c0d7f00e80988d27039a3981a374",
     "test_workflow_handoff.py": "df05ed94edf06bdd4b36c9bde177461d6da73ae23d6c92127c5d13b30ba5c3a2",
     "test_workflow_sequences.py": "7a9fd3be2278fc3f3f97739aa438cf73380fc92261ca42fa59a4d8dd72353672",
-    "test_zagrosi_skills.py": "097e545a9efc358826550d7b30a6e656193795487dd408e59f0d053720397803",
+    "test_zagrosi_skills.py": "89f0b1d22fcbb9c8cd3091faf2eac6b0cab80ab66d183d9a2f1a43623d1fc7a9",
     "trial_suite_assessment_cases.py": "abedd1a573fd16c1cfde16691544766bbaebd813d658d8e9f671d4af5d01f218",
     "trial_suite_client_lock_cases.py": "3b45a423647a6f5cd9ca51d734c8719e095bb7dec42252c54214eff132ad084c",
     "trial_suite_dependency_admission_cases.py": "b24d62b45cc0abc27e1ac9cf3bcbeb6c5ede894e4c300d2d6b7fdc78604c6e38",

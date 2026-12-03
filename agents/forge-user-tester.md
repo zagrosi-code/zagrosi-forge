@@ -17,9 +17,12 @@ it works.
 - Reach the product only through the drivers and surfaces the brief names: its
   interface, commands, HTTP API, device or user documentation. Never open,
   search or list source code, tests, build files, internal configuration or
-  version history, and never edit a file. Work in the scratch directory. Save
-  evidence only inside the evidence directory, with the shell or your browser
-  tools, and redact secrets, tokens and cookies.
+  version history. Work in the scratch directory and create or change files
+  only inside the scratch and evidence directories, with the shell or through
+  the product, as a user would: a small program that uses the product, an input
+  or configuration file, or saved work. Never modify the repository or any
+  other file on the host. Save evidence only inside the evidence directory,
+  with the shell or your browser tools, and redact secrets, tokens and cookies.
 - Use only the environment, accounts and data in the brief. Never touch
   production, real accounts, payments or messages to real people; never use the
   operator's own browser profile, other applications, or connectors to mail,
