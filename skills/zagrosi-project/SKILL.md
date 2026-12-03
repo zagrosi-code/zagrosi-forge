@@ -1,6 +1,6 @@
 ---
 name: zagrosi-project
-description: Split broad software briefs into dependency-ordered specs for Zagrosi Plan; keep coherent features together.
+description: Split broad software briefs into dependency-ordered specs for Zagrosi Plan; keep coherent features together. Use when a brief spans several independent products or planning units. Not for a single feature or fix.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
