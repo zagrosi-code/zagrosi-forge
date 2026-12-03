@@ -92,6 +92,7 @@ TEST_MANIFEST = {
     "test_installation.py": "a8038ce8997a688fc27ac999062a855fde19a0adea178c16901576feda6c6090",
     "test_installation_contract.py": "b9a3c6df98bd94f46059ed1f9b29ef7dcd914f222570a1a9957804532d4000c6",
     "test_integrity.py": "d3ed8b2cc6c361d94b6640588fc6c65928c44c99d3e93396259da3ff6be36946",
+    "test_intent_blame.py": "27b1dc5464a6df3a75e5174515086054493d2a5a875ceab010e0209d4354ff35",
     "test_interview.py": "479c77684f87982e2bd781d0bd2da39aaa27fda245980f51ed41f746e8d45fc5",
     "test_invoice_contract.py": "2e3ca21e6dd00c8efd134e66658cd2efe1816b32cc95ac41f78dcf3632832f23",
     "test_lessons.py": "700ef46c8dee4fc91ab6649262558dd60bedeab37d7bc8b32d601b054e31c78e",

@@ -692,6 +692,19 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--review", nargs=2, action="append", default=[], metavar=("SCOPE", "FILE"))
     p.set_defaults(func=invoke_command, handler=('build_measurements', 'run'))
 
+    p = sub.add_parser("why", help="Explain a line or a requirement from Forge records.")
+    p.add_argument("target", help="PATH:LINE, or a requirement ID such as REQ-12.")
+    p.add_argument("--planning-dir", action="append", dest="planning_dirs",
+                   help="Planning directory to read (repeatable); defaults to those found in the repository.")
+    p.add_argument("--target-dir", help="Repository to explain; defaults to the current directory.")
+    p.set_defaults(func=invoke_command, handler=("why", "why_command"))
+
+    p = sub.add_parser("provenance-record", help="Record or replace a finished plan's provenance map.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir", help="Implementation target; defaults to the plan's saved target.")
+    p.add_argument("--base", help="Commit the map counts from, or root for the whole history.")
+    p.set_defaults(func=invoke_command, handler=("provenance", "record_command"))
+
     p = sub.add_parser("report")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)

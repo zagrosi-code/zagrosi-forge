@@ -325,6 +325,26 @@ def source_identities(target_dir: Path, paths: dict[Path, list[str]], observed: 
     return identities
 
 
+def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
+    """Forge's own records in a planning directory: neither receipts nor provenance maps count them as code.
+
+    A directory in the set covers everything inside it.
+    """
+    records = {planning_dir / name for name in (".zagrosi-project", ".deep-project", ".forge/scores", ".forge/report.html",
+                                               "implementation/verification", "implementation/code_review")}
+    records.update(planning_dir / "sections" / f"{name}.md" for name in ["index", *names])
+    records.update(planning_dir / "implementation" / name for name in (
+        "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",
+        "deep_implement_state.json", "forge-progress.json", "forge-progress.json.lock", ".mutable-state.lock",
+        "debug.json", "debug.json.lock", "provenance.json",
+    ))
+    records.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
+    records.update(planning_dir / name for name in (
+        "zagrosi_plan_config.json", "deep_plan_config.json", "traceability.md", "forge-report.md",
+    ))
+    return records
+
+
 def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | None = None) -> dict:
     """Bind verification to source files and link identities, without traversing linked directories."""
     prepared = prepared_contract(planning_dir, target_dir)
@@ -343,20 +363,9 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     }
     contracts["artifacts"] = authoritative
     contracts["planning_config"] = artifacts.planning_config(planning_dir)
-    excluded = {planning_dir / name for name in (".zagrosi-project", ".deep-project", ".forge/scores", ".forge/report.html",
-                                                "implementation/verification", "implementation/code_review")}
-    excluded.update(planning_dir / "sections" / f"{name}.md" for name in ["index", *names])
-    excluded.update(planning_dir / "implementation" / name for name in (
-        "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",
-        "deep_implement_state.json", "forge-progress.json", "forge-progress.json.lock", ".mutable-state.lock",
-        "debug.json", "debug.json.lock",
-    ))
-    excluded.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
+    excluded = planning_records(planning_dir, names)
     # Finish's learning step may add lessons after the integration capture.
     excluded.add(target_dir / ".forge" / "lessons.md")
-    excluded.update(planning_dir / name for name in (
-        "zagrosi_plan_config.json", "deep_plan_config.json", "traceability.md", "forge-report.md",
-    ))
     paths = source_paths(target_dir)
     for name in sorted(owned):
         relative = Path(name)
