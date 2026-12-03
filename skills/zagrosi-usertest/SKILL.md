@@ -1,6 +1,6 @@
 ---
 name: zagrosi-usertest
-description: Test a running project the way its users would. Personas attempt goal-based tasks through the real interface, CLI, API or device in black-box sessions; findings are triaged and confirmed bugs fixed with regression checks. Use to user-test, dogfood, try out or QA an app or change, or when Implement calls for a user test.
+description: Test a running project as its users would. Personas attempt goal-based tasks through the real interface, CLI, API or device in black-box sessions, then confirmed bugs are fixed. Use when asked to user-test, dogfood, try out or QA an app or change, or when Implement calls for one. Not for unit tests or code review.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)

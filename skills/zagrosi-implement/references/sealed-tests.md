@@ -15,7 +15,9 @@ After the contract review and before plan postflight:
    new folder outside the repository. Start it with `Follow
    {plugin_root}/agents/forge-test-author.md.`, then give the repository path,
    test framework and command, the staging path, the `REQ-*` blocks with expected
-   results, and declared signatures, module paths, flags and data formats.
+   results, declared signatures, module paths, flags and data formats, and each
+   [ruled example](../../zagrosi-forge/references/examples.md) as one line:
+   `REQ-002 ex-03: given …, when …, expect …`.
    Never include bodies, internal designs or test ideas of your own.
 2. Make an empty staging folder outside the repository and `{author_dir}`. When
    another provider is available, run it with its output kept out of your

@@ -96,6 +96,67 @@ def test_skill_files_are_codex_native() -> None:
     # exercised by host/workflow tests; prose wording is not an executable API.
 
 
+def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
+    for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        frontmatter, _ = skill_parts(skill)
+        description = re.search(r"^description: (.+)$", frontmatter, re.MULTILINE)
+        # The Agent Skills format caps descriptions at 1,024 characters.
+        assert description and len(description[1]) <= 1024, skill
+        assert " Use when " in description[1] and " Not for " in description[1], skill
+        # A host ignores frontmatter that fails to parse, so the description stays a plain YAML scalar.
+        assert ": " not in description[1] and " #" not in description[1], skill
+
+
+def test_trigger_evals_fire_and_stay_quiet() -> None:
+    """`claude plugin eval` cases: each grades whether a request starts a Forge skill."""
+    skills = sorted(path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md"))
+    # The runner reads no file that holds several cases, so one `case.yaml` per case is the fewest files.
+    assert not [*(ROOT / "evals").rglob("prompt.md"), *(ROOT / "evals").rglob("graders")]
+    fired, quiet = [], 0
+    for path in sorted((ROOT / "evals").rglob("case.yaml")):
+        # CI has no YAML parser, so every case keeps one layout: fields, then `execution:` ending with the
+        # prompt's block scalar, then `graders:`.
+        case, graders = path.read_text().split("\ngraders:\n")
+        head, prompt = case.split("\n  prompt: |\n")
+        fields = dict(re.findall(r"^ *(\w+): (.+)$", head, re.MULTILINE))
+        assert fields["schema_version"] == '"1.1"' and fields["name"] == path.parent.name, path
+        # A block scalar takes its indent from its first line and ends at the first line indented less.
+        lines = prompt.split("\n")
+        assert lines[0][:4] == "    " and not lines[0][4].isspace(), path
+        assert all(not line or line.startswith("    ") for line in lines), path
+        # The documented run filters on this tag, so the runner skips the coding trial prompts, which have no graders.
+        tools, tags = (fields[key][1:-1].split(", ") for key in ("allowed_tools", "tags"))
+        assert "Skill" in tools and "triggers" in tags, path
+        entries = [dict(re.findall(r"^ *(\w+): (.+)$", entry, re.MULTILINE))
+                   for entry in re.split(r"^  - ", graders, flags=re.MULTILINE)[1:]]
+        [trigger] = [grader for grader in entries if grader.get("type") == "tool_used" and grader.get("tool") == "Skill"]
+        # Single quotes keep the regex's backslashes literal in YAML; the runner matches it against the
+        # JSON-encoded Skill input, where the name may carry the plugin prefix.
+        assert trigger["input_match"][0] == trigger["input_match"][-1] == "'", path
+        # The runner compiles a JavaScript regex, which has no inline flags such as `(?i)`.
+        assert "(?" not in trigger["input_match"].replace("(?:", ""), path
+        pattern = re.compile(trigger["input_match"][1:-1])
+        hits = {name: [bool(pattern.search(json.dumps({"skill": call}))) for call in (name, f"zagrosi-forge:{name}")]
+                for name in skills}
+        if trigger.get("max") == "0":
+            # A stay-quiet case forbids every Forge skill and counts in both arms of a baseline run.
+            assert all(all(hit) for hit in hits.values()), path
+            assert trigger.get("min") == "0" and trigger.get("arm") == "both", path
+            quiet += 1
+        else:
+            [name] = [name for name, hit in hits.items() if any(hit)]
+            assert all(hits[name]) and "min" not in trigger and "max" not in trigger, path
+            fired.append(name)
+    assert {"zagrosi-forge", "zagrosi-debug"} <= set(fired) and quiet, (fired, quiet)
+    assert "evals/results/" in (ROOT / ".gitignore").read_text().splitlines()
+    # Descriptions alone route requests: a SessionStart router would be a second router on both hosts.
+    hooks = [ROOT / ".claude-plugin/plugin.json", ROOT / ".codex-plugin/plugin.json", *ROOT.glob("hooks/*.json")]
+    for manifest in hooks[:2]:
+        listed = json.loads(manifest.read_text()).get("hooks", [])
+        hooks.extend(ROOT / path for path in ([listed] if isinstance(listed, str) else listed if isinstance(listed, list) else []))
+    assert not any("SessionStart" in path.read_text() for path in hooks if path.is_file())
+
+
 def test_skills_describe_state_first() -> None:
     reference = (ROOT / "skills/zagrosi-implement/references/state-first.md").read_text()
     for command in ("plan-setup", "--state-first", "--stage done", "--stage baseline", "implement-verify", "status --path"):
@@ -247,7 +308,8 @@ def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
                  '-o "{author_dir}/report.md" - < "{author_dir}/brief.md" > /dev/null 2>&1',
                  "Follow {plugin_root}/agents/forge-test-author.md.", "a fresh author writes its replacement",
                  "--reporters json --mutate={changed_ranges}", "git fetch origin 'refs/forge/sealed/*:refs/forge/sealed/*'",
-                 "every sealed test ran and none skipped", "`sealed_tests.commitment`"):
+                 "every sealed test ran and none skipped", "`sealed_tests.commitment`",
+                 "`REQ-002 ex-03: given …, when …, expect …`"):
         assert rule in guide, rule
     text, link = delegation_text("zagrosi-implement/references/sealed-tests.md")
     assert f"In Claude Code, run {link} in the foreground when offered." in text
@@ -362,6 +424,25 @@ def test_finish_reviews_whole_change_once() -> None:
     assert ("[whole-change review](../../zagrosi-implement/references/finish-review.md) re-reviews only its own "
             "fixes, once.") in providers
     assert "the section or plan contract, or cleanup scope" in providers
+
+
+def test_finish_scans_for_weakened_tests() -> None:
+    review = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
+    scan = 'integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"'
+    # The scan reads the change the reviewer reads, runs without a review too, and its flags reach the reviewer.
+    assert review.index("whole-change.diff") < review.index(scan) < review.index("Give the reviewer")
+    for rule in ("even when the review is skipped", "`integrity-no-base`", "the integrity scan's flags",
+                 "A flagged loosening the reviewer rejects is a finding", "the commit the saved diff starts from",
+                 "blocking `base-moved` flag"):
+        assert rule in review, rule
+    # Kept flags need a reason before the final postflight; quoting rules cover the reason.
+    rulings = review.split("## Rulings", 1)[1]
+    for rule in (f"{scan} --justify \"{{id}}\" '{{reason}}'", "`test-integrity` gate", "a reverted flag needs none",
+                 "Report each justified flag and its reason with the Finish summary"):
+        assert rule in rulings, rule
+    assert "`--result`, `--notes` and `--justify` values" in review
+    reviewer = " ".join((ROOT / "agents/forge-reviewer.md").read_text().split())
+    assert "For each integrity-scan flag" in reviewer
 
 
 def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
