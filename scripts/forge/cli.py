@@ -359,6 +359,14 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="State-first baseline or done: the check after --.")
     p.set_defaults(func=invoke_command, handler=('scheduling', 'implement_progress'))
 
+    p = sub.add_parser("integrity-scan", help="List skipped, deleted or loosened tests and new suppressions since the implementation base.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir")
+    p.add_argument("--base", help="Commit the change starts from; saved for later scans and the final postflight.")
+    p.add_argument("--justify", nargs=2, action="append", default=[], metavar=("ID", "REASON"),
+                   help="Record why a flagged loosening is right.")
+    p.set_defaults(func=invoke_command, handler=('integrity', 'integrity_scan'))
+
     p = sub.add_parser("direct", help="Run a small change as one record: red, green, integration and review.")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--stage", choices=["start", "red", "baseline", "green", "integration", "review", "convert"], required=True)
