@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.10 — proof-carrying pull requests
+## 0.7.11 — proof-carrying pull requests
 
 - `attest-build` writes an [in-toto Statement v1](attestations.md) for a finished compact plan to `.forge/evidence/<planning path>.intoto.json`. Its subject is the Git tree without statements, so committing the statement keeps it valid. Its predicate, `https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1` ([schema](../scripts/forge/schemas/forge-evidence-v1.schema.json)), lists:
   - the requirements and the sections covering each
@@ -8,11 +8,24 @@
   - the integration run and the Finish rulings with the reviewer's model
   - the SHA-256 of every planning file and receipt it was lifted from
 
-  Build refuses, each with an error code, a dirty tree, unfinished sections, a stale integration receipt, missing rulings, partly committed records, records Git converts on checkout, planning paths that signing would split, and plans another checkout could not resolve. It warns when a recorded string names the checkout or home folder.
-- `attest-verify` rechecks statements offline: the tree, a clean checkout, the schema and real dates, every section built and every requirement covered, passing runs, and red runs that failed in order. Where the planning folder is present it rehashes every record and, under the Forge release that built the statement, recollects the predicate. It reads statements as data, refuses repeated keys and `NaN`, and never runs a recorded command. `--changed-since`, `--predicate-output` and `--require-records` serve CI.
-- [Attestations](attestations.md) gives a GitHub Actions recipe: pull requests verify; pushes to the default branch sign keylessly with `actions/attest@v4`; consumers check with `gh attestation verify` pinned to the signing workflow and `refs/heads/main`. This repository does not sign its own statements yet.
+  Build refuses, each with an error code and the next step, a dirty tree, unfinished sections, a failed or stale integration run, missing rulings, partly committed records, records Git converts on checkout, planning paths that signing would split, and plans another checkout could not resolve. It warns when a recorded string names the checkout or home folder.
+- `attest-verify` rechecks statements offline: the tree, a clean checkout, the schema and real dates, every section built and every requirement covered, passing runs, and red runs that failed in order. Where the planning folder is present it rehashes every record and, under the Forge release that built the statement, recollects the predicate. It reads statements as data, refuses repeated keys and `NaN`, and never runs a recorded command. `--changed-since`, `--predicate-output` and `--require-records` serve CI; `--pretty` lists each statement with its problems.
+- [Attestations](attestations.md) gives a GitHub Actions recipe: pull requests and pushes run the same strict checks, one changed statement each, and print the report on failure; pushes to the default branch sign keylessly with `actions/attest@v4`; consumers check with `gh attestation verify` pinned to the signing workflow and `refs/heads/main`. This repository does not sign its own statements yet.
 - Implement's [Finish](../skills/zagrosi-implement/references/finish-review.md) ends with an attest step when commits are authorized: build, verify and commit the statement after the final postflight.
 - Receipts ignore statements under `.forge/evidence/`, so a statement committed after the integration capture keeps them current.
+
+No model trials were run for this release.
+
+## 0.7.10 — weakened-test integrity scan
+
+- New `integrity-scan` command lists what a change does to its own checks since the commit implementation started on:
+  - blocking: skip, xfail or focus markers added to test code; deleted or emptied test files; removed assertions, or exact ones replaced by truthiness checks; new lint or type suppressions such as `eslint-disable`, `@ts-ignore`, `# noqa`, `# type: ignore` and `as any`; lowered coverage floors or raised test timeouts in test configuration; executable configuration such as `jest.config.js` is scanned for suppressions too
+  - listed only: new `TODO`/`FIXME` lines and stubs
+
+  Content moved within or across files, staged or not, stays quiet, as do tightened thresholds, Markdown, markers quoted inside string literals, and assertions inside comments or strings. A marker counts as moved only with its line, and with the line below when it stands alone, as a decorator or a comment above code does; in its own hunk, code beside it may change. A test file renamed out of the suite, or to a name its runner skips, counts as deleted, and a commented-out assertion or limit as removed. Assertions cover xUnit, NUnit, GoogleTest, Catch2, Gomega, Kotest and FluentAssertions too. Each repeated line gets its own flag id. The scan reads Git with user diff settings neutralized, includes untracked files through a scratch index, and leaves out the planning folder and dependency folders such as `venv/` and `node_modules/`.
+- The first `implement-setup` on a Git target records `HEAD` as `base_commit`, and, when the tree already holds uncommitted edits, a tree snapshot of them as `base_tree`, built in a scratch index so neither the index nor the stash changes; resumed setups keep both. The scan diffs from the snapshot, so edits made before the work are not flagged; once Git prunes it, a blocking `snapshot-lost` flag says the scan fell back to the commit. `--base` sets the scan's base for plans that started earlier or branches that merged or rebased onto newer upstream work, and the scan saves it; a base that is not an ancestor of `HEAD` is refused, and one other than setup's adds a blocking `base-moved` flag.
+- The final implement postflight adds a required `test-integrity` gate while a base exists. It fails until each blocking flag is reverted or carries a reason saved with `integrity-scan --justify ID REASON`. Reasons live in `implementation/code_review/integrity.json`, which receipts ignore; a scan that saves drops those whose flag is gone. Plans without a base get no gate.
+- [Whole-change review](../skills/zagrosi-implement/references/finish-review.md) runs the scan after saving the diff, even when the review is skipped, and gives its flags to the reviewer; `forge-reviewer` rules on each.
 
 No model trials were run for this release.
 
