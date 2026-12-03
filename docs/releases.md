@@ -1,5 +1,15 @@
 # Releases
 
+## 0.7.34 — examples in the elicitation guide, and four review fixes
+
+- In Plan, lean route included, the [elicitation](../skills/zagrosi-forge/references/elicitation.md) guide's Ask step sends a requirement with 2–3 plausible meanings to [examples](../skills/zagrosi-forge/references/examples.md), and the examples round counts as one question. Only Plan postflight checks a round, so Project notes such meanings in the split spec for Plan to settle, and other routes ask a plain question. The examples guide now puts its decision rows in the same `## Decisions` log.
+- `parallel-plan` no longer schedules [blocked or disputed](../skills/zagrosi-implement/references/verification.md#blocked-or-disputed) sections or the sections that wait on them, as `ready_sections` already did, so a host cannot dispatch them as parallel work. They stay in `blocked_or_cyclic`, now with their reasons under `unproven_sections`, and `success` stays false until the user's ruling reopens them.
+- A passing review embedded in a compact plan counts while its sections are still being written: `status` and `plan-setup` move on to the sections instead of asking again to review the plan. Only the unwritten sections may be wrong with the plan: a blocked verdict, a missing `Reviewed:` scope, a repeated Review heading or any other plan error still gets the review asked for again. The unwritten sections still hold back every other artifact and fail the plan gates.
+- `update-check` prints its `self-update` step as the other next commands do, `python3` (`python` on Windows) and the double-quoted launcher path, instead of POSIX quoting that Windows shells cannot run.
+- `release-check --run-tests` is a source-checkout check. A packaged install, which ships `tests/` only so detached mode can verify its bytes, now refuses it up front as `run-tests-needs-source-checkout` and names `uv run --with pytest python -m pytest` for a checkout, instead of failing in collection or timing out. A source tree runs the suite as before: the test is whether `.github/workflows/validate.yml`, which the suite reads and packages leave out, exists, so a package copy that kept `.git` is still refused and an export without `.git` is not. The README says so.
+
+No model trials were run for this release.
+
 ## 0.7.31 — debug fixes tied back to the spec
 
 - A debug fix names the requirement it restores: `debug-record --fix "{change}" --req REQ-003 -- {check}`. Forge refuses a requirement the plan lacks, or any `--req` while the plan's contract does not hold, checks again as it saves the fix, and names the spec it read. A [Direct](../skills/zagrosi-implement/references/direct.md) record keeps no requirements, so its fixes take no `--req`; a state-first plan's requirements include the IDs in its `plan.md`, and without any its fixes take none either.
