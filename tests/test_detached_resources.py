@@ -7,8 +7,10 @@ from contextlib import contextmanager
 
 import pytest
 from detached_test_support import make_detached_record_fixture
-from forge_test_helpers import SCRIPT
+from forge_test_helpers import DETACHED_POSIX_ONLY, SCRIPT
 from runtime_support import load_runtime
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 @pytest.fixture

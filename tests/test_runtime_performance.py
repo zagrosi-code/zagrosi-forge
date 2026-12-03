@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from forge_test_helpers import load_zagrosi_module, write_lean_plan_fixture
+from forge_test_helpers import DETACHED_POSIX_ONLY, load_zagrosi_module, write_lean_plan_fixture
 
 requires_interval_timer = pytest.mark.skipif(
     not all(hasattr(signal, name) for name in ("setitimer", "getitimer", "ITIMER_REAL", "SIGALRM")),
@@ -283,6 +283,7 @@ def test_read_cache_detects_same_length_rewrite_and_does_not_cross_invocations(f
     capsys.readouterr()
 
 
+@DETACHED_POSIX_ONLY
 def test_detached_handoff_retains_exact_shape_and_bypasses_runtime_cache(forge, monkeypatch, capsys, tmp_path):
     section = next(iter(forge.detached_contract.HANDOFF_SECTION_CONTRACTS))
 

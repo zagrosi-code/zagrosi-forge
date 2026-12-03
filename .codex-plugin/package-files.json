@@ -294,6 +294,7 @@
   "tests/test_delivery_workflow.py",
   "tests/test_detached_authorities.py",
   "tests/test_detached_dependencies.py",
+  "tests/test_detached_lock_anchor.py",
   "tests/test_detached_locks.py",
   "tests/test_detached_recording.py",
   "tests/test_detached_recovery.py",

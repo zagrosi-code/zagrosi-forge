@@ -208,7 +208,7 @@ CI covers Linux/macOS/Windows and native packaging. Native validators require th
 python3 tools/update_runtime_manifest.py --check
 python3 tools/update_package_manifest.py --check
 npm ci --prefix tools
-uv run --with pytest python -m pytest
+uv run --with pytest --with pytest-xdist python -m pytest -n auto --dist loadgroup
 python3 scripts/zagrosi_skills.py doctor --plugin-root . --strict --pretty
 python3 scripts/zagrosi_skills.py release-check --plugin-root . --pretty
 plugin-scanner verify .

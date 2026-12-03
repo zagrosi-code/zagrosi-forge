@@ -22,10 +22,13 @@ from fault_injection_support import (
     instrument_record_crashpoints,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     load_zagrosi_module,
     run_script_raw,
     write_non_topological_section_fixture,
 )
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 @pytest.mark.parametrize("adopted_final", (False, True))

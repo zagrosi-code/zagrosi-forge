@@ -12,7 +12,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from forge_test_helpers import SCRIPT, load_zagrosi_module, write_lean_plan_fixture
+from forge_test_helpers import DETACHED_POSIX_ONLY, SCRIPT, load_zagrosi_module, write_lean_plan_fixture
 from runtime_support import load_entrypoint
 from test_runtime_performance import requires_interval_timer
 
@@ -30,6 +30,7 @@ def test_normal_workflow_imports_leave_detached_engine_unloaded():
     })
 
 
+@DETACHED_POSIX_ONLY
 def test_every_cli_command_resolves_its_lazy_handler():
     forge = load_zagrosi_module()
     cli = forge.cli
