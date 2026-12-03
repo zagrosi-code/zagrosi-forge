@@ -542,3 +542,16 @@ def test_setup_records_no_base_without_a_commit(forge, capsys, tmp_path):
     code, payload = invoke(forge, capsys, "implement-setup", "--sections-dir", str(make_plan(tmp_path / "next") / "sections"),
                            "--target-dir", str(unborn), "--flight", "off")
     assert code == 0 and any("--base" in warning for warning in payload["warnings"]), payload["warnings"]
+
+
+def test_markers_and_assertions_inside_string_literals_stay_silent(forge):
+    flags = forge.integrity.scan_diff(
+        diff("tests/test_scanner.py", (1, 1, 1, 3, [
+            '-    "assert add(1, 2) == 3",',
+            '+    "+@pytest.mark.skip(reason=\\"flaky\\")\\n",',
+            "+    (\"src/x.py\", \"# ruff: noqa\", 'it.only(')",
+            "+print('done')  # noqa: T201",
+        ]))
+        + diff("src/patterns.py", (1, 0, 2, 1, ['+SUPPRESSION = re.compile(r"eslint-disable|rubocop:disable")']))
+    )
+    assert [(flag["kind"], flag["text"]) for flag in flags] == [("suppression", "print('done')  # noqa: T201")]

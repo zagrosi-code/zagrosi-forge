@@ -270,9 +270,29 @@ def _patterns(path: str, file_class: str | None) -> dict[str, list[re.Pattern[st
     return {kind: patterns for kind, patterns in found.items() if patterns}
 
 
+def _quoted(text: str, index: int) -> bool:
+    """Whether `index` falls inside a string literal on its line; nothing after a comment start counts as quoted."""
+    quote = None
+    position = 0
+    while position < index:
+        char = text[position]
+        if quote:
+            if char == "\\":
+                position += 1
+            elif char == quote:
+                quote = None
+        elif char in "\"'`":
+            quote = char
+        elif char == "#" or text.startswith("//", position):
+            return False
+        position += 1
+    return quote is not None
+
+
 def _marker_tokens(patterns: list[re.Pattern[str]], text: str) -> list[str]:
-    """Each marker with the rest of its line, so widening a marker's arguments does not pass for a move."""
-    return [" ".join(text[match.start():].split()) for pattern in patterns for match in pattern.finditer(text)]
+    """Each marker outside string literals, with the rest of its line, so widening its arguments is no move."""
+    return [" ".join(text[match.start():].split()) for pattern in patterns for match in pattern.finditer(text)
+            if not _quoted(text, match.start())]
 
 
 def _line_flags(change: FileChange, file_class: str | None, markers: dict[str, Counter[str]]) -> list[dict[str, Any]]:
@@ -294,7 +314,8 @@ def _line_flags(change: FileChange, file_class: str | None, markers: dict[str, C
 
 
 def _assertions(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
-    return [(number, text.strip()) for number, text in lines if ASSERTION.search(text) and not COMMENT.match(text)]
+    return [(number, text.strip()) for number, text in lines if not COMMENT.match(text)
+            and any(not _quoted(text, match.start()) for match in ASSERTION.finditer(text))]
 
 
 def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter[str]) -> list[dict[str, Any]]:

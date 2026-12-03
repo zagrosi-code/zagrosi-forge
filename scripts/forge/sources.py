@@ -79,7 +79,7 @@ TEST_MANIFEST = {
     "test_install_config_safety.py": "7214d15f4410b4b5d49bf1be558c83c2e713d2c2d7bb2c90f776814b53d247ba",
     "test_installation.py": "2bd813a235e3575394752e129c84c6c1954fe657f45c37af339e0ab34ace09ad",
     "test_installation_contract.py": "fba4e29c418f5c1c1426d8be6e114a192d67facca3e8cc135c30e9f8d25e80fc",
-    "test_integrity.py": "1fca0991e1f0621e633b9bb17fd918c1a3f805f22d8d92cc80ad34d59fe91507",
+    "test_integrity.py": "33126eeff4df69e9b5b93de38341a36a301d16c9e03fd5bbb982f99e88eae1fd",
     "test_interview.py": "8e32056374b22a4247f916c3da205ceebd084ce66da0d79a2edebf4f0df4198b",
     "test_invoice_contract.py": "2e3ca21e6dd00c8efd134e66658cd2efe1816b32cc95ac41f78dcf3632832f23",
     "test_mutable_state.py": "c2a1bd08ce23094d4001a7e1998beac79c4c4ecf06f39dcf84a821ad86287b9e",
