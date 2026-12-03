@@ -3,10 +3,13 @@ import importlib.util
 import json
 from pathlib import Path
 import shutil
+import sys
 
 import pytest
 
 from forge_test_helpers import ROOT, run_raw
+
+sys.path.insert(0, str(ROOT / "tools"))  # Tools import their siblings, as they do when run as scripts.
 
 
 def tool(name):

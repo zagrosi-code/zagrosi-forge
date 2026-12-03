@@ -100,6 +100,18 @@ def test_every_skill_listing_shares_the_plugin_brand_colour() -> None:
         assert re.findall(r'^\s*brand_color:\s*"([^"]*)"\s*$', path.read_text(), re.MULTILINE) == [brand], path
 
 
+# DEC-006: the parody is stated plainly at the README bottom and in the Codex listing, never in the art.
+PARODY_WARNING = "PARODY WARNING: highly habit-forming. Contains code, not tobacco."
+PARODY_LINE = ("nicodeen is parody branding for a software plugin. It is not affiliated with, and does not sell or "
+               "promote, tobacco or nicotine products.")
+
+
+def test_parody_line_appears_word_for_word() -> None:
+    assert (ROOT / "README.md").read_text().endswith(f"\n{PARODY_WARNING}\n\n{PARODY_LINE}\n")
+    long_description = json.loads((ROOT / ".codex-plugin/plugin.json").read_text())["interface"]["longDescription"]
+    assert long_description.split("\n\n")[1] == PARODY_LINE
+
+
 def test_validate_workflow_mentions_snapshot_eval() -> None:
     workflow = (ROOT / ".github" / "workflows" / "validate.yml").read_text()
     assert "eval-suite --examples-dir examples --check-snapshots" in workflow
