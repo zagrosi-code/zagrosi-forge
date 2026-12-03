@@ -20,9 +20,9 @@ For detached execution, omit it and follow [physical authoring](detached-plan-fo
 For multiple sections, use `| Section | Depends on | REQ | Owns | Tests |`;
 record execution order/shared sequencing once.
 
-For a canonical section, use four headings and bind each requirement once:
+For a canonical section, use these headings and bind each requirement once:
 
-```markdown
+````markdown
 ## Contract
 ### REQ-001
 Source: spec.md#L1-L3
@@ -34,17 +34,24 @@ Command: uv run pytest tests/test_labels.py
 - src/labels.py
 - tests/test_labels.py
 
+## Compatibility
+```json
+{"version": 1, "mode": "not_required", "reason": "New trimming only; no caller relies on untrimmed labels."}
+```
+
 ## Evidence
-Inspected callers, runtime and existing tests; record actual evidence here.
-Record relevant assumptions, rationale, compatibility/security risks and rollback.
+Inspected callers, runtime and existing tests; record actual evidence, assumptions and rationale here.
+Risk: an empty label stays empty; record actual compatibility and security risks.
+Rollback: revert src/labels.py and tests/test_labels.py.
 
 ## Review
 Verdict: pass
 Reviewed: the actual contract, source coverage, edge cases, ownership and regression evidence; record findings.
-```
+````
 
-Replace the example with inspected facts; unfinished fields or a blocked review
-cannot pass. Keep source IDs exactly; for a brief without IDs, source links must
+Replace the example with inspected facts and keep each label at the start of its
+own line; gates read them. Unfinished fields or a blocked review cannot pass.
+Keep source IDs exactly; for a brief without IDs, source links must
 cover its visible content. Do not hide mappings in comments or fences.
 
 The Contract supplies implementation, tests and acceptance without repeating them

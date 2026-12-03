@@ -177,23 +177,28 @@ def emit_quality(
 
 def add_budget_finding(
     findings: list[_models.Finding],
-    actual_words: int,
+    text: str,
     budget_words: int,
     artifact_label: str,
     code: str,
     path: Path,
-) -> None:
+) -> int:
+    """Report text over its word budget, naming its largest part; return its word count."""
+    actual_words = _markdown.word_count(text)
     if actual_words > budget_words:
+        part = _markdown.largest_part(text)
         findings.append(
             finding(
                 "medium",
                 code,
-                f"{artifact_label} has {actual_words} words; budget is {budget_words}.",
+                f"{artifact_label} has {actual_words}/{budget_words} words, {actual_words - budget_words} over budget.",
                 path,
-                "Delete repetition; keep only decisions, evidence, contracts, tests, risks, and acceptance criteria. "
+                (f"Shorten {part[0]} first ({part[1]} of {actual_words} words). " if part else "")
+                + "Delete repetition; keep only decisions, evidence, contracts, tests, risks, and acceptance criteria. "
                 "Forge counts each run of letters, digits or underscores as a word, so paths and IDs count several times.",
             )
         )
+    return actual_words
 
 
 # Facts a multi-section compact plan states once in its shared plan and index.
@@ -206,26 +211,6 @@ def shared_term_texts(groups: dict[str, list[str]], text: str, shared: str) -> l
         return [(text, groups)]
     return [(f"{text}\n{shared}", {key: value for key, value in groups.items() if key in SHARED_TERMS}),
             (text, {key: value for key, value in groups.items() if key not in SHARED_TERMS})]
-
-
-def require_terms(
-    findings: list[_models.Finding],
-    text: str,
-    groups: dict[str, list[str]],
-    path: Path,
-    severity: str = "medium",
-) -> None:
-    for label, terms in groups.items():
-        if not _markdown.contains_any(text, terms):
-            findings.append(
-                finding(
-                    severity,
-                    f"missing-{label}",
-                    f"Missing coverage for {label.replace('-', ' ')}.",
-                    path,
-                    f"Add a concrete {label.replace('-', ' ')} section or equivalent prose.",
-                )
-            )
 
 
 def test_discovery_evidence(text: str, terms: list[str]) -> bool:
@@ -248,16 +233,25 @@ def test_discovery_evidence(text: str, terms: list[str]) -> bool:
     return _markdown.contains_any("\n".join(legacy), terms)
 
 
-def add_term_findings(findings: list[_models.Finding], text: str, groups: dict[str, list[str]], path: Path, severity: str) -> None:
+def add_term_findings(
+    findings: list[_models.Finding], text: str, groups: dict[str, list[str]], path: Path, severity: str = "medium",
+) -> None:
+    """Report each term group the text lacks, naming its accepted words and a line that satisfies it."""
+    stubs = [match[0].strip() for match in _policy.UNFINISHED_FIELD_RE.finditer(text)]
+    text = _policy.UNFINISHED_FIELD_RE.sub("", text)
     for label, terms in groups.items():
         covered = test_discovery_evidence(text, terms) if label == "test-discovery" else _markdown.contains_any(text, terms)
         if not covered:
-            findings.append(
-                finding(
-                    severity,
-                    f"missing-{label}",
-                    f"Missing {label.replace('-', ' ')} evidence.",
-                    path,
-                    f"Add concrete {label.replace('-', ' ')} details backed by files, commands, contracts, or tests.",
-                )
-            )
+            if label == "test-discovery":
+                advice = "Add a `Test discovery:` line naming a test file or test function"
+            else:
+                # Quotes keep the spaces a term needs, such as "rg ".
+                *others, last = [f'"{term}"' if term != term.strip() else term for term in terms]
+                advice = "Add one line containing " + (f"{', '.join(others)} or {last}" if others else last)
+            example = _policy.TERM_EXAMPLES.get(label)
+            stub = next((line for line in stubs if _markdown.contains_any(line, terms)), None)
+            findings.append(finding(
+                severity, f"missing-{label}",
+                f"Missing {label.replace('-', ' ')}." + (f" `{stub}` is unfinished." if stub else ""), path,
+                advice + (f', e.g. "{example}"' if example else "."),
+            ))

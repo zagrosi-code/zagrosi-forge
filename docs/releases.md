@@ -8,6 +8,16 @@
 
 No model trials were run for this release.
 
+## 0.7.15 — self-explaining plan gates
+
+- Every `missing-<term>` finding names the words that satisfy it and one line that passes, such as `Add one line containing risk, security or failure, e.g. "Risk: an empty label could raise; test_empty_label covers it."`. A placeholder such as `Risk: TODO` satisfies no term, and the finding names it.
+- A section's `## Owned files` list, or a sentence declaring what it owns, counts as its ownership in every plan, not only in multi-section compact plans.
+- Word-budget findings print `words/budget` for each file and name the largest part to shorten first: a section under the first heading level used twice, else a paragraph. A compact plan's contract is named as its `## Contract` heading.
+- The [section format](../skills/zagrosi-plan/references/section-format.md) and [plan format](../skills/zagrosi-plan/references/plan-format.md) examples pass the strict lean plan postflight once filled in, and the `plan-setup` scaffold carries `Risk:` and `Rollback:` lines.
+- `status` accepts `--planning-dir` as an alias of `--path`.
+
+No model trials were run for this release.
+
 ## 0.7.14 — Implement fits Codex's skill cap
 
 - Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included. [Implement](../skills/zagrosi-implement/SKILL.md) was 8,660 bytes, so Codex lost its closing completion gate: the final `postflight --phase implement` and "Require success". It is now 7,896 bytes: sentences its linked references already state are gone, and every rule stays.
@@ -23,6 +33,7 @@ No model trials were run for this release.
 - Routing still rests on descriptions alone: no SessionStart hook routes requests.
 
 No model trials were run for this release: eval runs could not authenticate from the release session.
+
 ## 0.7.12 — bounded elicitation and decision logs
 
 - Project and Plan settle open choices in one short round, following a shared [elicitation guide](../skills/zagrosi-forge/references/elicitation.md) that replaces Project's six-line interview note:
