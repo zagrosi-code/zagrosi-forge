@@ -129,6 +129,8 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--state-first", action="store_true", help="Opt into a lean plan kept as plan.md, status.json and notes.md.")
     p.add_argument("--review-mode", choices=["agent_review", "codex_review", "external_llm", "skip"], default="agent_review")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
+    p.add_argument("--sealed-tests", choices=["auto", "on", "off"],
+                   help="Require acceptance tests sealed apart from the implementer; auto is on at standard and deep in Git.")
     add_flight_args(p)
     p.set_defaults(func=invoke_command, handler=('workflows', 'deep_plan_setup'))
 
@@ -358,6 +360,34 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this plan's checks; persists across calls.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="State-first baseline or done: the check after --.")
     p.set_defaults(func=invoke_command, handler=('scheduling', 'implement_progress'))
+
+
+def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
+    parser = sub.add_parser("sealed-tests", help="Seal acceptance tests at Plan; reveal, run and gate them at Finish.")
+    actions = parser.add_subparsers(dest="sealed_action", required=True)
+    for action, help_text in (("seal", "Archive staged tests and their run command; record only a commitment and counts."),
+                              ("reveal", "At Finish, check the commitment and leaks, then write the sealed tests."),
+                              ("run", "Run the sealed command over the revealed tests.")):
+        p = actions.add_parser(action, help=help_text)
+        p.add_argument("--planning-dir", required=True)
+        p.add_argument("--target-dir")
+        p.set_defaults(func=invoke_command, handler=("sealed", action))
+        if action == "seal":
+            p.add_argument("--from", dest="staging", required=True, help="Folder outside the repository holding the staged tests.")
+            p.add_argument("--author", required=True, help="Provider and model or agent that wrote the tests.")
+            p.add_argument("--reseal-reason", help="Required after implementation starts; recorded in the plan.")
+            p.add_argument("--mutation-threshold", type=float, help="Mutation score the Finish gate requires (default 0.6).")
+            p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Sealed-test command after --; it must name every sealed file.")
+        if action == "run":
+            p.add_argument("--timeout", type=float, default=540)
+    p = sub.add_parser("mutation-gate", help="Mutate changed lines in a copy of the target; gate the score at the sealed threshold.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir")
+    p.add_argument("--report", help="Report the command writes, relative to the target: Stryker JSON, PIT mutations.xml or cosmic-ray dump.")
+    p.add_argument("--timeout", type=float, default=540, help="Seconds for the baseline or the tool run.")
+    p.add_argument("--estimate", action="store_true", help="Count mutants and project the time without writing a record.")
+    p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Test command, or the mutation tool's with --report, after --.")
+    p.set_defaults(func=invoke_command, handler=("mutation", "run"))
 
 
 def add_utility_commands(sub: argparse._SubParsersAction) -> None:
@@ -596,6 +626,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_project_commands(sub)
     add_plan_commands(sub)
     add_implement_commands(sub)
+    add_sealed_commands(sub)
     add_utility_commands(sub)
     from .section_groups import add_commands as add_section_groups
     add_delivery_commands(sub, invoke_command)

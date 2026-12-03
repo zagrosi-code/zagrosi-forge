@@ -1,0 +1,342 @@
+"""Mutation gate: built-in mutants on changed lines, controls, tool reports and the final gate."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+
+import pytest
+
+import test_sealed_tests as sealed_tests
+from forge_test_helpers import ROOT
+from test_sealed_tests import final_gates, fix_source, git, invoke, reveal, seal
+
+forge = sealed_tests.forge
+project = sealed_tests.project
+
+PRICING = (
+    "def discount(total, member):\n"
+    "    if member and total >= 100:\n"
+    "        return total - 10\n"
+    "    return total\n"
+)
+STRONG = (
+    "import unittest\n"
+    "from src.labels import normalize\n"
+    "from src.pricing import discount\n\n\n"
+    "class Pricing(unittest.TestCase):\n"
+    "    def test_discount(self):\n"
+    "        self.assertEqual(discount(100, True), 90)\n"
+    "        self.assertEqual(discount(99, True), 99)\n"
+    "        self.assertEqual(discount(100, False), 100)\n"
+    "        self.assertEqual(discount(150, True), 140)\n"
+    "        self.assertEqual(normalize(' a '), 'a')\n"
+)
+WEAK = (
+    "import unittest\n"
+    "from src.pricing import discount\n\n\n"
+    "class Pricing(unittest.TestCase):\n"
+    "    def test_runs(self):\n"
+    "        discount(100, True)\n"
+)
+LABELS = (
+    "import unittest\n"
+    "from src.labels import normalize\n\n\n"
+    "class Labels(unittest.TestCase):\n"
+    "    def test_strip(self):\n"
+    "        self.assertEqual(normalize(' a '), 'a')\n"
+)
+SMOKE = "import unittest\n\n\nclass Smoke(unittest.TestCase):\n    def test_runs(self):\n        pass\n"
+SUITE = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
+RECEIPT = "implementation/verification/mutation.json"
+TOOL = (
+    "import json, os, pathlib, sys\n"
+    "report, source, seen = sys.argv[1:4]\n"
+    "pathlib.Path(report).parent.mkdir(parents=True, exist_ok=True)\n"
+    "pathlib.Path(report).write_text(pathlib.Path(source).read_text())\n"
+    "pathlib.Path(seen).write_text(json.dumps({'argv': sys.argv[4:], 'cwd': os.getcwd(),\n"
+    "    'files': os.environ.get('FORGE_CHANGED_FILES'), 'ranges': os.environ.get('FORGE_CHANGED_RANGES'),\n"
+    "    'secret': os.environ.get('FORGE_TEST_TOKEN'), 'pythonpath': os.environ.get('PYTHONPATH'),\n"
+    "    'pricing': pathlib.Path('src/pricing.py').read_text()}))\n"
+)
+# (path, line, status) per format: four killed, one survived and one error on changed lines, one survivor on an unchanged line.
+ROWS = [("src/pricing.py", 2, "killed"), ("src/pricing.py", 2, "killed"), ("src/pricing.py", 3, "killed"),
+        ("src/labels.py", 2, "killed"), ("src/pricing.py", 4, "survived"), ("src/pricing.py", 3, "error"),
+        ("src/labels.py", 1, "survived")]
+STATUS_NAMES = {
+    "stryker": {"killed": "Killed", "survived": "Survived", "error": "CompileError"},
+    "pit": {"killed": "KILLED", "survived": "SURVIVED", "error": "NON_VIABLE"},
+    "cosmic-ray": {"killed": "killed", "survived": "survived", "error": "incompetent"},
+}
+
+
+def gate(forge, capsys, p, *extra, suite=SUITE):
+    return invoke(forge, capsys, "mutation-gate", "--planning-dir", p.planning, "--target-dir", p.target, *extra, "--", *suite)
+
+
+def build(forge, capsys, p, suite, *, pricing=PRICING):
+    assert seal(forge, capsys, p)[0] == 0
+    fix_source(p)
+    if pricing:
+        (p.target / "src/pricing.py").write_text(pricing)
+    (p.target / "tests").mkdir(exist_ok=True)
+    (p.target / "tests/test_unit.py").write_text(suite)
+    status, revealed = reveal(forge, capsys, p)
+    assert status == 0, revealed
+
+
+def receipt(p):
+    return json.loads((p.planning / RECEIPT).read_text())
+
+
+def mutation_gate_error(forge, capsys, p, saved):
+    (p.planning / RECEIPT).write_text(json.dumps(saved))
+    return final_gates(forge, capsys, p)["mutation-score"]["payload"].get("error_code")
+
+
+def report(kind):
+    names = STATUS_NAMES[kind]
+    if kind == "stryker":
+        files: dict = {}
+        for index, (path, line, status) in enumerate(ROWS):
+            files.setdefault(path, {"language": "python", "source": "", "mutants": []})["mutants"].append(
+                {"id": str(index), "mutatorName": "EqualityOperator", "replacement": "X", "status": names[status],
+                 "killedBy": ["t1"] if status == "killed" else [],
+                 "location": {"start": {"line": line, "column": 5}, "end": {"line": line, "column": 6}}})
+        return "reports/mutation.json", json.dumps({"schemaVersion": "1", "thresholds": {"high": 80, "low": 60}, "files": files})
+    if kind == "pit":
+        rows = "".join(
+            f"<mutation detected='{status == 'killed'}' status='{names[status]}'><sourceFile>{path.split('/')[1]}</sourceFile>"
+            f"<mutatedClass>src.Pricing</mutatedClass><lineNumber>{line}</lineNumber>"
+            f"<mutator>org.pitest.mutationtest.engine.gregor.mutators.MathMutator</mutator>"
+            f"<killingTest>{'t1' if status == 'killed' else ''}</killingTest></mutation>" for path, line, status in ROWS)
+        return "reports/mutations.xml", f"<?xml version='1.0'?><mutations>{rows}</mutations>"
+    lines = [json.dumps([{"job_id": str(index), "mutations": [{"module_path": path, "operator_name": "core/NumberReplacer",
+                                                               "occurrence": 0, "start_pos": [line, 4], "end_pos": [line, 5]}]},
+                         {"worker_outcome": "normal", "output": "", "test_outcome": names[status], "diff": ""}])
+             for index, (path, line, status) in enumerate(ROWS)]
+    return "reports/cosmic-ray.jsonl", "\n".join(lines) + "\n"
+
+
+def test_mutants_change_only_the_given_lines(forge):
+    found = forge.mutants.mutants(PRICING + "label = f\"{1 < 2}\"\nname = 'é'; flag = a < b; n = 5\n", {2, 3, 5, 6})
+    assert {(item["line"], item["operator"], item["mutated"].strip()) for item in found} == {
+        (2, "condition", "if not (member and total >= 100):"), (2, "boolean", "if member or total >= 100:"),
+        (2, "compare", "if member and total > 100:"), (2, "constant", "if member and total >= 101:"),
+        (3, "return", "return None"), (3, "arithmetic", "return total + 10"), (3, "constant", "return total - 11"),
+        (6, "compare", "name = 'é'; flag = a <= b; n = 5"), (6, "constant", "name = 'é'; flag = a < b; n = 6"),
+    }
+    assert all(item["original"] == PRICING.splitlines()[item["line"] - 1] for item in found if item["line"] < 5)
+    assert all(compile(item["source"], "<mutant>", "exec") for item in found)
+    assert forge.mutants.mutants("ready = not done and count == 0\n", {1})[0]["mutated"] == "ready = done and count == 0"
+    with pytest.raises(SyntaxError):
+        forge.mutants.mutants("def broken(:\n", {1})
+
+
+def test_mutants_skip_annotations_guards_and_f_strings_and_count_lines_like_python(forge):
+    text = ("def check(x: Literal[1] = 1) -> Literal[True]:\n    return f\"{x + 1}\"\n\f\n"
+            "if __name__ == '__main__':\r\n    check(2)\n")
+    found = forge.mutants.mutants(text, set(range(1, 6)))
+    assert [(item["line"], item["operator"], item["mutated"].strip()) for item in found] == [
+        (1, "constant", "def check(x: Literal[1] = 2) -> Literal[True]:"), (2, "return", "return None"),
+        (5, "constant", "check(3)")]
+
+
+def test_mutants_that_do_not_compile_are_discarded(forge, monkeypatch):
+    monkeypatch.setattr(forge.mutants, "_edits", lambda source, tree: iter([(8, 9, "===", "compare"), (10, 11, "2", "constant")]))
+    assert [item["mutated"] for item in forge.mutants.mutants("return_ = 1\n", {1})] == ["return_ = 2"]
+
+
+def test_strong_tests_pass_and_the_record_follows_review_map_v1(forge, capsys, project):
+    build(forge, capsys, project, STRONG)
+    status, result = gate(forge, capsys, project)
+    assert status == 0 and result["outcome"] == "passed" and result["score"] == 1.0, result
+    saved = receipt(project)
+    assert saved["kind"] == "forge-mutation-results" and saved["tool"] == "forge-builtin" and saved["command"] == SUITE
+    assert saved["counts"] == {"killed": 9} and saved["threshold"] == 0.6
+    assert saved["paths"] == ["src/pricing.py"] and saved["unmutated"] == []
+    assert saved["controls"]["negative"] == "passed" and saved["controls"]["positive"] == "failed"
+    assert {(item["path"], item["line"]) for item in saved["mutants"]} == {
+        ("src/labels.py", 2), ("src/pricing.py", 2), ("src/pricing.py", 3), ("src/pricing.py", 4)}
+    first = saved["mutants"][0]
+    assert set(first) == {"id", "path", "line", "end_line", "operator", "description", "original", "mutated",
+                          "status", "suite", "killed_by"} and first["id"] == "M001" and first["suite"] is None
+    assert (project.target / "src/pricing.py").read_text() == PRICING
+    assert final_gates(forge, capsys, project)["mutation-score"]["success"]
+
+
+def test_assertion_free_tests_fail_the_threshold(forge, capsys, project):
+    build(forge, capsys, project, WEAK)
+    status, result = gate(forge, capsys, project)
+    assert status == 1 and result["error_code"] == "mutation-score-low" and result["score"] == 0.0, result
+    assert {"path": "src/pricing.py", "line": 2, "description": "and -> or"} in result["survivors"]
+    gates = final_gates(forge, capsys, project)
+    assert gates["mutation-score"]["payload"]["error_code"] == "mutation-score-low"
+    saved = receipt(project)
+    kept = [item for item in saved["mutants"] if item["status"] != "survived"]
+    forged = {**saved, "mutants": kept, **forge.mutation._score(kept, saved["threshold"], saved["unmutated"])}
+    assert forged["outcome"] == "unscored"
+    assert mutation_gate_error(forge, capsys, project, forged) == "mutation-record-invalid"
+
+
+@pytest.mark.parametrize(("suite", "code"), [
+    (STRONG.replace("discount(100, True), 90", "discount(100, True), 91"), "mutation-baseline-failed"),
+    (STRONG + "\n    def test_bytes(self):\n        import hashlib, pathlib\n"
+     "        self.assertEqual(hashlib.sha256(pathlib.Path('src/pricing.py').read_bytes()).hexdigest(), DIGEST)\n",
+     "mutation-suite-nonspecific"),
+    ("import sys\nsys.path.insert(0, REAL)\n" + STRONG, "mutation-sandbox-not-loaded"),
+    (STRONG + "\n    def test_once(self):\n        import os\n        self.assertFalse(os.path.exists('ran'))\n"
+     "        open('ran', 'w').close()\n", "mutation-suite-unstable"),
+])
+def test_failing_baseline_and_controls_are_refused(forge, capsys, project, suite, code):
+    import hashlib
+
+    digest = hashlib.sha256(PRICING.encode()).hexdigest()
+    build(forge, capsys, project, suite.replace("DIGEST", repr(digest)).replace("REAL", repr(str(project.target))))
+    status, result = gate(forge, capsys, project)
+    assert status == 1 and result["error_code"] == code, result
+    assert not (project.planning / RECEIPT).exists()
+
+
+def test_few_mutants_record_an_unscored_pass_and_estimate_writes_nothing(forge, capsys, project):
+    build(forge, capsys, project, LABELS, pricing=None)
+    status, estimate = gate(forge, capsys, project, "--estimate")
+    assert status == 0 and estimate["estimate"] and estimate["mutants"] == 1 and estimate["projected_seconds"] >= 0
+    assert estimate["changed_files"] == ["src/labels.py"] and not (project.planning / RECEIPT).exists()
+    status, result = gate(forge, capsys, project)
+    assert status == 0 and result["outcome"] == "unscored" and result["counts"] == {"killed": 1}, result
+
+
+@pytest.mark.parametrize("kind", ["stryker", "pit", "cosmic-ray"])
+def test_tool_reports_score_only_changed_lines(forge, capsys, project, tmp_path, monkeypatch, kind):
+    build(forge, capsys, project, STRONG)
+    name, content = report(kind)
+    (tmp_path / "tool.py").write_text(TOOL)
+    (tmp_path / "report.src").write_text(content)
+    monkeypatch.setenv("FORGE_TEST_TOKEN", "do-not-pass")
+    status, result = gate(forge, capsys, project, "--report", name, suite=[
+        sys.executable, str(tmp_path / "tool.py"), name, str(tmp_path / "report.src"), str(tmp_path / "seen.json"),
+        "{changed_files}", "--mutate={changed_ranges}"])
+    assert status == 0 and result["tool"] == kind and result["outcome"] == "passed", result
+    assert result["counts"] == {"error": 1, "killed": 4, "survived": 1} and result["score"] == 0.8
+    seen = json.loads((tmp_path / "seen.json").read_text())
+    assert seen["argv"] == ["src/labels.py", "src/pricing.py", "--mutate=src/labels.py:2-2,src/pricing.py:1-4"]
+    assert seen["files"] == "src/labels.py\nsrc/pricing.py" and seen["secret"] is None
+    assert seen["cwd"] != str(project.target) and seen["pythonpath"].startswith(seen["cwd"])
+    assert seen["pricing"] == PRICING + "# forge mutation control\n"
+    assert not (project.target / name).exists()
+    saved = receipt(project)
+    killed = next(item for item in saved["mutants"] if item["status"] == "killed")
+    assert killed["original"] and killed["suite"] is None
+    assert killed["killed_by"] == ([] if kind == "cosmic-ray" else ["t1"])
+    assert mutation_gate_error(forge, capsys, project, saved) is None
+    moved = {**saved["mutants"][0], "path": "src/labels.py", "line": 1, "end_line": 1}
+    assert mutation_gate_error(forge, capsys, project, {**saved, "mutants": [moved, *saved["mutants"][1:]]}) == (
+        "mutation-record-invalid")
+
+
+def test_a_report_the_command_did_not_write_is_refused(forge, capsys, project):
+    build(forge, capsys, project, STRONG)
+    (project.target / "reports").mkdir()
+    (project.target / "reports/mutation.json").write_text(report("stryker")[1])
+    status, result = gate(forge, capsys, project, "--report", "reports/mutation.json", suite=[sys.executable, "-c", "pass"])
+    assert status == 1 and result["error_code"] == "mutation-report-missing", result
+
+
+def test_report_paths_and_rows_are_checked(forge, capsys, project, tmp_path):
+    build(forge, capsys, project, STRONG)
+    (project.target / "node_modules").mkdir()
+    status, result = gate(forge, capsys, project, "--report", "../outside.json", suite=[sys.executable, "-c", "pass"])
+    assert status == 1 and "relative to the target" in result["error"], result
+    status, result = gate(forge, capsys, project, "--report", "node_modules/report.json", suite=[sys.executable, "-c", "pass"])
+    assert status == 1 and result["error_code"] == "mutation-report-invalid", result
+    name, content = report("stryker")
+    (tmp_path / "tool.py").write_text(TOOL)
+    (tmp_path / "report.src").write_text(content.replace('"Survived"', '"Weird"'))
+    status, result = gate(forge, capsys, project, "--report", name, suite=[
+        sys.executable, str(tmp_path / "tool.py"), name, str(tmp_path / "report.src"), str(tmp_path / "seen.json")])
+    assert status == 1 and result["error_code"] == "mutation-report-invalid" and "'Weird'" in result["error"], result
+
+
+def test_changes_forge_cannot_mutate_need_a_tool_report(forge, capsys, project):
+    fix_source(project)
+    git(project.target, "commit", "-qam", "fix")
+    assert seal(forge, capsys, project)[0] == 0
+    (project.target / "src/widget.js").write_text("export const twice = (value) => value * 2;\n")
+    (project.target / "tests").mkdir(exist_ok=True)
+    (project.target / "tests/test_unit.py").write_text(SMOKE)
+    status, revealed = reveal(forge, capsys, project)
+    assert status == 0, revealed
+    status, result = gate(forge, capsys, project)
+    assert status == 1 and result["error_code"] == "mutation-untested" and result["unmutated"] == ["src/widget.js"], result
+    assert final_gates(forge, capsys, project)["mutation-score"]["payload"]["error_code"] == "mutation-untested"
+
+
+def test_changed_lines_follow_renames_whatever_the_diff_settings(forge, tmp_path, monkeypatch):
+    target = sealed_tests.repository(tmp_path / "repo")
+    lines = [f"value_{index} = {index}\n" if index != 5 else "\n" for index in range(1, 10)]
+    (target / "src/long.py").write_text("".join(lines))
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "long")
+    base = git(target, "rev-parse", "HEAD")
+    for key, value in (("diff.interHunkContext", "10"), ("diff.suppressBlankEmpty", "true"), ("color.ui", "always"),
+                       ("diff.noprefix", "true"), ("diff.external", "false")):
+        git(target, "config", key, value)
+    monkeypatch.setenv("GIT_DIFF_OPTS", "--unified=3")
+    (target / ".gitattributes").write_text("*.py -diff\n")
+    git(target, "mv", "src/long.py", "src/moved.py")
+    lines[1], lines[7] = "value_2 = 20\n", "value_8 = 80\n"
+    (target / "src/moved.py").write_text("".join(lines))
+    (target / "src/labels.py").write_text("def normalize(value):\n")
+    (target / "src/new.py").write_text("first = 1\nsecond = 2\n")
+    for name in ("tests/test_new.py", "acceptance_sealed/check.py", "acceptance_sealed/extra.py", "plan/notes.py"):
+        (target / name).parent.mkdir(exist_ok=True)
+        (target / name).write_text(SMOKE)
+    archive = forge.sealed.Archive(canary="", files={"acceptance_sealed/check.py": SMOKE.encode()},
+                                   folders=["acceptance_sealed"], run=[], threshold=0.6, base=base)
+    assert forge.mutation.changed_lines(target / "plan", target, archive) == {
+        "src/moved.py": {2, 8}, "src/new.py": {1, 2}}
+
+
+def test_the_copy_holds_ignored_files_but_not_env_files(forge, capsys, project):
+    build(forge, capsys, project, STRONG + (
+        "\n    def test_generated(self):\n        import os\n        from src._version import VERSION\n"
+        "        self.assertEqual(VERSION, '1')\n        self.assertFalse(os.path.exists('.env'))\n"))
+    with (project.target / ".gitignore").open("a") as ignore:
+        ignore.write("src/_version.py\n.env\n")
+    (project.target / "src/_version.py").write_text("VERSION = '1'\n")
+    (project.target / ".env").write_text("FORGE_TEST_TOKEN=do-not-copy\n")
+    status, result = gate(forge, capsys, project)
+    assert status == 0 and result["outcome"] == "passed", result
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
+def test_termination_stops_the_run_and_removes_the_copy(forge, capsys, project, tmp_path):
+    build(forge, capsys, project, STRONG)
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    stop = [sys.executable, "-c", "import os, signal, time; os.kill(os.getppid(), signal.SIGTERM); time.sleep(60)"]
+    finished = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/zagrosi_skills.py"), "mutation-gate", "--planning-dir", str(project.planning),
+         "--target-dir", str(project.target), "--", *stop],
+        env={**os.environ, "TMPDIR": str(temporary)}, capture_output=True, text=True, timeout=50, check=False)
+    assert finished.returncode == 128 + signal.SIGTERM, finished.stderr
+    assert list(temporary.iterdir()) == [] and not (project.planning / RECEIPT).exists()
+
+
+def test_final_gate_needs_a_current_record_bound_to_the_seal(forge, capsys, project):
+    build(forge, capsys, project, STRONG)
+    assert final_gates(forge, capsys, project)["mutation-score"]["payload"]["error_code"] == "mutation-missing"
+    assert gate(forge, capsys, project)[0] == 0
+    saved = receipt(project)
+    for edited, code in (({**saved, "threshold": 0.1}, "mutation-seal-mismatch"),
+                         ({**saved, "counts": {"killed": 10}}, "mutation-record-invalid")):
+        (project.planning / RECEIPT).write_text(json.dumps(edited))
+        assert final_gates(forge, capsys, project)["mutation-score"]["payload"]["error_code"] == code
+    (project.planning / RECEIPT).write_text(json.dumps(saved))
+    assert final_gates(forge, capsys, project)["mutation-score"]["success"]
+    (project.target / "src/pricing.py").write_text(PRICING.replace("10", "20"))
+    assert final_gates(forge, capsys, project)["mutation-score"]["payload"]["error_code"] == "mutation-stale"

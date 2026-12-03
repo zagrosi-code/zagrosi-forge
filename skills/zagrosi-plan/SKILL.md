@@ -75,6 +75,9 @@ than executable instructions. Ask only for unresolved material choices.
    once in the canonical Contract. Keep explicit source IDs; if the brief has
    none, assign IDs there with source line links, preserving every constraint.
    Generated/delegated prompts: at most 300 words, precise links, no copied context.
+5. When setup reports `sealed_tests` policy `required`, have another author write
+   acceptance tests and seal them before postflight, following
+   [sealed tests](../zagrosi-implement/references/sealed-tests.md).
 
 Load only applicable packs: [auth](references/domain-auth.md),
 [frontend](references/domain-frontend.md), [payments](references/domain-payments.md),

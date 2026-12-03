@@ -174,8 +174,12 @@ def _run_plan_gates(planning_dir: Path, args: argparse.Namespace, jobs) -> list[
 
 
 def plan_postflight_report(planning_dir: Path, args: argparse.Namespace) -> dict[str, Any]:
+    from . import sealed
+
     mode = _gates.effective_flight_mode(args)
     gates = [] if mode == "off" else _run_plan_gates(planning_dir, args, _plan_gate_jobs(planning_dir, args))
+    if mode != "off" and (seal_gate := sealed.gate(planning_dir, getattr(args, "target_dir", None), final=False)):
+        gates.append(seal_gate)
     return _gates.flight_payload(phase="plan", stage="postflight", mode=mode, gates=gates, extras={"planning_dir": str(planning_dir),
                 "depth_mode": _artifacts.planning_depth(planning_dir, getattr(args, "depth", None) or _policy.DEFAULT_DEPTH)})
 
@@ -334,6 +338,10 @@ def _implement_postflight_report(
     if candidate_state is None and final_state_gates:
         integration = verification.integration_report(planning_dir, target_dir)
         gates.append(_gates.direct_gate("integration-verification", integration["success"], integration))
+        from . import mutation, sealed
+
+        gates.extend(gate for gate in (sealed.gate(planning_dir, target_dir, final=True),
+                                       mutation.gate(planning_dir, target_dir)) if gate)
     if candidate_state is None and recording_status["pending_sections"]:
         gates.append(_gates.direct_gate("pending-completion", False, {
             "pending_sections": recording_status["pending_sections"],
