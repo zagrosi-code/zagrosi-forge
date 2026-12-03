@@ -310,7 +310,8 @@ def test_delegated_work_returns_before_use() -> None:
                    "Headless `claude -p` offers it", "10 minutes after the last turn"):
         assert phrase in rule, phrase
     for path in ("zagrosi-implement/SKILL.md", "zagrosi-implement/references/state-first.md",
-                 "zagrosi-implement/references/finish-review.md"):
+                 "zagrosi-implement/references/finish-review.md", "zagrosi-cleanup/SKILL.md",
+                 "zagrosi-plan/references/research.md", "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
         text, link = delegation_text(path)
         assert f"Wait for {link} before recording or editing what they inspect." in text, path
         assert "in the foreground when offered" not in text, path

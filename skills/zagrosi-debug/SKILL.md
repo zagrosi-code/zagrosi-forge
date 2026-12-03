@@ -124,7 +124,7 @@ until `--escalation` records a route:
 - `design`: question the design, and re-plan rather than patch.
 - `model`: give the record to a fresh subagent on the most capable model, or to
   another provider through [provider reviews](../zagrosi-forge/references/providers.md).
-  In Claude Code, run [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
+  Wait for [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 - `user`: report the record and ask how to proceed.
 
 ## Learn
