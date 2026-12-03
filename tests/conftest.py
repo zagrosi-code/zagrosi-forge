@@ -1,10 +1,12 @@
 """Keep isolated verified runtimes alive for their complete test-module lifetime."""
 
+import os
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 
-from forge_test_helpers import DETACHED_LOCK_ANCHOR_ENV
+from forge_test_helpers import DETACHED_LOCK_ANCHOR_ENV, load_zagrosi_module
 from runtime_support import runtime_scope
 
 
@@ -36,6 +38,28 @@ def private_detached_lock_anchor(detached_lock_anchors, monkeypatch):
 
 
 @pytest.fixture
-def real_detached_lock(monkeypatch):
-    """Use the production root anchor; tests that acquire it share the detached-global-lock xdist group."""
-    monkeypatch.delenv(DETACHED_LOCK_ANCHOR_ENV)
+def root_anchor_runtime(monkeypatch):
+    """A runtime whose detached lock resolves the production root anchor, with flock on "/" recorded, never applied.
+
+    A kernel lock on "/" would contend with every suite on the machine. Children keep this test's private anchor.
+    """
+    import fcntl
+
+    runtime = load_zagrosi_module()
+    # In-process lookups read a variable nobody sets; os.environ, inherited by children, keeps the private anchor.
+    unset = "ZAGROSI_TEST_ROOT_ANCHOR_RUNTIME_UNSET"
+    monkeypatch.delenv(unset, raising=False)
+    monkeypatch.setattr(runtime.detached_contract, "DETACHED_GLOBAL_LOCK_ANCHOR_ENV", unset)
+    root = os.stat(os.sep)
+    real_flock = fcntl.flock
+    root_requests: list[tuple[int, int]] = []
+
+    def flock(file, operation: int) -> None:
+        observed = os.fstat(file if isinstance(file, int) else file.fileno())
+        if (observed.st_dev, observed.st_ino) == (root.st_dev, root.st_ino):
+            root_requests.append((file, operation))
+        else:
+            real_flock(file, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    return SimpleNamespace(module=runtime, root_requests=root_requests)
