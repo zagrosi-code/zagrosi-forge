@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import re
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from functools import cached_property
@@ -40,7 +41,7 @@ MAX_SCAN_FILES = 2000
 MAX_SCAN_BYTES = 64 * 1024 * 1024
 CONFIDENCE = ("low", "medium", "high")
 MATCHES = ("edited", "moved", "exact")
-# The context digest at a file's first or last line: every file has one, so it anchors only in the recorded file.
+# The context digest at a file's first or last line, which every file has.
 EDGE = _provenance.line_digest("")
 
 
@@ -65,6 +66,21 @@ class _Text:
     @cached_property
     def below(self) -> list[str]:
         return [_provenance.context(self.normalized, index + 1, 1) for index in self.rows]
+
+    @cached_property
+    def full_above(self) -> list[str | None]:
+        """Contexts above that may anchor another file's lines: a short one, as near a file's top, is too common."""
+        return [digest if row >= _provenance.CONTEXT_LINES else None for row, digest in enumerate(self.above)]
+
+    @cached_property
+    def full_below(self) -> list[str | None]:
+        last = len(self.rows) - _provenance.CONTEXT_LINES
+        return [digest if row < last else None for row, digest in enumerate(self.below)]
+
+    @cached_property
+    def strong(self) -> set[str]:
+        """Digests of the lines heavy enough to count as evidence alone."""
+        return {digest for digest, weight in zip(self.digests, self.weights, strict=True) if weight >= MIN_WEIGHT}
 
     @cached_property
     def starts(self) -> dict[str, list[int]]:
@@ -100,8 +116,13 @@ class _Repository:
         self.texts: dict[str, _Text | None] = {}
         self.found: dict[tuple[int, str], list[dict[str, Any]]] = {}
         self.statuses: dict[str, str] = {}
-        self.heads: dict[str, str | None] = {}
-        self.indexes: dict[str | None, dict[str, set[str]]] = {}
+        self.commits: dict[str, str | None] = {}
+        self.changed: dict[str | None, set[str]] = {}
+        # One index and one scan limit serve the whole query, however many maps it searches.
+        self.index: dict[str, set[str]] = {}
+        self.scanned: set[str] = set()
+        self.budget = MAX_SCAN_BYTES
+        self.moves: dict[int, list[str]] = {}
         self.gains: dict[tuple[str | None, str], set[int]] = {}
         self.warnings: list[str] = []
 
@@ -120,34 +141,37 @@ class _Repository:
             self.texts[path] = _Text(path, lines) if lines is not None else None
         return self.texts[path]
 
-    def clusters(self, hunk: dict[str, Any], text: _Text, since: Any = None) -> list[dict[str, Any]]:
+    def clusters(self, hunk: dict[str, Any], text: _Text, since: str | None = None) -> list[dict[str, Any]]:
         """Where a hunk's lines are in one file; another file may hold only the lines the recorded file lost.
 
-        `since` is the head commit of the hunk's map.
+        `since` is the commit the hunk's map searches from (see `since`).
         """
         key = (id(hunk), text.path)
         if key not in self.found:
             if text.path == hunk["file"]:
                 self.found[key] = _clusters(hunk, text)
             else:
-                head = self.head(since)
-                index = self._index(head)
-                self.found[key] = _clusters(hunk, text, self.placed(hunk), self._gained(head, text),
-                                            {digest for digest in hunk["line_digests"] if index.get(digest) == {text.path}})
+                paths = self._changed(since)
+                unique = {digest for digest in hunk["line_digests"]
+                          if self.index.get(digest, set()) & paths == {text.path}}
+                self.found[key] = _clusters(hunk, text, self.placed(hunk), self._gained(since, text), unique)
         return self.found[key]
 
     def placed(self, hunk: dict[str, Any]) -> set[int]:
-        """Hunk lines the recorded file still holds, as they were or edited; only the others may have moved."""
+        """Hunk lines the recorded file still holds unchanged; the others, edited or gone, may have moved."""
         text = self.text(hunk["file"])
-        return {line for cluster in self.clusters(hunk, text) for line in cluster["lines"]} if text else set()
+        return {line for cluster in self.clusters(hunk, text) for line in cluster["matched"]} if text else set()
 
-    def head(self, value: Any) -> str | None:
-        """A map's head commit when this repository holds it; None leaves every file a candidate."""
-        if not (isinstance(value, str) and _provenance.COMMIT_RE.fullmatch(value)):
-            return None
-        if value not in self.heads:
-            self.heads[value] = _provenance.commit_id(self.root, value)
-        return self.heads[value]
+    def since(self, document: dict[str, Any]) -> str | None:
+        """The commit a map's moved lines are searched from: its head, else its base once a squash merge or a
+        fresh clone dropped the head; None, when the repository holds neither, leaves every file a candidate."""
+        for value in (document.get("head"), document.get("base")):
+            if isinstance(value, str) and _provenance.COMMIT_RE.fullmatch(value):
+                if value not in self.commits:
+                    self.commits[value] = _provenance.commit_id(self.root, value)
+                if self.commits[value]:
+                    return self.commits[value]
+        return None
 
     def commit_status(self, commit: str | None) -> str | None:
         if not commit:
@@ -157,61 +181,68 @@ class _Repository:
                                      else "not-in-history")
         return self.statuses[commit]
 
-    def elsewhere(self, hunk: dict[str, Any], since: Any) -> list[_Text]:
-        """Files changed since the map's head that share two digests of lines the recorded file lost."""
-        placed = self.placed(hunk)
-        digests = {digest for line, digest in enumerate(hunk["line_digests"]) if line not in placed}
-        if not digests:
-            return []
-        index = self._index(self.head(since))
-        counts = Counter(path for digest in digests for path in index.get(digest, ()))
-        found = (self.text(path) for path, count in sorted(counts.items()) if count >= 2 and path != hunk["file"])
-        return [text for text in found if text]
+    def candidates(self, hunk: dict[str, Any], since: str | None) -> list[str]:
+        """Files changed since `since` that hold two digests of lines the recorded file lost."""
+        if id(hunk) not in self.moves:
+            placed = self.placed(hunk)
+            lost = {digest for line, digest in enumerate(hunk["line_digests"]) if line not in placed}
+            paths = self._changed(since) if lost else set()
+            counts = Counter(path for digest in lost for path in self.index.get(digest, ()) if path in paths)
+            self.moves[id(hunk)] = sorted(path for path, count in counts.items()
+                                          if count >= 2 and path != hunk["file"])
+        return self.moves[id(hunk)]
 
-    def _index(self, head: str | None) -> dict[str, set[str]]:
-        """Line digests of the files moved lines may sit in: those changed since the map's head commit and
-        untracked ones, or every file Git tracks or does not ignore when that commit is unknown, within the
-        scan limits."""
-        if head not in self.indexes:
-            changed = (_provenance.git(self.root, "diff", "--name-only", "-z", "--no-renames", head, "--", check=False)
-                       if head else None)
+    def elsewhere(self, hunk: dict[str, Any], since: str | None) -> list[_Text]:
+        return [text for path in self.candidates(hunk, since) if (text := self.text(path))]
+
+    def _changed(self, since: str | None) -> set[str]:
+        """Files moved lines may sit in: those changed since `since` and untracked ones, or every file Git tracks
+        or does not ignore without that commit. Each enters the query's index once, within its scan limits."""
+        if since not in self.changed:
+            changed = (_provenance.git(self.root, "diff", "--name-only", "-z", "--no-renames", since, "--", check=False)
+                       if since else None)
             listing = ["ls-files", "-z", "--others", "--exclude-standard"]
             if changed is None:
                 listing.insert(2, "--cached")
             paths = sorted(path for path in _provenance._paths(changed) | _provenance._paths(_provenance.git(self.root, *listing))
                            if not any(path == item or path.startswith(item + "/") for item in self.excluded))
-            index: dict[str, set[str]] = {}
-            budget = MAX_SCAN_BYTES
+            found = self.changed[since] = set()
             for number, path in enumerate(paths):
-                if number == MAX_SCAN_FILES or budget <= 0:
-                    self.warnings.append(f"Searched {number} of {len(paths)} files for moved lines.")
-                    break
-                try:
-                    # Reading costs the same for a binary: file_lines reads any file up to its cap whole.
-                    budget -= min((self.root / path).lstat().st_size, _provenance.MAX_FILE_BYTES)
-                    lines = _provenance.file_lines(self.root / path) or []
-                except FileNotFoundError:
-                    continue
-                except OSError as exc:
-                    self.warnings.append(f"Cannot read {path}: {exc}")
-                    continue
-                for line in lines:
-                    if text := _provenance.normalize(line):
-                        index.setdefault(_provenance.line_digest(text), set()).add(path)
-            self.indexes[head] = index
-        return self.indexes[head]
+                if path not in self.scanned:
+                    if len(self.scanned) == MAX_SCAN_FILES or self.budget <= 0:
+                        self.warnings.append(f"Searched {number} of {len(paths)} files for moved lines.")
+                        break
+                    self.scanned.add(path)
+                    self._scan(path)
+                found.add(path)
+        return self.changed[since]
 
-    def _gained(self, head: str | None, text: _Text) -> set[int]:
-        """Rows whose line the file holds more often than at the map's head: lines that may have moved in.
+    def _scan(self, path: str) -> None:
+        """Index one file's line digests, charging what reading it costs against the query's limit."""
+        try:
+            # Reading costs the same for a binary: file_lines reads any file up to its cap whole.
+            self.budget -= min((self.root / path).lstat().st_size, _provenance.MAX_FILE_BYTES)
+            lines = _provenance.file_lines(self.root / path) or []
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            self.warnings.append(f"Cannot read {path}: {exc}")
+            return
+        for line in lines:
+            if text := _provenance.normalize(line):
+                self.index.setdefault(_provenance.line_digest(text), set()).add(path)
+
+    def _gained(self, since: str | None, text: _Text) -> set[int]:
+        """Rows whose line the file holds more often than at `since`: lines that may have moved in.
 
         Every row, when that commit is unknown.
         """
-        key = (head, text.path)
+        key = (since, text.path)
         if key not in self.gains:
-            if head is None:
+            if since is None:
                 self.gains[key] = set(range(len(text.rows)))
             else:
-                blob = _provenance.git(self.root, "cat-file", "blob", f"{head}:{text.path}", check=False) or ""
+                blob = _provenance.git(self.root, "cat-file", "blob", f"{since}:{text.path}", check=False) or ""
                 earlier = Counter(_provenance.line_digest(line) for line in map(_provenance.normalize, blob.split("\n"))
                                   if line)
                 self.gains[key] = {row for row, digest in enumerate(text.digests)
@@ -241,7 +272,8 @@ def _windows(digests: list[str], text: _Text, before: str | None, after: str | N
     return windows
 
 
-def _snug(blocks: list[tuple[int, int, int]], text: _Text, before: str | None) -> list[tuple[int, int, int]]:
+def _snug(blocks: list[tuple[int, int, int]], text: _Text, above: Sequence[str | None],
+          before: str | None) -> list[tuple[int, int, int]]:
     """Blocks (hunk line, row, size) of weak lines moved against the next block where the same lines sit there.
 
     A matcher takes the earliest copy of a common line, such as a brace far above the code it closed.
@@ -250,8 +282,8 @@ def _snug(blocks: list[tuple[int, int, int]], text: _Text, before: str | None) -
     for index in range(len(snug) - 2, -1, -1):
         (line, row, size), (following, start, _) = snug[index], snug[index + 1]
         moved = start - (following - line)
-        held = line == 0 and before is not None and text.above[row] == before
-        if (moved > row and not held and max(text.weights[row:row + size]) < MIN_WEIGHT
+        anchored = line == 0 and before is not None and above[row] == before
+        if (moved > row and not anchored and max(text.weights[row:row + size]) < MIN_WEIGHT
                 and text.digests[moved:moved + size] == text.digests[row:row + size]):
             snug[index] = (line, moved, size)
     return snug
@@ -276,29 +308,31 @@ def _clusters(hunk: dict[str, Any], text: _Text, placed: set[int] | None = None,
 
     Each hunk line goes to one place at most: among copies, the one its recorded context anchors wins, then the
     longer, heavier and nearer one. In the recorded file a run needs both recorded contexts, or a strong line
-    and either one context or a second line. Another file may hold only lines the recorded file lost
-    (`placed` holds the rest): a run there needs two strong lines among the rows the file gained since the
-    map's head (`gained`), three of them or one no other changed file holds (`unique`), and either its recorded
+    and either one context or a second line. Another file may hold only lines the recorded file lost, edited or
+    gone (`placed` holds the ones it kept): a run there needs two strong lines among the rows the file gained
+    (`gained`), three of them or one no other changed file holds (`unique`), and either a full recorded
     context or half of those lost lines.
     """
     same_file = hunk["file"] == text.path
     total = len(hunk["line_digests"])
-    lines = [line for line in range(total) if line not in (placed or ())]
-    if not lines:
+    # Hunk lines sought: every one in the recorded file, the lost ones elsewhere.
+    sought = [line for line in range(total) if line not in (placed or ())]
+    if not sought:
         return []
-    digests = [hunk["line_digests"][line] for line in lines]
+    digests = [hunk["line_digests"][line] for line in sought]
     count = len(digests)
-    # A recorded context sits at the hunk's own ends; a file edge anchors only in the recorded file.
-    before = hunk["before"] if lines[0] == 0 and (same_file or hunk["before"] != EDGE) else None
-    after = hunk["after"] if lines[-1] == total - 1 and (same_file or hunk["after"] != EDGE) else None
+    # A recorded context sits at the hunk's own ends; another file's short contexts are too common to anchor.
+    before = hunk["before"] if sought[0] == 0 else None
+    after = hunk["after"] if sought[-1] == total - 1 else None
+    above, below = (text.above, text.below) if same_file else (text.full_above, text.full_below)
     candidates = []
     for low, high in _windows(digests, text, before, after):
-        matcher = SequenceMatcher(None, digests, text.digests[low:high], autojunk=False)
+        matcher = SequenceMatcher(None, digests, text.digests[low:high])
         blocks = [(line, low + row, size) for line, row, size in matcher.get_matching_blocks()[:-1]]
-        for group in _grouped(_snug(blocks, text, before)):
+        for group in _grouped(_snug(blocks, text, above, before)):
             first, last = group[0], group[-1]
-            anchored = (first[0] == 0 and before is not None and text.above[first[1]] == before,
-                        last[0] + last[2] == count and after is not None and text.below[last[1] + last[2] - 1] == after)
+            anchored = (first[0] == 0 and before is not None and above[first[1]] == before,
+                        last[0] + last[2] == count and after is not None and below[last[1] + last[2] - 1] == after)
             matched = sum(size for _, _, size in group)
             strong = [row for _, start, size in group for row in range(start, start + size)
                       if text.weights[row] >= MIN_WEIGHT]
@@ -317,9 +351,9 @@ def _clusters(hunk: dict[str, Any], text: _Text, placed: set[int] | None = None,
     chosen: list[tuple[list[tuple[int, int, int]], tuple[bool, bool]]] = []
     taken: set[int] = set()
     for _, group, anchored in sorted(candidates, key=lambda item: item[0], reverse=True):
-        held = {line for start, _, size in group for line in range(start, start + size)}
-        if not held & taken:
-            taken |= held
+        claimed = {line for start, _, size in group for line in range(start, start + size)}
+        if not claimed & taken:
+            taken |= claimed
             chosen.append((group, anchored))
     chosen.sort(key=lambda item: item[0][0][0])
     clusters = []
@@ -327,30 +361,25 @@ def _clusters(hunk: dict[str, Any], text: _Text, placed: set[int] | None = None,
         first, last = group[0], group[-1]
         end = last[0] + last[2]
         rows: dict[int, tuple[str, int]] = {}
-        covered: set[int] = set()
-        for start, row, size in group:
+        for _, row, size in group:
             rows.update(dict.fromkeys(range(row, row + size), ("matched", size)))
-            covered.update(range(start, start + size))
         for previous, block in pairwise(group):
-            # Rows between two runs replaced the hunk lines between them; with no rows there, those lines left.
+            # Rows between two runs replaced the hunk lines between them.
             if block[0] > previous[0] + previous[2]:
-                between = range(previous[1] + previous[2], block[1])
-                rows.update(dict.fromkeys(between, ("edited", 2)))
-                covered.update(range(previous[0] + previous[2], block[0]) if between else ())
+                rows.update(dict.fromkeys(range(previous[1] + previous[2], block[1]), ("edited", 2)))
         if position == 0 and first[0]:
-            edge = _edge(before, text.above, first[1], -1, first[0], same_file)
-            rows.update(edge)
-            covered.update(range(first[0]) if edge else ())
+            rows.update(_edge(before, above, first[1], -1, first[0], same_file))
         if position == len(chosen) - 1 and end < count:
-            edge = _edge(after, text.below, last[1] + last[2] - 1, 1, count - end, same_file)
-            rows.update(edge)
-            covered.update(range(end, count) if edge else ())
-        clusters.append({"rows": rows, "lines": {lines[index] for index in covered}, "before": held_before,
-                         "after": held_after, "whole": len(group) == 1 and first[2] == count > 1})
+            rows.update(_edge(after, below, last[1] + last[2] - 1, 1, count - end, same_file))
+        # Edited rows place nothing: the lines they replaced may have moved, as past a wrapper left behind.
+        clusters.append({"rows": rows, "matched": {sought[index] for start, _, size in group
+                                                   for index in range(start, start + size)},
+                         "before": held_before, "after": held_after,
+                         "whole": len(group) == 1 and first[2] == count > 1})
     return clusters or (_rewritten(hunk, text) if same_file else [])
 
 
-def _edge(recorded: str | None, contexts: list[str], start: int, step: int, missing: int,
+def _edge(recorded: str | None, contexts: Sequence[str | None], start: int, step: int, missing: int,
           one_sided: bool) -> dict[int, tuple[str, int]]:
     """Rows beside a run that replaced the hunk's missing first or last lines.
 
@@ -381,9 +410,8 @@ def _rewritten(hunk: dict[str, Any], text: _Text) -> list[dict[str, Any]]:
         bottom = next((row for row in range(top, min(top + limit, len(text.rows)))
                        if text.below[row] == hunk["after"]), None)
         if bottom is not None:
-            clusters.append({"rows": dict.fromkeys(range(top, bottom + 1), ("edited", 2)),
-                             "lines": set(range(len(hunk["line_digests"]))), "before": True, "after": True,
-                             "whole": False})
+            clusters.append({"rows": dict.fromkeys(range(top, bottom + 1), ("edited", 2)), "matched": set(),
+                             "before": True, "after": True, "whole": False})
     return clusters
 
 
@@ -407,7 +435,7 @@ def _span(hunk: dict[str, Any], text: _Text, cluster: dict[str, Any]) -> dict[st
             "confidence": max((confidence for kind, confidence in labels if kind == match), key=CONFIDENCE.index)}
 
 
-def _locate(repository: _Repository, hunk: dict[str, Any], since: Any) -> dict[str, Any]:
+def _locate(repository: _Repository, hunk: dict[str, Any], since: str | None) -> dict[str, Any]:
     """Where a recorded hunk's lines are now: present, edited, moved or missing."""
     text = repository.text(hunk["file"])
     found = [(text, cluster) for cluster in repository.clusters(hunk, text)] if text else []
@@ -422,7 +450,7 @@ def _locate(repository: _Repository, hunk: dict[str, Any], since: Any) -> dict[s
 def _sources(root: Path, planning_dirs: list[str] | None) -> tuple[list[dict[str, Any]], list[str]]:
     """Maps in the named planning directories, else every map the repository holds, with their records."""
     if planning_dirs:
-        directories = [_storage.resolve_path(value) for value in planning_dirs]
+        directories = list(dict.fromkeys(_storage.resolve_path(value) for value in planning_dirs))
     else:
         listed = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
                                  f":(glob)**/implementation/{_provenance.MAP_FILE}")
@@ -487,7 +515,7 @@ def _section_answer(repository: _Repository, source: dict[str, Any], name: str) 
                           "summary": document.get("requirements", {}).get(requirement, "")}
                          for requirement in entry["requirements"]],
         "decisions": [{"id": key, **document.get("decisions", {}).get(key, {})} for key in decisions],
-        "tests": [_locate(repository, hunk, document.get("head")) for hunk in entry["hunks"] if hunk.get("test")],
+        "tests": [_locate(repository, hunk, repository.since(document)) for hunk in entry["hunks"] if hunk.get("test")],
         "evidence": {
             "record": "present" if record else "missing",
             "review_status": record.get("review_status"),
@@ -573,16 +601,16 @@ def _line_answers(repository: _Repository, sources: list[dict[str, Any]], text: 
     """Each section whose hunks hold the row, strongest match first.
 
     A hunk from another file counts only where a requirement query would follow its lost lines: to a file
-    changed since its map was recorded that holds two of them.
+    changed since its map was recorded that holds two of them, and two strong ones to match.
     """
     best: dict[tuple[str, str], tuple[tuple[int, int, int], dict[str, Any]]] = {}
     for source in sources:
-        since = source["document"].get("head")
+        since = repository.since(source["document"])
         for name, entry in source["document"]["sections"].items():
             for hunk in entry["hunks"]:
                 if hunk["file"] != text.path and (
-                        sum(digest in text.positions for digest in set(hunk["line_digests"])) < 2
-                        or text not in repository.elsewhere(hunk, since)):
+                        sum(digest in text.strong for digest in hunk["line_digests"]) < 2
+                        or text.path not in repository.candidates(hunk, since)):
                     continue
                 for cluster in repository.clusters(hunk, text, since):
                     if row not in cluster["rows"]:
@@ -610,7 +638,7 @@ def explain_requirement(repository: _Repository, sources: list[dict[str, Any]], 
         for name, entry in source["document"]["sections"].items():
             if requirement in entry["requirements"]:
                 answer = _section_answer(repository, source, name)
-                answer["lines"] = [_locate(repository, hunk, source["document"].get("head"))
+                answer["lines"] = [_locate(repository, hunk, repository.since(source["document"]))
                                    for hunk in entry["hunks"] if not hunk.get("test")]
                 sections.append(answer)
     cited = [item for answer in sections for item in answer["requirements"] if item["id"] == requirement]

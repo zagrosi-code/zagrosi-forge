@@ -215,7 +215,7 @@ RUNTIME_MANIFEST = {
     "forge/processes.py": "c9dbfda15593d10f7904749252fe3bf05beb069cd3565a9a884ee52e2bd10e66",
     "forge/projects.py": "496988d203dc08dfcd96e0be894a4b7bee5b87848106ca84fa2b86c483c75dac",
     "forge/prompts.py": "fa667efc561de8e0a6146ce4a53edadad4999e30b87a1a4016f3c8ff2bb319b7",
-    "forge/provenance.py": "5dbc1a5ebe2a1aea6729e7e3cc9a7c18d5d13e25b7632a751984982e14ced307",
+    "forge/provenance.py": "b4f3bc3be7cedb5cce70cdcd11b0a29216d106eb1e96359669d34c146908085d",
     "forge/provider_output.py": "780a5f4790ec544976b39139aaeb0399332d4f4b17e7e729d3ae3b056b0956a8",
     "forge/provider_preflight.py": "9a54f3cfe83735517b6e85d0d9d1fbe2e566fd141ecdd8102195617a0d5e8da4",
     "forge/providers.py": "a860f06ae64a25513a409d3fdc846f2c808f95910c8992b69a54088e936977c8",
@@ -228,7 +228,7 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "f236e0929ae1da8ebbca485e4298dc25595b51d97ebdf261ca69611fa6d72959",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "87b9b01eb59006ac3b6c896a2225c9be3fa9ab11d9c30a9e89151d5234bb1059",
+    "forge/sources.py": "3aca406ce1595dcf87a703a5303b65c47f28973716e05e5220ad893e7a16b909",
     "forge/state.py": "4c47e323d0465be6462d2c7428267cfbdacd07670eed1f4405081ce97db55a2f",
     "forge/state_first.py": "99b0fbaac16c6eaaa66d2dacb3b7dde0b5db945d2f4485ac367edb7d6fd5e77f",
     "forge/status.py": "d7dd3ece4fc46328361e07515276118d03584102187ee40b1d84a9f25296b6aa",
@@ -248,7 +248,7 @@ RUNTIME_MANIFEST = {
     "forge/validation.py": "cf7e01e88c9b563dbc2f4f753c06e10c0f1b865f6b64ec2849db9f3d201c8224",
     "forge/verification.py": "59be31fb63a3813b02a8e57c2415a1aa231827a6ce531e4d2762e28f29d3250e",
     "forge/verification_allowance.py": "a380e9271095e919b98ecd24d77e68e01e252897e613190810db6e09ef050c28",
-    "forge/why.py": "ca67bd9e596aa2b3bd842a5ee0769d6fb4364be35139d9da0ef909a608e3b730",
+    "forge/why.py": "c592ca091a7b076b4948449a9a5c594240ddba713edbb8ba7e76da71a51f0a5c",
     "forge/workflows.py": "2795d682e12e3c85cf9b0f217b243790387b9fc332369674620287512a7ef9f4"
 }
 # END RUNTIME MANIFEST

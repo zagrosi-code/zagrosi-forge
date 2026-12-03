@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import artifacts as _artifacts
+from . import integrity as _integrity
 from . import markdown as _markdown
 from . import mutable_inputs as _mutable_inputs
 from . import output as _output
@@ -237,14 +238,12 @@ def _base(root: Path, planning_dir: Path, explicit: str | None, head: str | None
         return base
     if head is None:
         return None
-    saved = _state.load_implementation_config(planning_dir).get("base_commit")
-    saved = commit_id(root, saved) if isinstance(saved, str) else None
     reachable = [commit for commit in recorded if is_ancestor(root, commit, head)]
-    # The first setup saves its HEAD; one run after a section committed work saved too late a base. A section
-    # recorded at the base itself committed nothing.
-    if (saved and is_ancestor(root, saved, head)
-            and not any(commit != saved and is_ancestor(root, commit, saved) for commit in reachable)):
-        return saved
+    # A base saved after a section committed work is too late; a section recorded at the base itself committed nothing.
+    for saved in _saved_bases(root, planning_dir):
+        if (is_ancestor(root, saved, head)
+                and not any(commit != saved and is_ancestor(root, commit, saved) for commit in reachable)):
+            return saved
     # Plans without a usable saved base start just before their earliest recorded commit.
     if reachable and (common := git(root, "merge-base", "--octopus", *reachable, check=False)):
         common = common.strip()
@@ -255,6 +254,19 @@ def _base(root: Path, planning_dir: Path, explicit: str | None, head: str | None
         if merge_base and merge_base != head:
             return merge_base
     return head
+
+
+def _saved_bases(root: Path, planning_dir: Path) -> list[str]:
+    """Bases the plan saved, best first: the integrity scan's, moved past upstream work merged or rebased in
+    (skills/zagrosi-implement/references/finish-review.md), then the first setup's HEAD and its start commit."""
+    try:
+        values: list[Any] = [_integrity._load_record(planning_dir).get("base")]
+    except _integrity.IntegrityError as exc:
+        raise ValueError(str(exc)) from exc
+    start = _state.load_implementation_state(planning_dir).get("start")
+    values += [_state.load_implementation_config(planning_dir).get("base_commit"),
+               start.get("commit") if isinstance(start, dict) else None]
+    return [commit for value in values if isinstance(value, str) and (commit := commit_id(root, value))]
 
 
 def _commits(root: Path, heads: list[str], excluded: str | None, *options: str) -> list[str]:

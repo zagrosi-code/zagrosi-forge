@@ -341,6 +341,37 @@ def test_record_map_skips_base_and_merged_upstream_lines(forge, history, upstrea
     assert all(start > teammate + BASE.count("\n") - 1 for start in starts), starts
 
 
+def test_record_map_starts_from_the_base_the_integrity_scan_saved(forge, history):
+    repo, planning, base = history
+    write(planning / "implementation/zagrosi_implement_config.json", json.dumps({"base_commit": base}))
+    git(repo, "checkout", "-q", "-b", "develop", base)
+    write(repo / "src/app.py", BASE.replace("import os\n", "import os\nimport sys\n"))
+    develop = commit(repo, "Teammate import on develop")
+    git(repo, "checkout", "-q", "feature")
+    git(repo, "merge", "-q", "--no-edit", "develop")
+    write(planning / "implementation/code_review/integrity.json",
+          json.dumps({"version": 1, "base": develop, "justifications": {}}))
+
+    document = record(forge, planning, repo, None)
+
+    teammate = line_of(repo / "src/app.py", "import sys")
+    assert document["base"] == develop
+    assert not [hunk for entry in document["sections"].values() for hunk in entry["hunks"]
+                if hunk["file"] == "src/app.py" and hunk["lines"][0] <= teammate <= hunk["lines"][1]]
+
+
+def test_record_map_falls_back_to_the_default_branch_and_records_root_bases(forge, history, capsys):
+    repo, planning, base = history
+    save_records(planning, {"section-01-parse": None, "section-02-render": None})
+
+    found = record(forge, planning, repo, None)
+    code, root = run(forge, capsys, "provenance-record", "--planning-dir", str(planning), "--target-dir", str(repo),
+                     "--base", "root")
+
+    assert found["base"] == base
+    assert code == 0 and root["base"] is None
+
+
 def test_finish_keeps_the_map_after_history_is_rewritten(forge, history):
     repo, planning, base = history
     first = forge.provenance.finish(planning, repo)
@@ -909,6 +940,11 @@ def test_why_reads_paths_from_the_target_directory(forge, history, capsys):
     assert code == 1 and outside["error"].startswith("../outside.py is outside the repository ")
 
 
+def test_why_splits_a_line_target_at_its_last_colon(forge):
+    assert forge.why.LINE_TARGET.fullmatch("notes/a:b.txt:2").group("path", "line") == ("notes/a:b.txt", "2")
+    assert forge.why.LINE_TARGET.fullmatch("notes/a.txt:0") is None
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold colons.")
 def test_why_reads_paths_holding_colons(forge, history, capsys):
     repo, planning, _ = history
@@ -1058,7 +1094,7 @@ def test_why_reads_progress_files_without_usable_events(forge, history, capsys, 
     assert section["evidence"]["red"] == section["evidence"]["rulings"] == []
 
 
-def test_why_searches_files_changed_since_the_map_and_all_files_once_its_head_is_gone(forge, history, capsys):
+def test_why_searches_from_the_map_head_then_its_base_then_every_file(forge, history, capsys):
     repo, planning, base = history
     write(repo / "src/legacy.py", PARSE.lstrip("\n"))
     commit(repo, "Human copy")
@@ -1067,16 +1103,35 @@ def test_why_searches_files_changed_since_the_map_and_all_files_once_its_head_is
     copy = repo / "plans/blame"
     shutil.copytree(planning, copy)
     write(copy / "notes.py", PARSE.lstrip("\n"))
-
-    since = why(forge, capsys, repo, "REQ-001", copy)
     path = copy / "implementation/provenance.json"
     document = json.loads(path.read_text())
-    document["head"] = "f" * 40
-    path.write_text(json.dumps(document))
-    gone = why(forge, capsys, repo, "REQ-001", copy)
 
-    assert statuses(since) == [("missing", [])]
-    assert statuses(gone) == [("moved", ["src/legacy.py"])]
+    found = []
+    for head, start in ((document["head"], base), ("f" * 40, base), ("f" * 40, "e" * 40)):
+        path.write_text(json.dumps({**document, "head": head, "base": start}))
+        found.append(statuses(why(forge, capsys, repo, "REQ-001", copy)))
+
+    # The copy predates the map: from the base it reads as gained, and with neither commit known so does every line.
+    assert found == [[("missing", [])], [("moved", ["src/legacy.py"])], [("moved", ["src/legacy.py"])]]
+
+
+def test_why_compares_with_the_map_base_once_its_head_is_gone(forge, history, capsys):
+    repo, planning, _ = history
+    imports = "from pathlib import Path\nfrom typing import Any\n"
+    write(repo / "src/other.py", imports + "\n\ndef home() -> Path:\n    return Path.home()\n")
+    human = commit(repo, "Human other")
+    own(planning, "src/pkg.py")
+    write(repo / "src/pkg.py", imports + "VALUES: dict[str, Any] = {}\n")
+    forge.provenance.record_map(planning, repo, base=human)
+    path = planning / "implementation/provenance.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "head": "f" * 40}))
+    (repo / "src/pkg.py").unlink()
+
+    untouched = why(forge, capsys, repo, "src/other.py:1", planning)
+    write(repo / "src/other.py", "\n\ndef cwd() -> Path:\n    return Path.cwd()\n", append=True)
+    edited = why(forge, capsys, repo, "src/other.py:1", planning)
+
+    assert untouched["provenance"] == edited["provenance"] == "none"
 
 
 def test_why_counts_every_file_it_reads_against_the_scan_limits(forge, history, capsys, monkeypatch):
@@ -1098,18 +1153,21 @@ def test_why_counts_every_file_it_reads_against_the_scan_limits(forge, history, 
         assert statuses(payload) == [("missing", [])]
 
 
-@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="Needs POSIX permissions that bind the user.")
-def test_why_warns_about_files_it_cannot_read(forge, history, capsys):
+def test_why_warns_about_files_it_cannot_read(forge, history, capsys, monkeypatch):
     repo, planning, base = history
     forge.provenance.record_map(planning, repo, base=base)
     write(repo / "src/app.py", BASE + FORMAT)
     locked = repo / "src/locked.py"
     write(locked, "SECRET = 1\n")
-    locked.chmod(0)
-    try:
-        payload = why(forge, capsys, repo, "REQ-001", planning)
-    finally:
-        locked.chmod(0o644)
+    real = forge.provenance.file_lines
+
+    def file_lines(path):
+        if path == locked:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(forge.provenance, "file_lines", file_lines)
+    payload = why(forge, capsys, repo, "REQ-001", planning)
 
     assert any(warning.startswith("Cannot read src/locked.py: ") for warning in payload["warnings"])
 
@@ -1161,3 +1219,85 @@ def test_why_leaves_a_neighbour_tail_to_its_author_when_a_function_moves_out(for
 
     assert tail["provenance"] == "none"
     assert labels(moved) == [("section-02-render", "moved", "medium")]
+
+
+@pytest.mark.parametrize("left", ["\n\ndef parse(text):\n    return parsing.parse(text)\n", "\n\nparse = parsing.parse\n"])
+def test_why_follows_a_body_moved_out_past_the_code_left_behind(forge, history, capsys, left):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    write(repo / "src/app.py", BASE + left + FORMAT)
+    write(repo / "src/parsing.py", PARSE.lstrip("\n"))
+
+    moved = why(forge, capsys, repo, "src/parsing.py:2", planning)
+    stub = why(forge, capsys, repo, at(repo, "src/app.py", left.rstrip("\n").split("\n")[-1]), planning)
+    requirement = why(forge, capsys, repo, "REQ-001", planning)
+
+    assert labels(moved) == [("section-01-parse", "moved", "medium")]
+    assert labels(stub) == [("section-01-parse", "edited", "medium")]
+    [section] = requirement["sections"]
+    assert [span["file"] for item in section["lines"] for span in item["current"]] == ["src/app.py", "src/parsing.py"]
+
+
+def test_why_reads_no_more_files_for_each_map_it_adds(forge, history, capsys, monkeypatch, tmp_path):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    later = tmp_path / "later"
+    shutil.copytree(planning, later)
+    write(repo / "README.md", "Notes\n")
+    commit(repo, "Human notes")
+    forge.provenance.record_map(later, repo, base=base)
+    app = repo / "src/app.py"
+    write(app, app.read_text().replace("    cleaned = [field.strip() for field in fields]\n", ""))
+    reads: list[Path] = []
+    real = forge.provenance.file_lines
+    monkeypatch.setattr(forge.provenance, "file_lines", lambda path: reads.append(path) or real(path))
+
+    why(forge, capsys, repo, "REQ-001", planning)
+    one = sorted(reads)
+    reads.clear()
+    both = why(forge, capsys, repo, "REQ-001", planning, later)
+
+    assert len(both["sections"]) == 2
+    assert sorted(reads) == one
+
+
+
+
+def test_why_needs_a_full_context_to_anchor_lines_in_another_file(forge, history, capsys):
+    repo, planning, _ = history
+    own(planning, "src/stats.py")
+    write(repo / "src/stats.py", "import os\n")
+    human = commit(repo, "Human stats")
+    body = [f"    total_{index} = sum(values[{index}::31])\n" for index in range(30)]
+    write(repo / "src/stats.py", "".join(body), append=True)
+    forge.provenance.record_map(planning, repo, base=human)
+    (repo / "src/stats.py").unlink()
+    write(repo / "src/totals.py", "import os\n" + "".join(body[:3]))
+
+    payload = why(forge, capsys, repo, "src/totals.py:2", planning)
+
+    assert payload["provenance"] == "none"
+
+
+def test_why_marks_edits_held_on_one_side_low(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    app = repo / "src/app.py"
+    write(app, app.read_text().replace("    return [field for field in cleaned if field]", "    return list(filter(None, cleaned))")
+          .replace("def render(values):", "def render(values, limit=80):"))
+
+    tail = why(forge, capsys, repo, at(repo, "src/app.py", "    return list(filter(None, cleaned))"), planning)
+    head = why(forge, capsys, repo, at(repo, "src/app.py", "def render(values, limit=80):"), planning)
+
+    assert labels(tail) == [("section-01-parse", "edited", "low")]
+    assert labels(head) == [("section-02-render", "edited", "low")]
+
+
+def test_why_reads_each_planning_directory_once(forge, history, capsys):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+
+    payload = why(forge, capsys, repo, "REQ-001", planning, planning)
+
+    assert payload["requirement"]["status"] == "current"
+    assert [answer["section"] for answer in payload["sections"]] == ["section-01-parse"]
