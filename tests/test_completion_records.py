@@ -326,7 +326,7 @@ def test_implement_progress_preserves_overlapping_writes(tmp_path: Path, monkeyp
     original_write_json = module.storage.write_json
 
     def slow_progress_write(path: Path, payload: dict) -> None:
-        if path.name == "forge-progress.json":
+        if path.name == "nicodeen-progress.json":
             time.sleep(0.05)
         original_write_json(path, payload)
 
@@ -352,7 +352,7 @@ def test_implement_progress_preserves_overlapping_writes(tmp_path: Path, monkeyp
         thread.join(timeout=2)
     assert not any(thread.is_alive() for thread in threads)
 
-    state = json.loads((planning / "implementation" / "forge-progress.json").read_text())
+    state = json.loads((planning / "implementation" / "nicodeen-progress.json").read_text())
     assert sorted(event["stage"] for event in state["events"]) == ["green", "red"]
 
 

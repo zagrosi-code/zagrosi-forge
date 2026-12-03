@@ -26,7 +26,7 @@ def command_guard(args) -> None:
     elif value := getattr(args, 'path', None):
         path = storage.absolute_path_no_follow(value)
         if path.is_file() or path.name in {'zagrosi_implement_config.json', 'deep_implement_config.json',
-                                          'zagrosi_implement_state.json', 'deep_implement_state.json', 'forge-progress.json'}:
+                                          'zagrosi_implement_state.json', 'deep_implement_state.json', *policy.PROGRESS_FILES}:
             path = path.parent
         planning = path.parent if path.name in {'sections', 'implementation'} else path
     if planning is None:

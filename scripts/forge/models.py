@@ -43,6 +43,16 @@ class ProjectInput:
     warnings: tuple[str, ...] = ()
 
 
+class AmbiguousProgressError(ValueError):
+    """Both progress names exist; choosing either could split or drop saved events."""
+
+    code = "ambiguous-progress"
+
+    def __init__(self, directory: Path | str, names: tuple[str, ...]) -> None:
+        super().__init__(f"{directory} holds both {' and '.join(names)}; keep the file with this run's events "
+                         "and move the other aside.")
+
+
 class DetachedImplementationError(ValueError):
     def __init__(self, code: str, message: str, **details: Any) -> None:
         super().__init__(message)

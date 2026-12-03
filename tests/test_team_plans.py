@@ -665,8 +665,9 @@ def test_ordinary_validation_is_filesystem_only_and_mutable_outputs_are_bounded(
                         (_ for _ in ()).throw(AssertionError('ordinary plan must not inspect Git')))
     assert plans.validate(ordinary) is None
     for name in ('implementation/check.json', 'traceability.md', 'forge-report.md', 'assumption-ledger.md',
-                 '.forge/packets', '.forge/packets/context.md', '.forge/tdd-skeletons', '.forge/tdd-skeletons/test.py',
-                 '.forge/scores/history.jsonl', '.forge/report.html'):
+                 *(f'{state}/{output}' for state in ('.nicodeen', '.forge') for output in (
+                     'packets', 'packets/context.md', 'tdd-skeletons', 'tdd-skeletons/test.py',
+                     'scores/history.jsonl', 'report.html'))):
         assert plans.mutable_path(ordinary, ordinary / name), name
     for name in ('codex-plan.md', 'spec.md', '.forge-team-plan.json', 'zagrosi_plan_config.json', '../outside.md'):
         assert not plans.mutable_path(ordinary, ordinary / name), name

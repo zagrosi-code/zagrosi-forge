@@ -47,7 +47,7 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
     for error in meta_errors:
         findings.append(_quality.finding("low", "metadata", error, plan_path))
     if meta and meta.get("artifact_type") not in {"implementation_plan", "compact_plan"}:
-        findings.append(_quality.finding("medium", "metadata-type", "FORGE_META artifact_type should be implementation_plan.", plan_path))
+        findings.append(_quality.finding("medium", "metadata-type", f"{_policy.META_BLOCKS[0][0]} artifact_type should be implementation_plan.", plan_path))
 
     plan_words = _markdown.word_count(plan_text)
     _quality.add_budget_finding(findings, plan_words, budgets["plan"], "Implementation plan", "plan-too-large", plan_path)

@@ -63,9 +63,9 @@ def team(capsys):
 def join_pair(team, repositories):
     first, second, _ = repositories
     team(first, 'init', '--remote', 'origin', '--name', 'Alex')
-    marker = second / '.forge/team.json'
+    marker = second / '.nicodeen/team.json'
     marker.parent.mkdir()
-    marker.write_bytes((first / '.forge/team.json').read_bytes())
+    marker.write_bytes((first / '.nicodeen/team.json').read_bytes())
     pending = team(second, 'status', ok=False)
     assert pending['status'] == 'join_required'
     team(second, 'join', '--remote', 'origin', '--name', 'Alex')
@@ -77,7 +77,7 @@ def test_unconfigured_status_never_claims_remote_clearance(team, repositories):
     result = team(first, 'status')
     assert result['status'] == 'unconfigured'
     assert result['clearance'] is False
-    assert not (first / '.forge').exists()
+    assert not (first / '.nicodeen').exists() and not (first / '.forge').exists()
 
 
 def test_two_engineers_see_intent_and_reserve_without_touching_source(team, repositories):
@@ -127,7 +127,7 @@ def test_deliberate_handoff_fences_old_generation_and_finish_has_history(team, r
     team(first, 'finish', '--session', original['id'], '--note', 'wrong owner', ok=False)
     team(second, 'finish', '--session', taken['id'], '--generation', taken['generation'], '--note', 'Delivered in reviewed PR')
     assert team(first, 'status')['sessions'] == []
-    history = git(repositories[2], 'log', '--format=%B', 'refs/heads/forge/team')
+    history = git(repositories[2], 'log', '--format=%B', 'refs/heads/nicodeen/team')
     assert 'Delivered in reviewed PR' in history
 
 
@@ -136,7 +136,7 @@ def test_offline_and_missing_board_never_authorize_edits(team, repositories):
     row = team(first, 'start', '--task', 'A', '--path', 'src/a.py')['session']
     cached = team(first, 'status', '--offline')
     assert cached['status'] == 'offline' and cached['clearance'] is False
-    git(repositories[2], 'update-ref', '-d', 'refs/heads/forge/team')
+    git(repositories[2], 'update-ref', '-d', 'refs/heads/nicodeen/team')
     missing = team(first, 'check', '--session', row['id'], ok=False)
     assert missing['clearance'] is False
     assert missing['error_code'] == 'team-board-missing'
@@ -162,8 +162,8 @@ def test_linked_worktrees_share_awareness_with_independent_writer_scopes(team, r
     first, _ = join_pair(team, repositories)
     other = first.parent / 'worktree'
     git(first, 'worktree', 'add', '-b', 'second-task', str(other))
-    (other / '.forge').mkdir()
-    (other / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+    (other / '.nicodeen').mkdir()
+    (other / '.nicodeen/team.json').write_bytes((first / '.nicodeen/team.json').read_bytes())
     team(first, 'start', '--task', 'First', '--path', 'src/a.py')
     team(other, 'start', '--task', 'Second', '--path', 'src/b.py')
     rows = team(first, 'status')['sessions']
@@ -185,7 +185,7 @@ def test_non_utf8_locale_cannot_hide_linked_checkout_participation(repositories,
     administrative_path = (linked / '.git').read_bytes()
     assert administrative_path.decode('utf-8').startswith('gitdir: ')
     assert any(byte >= 128 for byte in administrative_path)
-    assert not (linked / '.forge/team.json').exists()
+    assert not (linked / '.nicodeen/team.json').exists()
     planning = make_plan(first.parent / 'private-plan')
     if surface == 'setup':
         with forge.storage.file_lock(planning / 'implementation' / '.mutable-state'):
@@ -251,12 +251,12 @@ def test_invalid_display_name_never_publishes_board(team, repositories, name):
     first, _, remote = repositories
     rejected = team(first, 'init', '--name', name, ok=False)
     assert rejected['error_code'] == 'team-name'
-    assert not git(remote, 'for-each-ref', 'refs/heads/forge/team')
-    assert not (first / '.forge/team.json').exists()
+    assert not git(remote, 'for-each-ref', 'refs/heads/nicodeen/team')
+    assert not (first / '.nicodeen/team.json').exists()
 
 
 def ignore_discovery_marker(root, tmp_path, monkeypatch, source):
-    pattern = '.forge/team.json\n'
+    pattern = '.nicodeen/team.json\n'
     if source == 'global':
         ignored = tmp_path / 'global-ignore'
         configuration = tmp_path / 'global-gitconfig'
@@ -265,13 +265,13 @@ def ignore_discovery_marker(root, tmp_path, monkeypatch, source):
     elif source == 'info':
         ignored = root / '.git/info/exclude'
     elif source == 'nested':
-        ignored = root / '.forge/.gitignore'
+        ignored = root / '.nicodeen/.gitignore'
         ignored.parent.mkdir(exist_ok=True)
         pattern = 'team.json\n'
     else:
         ignored = root / '.gitignore'
         if source == 'parent':
-            pattern = '.forge/\n!.forge/team.json\n'
+            pattern = '.nicodeen/\n!.nicodeen/team.json\n'
     ignored.write_text(pattern, encoding='utf-8')
     return ignored
 
@@ -292,21 +292,21 @@ def test_ignored_discovery_marker_blocks_init_before_publication(repositories, c
     before = discovery_files(first)
     code = forge.entrypoint.main(['team', 'init', '--target-dir', str(first), '--name', 'Alex'])
     result = json.loads(capsys.readouterr().out)
-    assert not git(remote, 'for-each-ref', 'refs/heads/forge/team'), result
+    assert not git(remote, 'for-each-ref', 'refs/heads/nicodeen/team'), result
     assert code == 1 and result['error_code'] == 'team-marker-ignored', result
-    assert '.forge/team.json' in result['error'] and 'ignore' in result['error']
+    assert '.nicodeen/team.json' in result['error'] and 'ignore' in result['error']
     assert discovery_files(first) == before
     assert preserved == {path: path.read_bytes() for path in preserved}
     local = forge.team_config.LocalTeam(forge.team_git.Repository.discover(first))
     assert local.load()['pending_init'] is None
-    assert not git(first, 'for-each-ref', 'refs/forge/team-pending')
+    assert not git(first, 'for-each-ref', 'refs/nicodeen/team-pending')
 
 
 @pytest.mark.parametrize('source', ['parent', 'info', 'global'])
 def test_committed_discovery_marker_remains_usable_when_ignore_rules_match(team, repositories, tmp_path, monkeypatch, source):
     first, _, _ = repositories
     team(first, 'init', '--name', 'Alex')
-    git(first, 'add', '.forge/team.json')
+    git(first, 'add', '.nicodeen/team.json')
     git(first, 'commit', '-m', 'Share team discovery')
     ignored = ignore_discovery_marker(first, tmp_path, monkeypatch, source)
     preserved = {path: path.read_bytes() for path in (ignored, first / '.git/config', first / '.git/index')}
@@ -321,16 +321,16 @@ def test_committed_discovery_marker_remains_usable_when_ignore_rules_match(team,
 def test_ignored_marker_reports_discovery_problem_before_join(team, repositories, tmp_path, monkeypatch, action):
     first, second, remote = repositories
     team(first, 'init', '--name', 'Alex')
-    (second / '.forge').mkdir()
-    (second / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+    (second / '.nicodeen').mkdir()
+    (second / '.nicodeen/team.json').write_bytes((first / '.nicodeen/team.json').read_bytes())
     ignore_discovery_marker(second, tmp_path, monkeypatch, 'parent')
     before = discovery_files(second)
-    revision = git(remote, 'rev-parse', 'refs/heads/forge/team')
+    revision = git(remote, 'rev-parse', 'refs/heads/nicodeen/team')
     arguments = ['--name', 'Blair'] if action == 'join' else []
     result = team(second, action, *arguments, ok=False)
     assert result['error_code'] == 'team-marker-ignored', result
     assert discovery_files(second) == before
-    assert git(remote, 'rev-parse', 'refs/heads/forge/team') == revision
+    assert git(remote, 'rev-parse', 'refs/heads/nicodeen/team') == revision
 
 
 def test_ignored_existing_marker_warns_without_stranding_finish_or_leave(team, repositories, tmp_path, monkeypatch):
@@ -339,10 +339,10 @@ def test_ignored_existing_marker_warns_without_stranding_finish_or_leave(team, r
     owned = team(first, 'start', '--task', 'Current owner', '--path', 'src')['session']
     ignored = ignore_discovery_marker(first, tmp_path, monkeypatch, 'info')
     preserved = {path: path.read_bytes() for path in
-                 (ignored, first / '.forge/team.json', first / '.git/config', first / '.git/index')}
+                 (ignored, first / '.nicodeen/team.json', first / '.git/config', first / '.git/index')}
     status = team(first, 'status')
     assert status['warning_code'] == 'team-marker-ignored'
-    assert '.forge/team.json' in status['next_action']
+    assert '.nicodeen/team.json' in status['next_action']
     joined = team(first, 'join', '--name', 'Alex', ok=False)
     assert joined['error_code'] == 'team-marker-ignored'
     finished = team(first, 'finish', '--session', owned['id'], '--note', 'Work complete')
@@ -368,24 +368,24 @@ def test_ignored_marker_preserves_pending_init_until_user_repairs_ignore(reposit
     capsys.readouterr()
     monkeypatch.setattr(forge.team_config.LocalTeam, 'write_marker', original_marker)
     monkeypatch.setattr(forge.team_git.GitBoard, '_push', original_push)
-    remote_before = git(remote, 'for-each-ref', '--format=%(objectname)', 'refs/heads/forge/team')
+    remote_before = git(remote, 'for-each-ref', '--format=%(objectname)', 'refs/heads/nicodeen/team')
     local = forge.team_config.LocalTeam(forge.team_git.Repository.discover(first))
     pending = local.path.read_bytes()
     attempted = json.loads(pending)['pending_init']['receipt']['revision']
     assert remote_before == (attempted if published else '')
-    retained = git(first, 'for-each-ref', 'refs/forge/team-pending')
+    retained = git(first, 'for-each-ref', 'refs/nicodeen/team-pending')
     ignored = ignore_discovery_marker(first, tmp_path, monkeypatch, 'parent')
     code = forge.entrypoint.main(arguments)
     result = json.loads(capsys.readouterr().out)
     assert code == 1 and result['error_code'] == 'team-marker-ignored', result
     assert local.path.read_bytes() == pending
-    assert git(remote, 'for-each-ref', '--format=%(objectname)', 'refs/heads/forge/team') == remote_before
-    assert git(first, 'for-each-ref', 'refs/forge/team-pending') == retained
-    assert not (first / '.forge/team.json').exists()
+    assert git(remote, 'for-each-ref', '--format=%(objectname)', 'refs/heads/nicodeen/team') == remote_before
+    assert git(first, 'for-each-ref', 'refs/nicodeen/team-pending') == retained
+    assert not (first / '.nicodeen/team.json').exists()
     ignored.unlink()
     assert forge.entrypoint.main(arguments) == 0
     assert json.loads(capsys.readouterr().out)['joined']
-    assert git(remote, 'rev-parse', 'refs/heads/forge/team') == attempted
+    assert git(remote, 'rev-parse', 'refs/heads/nicodeen/team') == attempted
     assert local.load()['pending_init'] is None
 
 
@@ -418,11 +418,11 @@ def test_interrupted_setup_resumes_the_created_board(repositories, capsys, monke
     args = ['team', 'init', '--target-dir', str(first), '--name', 'Alex']
     assert forge.entrypoint.main(args) == 1
     capsys.readouterr()
-    created = git(remote, 'rev-parse', 'refs/heads/forge/team')
+    created = git(remote, 'rev-parse', 'refs/heads/nicodeen/team')
     monkeypatch.setattr(forge.team_config.LocalTeam, 'write_marker', original)
     assert forge.entrypoint.main(args) == 0
     assert json.loads(capsys.readouterr().out)['joined']
-    assert git(remote, 'rev-parse', 'refs/heads/forge/team') == created
+    assert git(remote, 'rev-parse', 'refs/heads/nicodeen/team') == created
 
 
 def test_crash_after_publication_retries_the_same_task(repositories, capsys, monkeypatch):
@@ -478,8 +478,8 @@ def test_leave_preserves_unknown_publications_from_every_checkout(repositories, 
     if other_worktree:
         caller = first.parent / 'worktree'
         git(first, 'worktree', 'add', '-b', 'other', str(caller))
-        (caller / '.forge').mkdir()
-        (caller / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+        (caller / '.nicodeen').mkdir()
+        (caller / '.nicodeen/team.json').write_bytes((first / '.nicodeen/team.json').read_bytes())
     original = forge.team_git.GitBoard._push
     delayed = []
     def unknown(transport, receipt):
@@ -497,7 +497,7 @@ def test_leave_preserves_unknown_publications_from_every_checkout(repositories, 
     if abandon:
         assert call(caller, 'leave', '--abandon')[0] == 0
         assert local.load()['connection'] is None
-        assert not git(first, 'for-each-ref', 'refs/forge/team-pending')
+        assert not git(first, 'for-each-ref', 'refs/nicodeen/team-pending')
         return
     monkeypatch.setattr(forge.team_git.GitBoard, '_push', original)
     assert original(*delayed[0])['returncode'] == 0
@@ -532,8 +532,8 @@ def test_service_never_substitutes_latest_generation_for_stale_caller(repositori
 def linked_team_checkout(first, name):
     linked = first.parent / name
     git(first, 'worktree', 'add', '-b', name, str(linked))
-    (linked / '.forge').mkdir()
-    (linked / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+    (linked / '.nicodeen').mkdir()
+    (linked / '.nicodeen/team.json').write_bytes((first / '.nicodeen/team.json').read_bytes())
     return linked
 
 
@@ -636,7 +636,7 @@ def test_clone_relocation_preserves_exact_pending_publication(team, repositories
     row = recovered['session']
     assert (row['id'], row['generation']) == (pending['session_id'], pending['generation'])
     assert len(recovered['sessions']) == 1
-    assert git(remote, 'rev-parse', 'refs/heads/forge/team') == pending['revision']
+    assert git(remote, 'rev-parse', 'refs/heads/nicodeen/team') == pending['revision']
     moved = forge.team_config.LocalTeam(forge.team_git.Repository.discover(relocated))
     state = moved.load()
     assert len(state['checkouts']) == 1
@@ -658,8 +658,8 @@ def test_recreated_worktree_does_not_inherit_retained_checkout_ownership(team, r
     # Reuse the same administrative basename, branch and HEAD. Ownership must
     # still require recovery because this is a distinct physical checkout.
     git(first, 'worktree', 'add', str(linked), 'recreated-owner')
-    (linked / '.forge').mkdir()
-    (linked / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+    (linked / '.nicodeen').mkdir()
+    (linked / '.nicodeen/team.json').write_bytes((first / '.nicodeen/team.json').read_bytes())
     team(linked, 'status')
     recreated = forge.team_config.LocalTeam(forge.team_git.Repository.discover(linked))
     state = recreated.load()
@@ -716,11 +716,11 @@ def test_retired_checkout_retains_active_or_pending_evidence(team, repositories,
         team(linked, 'start', '--task', 'Retained ownership', '--path', 'src')
     local = forge.team_config.LocalTeam(forge.team_git.Repository.discover(linked))
     retained = local.load()['checkouts'][local.key]
-    references = git(first, 'for-each-ref', 'refs/forge/team-pending')
+    references = git(first, 'for-each-ref', 'refs/nicodeen/team-pending')
     git(first, 'worktree', 'remove', '--force', str(linked))
     team(first, 'status')
     assert local.load()['checkouts'][local.key] == retained
-    assert git(first, 'for-each-ref', 'refs/forge/team-pending') == references
+    assert git(first, 'for-each-ref', 'refs/nicodeen/team-pending') == references
     failed = team(first, 'leave', ok=False)
     assert failed['error_code'] == ('team-pending-write' if pending else 'team-active-sessions')
 
@@ -744,7 +744,7 @@ def test_full_live_binding_capacity_rejects_before_remote_publication(team, repo
         assert failed.value.code == 'team-local-capacity'
         saved = context['local'].load()['checkouts'][context['local'].key]
         assert saved['pending'] is None and saved['bindings'] == bindings
-    assert not git(first, 'for-each-ref', 'refs/forge/team-pending')
+    assert not git(first, 'for-each-ref', 'refs/nicodeen/team-pending')
 
 
 def encoded_local_state(state):

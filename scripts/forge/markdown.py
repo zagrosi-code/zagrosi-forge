@@ -49,18 +49,37 @@ def requirement_ids(text: str) -> list[str]:
     return sorted(set(_policy.REQ_ID_RE.findall(text)))
 
 
+def meta_block(text: str) -> str | None:
+    """The plan metadata block; the current name wins over the Forge-era one (DEC-003)."""
+    return next((raw for start, end in _policy.META_BLOCKS if (raw := extract_block(text, start, end)) is not None), None)
+
+
+_META_STARTS = tuple(start for start, _ in (*_policy.META_BLOCKS, _policy.LEGACY_META_BLOCK))
+_META_OPENER = re.compile(r"<!--\s*(?:" + "|".join(_META_STARTS) + r")\b")
+
+
+def has_meta_marker(text: str) -> bool:
+    return any(start in text for start in _META_STARTS)
+
+
+def opens_meta_block(line: str) -> bool:
+    """A line opening any family's metadata comment (DEC-003)."""
+    return _META_OPENER.match(line) is not None
+
+
 def parse_forge_meta(text: str) -> tuple[dict[str, Any] | None, list[str]]:
-    raw = extract_block(text, _policy.FORGE_META_START, "END_FORGE_META")
+    raw = meta_block(text)
     if raw is None:
-        raw = extract_block(text, _policy.LEGACY_META_START, "END_DEEP_META")
+        raw = extract_block(text, *_policy.LEGACY_META_BLOCK)
+    marker = _policy.META_BLOCKS[0][0]
     if raw is None:
-        return None, ["Missing FORGE_META block"]
+        return None, [f"Missing {marker} block"]
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError as exc:
-        return None, [f"Invalid FORGE_META JSON: {exc}"]
+        return None, [f"Invalid {marker} JSON: {exc}"]
     if not isinstance(payload, dict):
-        return None, ["FORGE_META must contain a JSON object"]
+        return None, [f"{marker} must contain a JSON object"]
     return payload, []
 
 

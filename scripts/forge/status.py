@@ -13,6 +13,7 @@ from . import actions as _actions
 from . import mutable_inputs as _mutable_inputs
 from . import models as _models
 from . import planning_contract as _planning_contract
+from . import policy as _policy
 from . import output as _output
 from . import resume as _resume
 from . import sections as _sections
@@ -58,7 +59,7 @@ def status(args: argparse.Namespace) -> int:
 
 def _status(args: argparse.Namespace) -> int:
     raw_path = _storage.absolute_path_no_follow(args.path)
-    candidate = raw_path.parent if raw_path.name in {"zagrosi_implement_config.json", "zagrosi_implement_state.json", "forge-progress.json"} else raw_path
+    candidate = raw_path.parent if raw_path.name in {"zagrosi_implement_config.json", "zagrosi_implement_state.json", *_policy.PROGRESS_FILES} else raw_path
     mutable_root = candidate.parent if candidate.name == "implementation" and (candidate.parent / "sections/index.md").is_file() else None
     detached_config = candidate / "zagrosi_implement_config.json"
     if mutable_root is None and (detached_config.exists() or detached_config.is_symlink()):

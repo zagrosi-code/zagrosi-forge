@@ -74,7 +74,7 @@ def test_detached_setup_real_sigkill_recovers_fixed_root_temps(
         "pinners",
         "zagrosi_implement_config.json",
         "zagrosi_implement_state.json",
-        "forge-progress.json",
+        "nicodeen-progress.json",
     }
     assert not any(path.name.endswith(".tmp") for path in implementation_root.iterdir())
 
@@ -97,15 +97,15 @@ def test_detached_progress_real_sigkill_recovers_without_stale_lock_or_duplicate
         "expected failure",
     )
     environment = dict(os.environ)
-    environment["ZAGROSI_TEST_ROOT_CRASHPOINT"] = "canonical-temp-fsync:forge-progress.json"
+    environment["ZAGROSI_TEST_ROOT_CRASHPOINT"] = "canonical-temp-fsync:nicodeen-progress.json"
     crashed = run_script_raw(script, *arguments, env=environment)
     assert crashed.returncode == -signal.SIGKILL
-    assert (fixture.implementation_root / ".forge-progress.json.tmp").is_file()
-    assert not (fixture.implementation_root / ".forge-progress.json.lock").exists()
+    assert (fixture.implementation_root / ".nicodeen-progress.json.tmp").is_file()
+    assert not (fixture.implementation_root / ".nicodeen-progress.json.lock").exists()
 
     recovered = run_script_raw(script, *arguments)
     assert recovered.returncode == 0, recovered.stderr + recovered.stdout
     payload = json.loads(recovered.stdout)
     assert payload["event_count"] == 1
-    assert not (fixture.implementation_root / ".forge-progress.json.tmp").exists()
-    assert not (fixture.implementation_root / ".forge-progress.json.lock").exists()
+    assert not (fixture.implementation_root / ".nicodeen-progress.json.tmp").exists()
+    assert not (fixture.implementation_root / ".nicodeen-progress.json.lock").exists()

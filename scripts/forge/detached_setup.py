@@ -34,16 +34,16 @@ def _validate_setup_replay(root_fd, pending_by_path, setup_config_payload, requi
     """Authenticate existing prefixes and slots before any recovery or publication."""
     existing_top_level = set(os.listdir(root_fd)) - _detached_contract.DETACHED_ROOT_RECOVERABLE_TEMPS
     existing_files = existing_top_level & _detached_contract.DETACHED_TOP_LEVEL_FILES
-    config_name = "zagrosi_implement_config.json"
-    if config_name not in existing_files and existing_files:
+    config_slot, state_slot, progress_slot = pending_by_path
+    if config_slot not in existing_files and existing_files:
         raise _models.DetachedImplementationError(
             "detached-setup-prefix-conflict",
             "Detached setup cannot adopt state/progress slots without its exact authenticated config prefix.",
         )
-    if config_name in existing_files:
-        existing_config, _ = _secure_io.load_canonical_json_at(root_fd, config_name)
+    if config_slot in existing_files:
+        existing_config, _ = _secure_io.load_canonical_json_at(root_fd, config_slot)
         if existing_config.get("schema") == _detached_contract.DETACHED_SETUP_PREFIX_SCHEMA:
-            if existing_config != pending_by_path[config_name]:
+            if existing_config != pending_by_path[config_slot]:
                 raise _models.DetachedImplementationError(
                     "detached-setup-prefix-conflict",
                     "Existing detached setup prefix does not match the current authenticated setup inputs.",
@@ -54,16 +54,16 @@ def _validate_setup_replay(root_fd, pending_by_path, setup_config_payload, requi
                     "An authenticated config prefix requires all fixed root directories to pre-exist.",
                 )
             allowed_pending_slot_sets = (
-                {config_name},
-                {config_name, "zagrosi_implement_state.json"},
-                set(_detached_contract.DETACHED_TOP_LEVEL_FILES),
+                {config_slot},
+                {config_slot, state_slot},
+                {config_slot, state_slot, progress_slot},
             )
             if existing_files not in allowed_pending_slot_sets:
                 raise _models.DetachedImplementationError(
                     "detached-setup-prefix-conflict",
                     "Existing detached setup prefix slots violate config-to-state-to-progress publication order.",
                 )
-            for relative in existing_files - {config_name}:
+            for relative in existing_files - {config_slot}:
                 existing, _ = _secure_io.load_canonical_json_at(root_fd, relative)
                 if existing != pending_by_path[relative]:
                     raise _models.DetachedImplementationError(
@@ -72,7 +72,7 @@ def _validate_setup_replay(root_fd, pending_by_path, setup_config_payload, requi
                     )
             require_lock_authority(require_marker=True)
         elif existing_config.get("schema") == _detached_contract.DETACHED_CONFIG_SCHEMA:
-            if existing_top_level != _detached_contract.DETACHED_TOP_LEVEL_ALLOWED:
+            if existing_top_level != _detached_contract.DETACHED_TOP_LEVEL_DIRECTORIES | set(pending_by_path):
                 raise _models.DetachedImplementationError(
                     "detached-config-conflict",
                     "A final detached config requires the complete exact six-member root before replay.",
@@ -89,14 +89,10 @@ def _validate_setup_replay(root_fd, pending_by_path, setup_config_payload, requi
                     "detached-config-conflict",
                     "Existing final detached config does not equal the complete current authenticated setup config.",
                 )
-            existing_state, _ = _secure_io.load_canonical_json_at(root_fd, "zagrosi_implement_state.json")
-            existing_progress, _ = _secure_io.load_canonical_json_at(root_fd, "forge-progress.json")
-            state_pending_before_cleanup = (
-                existing_state == pending_by_path["zagrosi_implement_state.json"]
-            )
-            progress_pending_before_cleanup = (
-                existing_progress == pending_by_path["forge-progress.json"]
-            )
+            existing_state, _ = _secure_io.load_canonical_json_at(root_fd, state_slot)
+            existing_progress, _ = _secure_io.load_canonical_json_at(root_fd, progress_slot)
+            state_pending_before_cleanup = existing_state == pending_by_path[state_slot]
+            progress_pending_before_cleanup = existing_progress == pending_by_path[progress_slot]
             if not state_pending_before_cleanup:
                 _detached_state.load_detached_state(root_fd, existing_config)
             if not progress_pending_before_cleanup:
@@ -116,7 +112,7 @@ def _validate_setup_replay(root_fd, pending_by_path, setup_config_payload, requi
                 "detached-setup-prefix-conflict",
                 "Detached setup refuses an arbitrary caller-planted config prefix.",
             )
-    if config_name not in existing_files or existing_config.get("schema") == _detached_contract.DETACHED_SETUP_PREFIX_SCHEMA:
+    if config_slot not in existing_files or existing_config.get("schema") == _detached_contract.DETACHED_SETUP_PREFIX_SCHEMA:
         for directory in ("code_review", "evidence"):
             if directory not in existing_top_level:
                 continue
@@ -151,7 +147,7 @@ def _validate_setup_replay(root_fd, pending_by_path, setup_config_payload, requi
                     )
             finally:
                 os.close(existing_pinners_fd)
-    return config_name in existing_files and existing_config.get("schema") == _detached_contract.DETACHED_CONFIG_SCHEMA
+    return config_slot in existing_files and existing_config.get("schema") == _detached_contract.DETACHED_CONFIG_SCHEMA
 
 
 def _publish_setup(root_fd, pending_by_path, setup_config_payload, require_lock_authority, complete):
@@ -166,27 +162,17 @@ def _publish_setup(root_fd, pending_by_path, setup_config_payload, require_lock_
         directory_fd = _secure_io.open_relative_directory(root_fd, relative, create=True)
         os.close(directory_fd)
     observed_by_path: dict[str, dict[str, Any]] = {}
-    for relative in (
-        "zagrosi_implement_config.json",
-        "zagrosi_implement_state.json",
-        "forge-progress.json",
-    ):
-        _, observed, _ = _detached_state.ensure_detached_root_file_slot(
-            root_fd,
-            relative,
-            pending_by_path[relative],
-        )
+    for relative, pending in pending_by_path.items():
+        _, observed, _ = _detached_state.ensure_detached_root_file_slot(root_fd, relative, pending)
         observed_by_path[relative] = observed
     root_identity_digest = _detached_state.detached_implementation_root_identity_digest(root_fd)
 
     config = setup_config_payload(root_identity_digest)
-    observed_config = observed_by_path["zagrosi_implement_config.json"]
-    observed_state = observed_by_path["zagrosi_implement_state.json"]
-    observed_progress = observed_by_path["forge-progress.json"]
-    config_pending = observed_config == pending_by_path["zagrosi_implement_config.json"]
-    state_pending = observed_state == pending_by_path["zagrosi_implement_state.json"]
-    progress_pending = observed_progress == pending_by_path["forge-progress.json"]
-    config_final = observed_config == config
+    config_slot, state_slot, progress_slot = pending_by_path
+    config_pending = observed_by_path[config_slot] == pending_by_path[config_slot]
+    state_pending = observed_by_path[state_slot] == pending_by_path[state_slot]
+    progress_pending = observed_by_path[progress_slot] == pending_by_path[progress_slot]
+    config_final = observed_by_path[config_slot] == config
     if not config_pending and not config_final:
         raise _models.DetachedImplementationError(
             "detached-config-conflict",
@@ -198,10 +184,10 @@ def _publish_setup(root_fd, pending_by_path, setup_config_payload, require_lock_
             "Detached setup prefix slots are not in an exact recoverable creation order.",
         )
     if config_pending:
-        _secure_io.write_canonical_json_at(root_fd, "zagrosi_implement_config.json", config)
+        _secure_io.write_canonical_json_at(root_fd, config_slot, config)
     if state_pending:
         state = _detached_state.detached_state_default(config)
-        _secure_io.write_canonical_json_at(root_fd, "zagrosi_implement_state.json", state)
+        _secure_io.write_canonical_json_at(root_fd, state_slot, state)
     else:
         state = _detached_state.load_detached_state(root_fd, config)
     if state_pending is False and config_pending:
@@ -216,7 +202,7 @@ def _publish_setup(root_fd, pending_by_path, setup_config_payload, require_lock_
         )
     if progress_pending:
         progress_state = _detached_state.detached_progress_default(config)
-        _secure_io.write_canonical_json_at(root_fd, "forge-progress.json", progress_state)
+        _secure_io.write_canonical_json_at(root_fd, progress_slot, progress_state)
     else:
         _detached_state.load_detached_progress(root_fd, config)
 
@@ -296,14 +282,14 @@ def _setup_payload(args, config, root_fd, guard, progress, source_records):
     return payload
 
 
-def _setup_documents(inputs, progress):
-    """Derive pending slots and final config from the same authenticated identity."""
+def _setup_documents(inputs, progress, progress_slot):
+    """Derive pending slots, in publication order, and final config from the same authenticated identity."""
     pending_by_path = {
         relative: _detached_state.detached_setup_prefix_payload(slot, **inputs)
         for relative, slot in (
             ("zagrosi_implement_config.json", "config"),
             ("zagrosi_implement_state.json", "state"),
-            ("forge-progress.json", "progress"),
+            (progress_slot, "progress"),
         )
     }
     common = {
@@ -316,7 +302,7 @@ def _setup_documents(inputs, progress):
         "schema": _detached_contract.DETACHED_CONFIG_SCHEMA,
         "mode": "detached-frozen",
         "state_path": str(root / "zagrosi_implement_state.json"),
-        "progress_path": str(root / "forge-progress.json"),
+        "progress_path": str(root / progress_slot),
         "reviews_dir": str(root / "code_review"),
         "evidence_dir": str(root / "evidence"),
         "pinners_dir": str(root / "pinners"),
@@ -465,7 +451,7 @@ def detached_implement_setup(args: argparse.Namespace) -> int:
             "admission_size": admission_size,
             "admission_state_sha256": admission_state_sha256,
             "source_records": source_records,
-        }, progress)
+        }, progress, _detached_state.detached_progress_name(set(os.listdir(root_fd))))
 
         complete = _validate_setup_replay(root_fd, pending_by_path, setup_config_payload, require_lock_authority)
         config, root_identity_digest = _publish_setup(

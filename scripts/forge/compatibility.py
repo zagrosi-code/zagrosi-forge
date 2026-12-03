@@ -7,7 +7,7 @@ from pathlib import Path, PurePath, PureWindowsPath
 import re
 import subprocess
 
-from . import markdown, mutable_inputs, policy, storage
+from . import markdown, mutable_inputs, output, policy, storage
 
 
 def _json_object(pairs) -> dict:
@@ -163,7 +163,7 @@ def _require_first_activation(planning: Path, section: str) -> None:
     from . import state
 
     saved = state.load_implementation_state(planning)
-    progress_path = planning / "implementation/forge-progress.json"
+    progress_path = storage.progress_path(planning / "implementation")
     events = []
     if progress_path.exists():
         progress = state.validate_implementation_progress(storage.load_json(progress_path), progress_path)
@@ -368,4 +368,4 @@ def status(planning: Path, target: Path, section: str) -> dict:
             return {"mode": "required", "stage": "candidate", "error": str(exc), "command": pair["baseline"]["command"]}
         return {"mode": "required", "stage": "complete", "error": None, "command": pair["baseline"]["command"]}
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
-        return {"mode": "required", "stage": "blocked", "error": str(exc)}
+        return {"mode": "required", "stage": "blocked", **output.error_fields(exc)}

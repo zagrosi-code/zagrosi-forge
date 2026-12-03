@@ -14,7 +14,7 @@ import time
 import uuid
 
 from . import policy
-from .team_git import TEAM_REF, decode_json
+from .team_git import decode_json
 from .team_state import MAX_SESSIONS, TeamError, validate_board
 
 _LIMIT = 8 * 1024 * 1024
@@ -112,10 +112,16 @@ def _state_valid(value):
             or set(pending["pin"]) != {"remote", "endpoint_digest"}
             or not isinstance(pending["pin"]["remote"], str) or not _hex(pending["pin"]["endpoint_digest"], 64)
             or not isinstance(pending.get("name"), str)
+            or ("ref" in pending and pending["ref"] not in policy.TEAM_REFS)
             or ("receipt" in pending and not _receipt(pending["receipt"]))):
         return False
     return all((_hex(key) or _hex(key, 64)) and _checkout_valid(checkout)
                for key, checkout in value["checkouts"].items())
+
+
+def marker_file(ref):
+    """A board ref's discovery marker lives in the same name family (DEC-003)."""
+    return f"{policy.STATE_DIRS[policy.TEAM_REFS.index(ref)]}/team.json"
 
 
 def _directory(path):
@@ -344,17 +350,25 @@ class LocalTeam:
             self.admit_checkout(state, value)
         return value
 
+    def marker_ref(self):
+        """DEC-003: the board ref whose discovery marker the repository already has, else the current one."""
+        for ref in policy.TEAM_REFS:
+            path = self.repo.root / marker_file(ref)
+            if path.parent.is_symlink():
+                raise TeamError("team-marker", "Team discovery directory cannot be a symbolic link.")
+            if os.path.lexists(path):
+                return ref
+        return policy.TEAM_REFS[0]
+
     def marker(self):
-        parent = self.repo.root / ".forge"
-        if parent.is_symlink():
-            raise TeamError("team-marker", "Team discovery directory cannot be a symbolic link.")
-        marker = _read(parent / "team.json", limit=4096)
+        ref = self.marker_ref()
+        marker = _read(self.repo.root / marker_file(ref), limit=4096)
         if marker is None:
             return None
         if (not isinstance(marker, dict) or set(marker) != {"version", "board_id", "ref"} or
                 type(marker["version"]) is not int or marker["version"] != 1 or
                 not isinstance(marker["board_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", marker["board_id"]) or
-                marker["ref"] != TEAM_REF):
+                marker["ref"] != ref):
             raise TeamError("team-marker", "Team discovery marker is invalid or unsupported.")
         return marker
 
@@ -362,16 +376,19 @@ class LocalTeam:
     def marker_digest(marker):
         return hashlib.sha256(json.dumps(marker, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
-    def write_marker(self, board_id):
+    def write_marker(self, board_id, ref=policy.TEAM_REFS[0]):
+        """Discovery for a board under `ref`, written in that ref's name family."""
         if not isinstance(board_id, str) or not re.fullmatch(r"[a-f0-9]{32}", board_id):
             raise TeamError("team-marker", "Team board identity is invalid.")
-        wanted = {"version": 1, "board_id": board_id, "ref": TEAM_REF}
+        if ref not in policy.TEAM_REFS:
+            raise TeamError("team-marker", "Team board reference is unsupported.")
+        wanted = {"version": 1, "board_id": board_id, "ref": ref}
         existing = self.marker()
         if existing is not None:
             if existing != wanted:
                 raise TeamError("team-marker", "An unrelated team marker exists; it will not be replaced.")
             return
-        parent = self.repo.root / ".forge"
+        parent = (self.repo.root / marker_file(ref)).parent
         _directory(parent)
         descriptor, temporary = tempfile.mkstemp(prefix=".team-", dir=parent)
         try:

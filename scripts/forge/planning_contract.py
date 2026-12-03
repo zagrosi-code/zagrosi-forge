@@ -8,8 +8,6 @@ from . import markdown as _markdown
 from . import policy as _policy
 from . import storage as _storage
 
-SCAFFOLD_MARKER = "<!-- FORGE_SCAFFOLD -->"
-
 
 def visible_source(text: str) -> tuple[list[str], dict[str, set[int]]]:
     """Keep source line positions; fenced examples cannot declare requirements."""
@@ -131,13 +129,14 @@ def create_plan_scaffold(spec_file: Path, depth: str, *, detached: bool = False)
         ids = ids or ["REQ-001"]
         source = spec_file.relative_to(planning_dir).as_posix()
         meta = {"artifact_type": "compact_plan", "depth_mode": depth, "source": source}
+        scaffold, (start, end) = _policy.SCAFFOLD_MARKERS[0], _policy.META_BLOCKS[0]
         bodies = [f"### {req_id}\nSource: {source}#L1-L{max(1, len(lines))}\nBehavior: TODO\nExpected: TODO\nCommand: TODO\n" for req_id in ids]
         drafts = {
-            index: (SCAFFOLD_MARKER + "\n<!-- FORGE_META\n" + json.dumps(meta) + "\nEND_FORGE_META -->\n"
+            index: (f"{scaffold}\n<!-- {start}\n{json.dumps(meta)}\n{end} -->\n"
                     "<!-- PROJECT_CONFIG\nruntime: TODO\ntest_command: TODO\nEND_PROJECT_CONFIG -->\n"
                     "<!-- SECTION_MANIFEST\nsection-01-contract\nEND_MANIFEST -->\n"
                     "Dependencies: none. Execution order: section-01-contract. Parallel: no siblings.\n"),
-            section: (SCAFFOLD_MARKER + "\n# Draft: choose section boundaries before implementation\n\n"
+            section: (scaffold + "\n# Draft: choose section boundaries before implementation\n\n"
                       "## Contract\n" + "\n".join(bodies) + "\n## Owned files\nTODO\n\n"
                       '## Compatibility\n```json\n{"version": 1, "mode": "TODO"}\n```\n\n'
                       "## Evidence\nTODO\n\n## Review\nVerdict: blocked\nReviewed: TODO\n"),
@@ -158,7 +157,7 @@ def scaffold_unfinished(planning_dir: Path) -> bool:
     descriptor = artifacts.compact_plan_descriptor(planning_dir)
     plan = descriptor["path"] if descriptor else planning_dir / "sections/section-01-contract.md"
     contents = "\n".join(_storage.read_text(path) for path in (index, plan) if path and path.is_file())
-    if SCAFFOLD_MARKER in contents:
+    if any(marker in contents for marker in _policy.SCAFFOLD_MARKERS):
         return bool(artifacts.compact_plan_findings(planning_dir) or compatibility_errors(planning_dir)) or bool(re.search(
             r"(?im)(?:^|:\s*)(?:TODO|TBD)\s*$", contents,
         ))

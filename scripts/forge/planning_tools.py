@@ -19,7 +19,7 @@ def artifact_requirement_ids(path: Path) -> tuple[list[str], list[str]]:
     text = _storage.read_text(path)
     ids = _markdown.requirement_ids(text)
     meta_ids: list[str] = []
-    if _policy.FORGE_META_START in text or _policy.LEGACY_META_START in text:
+    if _markdown.has_meta_marker(text):
         meta, errors = _markdown.parse_forge_meta(text)
         if not errors and isinstance(meta, dict) and isinstance(meta.get("requirement_ids"), list):
             meta_ids = [str(item) for item in meta["requirement_ids"]]

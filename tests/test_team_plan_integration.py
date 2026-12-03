@@ -139,7 +139,7 @@ def collaboration_repo(tmp_path):
         git(first, 'add', '.')
         git(first, 'commit', '-m', 'Review shared contract and existing source')
         team(first, 'init', '--remote', 'origin', '--name', 'Alice')
-        git(first, 'add', '.forge/team.json')
+        git(first, 'add', '.nicodeen/team.json')
         git(first, 'commit', '-m', 'Share team discovery')
         git(first, 'push', '-u', 'origin', 'main')
         (first / CANONICAL / 'private-notes.md').write_text(PRIVATE_TEXT, encoding='utf-8')
@@ -188,13 +188,13 @@ def test_independent_sections_run_concurrently_with_private_evidence(collaborati
     assert set(state(two)['completed_sections']) == {OTHER}
     assert not receipt(one, OTHER).exists() and not receipt(two, SECTION).exists()
     assert before == {root: inventory(root / CANONICAL) for root in (first, second)}
-    board_text = git(remote, 'show', 'refs/heads/forge/team:board.json')
+    board_text = git(remote, 'show', 'refs/heads/nicodeen/team:board.json')
     board = json.loads(board_text)
     rows = list(board['sessions'].values())
     assert {row['host'] for row in rows} == {'codex', 'claude'}
     assert {row['plan']['section'] for row in rows} == {SECTION, OTHER}
     assert all(row['plan']['digest'] == descriptor_one['digest'] for row in rows)
-    history = git(remote, 'log', '--format=%B', 'refs/heads/forge/team')
+    history = git(remote, 'log', '--format=%B', 'refs/heads/nicodeen/team')
     for private in (CONTRACT_TEXT, PRIVATE_TEXT, 'Private result Alice', 'Private result Blair', str(one), str(two)):
         assert private not in board_text and private not in history
 

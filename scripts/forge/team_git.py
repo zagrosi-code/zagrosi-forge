@@ -9,10 +9,12 @@ from pathlib import Path
 import re
 import uuid
 
+from . import policy as _policy
 from .child_process import execute
 from .team_state import TeamError, validate_board
 
-TEAM_REF = "refs/heads/forge/team"
+# Checkout-private refs (fetch temporaries, pending writes) always take the current namespace.
+_PRIVATE_REFS = _policy.REF_NAMESPACES[0]
 BOARD_LIMIT = 1024 * 1024
 _OID = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})\Z")
 _REPOSITORY_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
@@ -23,8 +25,8 @@ def _run(root, *args, prompt=None, check=True, timeout=30, identity=False):
     env = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV}
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never", GIT_NO_REPLACE_OBJECTS="1")
     if identity:
-        env.update(GIT_AUTHOR_NAME="Forge", GIT_AUTHOR_EMAIL="forge@example.invalid",
-                   GIT_COMMITTER_NAME="Forge", GIT_COMMITTER_EMAIL="forge@example.invalid")
+        env.update(GIT_AUTHOR_NAME="nicodeen", GIT_AUTHOR_EMAIL="nicodeen@example.invalid",
+                   GIT_COMMITTER_NAME="nicodeen", GIT_COMMITTER_EMAIL="nicodeen@example.invalid")
     result = execute(["git", *args], Path(root), prompt=prompt, timeout=timeout,
                      env=env, inherit_env=False, output_limit=BOARD_LIMIT + 4096)
     if check and (result["returncode"] or result.get("stdout_truncated") or result.get("stderr_truncated")):
@@ -97,10 +99,12 @@ class Snapshot:
 
 
 class GitBoard:
-    def __init__(self, repo: Repository, remote="origin", pin=None):
+    def __init__(self, repo: Repository, remote="origin", pin=None, ref=_policy.TEAM_REFS[0]):
         if not isinstance(remote, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,127}", remote):
             raise TeamError("team-remote", "Choose an existing named Git remote.")
-        self.repo, self.remote, self._pin = repo, remote, pin
+        if ref not in _policy.TEAM_REFS:
+            raise TeamError("team-marker", "Team board reference is unsupported.")
+        self.repo, self.remote, self._pin, self.ref = repo, remote, pin, ref
 
     def pin(self):
         fetch = _output(self.repo.root, "remote", "get-url", "--all", self.remote).splitlines()
@@ -172,12 +176,12 @@ class GitBoard:
         if self._endpoint_digest(resolved) != self._pin["endpoint_digest"]:
             raise TeamError("team-destination-changed", "The team transport destination changed; inspect it and join again.")
         return _run(self.repo.root, *options, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
-                    f"--force-with-lease={TEAM_REF}:{receipt.get('expected') or ''}", alias,
-                    f"{receipt['revision']}:{TEAM_REF}", check=False)
+                    f"--force-with-lease={self.ref}:{receipt.get('expected') or ''}", alias,
+                    f"{receipt['revision']}:{self.ref}", check=False)
 
     def read(self, board_id=None, allow_missing=False):
         self.pin()
-        listing = self._git("ls-remote", "--quiet", "--exit-code", "--refs", self.remote, TEAM_REF, check=False)
+        listing = self._git("ls-remote", "--quiet", "--exit-code", "--refs", self.remote, self.ref, check=False)
         if listing["returncode"] == 2 and not listing["stdout"]:
             if allow_missing:
                 return Snapshot(None, None)
@@ -185,15 +189,15 @@ class GitBoard:
         if listing["returncode"] or listing.get("stdout_truncated"):
             raise TeamError("team-unavailable", "Could not read the team board; teammate visibility is unknown.")
         rows = [line.split("\t") for line in listing["stdout"].splitlines()]
-        if len(rows) != 1 or len(rows[0]) != 2 or rows[0][1] != TEAM_REF:
+        if len(rows) != 1 or len(rows[0]) != 2 or rows[0][1] != self.ref:
             raise TeamError("team-invalid-data", "The remote returned an ambiguous team reference.")
         _oid(rows[0][0])
-        temporary = "refs/forge/team-fetch/" + uuid.uuid4().hex
+        temporary = _PRIVATE_REFS + "team-fetch/" + uuid.uuid4().hex
         revision = None
         try:
             self._git("fetch", "--quiet", "--no-tags", "--no-prune", "--no-prune-tags",
                       "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
-                      "--no-write-commit-graph", "--refmap=", self.remote, f"{TEAM_REF}:{temporary}")
+                      "--no-write-commit-graph", "--refmap=", self.remote, f"{self.ref}:{temporary}")
             revision = _oid(_output(self.repo.root, "rev-parse", "--verify", temporary))
             board = self._board_at(revision)
             if board_id is not None and board["board_id"] != board_id:
@@ -235,11 +239,12 @@ class GitBoard:
         return current if applied else None
 
     def release(self, receipt):
-        """Drop only this attempt's unchanged private ref after confirmation or discard."""
+        """Drop only this attempt's unchanged private ref, in either namespace, after confirmation or discard."""
         self._validate_receipt(receipt)
         revision = receipt["revision"]
-        _run(self.repo.root, "update-ref", "--no-deref", "-d",
-             f"refs/forge/team-pending/{revision}", revision, check=False)
+        for namespace in _policy.REF_NAMESPACES:
+            _run(self.repo.root, "update-ref", "--no-deref", "-d",
+                 f"{namespace}team-pending/{revision}", revision, check=False)
 
     def _reconcile(self, receipt):
         self._validate_receipt(receipt)
@@ -303,7 +308,7 @@ class GitBoard:
         receipt = {"revision": revision, "expected": expected, "board_id": board["board_id"]}
         # The receipt alone does not keep its commit alive through Git cleanup.
         # Retain it even if remember raises after persisting the receipt.
-        _run(self.repo.root, "update-ref", "--no-deref", f"refs/forge/team-pending/{revision}", revision, "")
+        _run(self.repo.root, "update-ref", "--no-deref", f"{_PRIVATE_REFS}team-pending/{revision}", revision, "")
         remember(receipt)
         return self._publish(receipt, board)
 

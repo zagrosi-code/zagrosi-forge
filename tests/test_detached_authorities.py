@@ -99,7 +99,7 @@ def test_detached_implementation_mode_uses_dependency_ready_order_and_preserves_
     assert progress["mode"] == "detached-frozen"
     assert progress["planning_tree_sha256"] == setup["planning_tree_sha256"]
     assert planning_tree_snapshot(planning) == expected_planning
-    assert_canonical_json_file(implementation_root / "forge-progress.json")
+    assert_canonical_json_file(implementation_root / "nicodeen-progress.json")
 
     review_dir = implementation_root / "code_review"
     (review_dir / "section-03-storage-review.md").write_text("# Review\n\nNo blockers.\n")
@@ -322,7 +322,7 @@ def test_authenticated_root_temp_is_retained_when_external_authority_drift_refus
 ) -> None:
     plugin_root = copy_implementation_plugin(tmp_path / drift_kind)
     fixture = make_detached_record_fixture(tmp_path / f"fixture-{drift_kind}", plugin_root=plugin_root)
-    root_temp = fixture.implementation_root / ".forge-progress.json.tmp"
+    root_temp = fixture.implementation_root / ".nicodeen-progress.json.tmp"
     root_temp.write_bytes(b'{"uncommitted":"retain"}\n')
     root_temp.chmod(0o600)
     if drift_kind == "planning":

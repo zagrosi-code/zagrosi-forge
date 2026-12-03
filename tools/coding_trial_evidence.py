@@ -142,8 +142,11 @@ def _text(value) -> bool:
 
 
 def _forge_plan_md(marker: Path) -> bool:
-    """A host-neutral plan.md is Forge's only with Forge metadata or a state-first status beside it."""
-    return (marker.parent / "status.json").is_file() or "<!-- FORGE_META" in marker.read_text(encoding="utf-8", errors="replace")
+    """A host-neutral plan.md is the plugin's only with its metadata (either family) or a state-first status beside it."""
+    if (marker.parent / "status.json").is_file():
+        return True
+    text = marker.read_text(encoding="utf-8", errors="replace")
+    return "<!-- NICODEEN_META" in text or "<!-- FORGE_META" in text
 
 
 def planning_root(workspace: Path) -> Path:

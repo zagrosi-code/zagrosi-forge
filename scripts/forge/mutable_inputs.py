@@ -9,7 +9,7 @@ from pathlib import Path
 import stat
 import subprocess
 
-from . import artifacts, context, ownership, sections, session, storage
+from . import artifacts, context, ownership, policy, sections, session, storage
 
 _IGNORED_SOURCE_DIRECTORIES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
@@ -315,12 +315,13 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     }
     contracts["artifacts"] = authoritative
     contracts["planning_config"] = artifacts.planning_config(planning_dir)
-    excluded = {planning_dir / name for name in (".zagrosi-project", ".deep-project", ".forge/scores", ".forge/report.html",
-                                                "implementation/verification", "implementation/code_review")}
+    excluded = {planning_dir / name for name in (".zagrosi-project", ".deep-project", "implementation/verification",
+                                                "implementation/code_review")}
+    excluded.update(planning_dir / state / name for state in policy.STATE_DIRS for name in ("scores", "report.html"))
     excluded.update(planning_dir / "sections" / f"{name}.md" for name in ["index", *names])
     excluded.update(planning_dir / "implementation" / name for name in (
         "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",
-        "deep_implement_state.json", "forge-progress.json", ".mutable-state.lock",
+        "deep_implement_state.json", *policy.PROGRESS_FILES, ".mutable-state.lock",
     ))
     excluded.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
     excluded.update(planning_dir / name for name in (
@@ -345,7 +346,7 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
                     existing.extend(value for value in metadata if value not in existing)
             paths.setdefault(entry, [])
     # Receipt/report writes may create these containers; ordinary children remain inputs.
-    containers = {planning_dir / "implementation", planning_dir / ".forge"}
+    containers = {planning_dir / "implementation", *(planning_dir / state for state in policy.STATE_DIRS)}
     observed = [path.relative_to(target_dir).as_posix() for path in paths
                 if path not in containers and not any(
                     path == excluded_path or path.is_relative_to(excluded_path) for excluded_path in excluded)]

@@ -17,7 +17,9 @@ from native_plugin_smoke import live_flags
 _processes = importlib.import_module(_execute.__module__)
 EXPECTED_SKILLS = {"zagrosi-forge:" + name for name in
                    ("zagrosi-forge", "zagrosi-cleanup", "zagrosi-plan", "zagrosi-project", "zagrosi-implement")}
-PROGRESS = ".planning/implementation/forge-progress.json"
+# New runs write nicodeen-progress.json; a Forge-era plan keeps forge-progress.json.
+PROGRESS_FILES = (".planning/implementation/nicodeen-progress.json", ".planning/implementation/forge-progress.json")
+PROGRESS = PROGRESS_FILES[0]
 
 
 def read_json(path, default=None):
@@ -27,9 +29,14 @@ def read_json(path, default=None):
         return default
 
 
+def progress_events(workspace):
+    path = next((workspace / name for name in PROGRESS_FILES if (workspace / name).exists()), workspace / PROGRESS)
+    progress = read_json(path, {})
+    return progress.get("events", []) if isinstance(progress, dict) else []
+
+
 def red_event(workspace):
-    progress = read_json(workspace / PROGRESS, {})
-    for event in progress.get("events", []) if isinstance(progress, dict) else []:
+    for event in progress_events(workspace):
         if isinstance(event, dict) and event.get("stage") == "red" and isinstance(event.get("snapshot"), dict):
             return event
     return None

@@ -253,7 +253,7 @@ def _mutable_lifecycle(args: argparse.Namespace, operation) -> int:
             args.profile = _actions.implementation_profile(planning_dir, args.profile)
             return operation(args)
     except (OSError, ValueError) as exc:
-        return _output.print_json({"success": False, "error": str(exc), "planning_dir": str(planning_dir)}, 1)
+        return _output.print_json({"success": False, **_output.error_fields(exc), "planning_dir": str(planning_dir)}, 1)
 
 
 def _mutable_implement_setup(args: argparse.Namespace) -> int:

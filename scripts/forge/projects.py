@@ -488,12 +488,12 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
 
     text = _storage.read_text(manifest_path)
     meta: dict[str, Any] | None = None
-    if _policy.FORGE_META_START in text or _policy.LEGACY_META_START in text:
+    if _markdown.has_meta_marker(text):
         meta, meta_errors = _markdown.parse_forge_meta(text)
         for error in meta_errors:
             findings.append(_quality.finding("low", "metadata", error, manifest_path))
     if meta and meta.get("artifact_type") != "project_manifest":
-        findings.append(_quality.finding("medium", "metadata-type", "FORGE_META artifact_type should be project_manifest.", manifest_path))
+        findings.append(_quality.finding("medium", "metadata-type", f"{_policy.META_BLOCKS[0][0]} artifact_type should be project_manifest.", manifest_path))
 
     splits, manifest_errors = _markdown.parse_numbered_manifest(text, "SPLIT_MANIFEST", _policy.SPLIT_RE)
     for error in manifest_errors:

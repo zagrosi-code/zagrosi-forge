@@ -11,7 +11,7 @@ import sys
 
 from coding_trial_evidence import files
 from coding_trial_process import execute
-from native_trial_session import PROGRESS, read_json
+from native_trial_session import progress_events
 
 TESTS = [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"]
 ORACLE = '''
@@ -119,7 +119,7 @@ def completed(root, workspace, depth, baseline, checkpoint):
     except ValueError:
         workflow = {}
     tests, oracle = execute(TESTS, workspace), execute([sys.executable, "-B", "-c", ORACLE], workspace)
-    events = read_json(workspace / PROGRESS, {}).get("events", [])
+    events = progress_events(workspace)
     receipt = runtime_module(root, "verification").integration_report(workspace / ".planning", workspace)
     shape = compact_section(root, workspace)
     altered = changes(baseline, workspace)

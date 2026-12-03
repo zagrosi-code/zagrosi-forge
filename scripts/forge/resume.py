@@ -7,6 +7,7 @@ from pathlib import Path
 from . import actions as _actions
 from . import context as _context
 from . import mutable_inputs as _mutable_inputs
+from . import output as _output
 from . import state as _state
 from . import storage as _storage
 
@@ -23,8 +24,9 @@ NEXT_ACTION = {
 
 
 def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = None) -> dict | None:
-    path = planning_dir / "implementation" / "forge-progress.json"
+    path = planning_dir / "implementation"
     try:
+        path = _storage.progress_path(path)
         pending = _state.load_implementation_state(planning_dir).get("pending_sections", {})
         if section in pending:
             record = pending[section]
@@ -56,7 +58,7 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
                 "changed_inputs": changed, "command": event.get("command"), "result": event.get("result"),
                 "notes": event.get("notes"), "next_action": action.format(section=section), "path": str(path)}
     except (OSError, ValueError, AttributeError, TypeError) as exc:
-        return {"section": section, "evidence_current": False, "error": str(exc),
+        return {"section": section, "evidence_current": False, **_output.error_fields(exc),
                 "next_action": f"repair saved progress and revalidate {section}", "path": str(path)}
 
 

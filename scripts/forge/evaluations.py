@@ -273,7 +273,7 @@ def html_report(args: argparse.Namespace) -> int:
 </body>
 </html>
 """
-    output = _storage.resolve_path(args.output) if args.output else planning_dir / ".forge" / "report.html"
+    output = _storage.resolve_path(args.output) if args.output else _storage.planning_state_dir(planning_dir) / "report.html"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(content, encoding="utf-8")
     return _output.print_json({"success": True, "planning_dir": str(planning_dir), "output": str(output), "forge_score": score})
@@ -306,7 +306,7 @@ def e2e_trial_record(args: argparse.Namespace) -> int:
             "rework_notes": args.rework_notes,
         },
     }
-    output_dir = _storage.resolve_path(args.output_dir) if args.output_dir else planning_dir / ".forge" / "trials"
+    output_dir = _storage.resolve_path(args.output_dir) if args.output_dir else _storage.planning_state_dir(planning_dir) / "trials"
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / f"{re.sub(r'[^a-zA-Z0-9_.-]+', '-', args.name).strip('-') or 'trial'}.json"
     output.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")

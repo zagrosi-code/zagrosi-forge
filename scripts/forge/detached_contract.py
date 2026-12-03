@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 import os
 
+from . import policy as _policy
+
 DETACHED_CONFIG_SCHEMA = "zagrosi-detached-implementation-config-v2"
 
 
@@ -77,11 +79,11 @@ ADMISSION_STATE_FIELDS = {"schema", "r_sha256", "p_sha256", "d_sha256", "a_sha25
 DETACHED_TOP_LEVEL_DIRECTORIES = {"code_review", "evidence", "pinners"}
 
 
-DETACHED_TOP_LEVEL_FILES = {
-    "zagrosi_implement_config.json",
-    "zagrosi_implement_state.json",
-    "forge-progress.json",
-}
+DETACHED_FIXED_FILES = {"zagrosi_implement_config.json", "zagrosi_implement_state.json"}
+
+
+# DEC-003: a root holds exactly one progress file, under the name its setup wrote.
+DETACHED_TOP_LEVEL_FILES = DETACHED_FIXED_FILES | set(_policy.PROGRESS_FILES)
 
 
 DETACHED_TOP_LEVEL_ALLOWED = DETACHED_TOP_LEVEL_DIRECTORIES | DETACHED_TOP_LEVEL_FILES

@@ -49,10 +49,27 @@ SHELL_FENCE_LANGUAGES = frozenset({"bash", "sh", "shell", "zsh"})
 SHELL_HEREDOC_DELIMITER_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
-FORGE_META_START = "FORGE_META"
+# DEC-003: names written into users' repositories, current name first. Forge-era names stay
+# readable and writable: existing state keeps receiving writes under the name it already has.
+META_BLOCKS = (("NICODEEN_META", "END_NICODEEN_META"), ("FORGE_META", "END_FORGE_META"))
 
 
-LEGACY_META_START = "DEEP_META"
+LEGACY_META_BLOCK = ("DEEP_META", "END_DEEP_META")
+
+
+SCAFFOLD_MARKERS = ("<!-- NICODEEN_SCAFFOLD -->", "<!-- FORGE_SCAFFOLD -->")
+
+
+STATE_DIRS = (".nicodeen", ".forge")
+
+
+PROGRESS_FILES = ("nicodeen-progress.json", "forge-progress.json")
+
+
+TEAM_REFS = ("refs/heads/nicodeen/team", "refs/heads/forge/team")
+
+
+REF_NAMESPACES = ("refs/nicodeen/", "refs/forge/")
 
 
 REVIEW_BOARD_PASSES = [

@@ -6,8 +6,8 @@ from pathlib import Path
 import time
 import uuid
 
-from . import hosts, session as command_session, team_dependencies
-from .team_config import LocalTeam
+from . import hosts, policy, session as command_session, team_dependencies
+from .team_config import LocalTeam, marker_file
 from .team_git import GitBoard, Repository, Snapshot, _run
 from .team_state import (TeamError, new_board, normalize_paths, paths_cover,
                          require_session, validate_session, with_session, without_session, is_plain_text)
@@ -25,13 +25,13 @@ def workspace(target):
         yield {"repo": repo, "local": local, "state": state, "checkout": local.checkout(state, defer=True)}
 
 
-def _require_shareable_marker(repo):
-    result = _run(repo.root, "check-ignore", "--quiet", "--", ".forge/team.json", check=False)
+def _require_shareable_marker(repo, name):
+    result = _run(repo.root, "check-ignore", "--quiet", "--", name, check=False)
     if result["returncode"] not in (0, 1) or any(result.get(key) for key in
             ("timed_out", "termination_error", "stdout_truncated", "stderr_truncated")):
-        raise TeamError("team-marker-check", "Could not check whether Git ignores .forge/team.json; inspect repository configuration and retry.")
+        raise TeamError("team-marker-check", f"Could not check whether Git ignores {name}; inspect repository configuration and retry.")
     if result["returncode"] == 0:
-        raise TeamError("team-marker-ignored", "Git ignores .forge/team.json. Allow this file in the applicable ignore rules, or force-add and commit an existing marker, then retry.")
+        raise TeamError("team-marker-ignored", f"Git ignores {name}. Allow this file in the applicable ignore rules, or force-add and commit an existing marker, then retry.")
 
 
 def _transport(context):
@@ -39,7 +39,7 @@ def _transport(context):
     marker, connection = local.marker(), state.get("connection")
     if marker is not None:
         try:
-            _require_shareable_marker(context["repo"])
+            _require_shareable_marker(context["repo"], marker_file(marker["ref"]))
         except TeamError as exc:
             if exc.code != "team-marker-ignored" or connection is None:
                 raise
@@ -58,7 +58,7 @@ def _transport(context):
     if (marker is None or marker["board_id"] != connection["board_id"]
             or local.marker_digest(marker) != connection["marker_digest"]):
         raise TeamError("team-config-changed", "Team discovery changed; inspect it and explicitly join again.")
-    return GitBoard(context["repo"], connection["remote"], pin=connection)
+    return GitBoard(context["repo"], connection["remote"], pin=connection, ref=marker["ref"])
 
 
 def _cache(context, snapshot):
@@ -155,8 +155,8 @@ def configured(target) -> bool:
 def _team_hint(target):
     """Keep solo workflow entry filesystem-only, including ordinary worktrees."""
     for parent in (target, *target.parents):
-        marker = parent / ".forge/team.json"
-        if marker.exists() or marker.is_symlink():
+        markers = [parent / directory / "team.json" for directory in policy.STATE_DIRS]
+        if any(marker.exists() or marker.is_symlink() for marker in markers):
             return True
         admin = parent / ".git"
         if admin.is_dir():
@@ -363,26 +363,32 @@ def onboard(context, action, remote, name):
     if not is_plain_text(name, 80):
         raise TeamError("team-name", "Choose a short display name without control characters.")
     marker = local.marker()
+    pending = state.get("pending_init") if action == "init" else None
+    if pending is not None:
+        # Forge-era setups predate the recorded ref and always used the Forge one.
+        ref = pending.get("ref", policy.TEAM_REFS[1])
+    else:
+        ref = marker["ref"] if marker is not None else policy.TEAM_REFS[0]
     if action == "init" or marker is not None:
-        _require_shareable_marker(context["repo"])
-    transport = GitBoard(context["repo"], remote)
+        _require_shareable_marker(context["repo"], marker_file(ref))
+    transport = GitBoard(context["repo"], remote, ref=ref)
     pin = transport.pin()
     existing = state.get("connection")
     if existing and any(existing.get(key) != value for key, value in pin.items()):
         raise TeamError("team-rejoin", "Leave the previous connection before joining a different destination.")
     if action == "init":
-        pending = state.get("pending_init")
+        if pending is None and marker is not None:
+            return onboard(context, "join", remote, name)
+        if pending is not None and pending["pin"] != pin:
+            raise TeamError("team-destination-changed", "Pending setup belongs to another destination; retain it and recover that setup first.")
+        # A board under either family's ref counts: two boards would split the team.
+        others = policy.TEAM_REFS if pending is None else [item for item in policy.TEAM_REFS if item != ref]
+        if any(GitBoard(context["repo"], remote, ref=item).read(allow_missing=True).board is not None for item in others):
+            raise TeamError("team-already-initialized", "The remote already has a board; obtain its team's discovery file and join.")
         if pending is None:
-            if marker is not None:
-                return onboard(context, "join", remote, name)
-            observed = transport.read(allow_missing=True)
-            if observed.board is not None:
-                raise TeamError("team-already-initialized", "The remote already has a board; obtain its team's discovery file and join.")
-            pending = {"board_id": uuid.uuid4().hex, "pin": pin, "name": name}
+            pending = {"board_id": uuid.uuid4().hex, "pin": pin, "name": name, "ref": ref}
             state["pending_init"] = pending
             local.save(state)
-        if pending["pin"] != pin:
-            raise TeamError("team-destination-changed", "Pending setup belongs to another destination; retain it and recover that setup first.")
         observed = transport.read(allow_missing=True)
         if observed.board is None:
             local.compact(state, new_board(pending["board_id"]))
@@ -394,11 +400,11 @@ def onboard(context, action, remote, name):
                         else transport.write(new_board(pending["board_id"]), None, remember, message="Forge team initialized"))
         if observed.board["board_id"] != pending["board_id"]:
             raise TeamError("team-board-replaced", "Another team board appeared during setup; inspect it before joining.")
-        local.write_marker(pending["board_id"])
+        local.write_marker(pending["board_id"], ref)
         marker = local.marker()
     else:
         if marker is None:
-            raise TeamError("team-marker-missing", "Obtain the repository's .forge/team.json discovery file before joining.")
+            raise TeamError("team-marker-missing", "Obtain the repository's team discovery file (.nicodeen/team.json, or .forge/team.json for a Forge-era team) before joining.")
         observed = transport.read(marker["board_id"])
     state["connection"] = {**pin, "board_id": marker["board_id"],
                            "marker_digest": local.marker_digest(marker), "name": name}
@@ -409,7 +415,7 @@ def onboard(context, action, remote, name):
     if pending_init and pending_init.get("receipt"):
         transport.release(pending_init["receipt"])
     return {**roster(context), "joined": True,
-            "next_action": "Review and commit .forge/team.json so teammates can discover this board." if action == "init"
+            "next_action": f"Review and commit {marker_file(ref)} so teammates can discover this board." if action == "init"
                            else "Continue through Forge; publish a task and reserve paths before editing."}
 
 

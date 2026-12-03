@@ -36,7 +36,7 @@ def plan_file(planning_dir: Path) -> Path | None:
         text = _storage.read_text(candidate) if candidate.is_file() else ""
     except (OSError, UnicodeDecodeError):
         return None  # An unreadable scratch file is not a plan.
-    return candidate if _markdown.extract_block(text, _policy.FORGE_META_START, "END_FORGE_META") is not None else None
+    return candidate if _markdown.meta_block(text) is not None else None
 
 
 def planning_config(planning_dir: Path) -> dict[str, Any]:
@@ -80,7 +80,7 @@ def _compact_plan_descriptor(planning_dir: Path, observe) -> dict[str, Any] | No
     text = _storage.read_text(marker_path)
     meta, errors = _markdown.parse_forge_meta(text)
     if not (meta and meta.get("artifact_type") == "compact_plan"):
-        raw = _markdown.extract_block(text, _policy.FORGE_META_START, "END_FORGE_META") or ""
+        raw = _markdown.meta_block(text) or ""
         if not errors or "compact_plan" not in raw:
             return None
         meta = {}

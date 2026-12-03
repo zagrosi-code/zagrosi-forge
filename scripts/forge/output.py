@@ -624,6 +624,12 @@ def failure_summary(payload: dict[str, Any], *, pretty: bool = False) -> dict[st
             "output_schema": "forge-flight-summary-v1"}
 
 
+def error_fields(exc: Exception) -> dict[str, str]:
+    """The failure message, plus its stable code when the error defines one."""
+    code = getattr(exc, "code", None)
+    return {"error": str(exc), **({"error_code": code} if isinstance(code, str) else {})}
+
+
 def print_json(payload: dict[str, Any], exit_code: int = 0) -> int:
     streams = _session._GATE_STREAMS.get()
     context = _session._CLI_CONTEXT.get()

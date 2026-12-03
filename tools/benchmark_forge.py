@@ -17,7 +17,8 @@ from pathlib import Path
 
 DEPTHS = ("lean", "standard", "deep")
 COMMANDS = ("status", "lint_plan", "forge_score", "context_brief", "plan_preflight", "implement_preflight", "plan_postflight")
-META = re.compile(r"(<!--\s*FORGE_META\s*)(.*?)(\s*END_FORGE_META\s*-->)", re.S)
+# Either family is read; copies carry FORGE_META, which every compared runtime reads (DEC-003).
+META = re.compile(r"(<!--\s*(?:NICODEEN|FORGE)_META\s*)(.*?)(\s*END_(?:NICODEEN|FORGE)_META\s*-->)", re.S)
 
 
 def fixture(source: Path, destination: Path, depth: str) -> tuple[Path, Path]:
@@ -32,10 +33,11 @@ def fixture(source: Path, destination: Path, depth: str) -> tuple[Path, Path]:
             metadata = json.loads(match[2])
             metadata["depth_mode"] = depth
             changed += 1
-            return match[1] + json.dumps(metadata, sort_keys=True) + match[3]
+            return (match[1].replace("NICODEEN", "FORGE") + json.dumps(metadata, sort_keys=True)
+                    + match[3].replace("NICODEEN", "FORGE"))
         path.write_text(META.sub(update, text))
     if not changed:
-        raise ValueError("Benchmark fixture needs explicit FORGE_META depth metadata")
+        raise ValueError("Benchmark fixture needs explicit NICODEEN_META or FORGE_META depth metadata")
     if any((planning / name).exists() for name in ("zagrosi_plan_config.json", "deep_plan_config.json")):
         raise ValueError("Use an unconfigured fixture so metadata controls depth")
     target = destination / "target"

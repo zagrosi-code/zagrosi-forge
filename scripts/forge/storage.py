@@ -15,6 +15,8 @@ import tempfile
 import time
 
 from . import CLI_PATH
+from . import models as _models
+from . import policy as _policy
 from . import session as _session
 
 def now_iso() -> str:
@@ -79,6 +81,24 @@ def write_bytes(path: Path, content: bytes) -> None:
 
 def load_json(path: Path) -> dict[str, Any]:
     return json.loads(read_text(path))
+
+
+def planning_state_dir(planning_dir: Path) -> Path:
+    """DEC-003: `.nicodeen`, unless the planning directory already holds Forge-era `.forge` state."""
+    names = _policy.STATE_DIRS
+    return planning_dir / next((name for name in names if os.path.lexists(planning_dir / name)), names[0])
+
+
+def progress_name(where: Path | str, present) -> str:
+    """The run's progress file name; both names present could split its events, so fail closed."""
+    found = tuple(name for name in _policy.PROGRESS_FILES if present(name))
+    if len(found) > 1:
+        raise _models.AmbiguousProgressError(where, found)
+    return found[0] if found else _policy.PROGRESS_FILES[0]
+
+
+def progress_path(directory: Path) -> Path:
+    return directory / progress_name(directory, lambda name: os.path.lexists(directory / name))
 
 
 def absolute_path_no_follow(raw: str | os.PathLike[str]) -> Path:

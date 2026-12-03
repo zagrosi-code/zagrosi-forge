@@ -30,7 +30,7 @@ def local_state(team, root):
 
 
 def remote_head(repositories):
-    return git(repositories[2], 'rev-parse', 'refs/heads/forge/team')
+    return git(repositories[2], 'rev-parse', 'refs/heads/nicodeen/team')
 
 
 def unknown_push(*args):
@@ -135,7 +135,7 @@ def test_public_mutations_and_cache_reopen_keep_observed_version(team, repositor
     reopened = team.forge.team_config.LocalTeam(team.forge.team_git.Repository.discover(first)).load()
     assert reopened == saved and saved['version'] == 1
     assert saved['cache']['board']['version'] == version
-    assert json.loads((first / '.forge/team.json').read_text())['version'] == 1
+    assert json.loads((first / '.nicodeen/team.json').read_text())['version'] == 1
     assert team(first, 'status', '--offline')['protocol_version'] == version
     with local.locked():
         saved['cache'] = None
@@ -155,7 +155,7 @@ def test_explicit_upgrade_is_one_atomic_actor_operation(team, repositories, acti
              if action == 'update' else None)
     before = client(team.forge, first).read()
     local, saved = local_state(team, first)
-    marker = (first / '.forge/team.json').read_bytes()
+    marker = (first / '.nicodeen/team.json').read_bytes()
     args = (['--session', actor['id'], '--note', 'Upgraded'] if actor else
             ['--task', 'Actor work', '--path', 'src/actor.py'])
     result = team(first, action, *args, '--upgrade-protocol', '--expect', before.revision)
@@ -173,7 +173,7 @@ def test_explicit_upgrade_is_one_atomic_actor_operation(team, repositories, acti
     assert current['participant_id'] == saved['participant_id']
     assert current['checkouts'][local.key]['checkout_id'] == saved['checkouts'][local.key]['checkout_id']
     assert current['checkouts'][local.key]['pending'] is None
-    assert (first / '.forge/team.json').read_bytes() == marker
+    assert (first / '.nicodeen/team.json').read_bytes() == marker
 
 
 @pytest.mark.parametrize('case', ['missing-expect', 'unpaired-expect', 'already-v2'])
@@ -186,7 +186,7 @@ def test_invalid_upgrade_consent_never_publishes(team, repositories, case):
     result = team(first, 'start', '--task', 'Invalid consent', *flags, ok=False)
     assert result['error_code'] == 'team-protocol-upgrade'
     assert remote_head(repositories) == before
-    assert not git(first, 'for-each-ref', 'refs/forge/team-pending')
+    assert not git(first, 'for-each-ref', 'refs/nicodeen/team-pending')
 
 
 def test_stale_expected_revision_refuses_before_publication(team, repositories, monkeypatch):
@@ -200,7 +200,7 @@ def test_stale_expected_revision_refuses_before_publication(team, repositories, 
     result = team(first, 'start', '--task', 'Stale consent', '--upgrade-protocol', '--expect', expected, ok=False)
     assert result['error_code'] == 'team-upgrade-changed'
     assert remote_head(repositories) == before
-    assert not git(first, 'for-each-ref', 'refs/forge/team-pending')
+    assert not git(first, 'for-each-ref', 'refs/nicodeen/team-pending')
 
 
 @pytest.mark.parametrize('case', ['invalid-scope', 'full-board'])
@@ -222,7 +222,7 @@ def test_invalid_actor_operation_cannot_upgrade_board(team, repositories, monkey
     assert result['error_code'] == ('team-invalid-path' if case == 'invalid-scope' else 'team-invalid-board')
     assert remote_head(repositories) == before
     assert client(team.forge, first).read().board['version'] == 1
-    assert not git(first, 'for-each-ref', 'refs/forge/team-pending')
+    assert not git(first, 'for-each-ref', 'refs/nicodeen/team-pending')
 
 
 @pytest.mark.parametrize('upgrade', [False, True], ids=['ordinary-retries', 'upgrade-stops'])

@@ -16,11 +16,11 @@ def test_marker_is_explicit_strict_and_never_replaces_existing_content(repositor
     assert local.marker() is None
     local.write_marker("a" * 32)
     marker = local.marker()
-    assert marker == {"version": 1, "board_id": "a" * 32, "ref": "refs/heads/forge/team"}
+    assert marker == {"version": 1, "board_id": "a" * 32, "ref": "refs/heads/nicodeen/team"}
     local.write_marker("a" * 32)
     with pytest.raises(forge.team_state.TeamError):
         local.write_marker("b" * 32)
-    path = alice / ".forge/team.json"
+    path = alice / ".nicodeen/team.json"
     before = path.read_bytes()
     assert local.marker_digest(marker) == local.marker_digest(json.loads(before))
     path.write_text('{"version":1,"version":2}')
@@ -60,11 +60,11 @@ def test_marker_symlink_cannot_redirect_discovery_or_creation(repositories, tmp_
     _, (alice, _) = repositories
     forge = load_zagrosi_module()
     local = forge.team_config.LocalTeam(forge.team_git.Repository.discover(alice))
-    (alice / ".forge").mkdir()
+    (alice / ".nicodeen").mkdir()
     outside = tmp_path / "outside.json"
     outside.write_text("private")
     try:
-        (alice / ".forge/team.json").symlink_to(outside)
+        (alice / ".nicodeen/team.json").symlink_to(outside)
     except OSError:
         pytest.skip("symlinks unavailable")
     with pytest.raises(forge.team_state.TeamError):
@@ -79,7 +79,7 @@ def test_marker_rejects_boolean_schema_version(repositories):
     forge = load_zagrosi_module()
     local = forge.team_config.LocalTeam(forge.team_git.Repository.discover(alice))
     local.write_marker("a" * 32)
-    path = alice / ".forge/team.json"
+    path = alice / ".nicodeen/team.json"
     marker = json.loads(path.read_text())
     marker["version"] = True
     path.write_text(json.dumps(marker))
