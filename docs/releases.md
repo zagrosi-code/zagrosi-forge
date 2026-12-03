@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.7 — opt-in Direct route
+## 0.7.8 — opt-in Direct route
 
 - [Direct](../skills/zagrosi-implement/references/direct.md) runs a small change as one record: `status.json` with mode `direct` beside `notes.md`, with no plan contract, `sections/index.md` or per-section postflight. `direct --stage start` refuses, naming each reason, unless the target is a Git work tree with one owner and the request names no risk trigger (such as auth, payments, migration or a public interface), `risk:` tag, REQ ID, schema or public contract, camelCase names included.
 - Its stages leave red-to-green proof:
@@ -18,6 +18,19 @@
 - `tools/trial_matrix.py compare --direct` adds a Direct arm beside current lean and plain on the `summary` and `retry-queue` cases. The arm's prompt starts Direct with the case request, and its verdict counts only a Direct record or one converted from Direct. Direct stays opt-in until a run meets the [default bar](../examples/evals/coding/README.md#direct-arm).
 
 No model trials were run for this release.
+## 0.7.7 — sturdier whole-change review
+
+- The helpers read the [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s saved progress. `status` reports `whole_change_review.state`, with the saved findings and rulings as `whole_change_review.notes`:
+  - `due` before anything is saved
+  - `fixing` once the findings are saved, each marked confirmed or disputed, which now happens before any fix
+  - `done` once the rulings are saved
+  - `unreadable` when the progress file cannot be read, naming it for repair
+
+  Saved rulings end the review for the plan, even when a capture ran after them, so a resumed session only captures integration if needed and runs postflight. With findings but no rulings, a resumed session finishes their fix wave instead of reviewing again, and captures again only when its fixes changed files since the current receipt.
+- Implement setup saves the commit it started from, with its branch and `git status --porcelain` lines, when it creates the implementation state; `status` reports them as `whole_change_review.start`. A malformed saved start is ignored and reported as `start_error`. Plans set up earlier have no saved start and diff from the commit the work started on. The whole-change diff runs from the start commit within the target directory, or from the empty tree in a repository without commits, or from the parent of the earliest plan commit the start already contains. Dirty paths holding no owned file are left out, and the rest are named to the reviewer. After merging, pulling or rebasing the branch the work merges into, the diff runs from its merge base with `HEAD` when the start commit precedes it, unless plan commits already landed there. Fetching uses that branch's remote copy, never a feature branch's own, and a failed fetch falls back to its remote-tracking branch, or to the local branch without a remote.
+- The fix wave never edits plan or section files, because that stales their records. Under team coordination, a fix in a file no section owns expands the reservation first. Such a fix records its failing check under the last section and is named to the re-reviewer and in the rulings. A revert waits for any running capture. When a verification allowance cannot cover the next capture, confirmed defects are deferred, or the user is asked to extend it for a revert.
+- A packet-only review above the 256 KiB cap is split by responsibility and still counts as one review. When the user asks for two providers, both review once, their results merge before fixing, and the host's model re-reviews the fixes.
+- Section records take every justified review deferral as one `--notes` string, and the whole-change rulings carry them, including `Not reviewed` ones.
 
 ## 0.7.6 — exact Git paths and handoff routing
 
