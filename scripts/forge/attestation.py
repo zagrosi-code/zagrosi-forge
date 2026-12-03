@@ -14,11 +14,13 @@ import shlex
 import subprocess
 
 from . import mutable_inputs, output, storage
+from .actions import uncovered_deferrals
 from .attestation_records import BUILDER_ID, PREDICATE_TYPE, EvidenceError, Records, collect, is_link, moment
 from .attestation_records import finishes_before_start, plan_files, predicate_errors, red_time, run_start
 from .direct import UNRUNNABLE
 from .handoff_wire import reject_json_constant
 from .json_schema import pointer
+from .policy import DEFERRED_REVIEW
 from .team_git import _REPOSITORY_ENV, _object
 
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -129,10 +131,13 @@ def source_tree(target: Path) -> str:
 
 
 def dirty_paths(target: Path) -> list[str]:
-    """Changed, untracked or status-hidden paths other than statements; a rename names both of its paths."""
+    """Changed, untracked or status-hidden paths other than statements and untracked `__pycache__` bytecode; a rename
+    names both of its paths."""
     status = _git(target, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
                   "--ignore-submodules=none")
-    paths = [os.fsdecode(entry[3:]) for entry in status.split(b"\0") if entry]
+    entries = [(entry[:2], os.fsdecode(entry[3:])) for entry in status.split(b"\0") if entry]
+    # A clean checkout lacks the bytecode a test run caches, which Python loads only for the source beside it.
+    paths = [path for state, path in entries if not (state == b"??" and mutable_inputs.cached_bytecode(path))]
     # Skip-worktree (S) and assume-unchanged (lowercase) entries hide edits from status.
     paths += [os.fsdecode(entry[2:]) for entry in _git(target, "ls-files", "-v", "-z").split(b"\0")
               if entry[:1] == b"S" or entry[:1].islower()]
@@ -222,6 +227,11 @@ def build(args) -> int:
                                                     f"git check-ignore -v {evidence_path} names the rule. Anchor "
                                                     "it, such as /planning/, or add !/.forge/evidence/** after it.")
         status = state.implementation_recording_status(planning, target_dir=target)
+        if unproven := status["unproven_sections"]:
+            return _refuse("unproven-sections", "Blocked and disputed sections are unproven, never finished: "
+                                                + "; ".join(output.unproven_summary(section, entry) for section, entry in unproven.items())
+                                                + f". Report them and ask the user to rule: {state.RULING}.",
+                           unproven_sections=unproven)
         if not status["sections_recorded_complete"]:
             return _refuse("incomplete-sections", "Every manifest section needs a current record. Record and build "
                                                   "in the checkout where the sections ran: records bind its paths.",
@@ -333,6 +343,13 @@ def statement_errors(statement) -> list[str]:
     covered = {requirement for entry in entries.values() for requirement in entry["requirements"]}
     errors += [f"uncovered-requirement: {requirement}" for requirement in plan["requirements"] if requirement not in covered]
     errors += [f"unknown-requirement: {requirement}" for requirement in sorted(covered - set(plan["requirements"]))]
+    # A deferred section had no fresh review: only the Finish rulings, saved after its record by a review that ran,
+    # cover it, by declaring it right after the model as Finish's own gate requires.
+    review = predicate["finish_review"]
+    body = review["rulings"] if review["model"] is None else f"{review['model']}: {review['rulings']}"
+    deferred = {name: entry["recorded_at"] for name, entry in entries.items() if entry["review"] == DEFERRED_REVIEW}
+    errors += [f"uncovered-deferred-review: {name}"
+               for name in uncovered_deferrals(deferred, body if review["reviewed"] else None, review["recorded_at"])]
     if not _passed(predicate["integration"]):
         errors.append("failed-integration: the integration run did not pass")
     finish = run_start(predicate["integration"])

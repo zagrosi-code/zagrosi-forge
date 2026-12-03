@@ -14,7 +14,8 @@ records:
 - the plan's requirements and manifest sections, and which sections cover each requirement;
 - each section's red runs (failed captures and declared `red` events saved before its green run; a
   capture that exits 126 or 127 never ran, so it is not red), late red runs (saved after it and
-  before the integration run, such as Finish fixes), its green run, review verdict, recorded notes
+  before the integration run, such as Finish fixes), its green run, review verdict (`pass`, `fixed`,
+  or `deferred` to the Finish review on a `lean` plan with several sections), recorded notes
   (deviations), compatibility mode and journeys;
 - the integration run and the Finish whole-change rulings with the reviewer's model;
 - the SHA-256 of every planning file and receipt it was lifted from.
@@ -49,7 +50,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir pl
 It writes `.forge/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
 with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupported-plan`,
 `external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
-path with characters other than letters, digits, `.`, `_`, `-` and `/`), `incomplete-sections`,
+path with characters other than letters, digits, `.`, `_`, `-` and `/`), `unproven-sections`
+(blocked or disputed sections, each named with its reason, wait for the user's ruling), `incomplete-sections`,
 `failed-integration`, `stale-integration` (also when a capture failed after the integration run),
 `missing-finish-review`, `invalid-record` (also a run that finishes before it starts),
 `invalid-schema` (the schema file differs from its pinned digest), `invalid-predicate`,
@@ -74,10 +76,13 @@ digest is the `gitTree` in `source.tree`), `invalid-time` (a date the calendar l
 finishes before it starts), `duplicate-requirement` and `duplicate-section` (a name listed twice),
 `unbuilt-section`, `unknown-section`, `uncovered-requirement`,
 `unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a red run that passed or
-never ran), `red-after-green` and `late-red-out-of-order`. Against the
+never ran), `red-after-green`, `late-red-out-of-order` and `uncovered-deferred-review` (a `deferred`
+section the Finish rulings, saved after its record by a review that ran, do not declare as
+`{model}: Reviewed: section-01-api, section-02-ui.`). Against the
 checkout: `tree-mismatch` when HEAD's tree without statements differs from the subject,
-`dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones, and
-`invalid-evidence-path` for a statement name that holds a link or submodule. When the statement's
+`dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones but not
+untracked bytecode in `__pycache__/`, and `invalid-evidence-path` for a statement name that holds
+a link or submodule. When the statement's
 planning folder is in the checkout, verify rehashes every listed record (`missing-record`,
 `record-digest-mismatch`; on every record, usually converted line endings; `invalid-record` or
 `external-plan-file` when one cannot be read) and recollects the predicate from them

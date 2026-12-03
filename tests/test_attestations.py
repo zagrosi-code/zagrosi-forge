@@ -8,12 +8,14 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import subprocess
+import sys
 
 import pytest
 
 from attestation_support import (LATER, PLAN, STATEMENT, check, commit, finish, finished_repository, forge, git,
                                  new_repository, record_section, run)
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, without_user_excludes
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
 
@@ -103,6 +105,44 @@ def test_build_refuses_until_the_run_is_finished(runtime, tmp_path):
     assert code == 1 and result["error_code"] == "dirty-worktree" and result["paths"] == ["source.py"], result
     commit(repo)
     refused(runtime, repo, "stale-integration", "implement-verify without --section")
+
+
+CACHED = f"__pycache__/source.{sys.implementation.cache_tag}.pyc"
+
+
+def test_bytecode_a_test_run_caches_is_no_change(runtime, tmp_path, monkeypatch):
+    """A clean checkout lacks it, but Python never loads bytecode from `__pycache__` in place of a source."""
+    repo = finished_repository(runtime, tmp_path / "repo")
+    without_user_excludes(repo)  # Nor does the repository ignore __pycache__/.
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
+    subprocess.run([sys.executable, "-c", "import source"], cwd=repo, check=True, timeout=60)
+    assert git(repo, "status", "--porcelain", "--untracked-files=all") == f"?? {CACHED}"
+    code, built = build(runtime, repo)
+    assert code == 0, built
+    code, result = verify(runtime, repo)
+    assert code == 0 and result["statements"][0]["errors"] == [], result
+
+
+@pytest.mark.parametrize(("name", "index"), [
+    ("foo.pyc", None),  # Python imports this sourceless file as `foo`.
+    (CACHED, "tracked"),
+    (CACHED, "assume-unchanged"),
+    (CACHED, "skip-worktree"),
+])
+def test_loadable_or_tracked_bytecode_stays_dirty(runtime, copy, name, index):
+    without_user_excludes(copy)
+    path = copy / name
+    path.parent.mkdir(exist_ok=True)
+    if index:
+        path.write_bytes(b"\0tracked")
+        commit(copy, "track bytecode")
+        if index != "tracked":
+            git(copy, "update-index", f"--{index}", "--", name)
+    path.write_bytes(b"\0changed")
+    code, result = build(runtime, copy)
+    assert code == 1 and result["error_code"] == "dirty-worktree" and result["paths"] == [name], result
+    assert f"dirty-worktree: {name}" in verify(runtime, copy)[1]["statements"][0]["errors"]
 
 
 def naive_red_time(repo: Path) -> None:
@@ -423,6 +463,7 @@ CONTENT_EDITS = {
     "reversed-integration": lambda data: data["predicate"]["integration"].update(started_at=LATER),
     "failed-integration": lambda data: data["predicate"]["integration"].update(exit_code=1),
     "uncovered-requirement": lambda data: entry(data).update(requirements=[]),
+    "undeclared-deferred-review": lambda data: entry(data).update(review="deferred"),
     "unknown-requirement": lambda data: entry(data)["requirements"].append("REQ-999"),
     "removed-section": lambda data: data["predicate"]["sections"].pop(SECTION),
     "unknown-section": lambda data: data["predicate"]["sections"].update({"section-99-extra": entry(data)}),
@@ -467,6 +508,7 @@ SOURCE_EDITS = {
     ("deeply-nested-statement", "invalid-statement: nested deeper than"),
     ("edited-receipt", "record-digest-mismatch"),
     ("uncovered-requirement", "uncovered-requirement: REQ-001"),
+    ("undeclared-deferred-review", f"uncovered-deferred-review: {SECTION}"),
     ("added-requirement", "record-digest-mismatch"),
     ("removed-section", f"unbuilt-section: {SECTION}"),
     ("linked-statement", "invalid-statement: not a regular file"),
@@ -523,3 +565,19 @@ def test_documented_attestation_commands_parse(runtime, capsys):
     codes = {*re.findall(r'(?:_refuse|EvidenceError)\("([a-z-]+)"', source), *re.findall(r'f?"([a-z]+(?:-[a-z]+)+): ', source)}
     assert {"not-git", "tree-mismatch", "invalid-red", "subject-mismatch", "recollect-skipped"} <= codes, codes
     assert [code for code in sorted(codes) if f"`{code}`" not in doc] == []
+
+
+@pytest.mark.parametrize(("rulings", "change", "uncovered"), [
+    (f"Reviewed: {SECTION}. No findings.", {}, []),
+    ("No findings.", {}, [SECTION]),
+    (f"No findings. Reviewed: {SECTION}.", {}, [SECTION]),
+    (f"Reviewed: {SECTION}. No findings.", {"reviewed": False, "model": None}, [SECTION]),
+    (f"Reviewed: {SECTION}. No findings.", {"recorded_at": "2000-01-01T00:00:00+00:00"}, [SECTION]),
+])
+def test_deferred_reviews_need_finish_rulings_that_declare_them(runtime, attested, rulings, change, uncovered):
+    """A deferred section had no fresh review, so only the Finish rulings, saved after its record by a review that
+    ran, can cover it by declaring it right after the model."""
+    data = statement(attested)
+    entry(data)["review"] = "deferred"
+    data["predicate"]["finish_review"].update(rulings=rulings, **change)
+    assert runtime.attestation.statement_errors(data) == [f"uncovered-deferred-review: {name}" for name in uncovered]

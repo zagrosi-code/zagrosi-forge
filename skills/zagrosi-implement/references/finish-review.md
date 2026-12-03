@@ -6,7 +6,9 @@ Section reviews cannot see how sections interact. Once the integration receipt
 is current, and before the final postflight, review the whole change once.
 Skip it for a plan with one section whose fresh-context review saw the final
 diff, and save `Not reviewed: one section, reviewed fresh` and that section's
-deferrals as its rulings.
+deferrals as its rulings. Never skip it when a section's review status is
+`deferred`, as at `lean` with several sections: this review replaces their
+fresh reviews.
 
 `status` reports `whole_change_review.state` from saved events: `due` before
 any, `fixing` once findings are saved, `done` once rulings are saved;
@@ -76,6 +78,7 @@ Give the reviewer:
 
 - the original request
 - the plan contract with its `REQ-*` list
+- the contracts of `deferred` sections, which no section review saw
 - material deviations recorded with sections
 - the saved diff, the new-file list and any edits left out
 - the checks run, with results
@@ -144,6 +147,13 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-
 - With no findings, the rulings are `No findings.`
 - If the review did not run, write `Not reviewed: {reason}` in place of the model and rulings.
 - Either way, add the deferrals that section records' notes keep.
+- When `whole_change_review.deferred_sections` lists sections, start the
+  rulings with `Reviewed: ` and each of them, comma-separated, such as
+  `{model}: Reviewed: section-01-api, section-02-ui. No findings.` The final
+  postflight's `whole-change-review` gate and the attestation count only that
+  declaration, holding nothing but section IDs, in the latest rulings, and fail
+  until rulings from a review that ran after the deferred records list each; a
+  section named elsewhere, or under `Not reviewed`, stays uncovered.
 
 Give each blocking flag you keep a reason before the final postflight:
 

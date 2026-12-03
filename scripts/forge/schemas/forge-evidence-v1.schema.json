@@ -191,7 +191,8 @@
         "review": {
           "enum": [
             "pass",
-            "fixed"
+            "fixed",
+            "deferred"
           ]
         },
         "recorded_at": {

@@ -12,12 +12,10 @@ import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import subprocess
-import tempfile
 from typing import Any
 
-from . import markdown, mutable_inputs, output, sections, state_first, storage, verification
+from . import diffs, integrity, markdown, mutable_inputs, output, sections, state_first, storage, verification
 from .command_args import command
 
 MODE = "direct"
@@ -91,9 +89,8 @@ def _path_risks(path: str) -> list[str]:
     return sorted({*sections.risk_terms(words), *_contract_terms(words)})
 
 
-def _git(target: Path, *args: str, index: Path | None = None, codes: tuple[int, ...] = (0,),
+def _git(target: Path, *args: str, env: dict[str, str] | None = None, codes: tuple[int, ...] = (0,),
          stdin: str | None = None) -> str:
-    env = {**os.environ, "GIT_INDEX_FILE": str(index)} if index else None
     result = subprocess.run(["git", *args], cwd=target, input=stdin, capture_output=True, encoding="utf-8",
                             errors="surrogateescape", env=env, timeout=120)
     if result.returncode not in codes:
@@ -115,15 +112,14 @@ def _own_files(planning_dir: Path, target: Path) -> list[str]:
 
 
 def tree(planning_dir: Path, target: Path) -> str:
-    """The working tree without this record's own files, as a Git tree object built in a scratch index; the real
-    index, refs and files stay untouched."""
-    index = Path(target, _git(target, "rev-parse", "--git-path", "index").strip())
-    with tempfile.TemporaryDirectory() as scratch:
-        copy = Path(scratch) / "index"
-        if index.is_file():
-            shutil.copy2(index, copy)  # Its timestamp keeps Git's recheck of same-second edits.
-        _git(target, "add", "--all", "--", ".", *_own_files(planning_dir, target), index=copy)
-        return _git(target, "write-tree", index=copy).strip()
+    """The working tree without this record's own files, as a Git tree object built in a scratch index that reads
+    the files Git would skip; the real index, refs and files stay untouched. Hidden tests or config are refused."""
+    if hidden := integrity.hidden_checks(target):
+        raise ValueError("Git skips reading test or config files, so Direct cannot measure them; first run: "
+                         + "; ".join(command for *_, command in hidden))
+    with diffs.revealed_index(target) as env:
+        _git(target, "add", "--all", "--", ".", *_own_files(planning_dir, target), env=env)
+        return _git(target, "write-tree", env=env).strip()
 
 
 def _diff(planning_dir: Path, target: Path, base: str, current: str, *options: str) -> str:
