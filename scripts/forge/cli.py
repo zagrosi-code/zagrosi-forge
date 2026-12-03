@@ -301,7 +301,9 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--file", action="append", dest="files_changed", default=[])
     p.add_argument("--test-file", action="append", dest="test_files", default=[])
     p.add_argument("--review-artifact", action="append", dest="review_artifacts", default=[])
-    p.add_argument("--review-status", choices=["pass", "fixed", "blocked"])
+    p.add_argument("--review-status", choices=["pass", "fixed", _policy.DEFERRED_REVIEW, "blocked"],
+                   help=f"{_policy.DEFERRED_REVIEW}: a lean plan with several sections leaves this section's fresh "
+                        "review to the whole-change review.")
     p.add_argument("--model", action="append", help="The model that wrote the section: the ID the host reports, else the model passed, else host default; repeat for each.")
     p.add_argument("--review-model", action="append", help="The section reviewer's model: the ID the host reports, else the model passed, else host default; repeat for each.")
     p.add_argument("--evidence-row", action="append", dest="evidence_rows", default=[], help="Detached canonical evidence binding as lower_snake_name=path.")
@@ -736,10 +738,12 @@ def build_parser() -> argparse.ArgumentParser:
     add_sealed_commands(sub)
     add_debug_commands(sub)
     add_utility_commands(sub)
+    from .hooks import add_commands as add_hook_commands
     from .section_groups import add_commands as add_section_groups
     add_delivery_commands(sub, invoke_command)
     add_team_commands(sub, invoke_command)
     add_section_groups(sub, invoke_command)
+    add_hook_commands(sub, invoke_command)
     return parser
 
 

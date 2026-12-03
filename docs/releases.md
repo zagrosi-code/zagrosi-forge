@@ -12,6 +12,30 @@
 
 No model trials were run for this release.
 
+## 0.7.29 — opt-in project hooks
+
+- New `hooks install --host claude|codex --planning-dir <run> [--stop-gate] [--dry-run]` writes Forge's [project hooks](../skills/zagrosi-forge/references/hooks.md) into `.claude/settings.json` or `.codex/hooks.json`. Other settings and hooks stay as they were, a reinstall replaces only Forge's entries, and `--dry-run` prints the exact file without writing it. `hooks uninstall` removes only Forge's entries. Install refuses user configuration, a symbolic link anywhere on the settings path, a folder without a Forge run and unreadable files. The plugins still ship no hooks.
+- Each hook runs the helper, which answers from the run's records:
+  - **Permission** (`PermissionRequest`): allows exactly `python3 "<plugin_root>/scripts/zagrosi_skills.py"` followed by `status`, `next-section`, `team status` or `resume`, matched word for word. Any metacharacter, expansion, chaining, redirection or other subcommand gets no decision.
+  - **Compaction brief** (`SessionStart` after compaction): section, stage, next action, owned files and open rulings, unproven sections included, in at most 4,000 characters. The new read-only `resume --planning-dir` command prints the same brief.
+  - **Scope line** (`UserPromptSubmit`): the active section and its owned files, and whether it is unproven until the user rules.
+  - **Stop gate** (opt-in): blocks a stop once while a section is unrecorded, a receipt is stale, the final integration receipt is missing or the whole-change rulings don't yet declare each deferred section, and names the exact postflight command. Blocked and disputed sections wait for the user's ruling, so they never block; a one-line warning names them.
+- Only the Stop gate blocks. Without a run, hooks print nothing. On errors they exit 1, which both hosts report without blocking, including when Forge has moved and the helper is gone.
+- `hooks self-test` runs every installed entry with sample events and compares its answers with what Forge computes from the same records. It refuses entries whose run is gone.
+- Shorter `commands` summaries keep the catalog under its size cap; `hooks` and `resume` are listed in `--help`.
+
+No model trials were run for this release.
+
+## 0.7.28 — one fresh review per lean run
+
+- At `lean`, a plan with several sections records each section with review status `deferred` instead of starting a fresh-context section review; the [whole-change review](../skills/zagrosi-implement/references/finish-review.md) at Finish replaces those reviews, never skips, and also receives the deferred sections' contracts. An N-section lean run now starts one fresh reviewer instead of N + 1. A one-section lean run keeps the [lean route](../skills/zagrosi-forge/references/lean-route.md)'s single fresh review, and `standard` and `deep` keep their section reviews.
+- `implement-record-section --review-status deferred` is refused as `review-not-deferrable` at `standard` or `deep` and for a one-section plan, and as `deferred-review-model` with `--review-model`, since no section reviewer ran. A deferred section still unlocks its successors, and on a lean plan with several sections the returned record command already says `deferred` and asks for no reviewer model.
+- Fail closed: once a recorded section is deferred, the final implement postflight adds a `whole-change-review` gate that fails until the latest `Whole-change rulings:`, saved after the deferred records by a review that ran, declare every deferred section right after the reviewer's model, as `{model}: Reviewed: section-01-api, section-02-ui. {rulings}`. Only that declaration counts, and only when it holds nothing but section IDs: missing rulings, findings without rulings, `Not reviewed` rulings, a section named anywhere else, even as not reviewed, a declaration that skips a section or names only a longer section ID, and rulings saved before a section's record all fail it and list `uncovered_sections`. A [blocked or disputed](../skills/zagrosi-implement/references/verification.md#blocked-or-disputed) section is never covered: the gate runs only once every section is recorded, so it never meets `unproven-sections`, and rulings saved before a reopened section's record miss it. `status` lists `whole_change_review.deferred_sections` and `uncovered_sections`, and its next action names the sections the rulings still miss. Runs without deferred sections get no new gate.
+- [Attestations](attestations.md) accept the `deferred` review verdict: the evidence schema allows it, and `attest-build` and `attest-verify` report `uncovered-deferred-review` for a deferred section the statement's Finish rulings do not cover by the same rule.
+- No cheaper reviewer tier: [model tiers](../skills/zagrosi-forge/references/providers.md#model-tiers) are unchanged, so the whole-change review stays on the most capable one.
+
+No model trials were run for this release.
+
 ## 0.7.27 — differential check for behavior-preserving cleanup
 
 - New `differential-check` helper command. It runs the probes declared in `{planning_dir}/differential-probes.json` on the base and on the change and compares canonicalized results. The base is the merge base with `--base`, by default the default branch; an unchanged tree is refused as proving nothing, and so is a default branch that already holds commits made since implement-setup. Both sides are copies made the way the mutation gate makes them, secrets dropped unless kept with `--keep-env`; in the base copy every path the change touched returns to the base commit. Plan text never runs unseen: the first call lists every probe in full, every example input included, and returns `next_command` with `--approve` and the probes' digest; probes too large to list in full are refused.
