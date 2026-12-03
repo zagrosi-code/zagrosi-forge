@@ -1,5 +1,22 @@
 # Releases
 
+## 0.7.5 — debug route
+
+- New [`zagrosi-debug`](../skills/zagrosi-debug/SKILL.md) skill. Forge routes a bug, failing test, crash or regression whose cause is unknown to it: no fix without a proven root cause. A known cause still goes to Plan.
+- New `debug-record` command keeps `implementation/debug.json` beside the plan records, so a case survives session breaks:
+  - a symptom with a captured failing reproduction; it can be corrected while it is the case's only entry, and after that only the user redefines it
+  - ranked hypotheses, each with a falsifier
+  - append-only evidence that supports or refutes them, with captured runs when a command is given
+  - a root cause that cites its evidence, required before any fix or lesson
+  - fixes that pass only when their captured check and the symptom's reproduction both exit 0
+
+  A command that cannot start is refused, never recorded. Entries form a digest chain with a saved head, so an edited, reordered or removed entry is refused.
+- After three failed fixes, Forge refuses another until an escalation records its route: question the design, use a stronger model, or ask the user.
+- A lesson records what would have caught the bug and when it applies, the hook for a future learning loop.
+- `status` shows the case. Its next action leads when the planning directory has no plan, while the cause is unknown, or when fixes must stop.
+- Receipts ignore `implementation/debug.json` and its lock, so debug entries never stale them.
+- Doctor, Codex install verification and native trials expect seven skills.
+
 ## 0.7.4 — whole-change review at Finish
 
 - For ordinary plans, Implement's Finish runs one [whole-change review](../skills/zagrosi-implement/references/finish-review.md) once the integration receipt is current, before the final postflight. A fresh-context reviewer, on the most capable model the host lets you choose, receives:

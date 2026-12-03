@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from forge_test_helpers import (
     ROOT,
+    load_zagrosi_module,
     run_cmd,
 )
 
@@ -134,6 +136,7 @@ def test_every_skill_resolves_plugin_root() -> None:
 REVIEWER = ROOT / "agents" / "forge-reviewer.md"
 USER_TESTER = ROOT / "agents" / "forge-user-tester.md"
 USER_TEST_SKILL = ROOT / "skills" / "zagrosi-usertest" / "SKILL.md"
+DEBUG_SKILL = ROOT / "skills" / "zagrosi-debug" / "SKILL.md"
 
 
 def agent_fields(path: Path) -> tuple[dict[str, str], str]:
@@ -269,7 +272,7 @@ def test_claude_code_runs_delegated_agents_in_the_foreground() -> None:
         assert phrase in rule, phrase
     for path in ("zagrosi-implement/SKILL.md", "zagrosi-cleanup/SKILL.md", "zagrosi-plan/references/research.md",
                  "zagrosi-implement/references/state-first.md", "zagrosi-implement/references/finish-review.md",
-                 "zagrosi-usertest/SKILL.md"):
+                 "zagrosi-usertest/SKILL.md", "zagrosi-debug/SKILL.md"):
         text, link = delegation_text(path)
         assert f"In Claude Code, run {link} in the foreground when offered." in text, path
     text, link = delegation_text("zagrosi-implement/references/compatibility.md")
@@ -315,3 +318,34 @@ def test_skills_preapprove_only_safe_helper_commands() -> None:
         rules = re.findall(r"^  - (.+)$", frontmatter.split("allowed-tools:", 1)[1], re.MULTILINE)
         assert rules == expected, skill
         assert 'python3 "{plugin_root}/scripts/zagrosi_skills.py"' in body, skill
+
+
+def test_debug_skill_records_each_step_with_the_real_parser() -> None:
+    parser = load_zagrosi_module().cli.build_parser()
+    _, body = skill_parts(DEBUG_SKILL)
+    kinds = ("symptom", "hypothesis", "evidence", "cause", "fix", "escalation", "lesson")
+    recorded = set()
+    for line in (line for line in body.splitlines() if " debug-record " in line):
+        argv = shlex.split(line)
+        assert argv[:2] == ["python3", "{plugin_root}/scripts/zagrosi_skills.py"], line
+        args = parser.parse_args(argv[2:])
+        assert args.handler == ("debugging", "debug_record") and args.planning_dir == "{planning_dir}", line
+        recorded.update(kind for kind in kinds if getattr(args, kind) is not None)
+    assert recorded == set(kinds)
+    text = " ".join(body.split())
+    # Reproduce, bisect, prove the cause, then fix through Implement's receipts and whole-change review.
+    steps = ("`--symptom`", "`implement-progress --stage red`", "git bisect run", "Record `--cause`",
+             "`implement-verify`", "[whole-change review](../zagrosi-implement/references/finish-review.md)")
+    assert [text.index(step) for step in steps] == sorted(text.index(step) for step in steps)
+    for target in re.findall(r"\]\(([^)#]+)", body):
+        assert target.startswith("https:") or (DEBUG_SKILL.parent / target).exists(), target
+
+
+def test_forge_routes_unknown_causes_to_debug() -> None:
+    _, router = skill_parts(ROOT / "skills/zagrosi-forge/SKILL.md")
+    rows = [line for line in router.splitlines() if line.startswith("| ")]
+    debug = next(row for row in rows if "[Debug](../zagrosi-debug/SKILL.md)" in row)
+    plan = next(row for row in rows if "then Implement" in row)
+    assert "unknown" in debug and "known cause" in plan
+    triage = " ".join(USER_TEST_SKILL.read_text().split()).split("## Triage and fix", 1)[1]
+    assert "](../zagrosi-debug/SKILL.md)" in triage.split("## Report", 1)[0]
