@@ -13,6 +13,15 @@ from .command_args import command
 WHOLE_CHANGE_REVIEW = "run the whole-change review unless its rulings are newer than the integration receipt"
 
 
+def _integration_argv(planning_dir: Path) -> list[str]:
+    from .verification import integration_argv
+
+    try:
+        return integration_argv(planning_dir)
+    except ValueError:
+        return ["<command>", "<argument>"]
+
+
 def implementation_profile(planning_dir: Path, profile: str | None = None) -> str:
     if profile is not None:
         return profile
@@ -90,7 +99,7 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
                                       "integration receipt, then summarize")
         else:
             commands["verify_integration"] = command("implement-verify", "--planning-dir", str(planning_dir),
-                                                     "--target-dir", target, "--", "<command>", "<argument>")
+                                                     "--target-dir", target, "--", *_integration_argv(planning_dir))
             payload["next_action"] = ("capture the authorized full test command once with implement-verify, "
                                       f"{WHOLE_CHANGE_REVIEW}, then postflight; an unchanged receipt is reused")
     return payload

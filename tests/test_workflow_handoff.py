@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, declare_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -28,6 +28,7 @@ def test_completed_handoff_reuses_fresh_receipt(tmp_path, capsys, monkeypatch, d
              "--target-dir", str(target), "--depth", depth, "--flight", "off")
     code, payload = invoke(forge, capsys, *setup)
     assert code == 0, payload
+    declare_test_command(planning, sys.executable, "-c", "pass")
     code, receipt = invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning),
                            "--target-dir", str(target), "--section", SECTION, "--integration",
                            "--", sys.executable, "-c", "pass")
@@ -76,6 +77,18 @@ def test_missing_or_invalid_receipt_requests_verification(tmp_path, receipt):
         path.write_text(receipt)
     result = forge.actions.implementation_commands(planning, target_dir=target)
     assert not result["integration_verification"]["success"]
+    assert result["commands"]["verify_integration"][-5:] == ["--", "uv", "run", "pytest", "tests/test_labels.py"]
+
+
+@pytest.mark.parametrize("declared", ['pytest "unterminated', "cd web && npm run test"])
+def test_unbindable_test_command_keeps_integration_placeholders(tmp_path, declared):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = make_plan(tmp_path / "plan")
+    index = planning / "sections/index.md"
+    index.write_text(index.read_text().replace("uv run pytest tests/test_labels.py", declared))
+    target = tmp_path / "repo"
+    target.mkdir()
+    result = forge.actions.implementation_commands(planning, target_dir=target)
     assert result["commands"]["verify_integration"][-3:] == ["--", "<command>", "<argument>"]
 
 

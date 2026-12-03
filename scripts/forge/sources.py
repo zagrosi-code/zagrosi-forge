@@ -20,7 +20,7 @@ TEST_MANIFEST = {
     "conftest.py": "9f1b02cc0a03711973ecdcc58eaaea58297a617c64e271fbda994571a9ad236a",
     "detached_test_support.py": "5deabb6b1dadbc155d450981e2836e730574f41f83e3feb53d7d462681467295",
     "fault_injection_support.py": "bf24273c5df0101b18d9f4f21147fde69211da35ecda2c7830c6f8c35017bad6",
-    "forge_test_helpers.py": "b6f327014ff4a1f52ec2eb73dadd4e523d1ffd1260077438b36451cd386c56bb",
+    "forge_test_helpers.py": "91c68583bd469f59b7d8559ee0ae96f4099cf1dd0719d62a212d8e5122ed84af",
     "runtime_support.py": "1317eecfdb7a424b0cecefe808dce719b9d2a102a30360ef813e049f16751699",
     "test_acceptance_journeys.py": "03a853b408e8171736947aaa5b2c5ae2751d808783f55ba331fc4d4b8a2985f2",
     "test_adapter_loading.py": "d8c4086464c3cd401caa2d6887b6f4ebbb44d863620f02086507d90da60a8b7c",
@@ -156,12 +156,12 @@ TEST_MANIFEST = {
     "test_verification_diagnostics.py": "4be1f230788e533995d86604ebe310be66bb6ab1fd4d99d22086e9fa7f8d6eed",
     "test_verification_history.py": "7ffa2aa865845bc664403b94d0d4f699bfd213ca64ca08e6b9150f06461e5893",
     "test_verification_preparation.py": "9eab45ea6a4ecf91bb4fbcd63e8a986f83b5cb5a487ad6ab3db4b44be6d75241",
-    "test_verification_receipts.py": "3e215bc3a73326c3db49a3d58f926548d2a98a0da15769e9b4a21ddd5e9448ed",
+    "test_verification_receipts.py": "f5172b8934a73db53427f33494b7325fed5cce4fbba3f14353b6c1611ae81bd8",
     "test_verification_repositories.py": "f3b16d6c3a8a41eb4876dafe542e8d6a0e56c8e8cf33f6b93929765bfd3cd603",
     "test_verification_symlinks.py": "c722812b7b97b365765a0e33789d3c0c767ae6d2faf9785741fce66dbbb0a3a2",
     "test_workflow_admission.py": "a02a13a709a13c8553891a8431a0b7c11063cf72d9bb321f397d5e121b111cba",
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
-    "test_workflow_handoff.py": "11659872b1b2ca6a2a158aff237dff110423b0f6522bc399d7922152049c2683",
+    "test_workflow_handoff.py": "f249c55ed0a2ff773db7a12123079c822209734abc7c9a778a5a99af344356b6",
     "test_workflow_sequences.py": "7a9fd3be2278fc3f3f97739aa438cf73380fc92261ca42fa59a4d8dd72353672",
     "test_zagrosi_skills.py": "f555d24a0d2619743ebb69e8cb1914ca67bd07eddc056c46aa6da980ac8a1adb"
 }
