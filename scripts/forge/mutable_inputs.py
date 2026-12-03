@@ -308,7 +308,7 @@ def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
     records.update(planning_dir / "implementation" / name for name in (
         "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",
         "deep_implement_state.json", "forge-progress.json", "forge-progress.json.lock", ".mutable-state.lock",
-        "provenance.json",
+        "debug.json", "debug.json.lock", "provenance.json",
     ))
     records.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
     records.update(planning_dir / name for name in (
