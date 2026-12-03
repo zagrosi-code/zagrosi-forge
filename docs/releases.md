@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.5 — bounded elicitation and decision logs
+## 0.7.11 — bounded elicitation and decision logs
 
 - Project and Plan settle open choices in one short round, following a shared [elicitation guide](../skills/zagrosi-forge/references/elicitation.md) that replaces Project's six-line interview note:
   - Each open choice is triaged by reversibility. A `reversible` choice is decided and logged; a `costly` or `irreversible` one is asked.
@@ -17,6 +17,72 @@
 - `decision_findings` in `scripts/forge/decisions.py` accepts any records, so other routes can apply the same check. A route without requirement IDs passes `None`.
 
 No model trials were run for this release.
+
+## 0.7.9 — opt-in Direct route
+
+- [Direct](../skills/zagrosi-implement/references/direct.md) runs a small change as one record: `status.json` with mode `direct` beside `notes.md`, with no plan contract, `sections/index.md` or per-section postflight. `direct --stage start` refuses, naming each reason, unless the target is a Git work tree with one owner and the request names no risk trigger (such as auth, payments, migration or a public interface), `risk:` tag, REQ ID, schema or public contract, camelCase names included.
+- Its stages leave red-to-green proof:
+  - `red` must fail, and a command that cannot run (exit 126 or 127) does not count.
+  - `baseline` covers a behavior-preserving change.
+  - `green` reruns a red, or the baseline, on a tree changed since that red ran. Every red needs a passing green that reran it.
+  - `integration` follows a passing green for every red, or for the baseline, on a change since start. It runs the full suite and saves the whole change, new files included, as `implementation/code_review/whole-change.diff`.
+  - `review` saves one [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s rulings, or `Not reviewed` with the reason, against a current integration run.
+
+  Each capture binds the tree it ran on.
+- Every stage measures scope since start: at most 100 changed lines, no changed path that names a risk word (camelCase names included) and no binary change, which Git cannot count or show to the review. Edits made before start never count, and Git never reads Direct's own files.
+- Past that, `direct --stage convert` turns the folder into a [state-first](../skills/zagrosi-implement/references/state-first.md) plan in place. The work becomes `section-01-direct` with its red, baseline and green. The section is done only if green passed on the current tree, and a risk-word path adds a `risk:` tag. `implementation/direct-record.json` keeps the Direct record.
+- `status` and `next-section` resume from the record and name the next command; `status` also shows any open debug case. `postflight` grades the record. Other setup, progress and verify commands refuse it by name with `direct-route`. Commands now route by the record's `mode` key.
+- The router names Direct's criteria in one line when a change meets them, and keeps the default route unless the user opts in.
+- `tools/trial_matrix.py compare --direct` adds a Direct arm beside current lean and plain on the `summary` and `retry-queue` cases. The arm's prompt starts Direct with the case request, and its verdict counts only a Direct record or one converted from Direct. Direct stays opt-in until a run meets the [default bar](../examples/evals/coding/README.md#direct-arm).
+
+No model trials were run for this release.
+## 0.7.8 — release gate covers skill-linked docs
+
+- The release check (`tools/sync_release.py --check --base`) now asks for a new version when a change reaches files that agents and skills load through relative Markdown links, not only `agents/`, `skills/` and `scripts/`. Before, a fix to `docs/delivery.md`, which the Forge router links, shipped under the old version, so Claude Code installs kept the stale copy.
+  - Links in `docs/` Markdown are followed further; a linked README, example or other file counts but is not followed.
+  - Links at the base count too, so deleting a linked doc needs a release even while its link dangles.
+  - Links are read with Forge's own link grammar: angle brackets, titles and percent-encoding. URLs and anchors are ignored.
+- On this repository the gate now covers `docs/build-measurements.md`, `docs/collaboration.md`, `docs/delivery.md`, `docs/delivery-artifacts.md`, `docs/required-checks.md`, `docs/section-groups.md` and `examples/release-handoff/README.md`. `docs/releases.md` and `README.md` stay outside it.
+
+No model trials were run for this release.
+
+## 0.7.7 — sturdier whole-change review
+
+- The helpers read the [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s saved progress. `status` reports `whole_change_review.state`, with the saved findings and rulings as `whole_change_review.notes`:
+  - `due` before anything is saved
+  - `fixing` once the findings are saved, each marked confirmed or disputed, which now happens before any fix
+  - `done` once the rulings are saved
+  - `unreadable` when the progress file cannot be read, naming it for repair
+
+  Saved rulings end the review for the plan, even when a capture ran after them, so a resumed session only captures integration if needed and runs postflight. With findings but no rulings, a resumed session finishes their fix wave instead of reviewing again, and captures again only when its fixes changed files since the current receipt.
+- Implement setup saves the commit it started from, with its branch and `git status --porcelain` lines, when it creates the implementation state; `status` reports them as `whole_change_review.start`. A malformed saved start is ignored and reported as `start_error`. Plans set up earlier have no saved start and diff from the commit the work started on. The whole-change diff runs from the start commit within the target directory, or from the empty tree in a repository without commits, or from the parent of the earliest plan commit the start already contains. Dirty paths holding no owned file are left out, and the rest are named to the reviewer. After merging, pulling or rebasing the branch the work merges into, the diff runs from its merge base with `HEAD` when the start commit precedes it, unless plan commits already landed there. Fetching uses that branch's remote copy, never a feature branch's own, and a failed fetch falls back to its remote-tracking branch, or to the local branch without a remote.
+- The fix wave never edits plan or section files, because that stales their records. Under team coordination, a fix in a file no section owns expands the reservation first. Such a fix records its failing check under the last section and is named to the re-reviewer and in the rulings. A revert waits for any running capture. When a verification allowance cannot cover the next capture, confirmed defects are deferred, or the user is asked to extend it for a revert.
+- A packet-only review above the 256 KiB cap is split by responsibility and still counts as one review. When the user asks for two providers, both review once, their results merge before fixing, and the host's model re-reviews the fixes.
+- Section records take every justified review deferral as one `--notes` string, and the whole-change rulings carry them, including `Not reviewed` ones.
+
+## 0.7.6 — exact Git paths and handoff routing
+
+- `patch-scope` and `implementation-drift` read Git's changed-file lists with `-z`, so non-ASCII, spaced and quoted names reach ownership checks exactly as Git stores them. Each byte of invalid UTF-8 or of a control character, such as a newline or a terminal escape, comes back as `\xNN` text and a backslash as `\\`, so names never print raw and two names never read alike. Before, an owned `src/café.py` came back C-quoted as `"src/caf\303\251.py"`: out of scope, with the owned path reported missing. `--diff-file` also decodes Git's quoting and reads spaced names whole from `diff --git`, `+++` and `rename to`/`copy to` header lines.
+- Only an argv that selects `implement-evidence-handoff` must match the handoff's exact shape. Before, any argument equal to that name, such as `status --path implement-evidence-handoff`, exited 2 with no output. Global options and `--` still select the handoff, so those forms stay refused.
+
+No model trials were run for this release.
+
+## 0.7.5 — debug route
+
+- New [`zagrosi-debug`](../skills/zagrosi-debug/SKILL.md) skill. Forge routes a bug, failing test, crash or regression whose cause is unknown to it: no fix without a proven root cause. A known cause still goes to Plan.
+- New `debug-record` command keeps `implementation/debug.json` beside the plan records, so a case survives session breaks:
+  - a symptom with a captured failing reproduction; it can be corrected while it is the case's only entry, and after that only following an escalation routed to the user
+  - ranked hypotheses, each with a falsifier
+  - append-only evidence that supports or refutes them, with captured runs when a command is given
+  - a root cause that cites its evidence, required before any fix or lesson
+  - fixes that pass only when their captured check and the symptom's reproduction both exit 0; a later failed fix, such as one that broke a wider check, reopens the case
+
+  A command that cannot start is refused, never recorded. Entries form a digest chain with a saved head, so a hand-edited, reordered or removed entry is refused.
+- After three failed fixes, Forge refuses another until an escalation records its route: question the design, use a stronger model, or ask the user.
+- A lesson records what would have caught the bug and when it applies, the hook for a future learning loop.
+- `status` shows the case. Its next action leads when the planning directory has no plan, while the cause is unknown, or when fixes must stop. Forge routes an unresolved case back to Debug, so its fix is still recorded.
+- Receipts ignore `implementation/debug.json` and its lock, so debug entries never stale them.
+- Doctor, Codex install verification and native trials expect seven skills.
 
 ## 0.7.4 — whole-change review at Finish
 

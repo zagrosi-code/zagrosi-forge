@@ -24,8 +24,8 @@ Use the least process that preserves correctness. Apply the all-depth
 [engineering standard](references/engineering.md). Keep control flow readable,
 reuse shared behavior with its caller contracts, and measure performance claims.
 Use the admitted plan's depth as `{depth}` throughout. Require `sections/index.md`; its parent is
-`planning_dir`; `target_dir` defaults to the repo. A state-first plan (`status.json`
-beside `plan.md`) follows [state-first](references/state-first.md) instead.
+`planning_dir`; `target_dir` defaults to the repo. A `status.json` follows its mode:
+[state-first](references/state-first.md) or [Direct](references/direct.md).
 
 Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
 folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code
@@ -90,7 +90,7 @@ authorization. Keep fresh evidence reusable and unfinished checks visible.
    variables in the host shell before invoking Forge, not after `--`.
    Give each capture a host command timeout above its `--timeout` (default 540 s;
    Claude Code's shell defaults to 120 s and allows 600 s in the foreground), or run
-   long captures, such as the full suite, in the background with a larger `--timeout`.
+   long captures in the background with a larger `--timeout`.
 5. Review correctness, security and cleanup against the original request and section.
    Challenge changed contracts with a concrete input, call sequence or failure
    path and a distinguishing check. Where the host supports fresh-context subagents,
@@ -107,7 +107,7 @@ authorization. Keep fresh evidence reusable and unfinished checks visible.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-record-section --sections-dir "{sections_dir}" --section "{section}" --review-status pass --verification-receipt "{receipt}" --depth "{depth}" --flight off
 ```
 
-Add applicable `--file`, `--test-file`, and `--commit`; use review status `fixed`
+Add applicable `--file`, `--test-file`, `--commit` and `--notes` with all deferrals; use review status `fixed`
 after fixes. Document material deviations. Follow user/repo commits; never bypass
 hooks. Do not push, open PRs, deploy, or watch without existing authorization.
 
