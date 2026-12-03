@@ -39,7 +39,8 @@ artifacts before creating new ones. Preserve unrelated work.
 | Starting point | Load |
 |---|---|
 | Several independent products or planning units | [Project](../zagrosi-project/SKILL.md), then each ready unit |
-| Feature, bug, or coherent change without an admitted plan | [Plan](../zagrosi-plan/SKILL.md), then Implement |
+| Bug, failing test, crash or regression whose cause is unknown, or an unresolved `debug` case in `status` | [Debug](../zagrosi-debug/SKILL.md); it fixes through Plan and Implement |
+| Feature, bug with a known cause, or coherent change without an admitted plan | [Plan](../zagrosi-plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../zagrosi-plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation | [Implement](../zagrosi-implement/SKILL.md); resume persisted progress |
 | Simplify a repository or remove accumulated bad code | [Cleanup](../zagrosi-cleanup/SKILL.md) |

@@ -16,7 +16,8 @@ from . import quality as _quality
 from . import storage as _storage
 
 
-SKILL_NAMES = ("zagrosi-forge", "zagrosi-project", "zagrosi-plan", "zagrosi-implement", "zagrosi-cleanup", "zagrosi-usertest")
+SKILL_NAMES = ("zagrosi-forge", "zagrosi-project", "zagrosi-plan", "zagrosi-implement", "zagrosi-cleanup", "zagrosi-usertest",
+               "zagrosi-debug")
 
 
 def metadata_object(path: Path, code: str, findings: list) -> dict:
