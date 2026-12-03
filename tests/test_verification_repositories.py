@@ -227,24 +227,29 @@ def test_bytecode_from_a_python_capture_keeps_its_git_receipt(workspace, capsys,
     assert forge.verification.integration_report(planning, target)["success"]
 
 
-@pytest.mark.parametrize(("name", "tracked", "observed"), [
-    ("stray.pyc", False, False),
-    ("package/__pycache__/module.cpython-312.pyc", False, False),
-    (".pytest_cache/v/cache/nodeids", False, False),
-    (".mypy_cache/3.12/source.meta.json", False, False),
-    (".ruff_cache/0.8.0/1234", False, False),
-    ("added.py", False, True),
-    ("tracked.pyc", True, True),
-    ("package/__pycache__/tracked.cpython-312.pyc", True, True),
+@pytest.mark.parametrize(("name", "index", "observed"), [
+    ("stray.pyc", None, False),
+    ("package/__pycache__/module.cpython-312.pyc", None, False),
+    (".pytest_cache/v/cache/nodeids", None, False),
+    (".mypy_cache/3.12/source.meta.json", None, False),
+    (".ruff_cache/0.8.0/1234", None, False),
+    ("added.py", None, True),
+    ("tracked.pyc", "tracked", True),
+    ("package/__pycache__/tracked.cpython-312.pyc", "tracked", True),
+    # Index flags hide edits from Git, not from receipts.
+    ("package/__pycache__/hidden.cpython-312.pyc", "assume-unchanged", True),
+    ("package/__pycache__/hidden.cpython-312.pyc", "skip-worktree", True),
 ])
-def test_git_inventory_skips_only_untracked_caches(workspace, capsys, name, tracked, observed):
+def test_git_inventory_skips_only_untracked_caches(workspace, capsys, name, index, observed):
     forge, planning, target = workspace
     ignoring_nothing(target)
     path = target / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    if tracked:
+    if index:
         path.write_bytes(b"\0tracked")
         git(target, "add", "--", name)
+        if index != "tracked":
+            git(target, "update-index", f"--{index}", "--", name)
     verify(workspace, capsys)
     path.write_bytes(b"\0changed")
     assert forge.verification.integration_report(planning, target)["success"] is not observed
