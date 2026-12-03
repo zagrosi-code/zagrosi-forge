@@ -199,8 +199,6 @@ def test_blocked_outcome_needs_a_reason_and_evidence(tmp_path, capsys):
         refused("outcome-evidence", "blocked", *args)
     refused("outcome-evidence", "disputed", "--reason", reason, "--requirement", "REQ-001", section="section-09-unknown")
     refused("outcome-unsupported", "started", "--reason", reason)
-    refused("outcome-unsupported", "blocked", "--reason", reason, "--requirement", "REQ-001",
-            "--implementation-root", str(tmp_path / "detached"))
 
     code, payload = outcome("blocked", "--reason", f" {reason} ", "--receipt", str(receipt))
     assert code == 0, payload
@@ -234,6 +232,17 @@ def test_blocked_outcome_needs_a_reason_and_evidence(tmp_path, capsys):
     code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-01-trim",
                         "--stage", "blocked", "--reason", reason, "--requirement", "REQ-001")
     assert (code, payload["error_code"]) == (1, "outcome-unsupported"), payload
+
+
+@DETACHED_POSIX_ONLY
+def test_detached_plans_refuse_outcomes(tmp_path, capsys):
+    run = cli(load_runtime(ROOT / "scripts/zagrosi_skills.py"), capsys)
+    planning = make_plan(tmp_path / "plan")
+    code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "blocked",
+                        "--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001",
+                        "--implementation-root", str(tmp_path / "detached"))
+    assert (code, payload["error_code"]) == (1, "outcome-unsupported"), payload
+    assert not (planning / "implementation").exists()
 
 
 def test_outcome_waits_for_compatibility_activation(tmp_path, capsys):
