@@ -22,13 +22,6 @@ def git(root, *args):
                     "-c", "commit.gpgSign=false", *args], cwd=root, check=True, capture_output=True)
 
 
-def cli(forge, capsys):
-    def invoke(*args):
-        code = forge.entrypoint.main(list(args))
-        return code, json.loads(capsys.readouterr().out)
-    return invoke
-
-
 @pytest.fixture(scope="module")
 def forge():
     return load_runtime(ROOT / "scripts/zagrosi_skills.py")
@@ -36,7 +29,10 @@ def forge():
 
 @pytest.fixture
 def run(forge, capsys):
-    return cli(forge, capsys)
+    def invoke(*args):
+        code = forge.entrypoint.main(list(args))
+        return code, json.loads(capsys.readouterr().out)
+    return invoke
 
 
 @pytest.fixture

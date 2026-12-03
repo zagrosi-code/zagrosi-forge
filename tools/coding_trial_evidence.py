@@ -147,7 +147,7 @@ def _forge_plan_md(marker: Path) -> bool:
 
 
 def _direct_record(marker: Path) -> bool:
-    """A Direct record is a status.json naming that mode, with no plan beside it."""
+    """A status.json marks a planning root only in Direct mode; a converted record is found by its plan.md."""
     try:
         record = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, ValueError):

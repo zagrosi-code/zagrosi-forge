@@ -53,7 +53,7 @@ For a small change, keep one compact section; do not split it into a project.
 Use `lean` unless the user requests `standard`/`deep` or material risk warrants
 more investigation. Explain a depth change briefly. Every depth preserves the
 same behavior, ownership, and verification obligations. [State-first](../zagrosi-implement/references/state-first.md)
-lean is opt-in: use it only when the user asks or `status.json` already exists.
+lean is opt-in: use it only when the user asks or a state-first `status.json` exists.
 [Direct](../zagrosi-implement/references/direct.md) is opt-in too. When a change
 meets all its criteria (about 100 changed lines or fewer; no public contract,
 schema, migration, auth or payments; one owner), say so in one line, naming each,
