@@ -267,6 +267,15 @@ _FILE_SUFFIXES = {"c", "cfg", "conf", "cpp", "cs", "css", "env", "go", "h", "htm
 _CUT_PAIR = re.compile(r"[\w.-]*(?:=\\?[\"']?|\\?[\"'][ \t]*:[ \t]*\\?[\"'])(?P<value>[^\s\"'\\=][^\s\"'\\]{7,})", re.ASCII)
 _CUT_TOKEN = re.compile(r"(?:(?=\S*[A-Za-z])(?=\S*[0-9])[A-Za-z0-9_+/-]{20,}=*|[\w-]*\.eyJ[\w-]{5,}\.[\w-]*)(?=\s|\Z)",
                         re.ASCII)
+# A tail that starts inside a key keeps none of its header, and none of its footer when the command stopped before
+# printing it: a partial first line, base64 lines behind one repeated prefix, then any footer. The first full line
+# needs 40+ characters that mix cases and digits, which hex digests and words alone on a line do not.
+_CUT_LINE_END = rf"[ \t]*+(?={_BREAK}|[\"'\\]|\Z)"
+_CUT_KEY = re.compile(
+    rf"(?:[^\r\n]*?[ \t])?[A-Za-z0-9+/=]*+{_BREAK}(?P<prefix>[^\r\n]{{0,64}}?)(?=[A-Za-z0-9+/=]*?[a-z])"
+    rf"(?=[A-Za-z0-9+/=]*?[A-Z])(?=[A-Za-z0-9+/=]*?[0-9])[A-Za-z0-9+/=]{{40,}}+{_CUT_LINE_END}"
+    rf"(?:{_BREAK}(?P=prefix)[A-Za-z0-9+/=]{{16,}}+{_CUT_LINE_END})*+"
+    rf"(?:(?:{_BREAK}(?P=prefix)[A-Za-z0-9+/=]++)?{_BREAK}(?P=prefix)[ \t]*+-----END {_LABEL})?")
 
 
 def _secret_name(name: str) -> bool:
@@ -331,6 +340,8 @@ def redact(text: str, *, cut: bool = False) -> str:
 
     `cut` says the text is a tail whose start the output limit removed.
     """
+    if cut and (key := _CUT_KEY.match(text)):
+        text = REDACTED + text[key.end():]
     for _ in range(4):
         previous = text
         for pattern, replacement in _SECRETS:

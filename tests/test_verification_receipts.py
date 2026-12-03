@@ -616,6 +616,25 @@ def test_redaction_catches_keys_cut_by_the_tail_limit(workspace, capsys):
     assert receipt["stderr_tail"] == "FAILED tests/test_keys.py::test_dump\n[REDACTED]\n"
 
 
+def test_redaction_takes_every_body_line_of_a_key_whose_header_the_tail_limit_cut(workspace, capsys):
+    redact = workspace[0].verification.redact
+    lines = [fake("MIIEvQ", "IBADAN", "B" * 50, "x9") for _ in range(60)]
+    escaped = "\\n".join(lines[:4])
+    assert redact(f'{escaped[9:]}", "client_email": "ci"}}', cut=True) == '[REDACTED]", "client_email": "ci"}'
+    prefixed = "".join(f"E   + {line}\n" for line in lines[:4])
+    assert redact(prefixed[3:] + "FAILED x\n", cut=True) == "[REDACTED]\nFAILED x\n"
+    for kept in ("98b98\n" + "3f6b188da6c472a71c122bfe60048d59fc698b98\n" * 3, "rupt\nKeyboardInterrupt\n"):
+        assert redact(kept, cut=True) == kept
+    # The command stopped before the footer, so the tail holds neither marker; or the footer stays behind a prefix.
+    stdout = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(lines) + "\n"
+    stderr = ("".join(f"E   + {line}\n" for line in lines) + "E   + 3Q==\nE   + -----END PRIVATE KEY-----\n"
+              "FAILED tests/test_keys.py::test_dump\n")
+    _, receipt = capture_files(workspace, capsys, stdout, stderr)
+    assert receipt["stdout_truncated"] is True and receipt["stderr_truncated"] is True
+    assert receipt["stdout_tail"] == "[REDACTED]\n"
+    assert receipt["stderr_tail"] == "[REDACTED]\nFAILED tests/test_keys.py::test_dump\n"
+
+
 def test_redaction_leaves_ordinary_output_alone_and_is_idempotent(workspace):
     redact = workspace[0].verification.redact
     ordinary = "\n".join([
