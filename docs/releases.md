@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.6 — sturdier whole-change review
+## 0.7.7 — sturdier whole-change review
 
 - The helpers read the [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s saved progress. `status` reports `whole_change_review.state`, with the saved findings and rulings as `whole_change_review.notes`:
   - `due` before anything is saved
@@ -13,6 +13,13 @@
 - The fix wave never edits plan or section files, because that stales their records. Under team coordination, a fix in a file no section owns expands the reservation first. Such a fix records its failing check under the last section and is named to the re-reviewer and in the rulings. A revert waits for any running capture. When a verification allowance cannot cover the next capture, confirmed defects are deferred, or the user is asked to extend it for a revert.
 - A packet-only review above the 256 KiB cap is split by responsibility and still counts as one review. When the user asks for two providers, both review once, their results merge before fixing, and the host's model re-reviews the fixes.
 - Section records take every justified review deferral as one `--notes` string, and the whole-change rulings carry them, including `Not reviewed` ones.
+
+## 0.7.6 — exact Git paths and handoff routing
+
+- `patch-scope` and `implementation-drift` read Git's changed-file lists with `-z`, so non-ASCII, spaced and quoted names reach ownership checks exactly as Git stores them. Each byte of invalid UTF-8 or of a control character, such as a newline or a terminal escape, comes back as `\xNN` text and a backslash as `\\`, so names never print raw and two names never read alike. Before, an owned `src/café.py` came back C-quoted as `"src/caf\303\251.py"`: out of scope, with the owned path reported missing. `--diff-file` also decodes Git's quoting and reads spaced names whole from `diff --git`, `+++` and `rename to`/`copy to` header lines.
+- Only an argv that selects `implement-evidence-handoff` must match the handoff's exact shape. Before, any argument equal to that name, such as `status --path implement-evidence-handoff`, exited 2 with no output. Global options and `--` still select the handoff, so those forms stay refused.
+
+No model trials were run for this release.
 
 ## 0.7.5 — debug route
 

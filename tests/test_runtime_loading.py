@@ -35,3 +35,21 @@ def test_fixture_patches_cannot_leak_between_runtimes(monkeypatch):
     first, second = load_runtime(SCRIPT), load_runtime(SCRIPT)
     monkeypatch.setattr(first.markdown, "requirement_ids", lambda text: ["patched"])
     assert second.markdown.requirement_ids("REQ-1") == ["REQ-1"]
+
+
+def test_handoff_name_as_option_value_runs_selected_command(tmp_path, monkeypatch, capsys):
+    entrypoint = load_entrypoint(SCRIPT)
+    monkeypatch.chdir(tmp_path)
+    assert entrypoint.main(["status", "--path", "implement-evidence-handoff"]) == 0
+    assert json.loads(capsys.readouterr().out)["success"]
+    # Global options and `--` still select the privileged handoff, so its exact shape still applies.
+    selector = ["--implementation-root", str(tmp_path / "root"), "--section", "S26"]
+    runtime = load_runtime(SCRIPT)
+    for main in (entrypoint.main, runtime.cli.main):  # the launcher and the runtime each guard the handoff
+        for prefix in (["--pretty"], ["--"]):
+            assert main([*prefix, "implement-evidence-handoff", *selector]) == 2
+            assert capsys.readouterr() == ("", "")
+    assert not (tmp_path / "root").exists()
+    # selects_handoff skips leading options, so no top-level option may take a value.
+    options = [action for action in runtime.cli.build_parser()._actions if action.option_strings]
+    assert options and all(action.nargs == 0 for action in options)
