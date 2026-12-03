@@ -1,6 +1,7 @@
 # Whole-change review
 
 Ordinary plans only; state-first and detached runs keep their own rules.
+[Direct](direct.md) follows this review but saves the diff and rulings with its own stages.
 Section reviews cannot see how sections interact. Once the integration receipt
 is current, and before the final postflight, review the whole change once.
 Skip it for a plan with one section whose fresh-context review saw the final
@@ -50,6 +51,20 @@ reviewer reads them whole. Without Git, give the reviewer the changed files whol
 Keep every review file, such as a packet or provider output, in that folder:
 receipts ignore it, and a file saved elsewhere in the target stales them.
 
+Then scan the same change for weakened checks, even when the review is skipped:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"
+```
+
+It flags skipped, focused, deleted or emptied tests, lost or loosened
+assertions, new suppressions, and lowered coverage or raised timeout limits
+since the work started: the commit the first `implement-setup` recorded, with
+any edits already uncommitted then. On `integrity-no-base`, or once the branch
+has merged or rebased onto newer upstream work, rerun with `--base` and the
+commit the saved diff starts from; the scan saves it. A base other than setup's
+adds a blocking `base-moved` flag, since the scan then skips part of the change.
+
 Give the reviewer:
 
 - the original request
@@ -57,16 +72,18 @@ Give the reviewer:
 - material deviations recorded with sections
 - the saved diff, the new-file list and any edits left out
 - the checks run, with results
+- the integrity scan's flags
 - a review focus you write: the section interactions and input classes no test exercises, named concretely
 
 Withhold your own claims that the change is correct or complete.
 
 ## Fix once
 
-Write `--result` and `--notes` values in your own words, free of quotation
-marks, apostrophes, `$` and backticks.
+Write `--result`, `--notes` and `--justify` values in your own words, free of
+quotation marks, apostrophes, `$` and backticks.
 
 1. Verify each finding against source and contracts, as in section review.
+   A flagged loosening the reviewer rejects is a finding.
    Ordinary plans save every finding, marked confirmed or disputed with
    evidence, under the last section before fixing anything (with none, go to
    the rulings):
@@ -120,6 +137,16 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-
 - With no findings, the rulings are `No findings.`
 - If the review did not run, write `Not reviewed: {reason}` in place of the model and rulings.
 - Either way, add the deferrals that section records' notes keep.
+
+Give each blocking flag you keep a reason before the final postflight:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}" --justify "{id}" '{reason}'
+```
+
+The postflight's `test-integrity` gate fails while a blocking flag lacks one;
+a reverted flag needs none. Report each justified flag and its reason with the
+Finish summary.
 
 Findings and rulings become `review` events in
 `implementation/forge-progress.json`. Report the rulings with the Finish summary.

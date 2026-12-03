@@ -168,9 +168,11 @@ def _capture_summary(result: dict) -> dict:
 
 def implement_verify(args) -> int:
     planning = storage.resolve_path(args.planning_dir)
-    from . import state_first
+    from . import direct, state_first
 
     journey = getattr(args, "journey", None)
+    if direct.active(planning):
+        return direct.redirect(planning)
     if state_first.active(planning):
         if journey is not None:
             return output.print_json({"success": False, "error": "Named acceptance journeys require a section contract."}, 1)

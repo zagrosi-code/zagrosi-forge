@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.9 — skill trigger evals
+## 0.7.13 — skill trigger evals
 
 - Every skill description now says when to use the skill and what it is not for, so a host picks Forge for features, fixes and plans and leaves typo fixes, one-line edits and questions alone. Implement shortens three sentences, keeping their rules, to stay under its 1,000-word budget.
 - [`evals/`](../evals) holds trigger cases for `claude plugin eval`: a new multi-file service should start the router, a pasted stack trace should start Debug, and a one-line typo fix in code should start no Forge skill. Run them with `--tag triggers`, as [the eval guide](../examples/evals/README.md#trigger-evals) shows.
@@ -9,6 +9,37 @@
 
 No model trials were run for this release: eval runs could not authenticate from the release session.
 
+## 0.7.10 — weakened-test integrity scan
+
+- New `integrity-scan` command lists what a change does to its own checks since the commit implementation started on:
+  - blocking: skip, xfail or focus markers added to test code; deleted or emptied test files; removed assertions, or exact ones replaced by truthiness checks; new lint or type suppressions such as `eslint-disable`, `@ts-ignore`, `# noqa`, `# type: ignore` and `as any`; lowered coverage floors or raised test timeouts in test configuration; executable configuration such as `jest.config.js` is scanned for suppressions too
+  - listed only: new `TODO`/`FIXME` lines and stubs
+
+  Content moved within or across files, staged or not, stays quiet, as do tightened thresholds, Markdown, markers quoted inside string literals, and assertions inside comments or strings. A marker counts as moved only with its line, and with the line below when it stands alone, as a decorator or a comment above code does; in its own hunk, code beside it may change. A test file renamed out of the suite, or to a name its runner skips, counts as deleted, and a commented-out assertion or limit as removed. Assertions cover xUnit, NUnit, GoogleTest, Catch2, Gomega, Kotest and FluentAssertions too. Each repeated line gets its own flag id. The scan reads Git with user diff settings neutralized, includes untracked files through a scratch index, and leaves out the planning folder and dependency folders such as `venv/` and `node_modules/`.
+- The first `implement-setup` on a Git target records `HEAD` as `base_commit`, and, when the tree already holds uncommitted edits, a tree snapshot of them as `base_tree`, built in a scratch index so neither the index nor the stash changes; resumed setups keep both. The scan diffs from the snapshot, so edits made before the work are not flagged; once Git prunes it, a blocking `snapshot-lost` flag says the scan fell back to the commit. `--base` sets the scan's base for plans that started earlier or branches that merged or rebased onto newer upstream work, and the scan saves it; a base that is not an ancestor of `HEAD` is refused, and one other than setup's adds a blocking `base-moved` flag.
+- The final implement postflight adds a required `test-integrity` gate while a base exists. It fails until each blocking flag is reverted or carries a reason saved with `integrity-scan --justify ID REASON`. Reasons live in `implementation/code_review/integrity.json`, which receipts ignore; a scan that saves drops those whose flag is gone. Plans without a base get no gate.
+- [Whole-change review](../skills/zagrosi-implement/references/finish-review.md) runs the scan after saving the diff, even when the review is skipped, and gives its flags to the reviewer; `forge-reviewer` rules on each.
+
+No model trials were run for this release.
+
+## 0.7.9 — opt-in Direct route
+
+- [Direct](../skills/zagrosi-implement/references/direct.md) runs a small change as one record: `status.json` with mode `direct` beside `notes.md`, with no plan contract, `sections/index.md` or per-section postflight. `direct --stage start` refuses, naming each reason, unless the target is a Git work tree with one owner and the request names no risk trigger (such as auth, payments, migration or a public interface), `risk:` tag, REQ ID, schema or public contract, camelCase names included.
+- Its stages leave red-to-green proof:
+  - `red` must fail, and a command that cannot run (exit 126 or 127) does not count.
+  - `baseline` covers a behavior-preserving change.
+  - `green` reruns a red, or the baseline, on a tree changed since that red ran. Every red needs a passing green that reran it.
+  - `integration` follows a passing green for every red, or for the baseline, on a change since start. It runs the full suite and saves the whole change, new files included, as `implementation/code_review/whole-change.diff`.
+  - `review` saves one [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s rulings, or `Not reviewed` with the reason, against a current integration run.
+
+  Each capture binds the tree it ran on.
+- Every stage measures scope since start: at most 100 changed lines, no changed path that names a risk word (camelCase names included) and no binary change, which Git cannot count or show to the review. Edits made before start never count, and Git never reads Direct's own files.
+- Past that, `direct --stage convert` turns the folder into a [state-first](../skills/zagrosi-implement/references/state-first.md) plan in place. The work becomes `section-01-direct` with its red, baseline and green. The section is done only if green passed on the current tree, and a risk-word path adds a `risk:` tag. `implementation/direct-record.json` keeps the Direct record.
+- `status` and `next-section` resume from the record and name the next command; `status` also shows any open debug case. `postflight` grades the record. Other setup, progress and verify commands refuse it by name with `direct-route`. Commands now route by the record's `mode` key.
+- The router names Direct's criteria in one line when a change meets them, and keeps the default route unless the user opts in.
+- `tools/trial_matrix.py compare --direct` adds a Direct arm beside current lean and plain on the `summary` and `retry-queue` cases. The arm's prompt starts Direct with the case request, and its verdict counts only a Direct record or one converted from Direct. Direct stays opt-in until a run meets the [default bar](../examples/evals/coding/README.md#direct-arm).
+
+No model trials were run for this release.
 ## 0.7.8 — release gate covers skill-linked docs
 
 - The release check (`tools/sync_release.py --check --base`) now asks for a new version when a change reaches files that agents and skills load through relative Markdown links, not only `agents/`, `skills/` and `scripts/`. Before, a fix to `docs/delivery.md`, which the Forge router links, shipped under the old version, so Claude Code installs kept the stale copy.

@@ -144,8 +144,10 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
         return _output.print_json({"success": False, "error": error}, 1)
 
     planning_dir = spec_file.parent
-    from . import state_first
+    from . import direct, state_first
 
+    if direct.active(planning_dir):
+        return direct.redirect(planning_dir)
     if getattr(args, "state_first", False) or state_first.active(planning_dir):
         return state_first.plan_setup(args, spec_file)
     config_path = planning_dir / "zagrosi_plan_config.json"
@@ -241,8 +243,10 @@ def deep_implement_setup(args: argparse.Namespace) -> int:
 
 def _mutable_lifecycle(args: argparse.Namespace, operation) -> int:
     planning_dir = _storage.resolve_path(args.sections_dir).parent
-    from . import state_first
+    from . import direct, state_first
 
+    if direct.active(planning_dir):
+        return direct.redirect(planning_dir)
     if state_first.active(planning_dir):
         return state_first.redirect(planning_dir)
     try:
@@ -303,7 +307,26 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         "depth_mode": admission["depth_mode"],
     }
     repo = _storage.git_info(target_dir)
+    # The first setup fixes what Finish's integrity scan compares against: the commit and, since setup allows a
+    # dirty tree, a snapshot of the edits made before the work. Resumed runs keep both.
+    resumed = config_path.exists()
     warnings: list[str] = []
+    if resumed:
+        saved = _state.load_implementation_config(planning_dir)
+        config.update({key: saved[key] for key in ("base_commit", "base_tree") if saved.get(key)})
+    elif repo.get("head"):
+        config["base_commit"] = repo["head"]
+        if not repo.get("working_tree_clean"):
+            from . import integrity
+
+            try:
+                if tree := integrity.start_snapshot(planning_dir, target_dir):
+                    config["base_tree"] = tree
+            except integrity.IntegrityError as exc:
+                warnings.append(f"Could not snapshot uncommitted edits ({exc}); Finish's integrity scan will count "
+                                "them as new.")
+    elif repo.get("available"):
+        warnings.append("No commit to record as base_commit; Finish's integrity scan will need --base.")
     if repo.get("is_protected_branch"):
         warnings.append(f"Current git branch is protected-looking: {repo.get('branch')}")
     if repo.get("available") and not repo.get("working_tree_clean"):
