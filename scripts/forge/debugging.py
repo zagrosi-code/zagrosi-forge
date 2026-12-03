@@ -125,7 +125,9 @@ def _failed_fixes(case: list[dict[str, Any]]) -> int:
 
 
 def _state(case: list[dict[str, Any]]) -> str:
-    if any(entry["kind"] == "fix" and entry["outcome"] == "passed" for entry in case):
+    fixes = [entry for entry in case if entry["kind"] == "fix"]
+    # A later failed fix, such as one that broke a wider check, reopens the case.
+    if fixes and fixes[-1]["outcome"] == "passed":
         return "resolved"
     if (case[-1]["kind"], case[-1].get("route")) == ("escalation", "user"):
         return "awaiting_user"
@@ -147,8 +149,9 @@ def _admit(entries: list[dict[str, Any]], entry: dict[str, Any]) -> None:
         return
     if not case:
         raise ValueError("Record the symptom first: --symptom with its failing command after --.")
-    if state == "resolved" and kind != "lesson":
-        raise ValueError(f"Case {case[0]['id']} is resolved; record a --lesson, or a new --symptom.")
+    if state == "resolved" and kind not in {"lesson", "fix"}:
+        raise ValueError(f"Case {case[0]['id']} is resolved; record a --lesson, a --fix with --failed "
+                         "if it broke a wider check, or a new --symptom.")
     kinds = {item["id"]: item["kind"] for item in case}
     if kind == "evidence" and "about" in entry and kinds.get(entry["about"]) != "hypothesis":
         raise ValueError(f"{entry['about']} is not a hypothesis in case {case[0]['id']}.")
@@ -196,7 +199,8 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
 
 def _next_action(state: str, hypotheses: list[dict[str, Any]], failed: int, lessons: list) -> str:
     if state == "resolved":
-        finish = "finish through Implement: green and integration receipts, the whole-change review, then postflight"
+        finish = ("finish through Implement: green and integration receipts, the whole-change review, then postflight; "
+                  "record --fix with --failed if a wider check breaks")
         return finish if lessons else f"record what would have caught this earlier with --lesson, then {finish}"
     if state == "escalate":
         return (f"stop: {ESCALATE_AFTER} fixes failed; question the design, use a stronger model or ask the user, "

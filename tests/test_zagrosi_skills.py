@@ -330,11 +330,12 @@ def test_debug_skill_records_each_step_with_the_real_parser() -> None:
         assert argv[:2] == ["python3", "{plugin_root}/scripts/zagrosi_skills.py"], line
         args = parser.parse_args(argv[2:])
         assert args.handler == ("debugging", "debug_record") and args.planning_dir == "{planning_dir}", line
+        assert bool(args.command_argv) == (args.target_dir == "{target_dir}"), line  # captures need the target
         recorded.update(kind for kind in kinds if getattr(args, kind) is not None)
     assert recorded == set(kinds)
     text = " ".join(body.split())
     # Reproduce, bisect, prove the cause, then fix through Implement's receipts and whole-change review.
-    steps = ("`--symptom`", "`implement-progress --stage red`", "git bisect run", "Record `--cause`",
+    steps = ("`--symptom`", "`implement-progress --stage red`", "git worktree", "git bisect run", "Record `--cause`",
              "`implement-verify`", "[whole-change review](../zagrosi-implement/references/finish-review.md)")
     assert [text.index(step) for step in steps] == sorted(text.index(step) for step in steps)
     for target in re.findall(r"\]\(([^)#]+)", body):
@@ -346,6 +347,9 @@ def test_forge_routes_unknown_causes_to_debug() -> None:
     rows = [line for line in router.splitlines() if line.startswith("| ")]
     debug = next(row for row in rows if "[Debug](../zagrosi-debug/SKILL.md)" in row)
     plan = next(row for row in rows if "then Implement" in row)
-    assert "unknown" in debug and "known cause" in plan
+    # Debug comes first and keeps an unresolved case after its cause is known, so its fix is still recorded.
+    assert rows.index(debug) < rows.index(plan)
+    assert "unknown" in debug and "unresolved `debug` case" in debug
+    assert re.search(r"(?<!un)known cause", plan) and "unknown" not in plan
     triage = " ".join(USER_TEST_SKILL.read_text().split()).split("## Triage and fix", 1)[1]
-    assert "](../zagrosi-debug/SKILL.md)" in triage.split("## Report", 1)[0]
+    assert "diagnosing with [Debug](../zagrosi-debug/SKILL.md)" in triage.split("## Report", 1)[0]

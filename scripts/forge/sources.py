@@ -46,7 +46,7 @@ TEST_MANIFEST = {
     "test_context_usability.py": "9c58ff5e03b58c7a305060e2db00289755208bbe3e117c2d227c575bc791f1e0",
     "test_controlled_trials.py": "91e9f91bc55a4601c7ae1db5ccd362a19764a035528957435af0625c839493ed",
     "test_cross_host_resume.py": "b4308e20b080cb61bbce8f2a569104d7d26a0217de734630f9c2847ee1e62958",
-    "test_debug_record.py": "619e87acd0b65706fc4c13a08b451bd098d576e380ee4bc1d4c90443cc777048",
+    "test_debug_record.py": "410340304bb21c286bc2288cfb09321674c6021cf964c5b052806e5e75d202c2",
     "test_delivery.py": "99f42fd0f835506fa62161d3f39bddc70c7ca0454a51ebcdc36415227a4248b3",
     "test_delivery_artifacts.py": "193ccbf32609eba538f2c71015749420be187b59249402837ac79c12a4370994",
     "test_delivery_workflow.py": "60cfc74daca7546ee5914d5a78334a1d5c28b0b86664f1fb57ed9af553a6d77a",
@@ -164,7 +164,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "11659872b1b2ca6a2a158aff237dff110423b0f6522bc399d7922152049c2683",
     "test_workflow_sequences.py": "7a9fd3be2278fc3f3f97739aa438cf73380fc92261ca42fa59a4d8dd72353672",
-    "test_zagrosi_skills.py": "27350171631c8d63c0088d7aeb444cf2a13f15929e00372298efbe3c7c704283"
+    "test_zagrosi_skills.py": "d1e30704fc85b486498701b888fcf5489fd41e1a280d97292c10071e13e8b441"
 }
 # END TEST MANIFEST
 

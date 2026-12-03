@@ -161,6 +161,10 @@ def test_fixes_need_a_cause_and_stop_after_three_failures(debug):
     view = ok(debug, "--lesson", "Test discounts with repeated lines", "--applies-when", "Changing cart discounts")["debug"]
     assert view["lessons"] == [{"id": "L1", "text": "Test discounts with repeated lines",
                                 "applies_when": "Changing cart discounts"}]
+    # A fix that later breaks a wider check reopens the case and counts toward escalation.
+    view = ok(debug, "--fix", "Deduplication broke the tax suite", "--failed")["debug"]
+    assert view["state"] == "fixing" and view["failed_fixes"] == 2
+    assert ok(debug, "--fix", "Deduplicate before tax", argv=PASS)["debug"]["state"] == "resolved"
     view = ok(debug, "--symptom", "Refund total is negative", argv=[sys.executable, "-c", "raise SystemExit(4)"])["debug"]
     assert view["cases"] == 2 and view["symptom"]["id"] == "S2" and view["hypotheses"] == [] and view["cause"] is None
 
