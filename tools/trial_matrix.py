@@ -27,12 +27,18 @@ def read(path: Path) -> dict:
         return {}
 
 
+# Changes small enough for Direct's criteria: one feature and one bug fix.
+DIRECT_CASES = ["summary", "retry-queue"]
+ARM_FLAGS = {"plain": "--plain-agent", "direct": "--direct"}
+
+
 def schedule(cases: list[str], depths: list[str], repeats: int, comparison: bool, *, previous: bool = True,
-             arms: list[str] | None = None) -> list[dict]:
+             direct: bool = False, arms: list[str] | None = None) -> list[dict]:
     """Rotate arm order across case/depth/repetition blocks; `arms` overrides the Forge/plain comparison arms."""
     items = []
     if arms is None:
-        arms = ((["previous"] if previous else []) + ["current", "plain"]) if comparison else ["current"]
+        arms = ((["previous"] if previous else []) + (["direct"] if direct else []) + ["current", "plain"]
+                if comparison else ["current"])
     for repeat in range(1, repeats + 1):
         for depth in depths:
             for case in cases:
@@ -105,8 +111,8 @@ def run_trial(directory: Path, plugin_root: Path, item: dict, runner: list[str],
     command = [sys.executable, str(ROOT / "tools/coding_trials.py"), "run", str(trial),
                "--plugin-root", str(plugin_root), "--case", item["case"], "--depth", item["depth"],
                "--timeout", str(timeout)]
-    if item.get("arm") == "plain":
-        command.append("--plain-agent")
+    if flag := ARM_FLAGS.get(item.get("arm")):
+        command.append(flag)
     # The fixed trial process owns the runner deadline and descendant cleanup.
     with (directory / (item["id"] + ".log")).open("w") as log:
         completed = subprocess.run([*command, "--runner", *runner], stdout=log, stderr=subprocess.STDOUT)
@@ -121,6 +127,7 @@ def main() -> int:
     parser.add_argument("directory", type=Path)
     parser.add_argument("--plugin-root", type=Path, default=ROOT)
     parser.add_argument("--previous-root", type=Path, help="Optional third comparison arm; omit for current Forge versus plain")
+    parser.add_argument("--direct", action="store_true", help="Add a Direct arm beside current lean and plain")
     parser.add_argument("--model")
     parser.add_argument("--effort", choices=EFFORT_CHOICES)
     parser.add_argument("--host", choices=("codex", "claude"), default="codex")
@@ -153,19 +160,22 @@ def main() -> int:
         else:
             runner = args.runner
         cases = read(ROOT / "examples/evals/coding/cases.json")
-        selected = args.cases or (["godfile", "import-preview"] if comparison else ["summary", "cleanup", "resume"])
-        depths = args.depths or (["standard"] if comparison else ["lean", "standard", "deep"])
+        if args.direct and (not comparison or (args.depths or ["lean"]) != ["lean"]):
+            parser.error("--direct compares Direct with current lean and plain: use compare with lean depth")
+        selected = args.cases or (DIRECT_CASES if args.direct else ["godfile", "import-preview"] if comparison
+                                  else ["summary", "cleanup", "resume"])
+        depths = args.depths or (["lean"] if args.direct else ["standard"] if comparison else ["lean", "standard", "deep"])
         if set(selected) - cases.keys() or len(set(selected)) != len(selected) or len(set(depths)) != len(depths):
             parser.error("cases must exist in the fixed evaluator; cases and depths must not repeat")
         if comparison and "resume" in selected:
             parser.error("Forge's persisted resume checkpoint has no comparable plain-agent arm")
-        roots = {"current": root, "plain": root}
+        roots = {"current": root, "plain": root, **({"direct": root} if args.direct else {})}
         if args.previous_root:
             roots["previous"] = args.previous_root.resolve()
         if any(not (path / "scripts/zagrosi_skills.py").is_file() for path in set(roots.values())):
             parser.error("plugin roots must contain scripts/zagrosi_skills.py")
         directory.mkdir(parents=True, exist_ok=False)
-        items = schedule(selected, depths, args.repeats, comparison, previous=bool(args.previous_root))
+        items = schedule(selected, depths, args.repeats, comparison, previous=bool(args.previous_root), direct=args.direct)
         (directory / "matrix.json").write_text(json.dumps({"plugin_root": str(root), "evaluator_root": str(ROOT),
             "roots": {arm: str(path) for arm, path in roots.items()}, "runner": runner,
             "comparison": comparison, "seed": args.seed, "cases": cases,

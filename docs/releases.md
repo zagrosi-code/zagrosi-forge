@@ -1,6 +1,6 @@
 # Releases
 
-## 0.7.9 — decide by examples
+## 0.7.10 — decide by examples
 
 - Plan can settle a requirement with several plausible meanings through concrete examples instead of an abstract question ([guide](../skills/zagrosi-forge/references/examples.md)). The agent writes 2–3 interpretations and candidate inputs with each interpretation's predicted outcome; `examples-round` picks one round of 5–12 examples:
   - every pair of interpretations disagrees on at least one example; outcomes that differ only in case, spacing or a final period agree
@@ -11,6 +11,25 @@
 - Claude Code asks the examples as structured question pages, four per page with the recommended result first; Codex shows a pre-checked Markdown checklist. The user approves (✓), picks another result, rejects the shown results (✗) or gives their own. Prepared team plans carry only Markdown, so they refuse both commands: answer and bind the round before `team prepare`.
 - `examples-record` turns the answers into acceptance journey rows that Implement captures before recording a section, one `REQ-… clarified by examples:` line per requirement, and decision log rows such as `| DEC-002 | REQ-001 | Reject AMB-1 interpretation B: … | costly | user | EX-01 answer: … |`, numbered after the plan's highest `DEC-n`. Examples where every interpretation agrees rule nothing out; a corrected shared result gets its own row. A ✗ leaves its ambiguity unruled, with nothing to bind, until the user gives the right result.
 - When `examples-round.json` exists, the plan postflight `traceability` gate reads the spec, plan and sections, never generated reports. It requires recorded answers (`examples-unanswered`), an unedited round (`invalid-examples-round`), a ruling for each ambiguity (`ambiguity-unruled`) and every binding (`example-test-gap`, `example-clarification-gap`, `example-decision-gap`), and names clarifications and decision rows a rerecord no longer supports (`example-clarification-stale`, `example-decision-stale`), leaving IDs outside the round alone. Plans without the file are unaffected.
+
+No model trials were run for this release.
+
+## 0.7.9 — opt-in Direct route
+
+- [Direct](../skills/zagrosi-implement/references/direct.md) runs a small change as one record: `status.json` with mode `direct` beside `notes.md`, with no plan contract, `sections/index.md` or per-section postflight. `direct --stage start` refuses, naming each reason, unless the target is a Git work tree with one owner and the request names no risk trigger (such as auth, payments, migration or a public interface), `risk:` tag, REQ ID, schema or public contract, camelCase names included.
+- Its stages leave red-to-green proof:
+  - `red` must fail, and a command that cannot run (exit 126 or 127) does not count.
+  - `baseline` covers a behavior-preserving change.
+  - `green` reruns a red, or the baseline, on a tree changed since that red ran. Every red needs a passing green that reran it.
+  - `integration` follows a passing green for every red, or for the baseline, on a change since start. It runs the full suite and saves the whole change, new files included, as `implementation/code_review/whole-change.diff`.
+  - `review` saves one [whole-change review](../skills/zagrosi-implement/references/finish-review.md)'s rulings, or `Not reviewed` with the reason, against a current integration run.
+
+  Each capture binds the tree it ran on.
+- Every stage measures scope since start: at most 100 changed lines, no changed path that names a risk word (camelCase names included) and no binary change, which Git cannot count or show to the review. Edits made before start never count, and Git never reads Direct's own files.
+- Past that, `direct --stage convert` turns the folder into a [state-first](../skills/zagrosi-implement/references/state-first.md) plan in place. The work becomes `section-01-direct` with its red, baseline and green. The section is done only if green passed on the current tree, and a risk-word path adds a `risk:` tag. `implementation/direct-record.json` keeps the Direct record.
+- `status` and `next-section` resume from the record and name the next command; `status` also shows any open debug case. `postflight` grades the record. Other setup, progress and verify commands refuse it by name with `direct-route`. Commands now route by the record's `mode` key.
+- The router names Direct's criteria in one line when a change meets them, and keeps the default route unless the user opts in.
+- `tools/trial_matrix.py compare --direct` adds a Direct arm beside current lean and plain on the `summary` and `retry-queue` cases. The arm's prompt starts Direct with the case request, and its verdict counts only a Direct record or one converted from Direct. Direct stays opt-in until a run meets the [default bar](../examples/evals/coding/README.md#direct-arm).
 
 No model trials were run for this release.
 
