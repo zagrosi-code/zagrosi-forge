@@ -374,3 +374,27 @@ def test_diff_file_reads_names_only_where_git_writes_them(tmp_path: Path) -> Non
 
     scope = forge("patch-scope", "--section-file", str(section_file), "--diff-file", str(diff_file))
     assert scope["changed_files"] == ["x.py"]
+
+
+def test_patch_scope_lists_edits_hidden_index_flags_hide(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    git(repo, "init", "-q")
+    names = ["src/assumed.py", "src/owned.py", "src/skipped.py"]
+    for name in names:
+        (repo / name).write_text("VALUE = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "init")
+    git(repo, "update-index", "--assume-unchanged", "src/assumed.py")
+    git(repo, "update-index", "--skip-worktree", "src/skipped.py")
+    for name in names:
+        (repo / name).write_text("VALUE = 2\n")
+    assert git(repo, "diff", "--name-only") == b"src/owned.py\n"  # Git alone sees one edit
+    section_file = tmp_path / "section-01-owned.md"
+    section_file.write_text("# Section\n\n## Owned files\n- src/owned.py\n")
+
+    scope = forge("patch-scope", "--section-file", str(section_file), "--repo", str(repo))
+
+    assert scope["changed_files"] == names
+    assert scope["out_of_scope"] == ["src/assumed.py", "src/skipped.py"]
+    assert git(repo, "ls-files", "-v") == b"h src/assumed.py\nH src/owned.py\nS src/skipped.py\n"

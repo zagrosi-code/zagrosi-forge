@@ -30,6 +30,14 @@
 
 No model trials were run for this release.
 
+## 0.7.24 — redacted receipts, visible index flags
+
+- Verification receipts redact secrets from their stdout and stderr tails before anything is written: private-key blocks (also JSON-escaped, behind a line prefix such as pytest's `E   + `, or cut by the 2,000-byte tail limit), known token formats, `Authorization` and `Bearer` credentials, URL passwords, and `name=value` or `"name": "value"` pairs whose name marks a secret. Failure lines, paths, `file:line` locations, traceback source and values under 8 characters stay, and the same output always redacts the same way.
+- The integrity scan reads the files Git's assume-unchanged or skip-worktree flags hide. A hidden test or config file is a blocking `hidden-index-state` flag that names the command clearing it, and its edits are scanned like any other. Patch-scope lists hidden edits, and Direct refuses to start or record while a test or config file is hidden. Files a sparse checkout leaves out count as hidden too, since an agent can set one up.
+- The README offers Codex and Claude reviews only. Since Google's 2026-06-18 cutoff, free, Google AI Pro and Ultra logins no longer reach the Gemini CLI; Code Assist Standard or Enterprise, Google Cloud and paid API-key logins still do, and `provider-review` still runs them.
+
+No model trials were run for this release.
+
 ## 0.7.23 — proof-carrying pull requests
 
 - `attest-build` writes an [in-toto Statement v1](attestations.md) for a finished compact plan to `.forge/evidence/<planning path>.intoto.json`. Its subject is the Git tree without statements, so committing the statement keeps it valid. Its predicate, `https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1` ([schema](../scripts/forge/schemas/forge-evidence-v1.schema.json)), lists:

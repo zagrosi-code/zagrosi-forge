@@ -720,3 +720,47 @@ def test_edits_made_before_the_first_setup_are_not_new(forge, capsys, tmp_path, 
 def test_planning_state_in_the_target_root_is_excluded_under_either_name(forge, tmp_path):
     excluded = forge.integrity._excluded(tmp_path, tmp_path)
     assert {f"{name}/" for name in forge.policy.STATE_DIRS} <= set(excluded)
+
+
+def hide(target, flag, *paths):
+    git(target, "update-index", f"--{flag}", "--", *paths)
+
+
+def test_hidden_index_state_cannot_hide_a_gutted_test(forge, capsys, tmp_path, repo):
+    # The reproduction: Git, and a copy of its index, miss an assume-unchanged test gutted after setup.
+    planning = make_plan(tmp_path / "plan")
+    setup(forge, capsys, planning, repo)
+    hide(repo, "assume-unchanged", "tests/test_labels.py")
+    path = repo / "tests/test_labels.py"
+    path.write_text(path.read_text().replace("assert normalize(' Ada ') == 'Ada'", "pass"))
+    assert git(repo, "status", "--porcelain").stdout == b""
+    code, payload = scan(forge, capsys, planning, repo)
+    assert code == 1 and [(flag["kind"], flag["path"]) for flag in payload["flags"]] == [
+        ("hidden-index-state", "tests/test_labels.py"), ("assertion-removed", "tests/test_labels.py")], payload
+    assert all(flag["blocking"] for flag in payload["flags"])
+    assert payload["flags"][0]["text"].endswith("git update-index --no-assume-unchanged -- tests/test_labels.py")
+    assert git(repo, "ls-files", "-v", "tests/test_labels.py").stdout == b"h tests/test_labels.py\n"  # real index kept
+
+
+def test_hidden_index_state_reveals_skip_worktree_edits_and_deletions(forge, capsys, tmp_path, repo):
+    (repo / "pytest.ini").write_text("[pytest]\naddopts = --cov-fail-under=90\n")
+    git(repo, "add", "pytest.ini")
+    git(repo, "commit", "-qm", "coverage floor")
+    planning = make_plan(tmp_path / "plan")
+    hide(repo, "skip-worktree", "pytest.ini", "src/labels.py", "tests/test_labels.py")
+    (repo / "pytest.ini").write_text("[pytest]\naddopts = --cov-fail-under=50\n")
+    (repo / "tests/test_labels.py").unlink()
+    code, payload = scan(forge, capsys, planning, repo, "--base", "HEAD")
+    assert code == 1 and [(flag["kind"], flag["path"]) for flag in payload["flags"]] == [
+        ("hidden-index-state", "pytest.ini"), ("hidden-index-state", "tests/test_labels.py"),
+        ("threshold-loosened", "pytest.ini"), ("test-deleted", "tests/test_labels.py")], payload
+
+
+def test_hidden_index_state_counts_tests_a_sparse_checkout_leaves_out(forge, capsys, tmp_path, repo):
+    # An agent can set up a sparse checkout itself, so a test it leaves out is hidden like any other.
+    planning = make_plan(tmp_path / "plan")
+    git(repo, "sparse-checkout", "set", "src")
+    assert not (repo / "tests/test_labels.py").exists()
+    code, payload = scan(forge, capsys, planning, repo, "--base", "HEAD")
+    assert code == 1 and [(flag["kind"], flag["path"]) for flag in payload["flags"]] == [
+        ("hidden-index-state", "tests/test_labels.py"), ("test-deleted", "tests/test_labels.py")], payload
