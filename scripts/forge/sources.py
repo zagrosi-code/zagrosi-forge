@@ -94,7 +94,7 @@ TEST_MANIFEST = {
     "test_packet_coverage_output.py": "cfa377f0148f1794a2afef2b5cf8176c63ba77c55640f791952cba5cf2b864d5",
     "test_parallel_ownership.py": "e0265620b989847bb0dc8cf60d8d5d12f62941a357c145d8da7e21cb0b2a1224",
     "test_parsed_plan_reuse.py": "75e505429caf271a7c5ea536bd5be20fe3e10d0cd84f179bc3c81cd6e7f9dd88",
-    "test_patch_scope.py": "82bd87e4c55bc14b72966437b3b1c223c976157b9048262f01663b6a8d0161f6",
+    "test_patch_scope.py": "3e8e0e9086ecb757f920bcb6a466e31fc7cf016200ae69e6b68707957e6bbf5c",
     "test_pinner_reads.py": "0cff8d5a22643e517d26c84dde1b9d5b7efdad6e100c530f8205d76896ad9498",
     "test_plan_modes.py": "4640b7d2af1ee79398a27a41e117f23c6bf12cc0acdcc3eae3e92d7450b8c1ce",
     "test_plan_names.py": "f21e5d069e19c2d107e970b4d4413a43078985086bfb1df43c2c61082c04c4b2",
@@ -123,7 +123,7 @@ TEST_MANIFEST = {
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
     "test_runtime_binding.py": "833ff518ccb72a12c6d18dd9b2f9c22f192e95a9110f741edc1f03b33f9b558f",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
-    "test_runtime_loading.py": "b8b77461891f3cad76e1f5842a838d6f408f7b8e8e0e1fc45b13d003b95e668a",
+    "test_runtime_loading.py": "53d1f1f6cdb337940edc868015ff13eefd1fb0a65633bae9761f7b073404f05c",
     "test_runtime_performance.py": "091cdb9d78ce592a0ca8f76bf8b2f464951200da1848baabe188900977c5aa68",
     "test_runtime_reuse.py": "91fe91c5ccbd9077fc4965fd3d2f547ef683a69d524ceddb654e801e36425856",
     "test_section_contracts.py": "de911d33ee7d8e71ba372fe540e476aac41663cce4cfc7c3a9ec100b3943ca6d",
@@ -164,9 +164,9 @@ TEST_MANIFEST = {
     "test_verification_symlinks.py": "c722812b7b97b365765a0e33789d3c0c767ae6d2faf9785741fce66dbbb0a3a2",
     "test_workflow_admission.py": "a02a13a709a13c8553891a8431a0b7c11063cf72d9bb321f397d5e121b111cba",
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
-    "test_workflow_handoff.py": "11659872b1b2ca6a2a158aff237dff110423b0f6522bc399d7922152049c2683",
+    "test_workflow_handoff.py": "6474f2739c18ee2da1cc746accc0330fd57ad94456401eb3f311462993cb5f47",
     "test_workflow_sequences.py": "7a9fd3be2278fc3f3f97739aa438cf73380fc92261ca42fa59a4d8dd72353672",
-    "test_zagrosi_skills.py": "d1e30704fc85b486498701b888fcf5489fd41e1a280d97292c10071e13e8b441"
+    "test_zagrosi_skills.py": "589120bb60b45c2feaed20faccd257fce7fd717979f5f3270f2a6c182ee34240"
 }
 # END TEST MANIFEST
 
