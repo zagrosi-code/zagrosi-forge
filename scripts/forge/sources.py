@@ -141,7 +141,7 @@ TEST_MANIFEST = {
     "test_team_plan_integration.py": "936ee029d3990272485d4fa413c9c0fb9242c857a20abff4006c1ddb55586a78",
     "test_team_plan_workflows.py": "e637547ccad14470f4e72b6e3650599bae57fd14c46116ec21e5ac8d419efdd5",
     "test_team_plans.py": "05932959990c30a5cce555562e449c26d5dafac39906831e99c54f8ddb90b360",
-    "test_team_protocol_upgrade.py": "6f32209084c4af4aa37c9d9df7611a887ec46b93703965d7febe48177eb03361",
+    "test_team_protocol_upgrade.py": "b10d583dc20d8ac1be506a79cf988f572c94d8120c68a6950fdd8d225dee5fbb",
     "test_team_state.py": "fe4b2abb61a553958b35ea8ca0b21428b456d977b94dc62674ba6d73b6a7e645",
     "test_team_workflows.py": "1bdd34484e6a9c81840100f030944132f8b5d22d343844e1b612f6a94e4f43f9",
     "test_test_binding.py": "d59bd03a095b53b1d2d23e48c12eb95bd6a373af477bd38f6c77e01320304a83",

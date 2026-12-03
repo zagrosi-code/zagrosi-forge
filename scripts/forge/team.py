@@ -438,6 +438,33 @@ def onboard(context, action, remote, name):
                            else f"Continue through {policy.PRODUCT}; publish a task and reserve paths before editing."}
 
 
+def migrate(context, expect):
+    """DEC-008: move this Forge-era board to the current ref; a rerun finishes the local steps of an applied move."""
+    state, local, repo = context["state"], context["local"], context["repo"]
+    current, forge_era = policy.TEAM_REFS
+    if state.get("pending_init") or any(checkout["pending"] for checkout in state["checkouts"].values()):
+        raise TeamError("team-pending-write", "Resolve pending publications in every worktree before moving the board.")
+    if not (repo.root / marker_file(forge_era)).exists():
+        raise TeamError("team-marker", f"Only a Forge-era board, found through {marker_file(forge_era)}, can move.")
+    for ref in policy.TEAM_REFS:
+        _require_shareable_marker(repo, marker_file(ref))
+    connection = state["connection"]
+    board_id = connection["board_id"]
+    local.movable(board_id)  # Local steps that cannot finish stop the move before anything is sent.
+    moved = GitBoard(repo, connection["remote"], pin=connection, ref=forge_era).move(
+        board_id, expect, f"{policy.PRODUCT} team migrate: {board_id}\n\nMoved to {current}.")
+    try:
+        connection["marker_digest"] = local.marker_digest(local.move_marker(board_id))
+        context["transport"] = transport = GitBoard(repo, connection["remote"], pin=connection, ref=current)
+        _cache(context, transport.read(board_id))
+    except (OSError, ValueError, TeamError) as exc:
+        raise TeamError("team-migrate-incomplete", "The board moved, but this checkout's local steps did not finish; "
+                        f"fix the local problem, then rerun team migrate --expect {moved['moved_from']}.",
+                        cause=exc.code if isinstance(exc, TeamError) else type(exc).__name__, **moved) from exc
+    return {**roster(context), "migrated": True, **moved,
+            "next_action": f"Commit and push {marker_file(current)} and {marker_file(forge_era)} so teammates' checkouts follow the move."}
+
+
 def leave(context, *, abandon=False):
     if not abandon:
         observed = _observe(context)

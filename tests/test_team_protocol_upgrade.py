@@ -14,12 +14,14 @@ from test_team_git import client
 from test_team_state import BOARD, FIRST, board, session
 
 
-def legacy_pair(team, repositories):
+def legacy_pair(team, repositories, ref=None):
     first, second, _ = repositories
-    client(team.forge, first).write(board(), None, lambda receipt: None)
+    forge = team.forge
+    ref = ref or forge.policy.TEAM_REFS[0]
+    forge.team_git.GitBoard(forge.team_git.Repository.discover(first), ref=ref).write(board(), None, lambda receipt: None)
     for root in (first, second):
-        local = team.forge.team_config.LocalTeam(team.forge.team_git.Repository.discover(root))
-        local.write_marker(BOARD)
+        local = forge.team_config.LocalTeam(forge.team_git.Repository.discover(root))
+        local.write_marker(BOARD, ref)
         team(root, 'join', '--name', root.name)
     return first, second
 
@@ -457,3 +459,244 @@ def test_unplanned_note_update_still_retries_across_peer_upgrade(team, repositor
     assert final.board['sessions'][peer['id']] == upgraded.board['sessions'][peer['id']]
     local, saved = local_state(team, first)
     assert saved['checkouts'][local.key]['pending'] is None
+
+
+# DEC-008 `team migrate`: clones A and B joined to a board as Forge left it.
+def forge_era_pair(team, repositories):
+    return legacy_pair(team, repositories, ref=team.forge.policy.TEAM_REFS[1])
+
+
+def board_refs(repositories):
+    """The current and Forge-era board refs on the shared remote; a missing ref reads as None."""
+    refs = load_zagrosi_module().policy.TEAM_REFS
+    listed = git(repositories[2], 'for-each-ref', '--format=%(refname) %(objectname)', *refs)
+    found = dict(line.split() for line in listed.splitlines())
+    return tuple(found.get(ref) for ref in refs)
+
+
+def forbidden_send(*args):
+    pytest.fail('A move that should send nothing attempted a push')
+
+
+def discovery(root):
+    return {name: (root / name / 'team.json').read_bytes() if (root / name / 'team.json').exists() else None
+            for name in ('.nicodeen', '.forge')}
+
+
+def test_migrate_moves_the_board_and_asks_to_share_discovery(team, repositories):
+    first, second = forge_era_pair(team, repositories)
+    current = team.forge.policy.TEAM_REFS[0]
+    (first / '.forge/plans').mkdir()
+    (first / '.forge/plans/kept.md').write_text('Kept\n')
+    expected = team(first, 'status')['revision']
+    result = team(first, 'migrate', '--expect', expected)
+    moved, stop = board_refs(repositories)
+    assert moved == expected and stop != expected
+    remote = repositories[2]
+    assert json.loads(git(remote, 'show', f'{stop}:board.json')) == {'version': 3, 'board_id': BOARD, 'moved_to': current}
+    assert git(remote, 'rev-list', '--parents', '-n', '1', stop).split() == [stop, expected]
+    assert json.loads((first / '.nicodeen/team.json').read_text()) == {'version': 1, 'board_id': BOARD, 'ref': current}
+    assert json.loads((first / '.forge/team.json').read_text()) == {'version': 2, 'board_id': BOARD, 'moved_to': current}
+    assert (first / '.forge/plans/kept.md').read_text() == 'Kept\n'
+    local, saved = local_state(team, first)
+    assert saved['connection']['board_id'] == BOARD and saved['cache']['revision'] == expected
+    assert saved['connection']['marker_digest'] == local.marker_digest(
+        {'version': 1, 'board_id': BOARD, 'ref': current})
+    assert result['migrated'] and result['pushed'] and result['moved_from'] == result['revision'] == expected
+    assert all(name in result['next_action'] for name in ('Commit and push', '.nicodeen/team.json', '.forge/team.json'))
+    assert team(second, 'status')['revision'] == expected  # B still has the Forge-era discovery file.
+    started = team(second, 'start', '--task', 'After the move')
+    assert board_refs(repositories) == (started['revision'], stop)
+
+
+@pytest.mark.parametrize('race', [None, 'dry-run', 'push'],
+                         ids=['stale-expect', 'peer-publishes-before-the-dry-run', 'peer-publishes-before-the-push'])
+def test_migrate_refuses_a_changed_board_then_moves_the_fresh_revision(team, repositories, monkeypatch, race):
+    first, second = forge_era_pair(team, repositories)
+    expected = team(first, 'status')['revision']
+    markers = discovery(first)
+    sends = []
+    if race:
+        original = team.forge.team_git.GitBoard._send
+        def contend(transport, flags, refspecs):
+            if '--atomic' in flags:
+                sends.append('--dry-run' in flags)
+                if sends[-1] == (race == 'dry-run'):
+                    team(second, 'start', '--task', 'Peer work')
+            return original(transport, flags, refspecs)
+        monkeypatch.setattr(team.forge.team_git.GitBoard, '_send', contend)
+    else:
+        team(second, 'start', '--task', 'Peer work')
+    failed = team(first, 'migrate', '--expect', expected, ok=False)
+    assert failed['error_code'] == 'team-upgrade-changed'
+    assert sends == {None: [], 'dry-run': [True], 'push': [True, False]}[race]
+    moved, head = board_refs(repositories)
+    assert moved is None and json.loads(git(repositories[2], 'show', f'{head}:board.json'))['version'] == 1
+    assert discovery(first) == markers
+    monkeypatch.undo()
+    fresh = team(first, 'status')['revision']
+    assert fresh == head != expected
+    assert team(first, 'migrate', '--expect', fresh)['migrated']
+    assert board_refs(repositories)[0] == fresh
+
+
+@pytest.mark.parametrize('applied', [True, False], ids=['applied', 'never-sent'])
+def test_migrate_settles_an_unconfirmed_push_from_the_remote_refs(team, repositories, monkeypatch, applied):
+    first, _ = forge_era_pair(team, repositories)
+    expected = team(first, 'status')['revision']
+    markers = discovery(first)
+    original = team.forge.team_git.GitBoard._send
+    def unconfirmed(transport, flags, refspecs):
+        if '--atomic' not in flags or '--dry-run' in flags:
+            return original(transport, flags, refspecs)
+        if applied:
+            original(transport, flags, refspecs)
+        return unknown_push()
+    with monkeypatch.context() as patch:
+        patch.setattr(team.forge.team_git.GitBoard, '_send', unconfirmed)
+        result = team(first, 'migrate', '--expect', expected, ok=applied)
+    if not applied:
+        assert result['error_code'] == 'team-write-unknown' and '--expect' in result['error']
+        assert board_refs(repositories) == (None, expected) and discovery(first) == markers
+        result = team(first, 'migrate', '--expect', expected)
+    assert result['migrated'] and result['pushed'] and result['moved_from'] == expected
+    assert board_refs(repositories)[0] == expected
+
+
+@pytest.mark.parametrize('case', ['hook-rejects', 'no-status', 'current-ref-appears', 'board-rewound',
+                                  'lands-between-reads'])
+def test_migrate_classifies_a_failed_push_from_the_remote_refs(team, repositories, monkeypatch, case):
+    first, second = forge_era_pair(team, repositories)
+    remote = repositories[2]
+    current, forge_era = team.forge.policy.TEAM_REFS
+    team(second, 'start', '--task', 'Peer work')  # The reviewed revision gets a parent; only leases refuse it.
+    expected = team(first, 'status')['revision']
+    parent = git(remote, 'rev-parse', f'{expected}^')
+    markers = discovery(first)
+    board_type = team.forge.team_git.GitBoard
+    send, read, landing = board_type._send, board_type.read, []
+    def push(transport, flags, refspecs):
+        if '--atomic' not in flags or '--dry-run' in flags:
+            return send(transport, flags, refspecs)
+        if case == 'no-status':
+            return {'returncode': 1, 'stdout': '', 'stderr': '', 'timed_out': False}
+        if case == 'lands-between-reads':
+            landing.append((transport, flags, refspecs))
+            return unknown_push()
+        if case in ('current-ref-appears', 'board-rewound'):
+            git(remote, 'update-ref', current if case == 'current-ref-appears' else forge_era, parent)
+        return send(transport, flags, refspecs)
+    def late(transport, *args, **kwargs):
+        observed = read(transport, *args, **kwargs)
+        if landing:
+            send(*landing.pop())  # The unconfirmed push lands after this read observed the remote.
+        return observed
+    if case == 'hook-rejects':  # Only the real push runs remote hooks; the dry run passes.
+        hooks = remote / 'hooks'
+        (hooks / 'pre-receive').write_text('#!/bin/sh\nexit 1\n')
+        (hooks / 'pre-receive').chmod(0o755)
+        git(remote, 'config', 'core.hooksPath', str(hooks))
+    monkeypatch.setattr(board_type, '_send', push)
+    monkeypatch.setattr(board_type, 'read', late)
+    if case == 'lands-between-reads':
+        result = team(first, 'migrate', '--expect', expected)
+        assert result['migrated'] and result['pushed'] and board_refs(repositories)[0] == expected
+        return
+    failed = team(first, 'migrate', '--expect', expected, ok=False)
+    assert failed['error_code'] == {'hook-rejects': 'team-unavailable', 'no-status': 'team-write-unknown',
+                                    'current-ref-appears': 'team-already-initialized',
+                                    'board-rewound': 'team-upgrade-changed'}[case]
+    if case == 'hook-rejects':
+        assert 'Git rejected the move' in failed['error']
+    assert board_refs(repositories) == {'current-ref-appears': (parent, expected),
+                                        'board-rewound': (None, parent)}.get(case, (None, expected))
+    assert discovery(first) == markers
+
+
+def test_migrate_interrupted_after_the_push_finishes_locally_then_changes_nothing(team, repositories, monkeypatch):
+    first, second = forge_era_pair(team, repositories)
+    current = team.forge.policy.TEAM_REFS[0]
+    expected = team(first, 'status')['revision']
+    with monkeypatch.context() as patch:
+        patch.setattr(team.forge.team_config.LocalTeam, 'move_marker', lambda *args:
+                      (_ for _ in ()).throw(OSError('interrupted after the push')))
+        failed = team(first, 'migrate', '--expect', expected, ok=False)
+    assert failed['error_code'] == 'team-migrate-incomplete' and failed['cause'] == 'OSError'
+    assert failed['pushed'] and failed['moved_from'] == expected and f'--expect {expected}' in failed['error']
+    stop = board_refs(repositories)[1]
+    assert board_refs(repositories)[0] == expected and not (first / '.nicodeen/team.json').exists()
+    # B works on the moved board before A finishes; A's rerun accepts either revision A may hold.
+    started = team(second, 'start', '--task', 'After the move')['revision']
+    status = team(first, 'status')['revision']
+    assert status == started
+    monkeypatch.setattr(team.forge.team_git.GitBoard, '_send', forbidden_send)
+    finished = []
+    for revision in (expected, status):
+        result = team(first, 'migrate', '--expect', revision)
+        assert result['migrated'] and not result['pushed'] and result['moved_from'] == expected
+        local, saved = local_state(team, first)
+        finished.append((saved['connection'], saved['cache']['revision'], discovery(first)))
+    assert finished[0] == finished[1]
+    connection, cached, markers = finished[0]
+    assert connection['marker_digest'] == local.marker_digest({'version': 1, 'board_id': BOARD, 'ref': current})
+    assert cached == started and json.loads(markers['.forge'])['version'] == 2
+    assert json.loads(markers['.nicodeen']) == {'version': 1, 'board_id': BOARD, 'ref': current}
+    assert board_refs(repositories) == (started, stop)
+
+
+def test_migrate_resumes_when_only_the_tombstone_was_written(team, repositories, monkeypatch):
+    first, _ = forge_era_pair(team, repositories)
+    current = team.forge.policy.TEAM_REFS[0]
+    expected = team(first, 'status')['revision']
+    with monkeypatch.context() as patch:
+        patch.setattr(team.forge.team_config.LocalTeam, 'write_marker', lambda *args:
+                      (_ for _ in ()).throw(OSError('interrupted after the tombstone')))
+        failed = team(first, 'migrate', '--expect', expected, ok=False)
+    assert failed['error_code'] == 'team-migrate-incomplete'
+    markers = discovery(first)
+    assert markers['.nicodeen'] is None and json.loads(markers['.forge'])['version'] == 2
+    monkeypatch.setattr(team.forge.team_git.GitBoard, '_send', forbidden_send)
+    assert team(first, 'migrate', '--expect', expected)['migrated']
+    local, saved = local_state(team, first)
+    assert saved['connection']['marker_digest'] == local.marker_digest({'version': 1, 'board_id': BOARD, 'ref': current})
+    assert json.loads(discovery(first)['.nicodeen']) == {'version': 1, 'board_id': BOARD, 'ref': current}
+
+
+@pytest.mark.parametrize('case', ['ignored-marker', 'pending-publication', 'pending-in-another-worktree',
+                                  'family-is-a-file', 'current-ref-exists'])
+def test_migrate_refuses_before_any_push(team, repositories, monkeypatch, case):
+    first, _ = forge_era_pair(team, repositories)
+    expected = team(first, 'status')['revision']
+    if case == 'ignored-marker':
+        with (first / '.git/info/exclude').open('a') as exclude:
+            exclude.write('.nicodeen/\n')
+    elif case.startswith('pending'):
+        writer = first
+        if case == 'pending-in-another-worktree':
+            writer = first.parent / 'worktree'
+            git(first, 'worktree', 'add', '-b', 'other-task', str(writer))
+            (writer / '.forge').mkdir()
+            (writer / '.forge/team.json').write_bytes((first / '.forge/team.json').read_bytes())
+        with monkeypatch.context() as patch:
+            patch.setattr(team.forge.team_git.GitBoard, '_push', unknown_push)
+            assert team(writer, 'start', '--task', 'Unconfirmed', ok=False)['error_code'] == 'team-write-unknown'
+    elif case == 'family-is-a-file':
+        (first / '.nicodeen').write_text('not a directory\n')
+    else:
+        git(repositories[2], 'update-ref', team.forge.policy.TEAM_REFS[0], expected)
+    before, markers = board_refs(repositories), discovery(first)
+    monkeypatch.setattr(team.forge.team_git.GitBoard, '_send', forbidden_send)
+    failed = team(first, 'migrate', '--expect', expected, ok=False)
+    assert failed['error_code'] == {'ignored-marker': 'team-marker-ignored', 'family-is-a-file': 'team-local-state',
+                                    'current-ref-exists': 'team-already-initialized'}.get(case, 'team-pending-write')
+    assert board_refs(repositories) == before and discovery(first) == markers
+
+
+def test_migrate_fails_closed_without_atomic_push(team, repositories):
+    first, _ = forge_era_pair(team, repositories)
+    git(repositories[2], 'config', 'receive.advertiseAtomic', 'false')
+    expected = team(first, 'status')['revision']
+    markers = discovery(first)
+    failed = team(first, 'migrate', '--expect', expected, ok=False)
+    assert failed['error_code'] == 'team-unavailable' and 'atomic' in failed['error']
+    assert board_refs(repositories) == (None, expected) and discovery(first) == markers

@@ -118,6 +118,10 @@ def _state_valid(value):
                for key, checkout in value["checkouts"].items())
 
 
+def _marker_text(value):
+    return json.dumps(value, sort_keys=True, indent=2) + "\n"
+
+
 def marker_file(ref):
     """A board ref's discovery marker lives in the same name family (DEC-003)."""
     return f"{policy.STATE_DIRS[policy.TEAM_REFS.index(ref)]}/team.json"
@@ -384,6 +388,28 @@ class LocalTeam:
         """A moved board keeps its identity: its marker in either family names the same team (DEC-008)."""
         return {cls.marker_digest({**marker, "ref": ref}) for ref in policy.TEAM_REFS}
 
+    def movable(self, board_id):
+        """DEC-008: raise unless move_marker can rewrite this checkout's discovery for `board_id`."""
+        found = self.marker()
+        if found is None or found["board_id"] != board_id:
+            raise TeamError("team-marker", "Team discovery names another board; it will not be moved.")
+        family = (self.repo.root / marker_file(policy.TEAM_REFS[0])).parent
+        if family.is_symlink() or (os.path.lexists(family) and not family.is_dir()):
+            raise TeamError("team-local-state", f"{family.name} must be a directory, not a link or file, before the board moves.")
+
+    def move_marker(self, board_id):
+        """DEC-008: the Forge-era discovery file becomes the tombstone, then the current family gets its marker.
+
+        Only the two team.json files change, and a rerun changes nothing."""
+        current, forge_era = policy.TEAM_REFS
+        self.movable(board_id)
+        tombstone = {"version": 2, "board_id": board_id, "moved_to": current}
+        path = self.repo.root / marker_file(forge_era)
+        if _read(path, limit=4096) != tombstone:
+            _replace(path, _marker_text(tombstone).encode())
+        self.write_marker(board_id, current)
+        return self.marker()
+
     def write_marker(self, board_id, ref=policy.TEAM_REFS[0]):
         """Discovery for a board under `ref`, written in that ref's name family.
 
@@ -403,7 +429,7 @@ class LocalTeam:
         descriptor, temporary = tempfile.mkstemp(prefix=".team-", dir=parent)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(wanted, sort_keys=True, indent=2) + "\n")
+                stream.write(_marker_text(wanted))
                 stream.flush()
                 os.fsync(stream.fileno())
             try:
