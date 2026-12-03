@@ -16,7 +16,7 @@ task from brief to tested, reviewed change. One puff at a time: focused context,
 targeted checks, one integration result.
 
 - **Plans first:** requirements, owned files and proving tests; [examples](skills/nicodeen/references/examples.md) settle ambiguity.
-- **Builds test-first** and saves progress to disk; another session or host resumes it.
+- **Builds test-first**, with sealed tests and a mutation gate; another session or host resumes it from disk.
 - **Behavior-preserving cleanup:** passing checks run before the edit and replay unchanged after.
 - **Optional second opinions:** Codex, Claude or Gemini review one packet; one agent writes.
 
@@ -59,7 +59,7 @@ claude plugin uninstall zagrosi-forge@zagrosi
 claude plugin install nicodeen@zagrosi
 ```
 
-Codex marketplace installs:
+Codex:
 
 ```bash
 codex plugin marketplace upgrade zagrosi

@@ -169,10 +169,20 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
         }
     scaffold = create_plan_scaffold(spec_file, config.get("depth_mode", args.depth),
                                     detached=getattr(args, "for_detached", False))
+    from . import sealed
+
+    choice = getattr(args, "sealed_tests", None)
+    warnings: list[str] = []
     if mode == "new":
         if scaffold["created"]:
             config["compatibility_policy"] = "declared"
+        if scaffold["created"] or choice in {"on", "off"}:  # Detached and written plans take explicit choices only.
+            target = _storage.resolve_path(args.target_dir or os.getcwd())
+            if policy := sealed.default_policy(choice or "auto", config["depth_mode"], target):
+                config["sealed_tests"] = {"policy": policy}
         _storage.write_json(config_path, config)
+    elif choice in {"on", "off"}:
+        warnings.extend(sealed.change_policy(config_path, config, choice, planning_dir))
     artifacts = _artifacts.plan_artifact_state(planning_dir)
     files = {name: artifacts[name] for name in ("research", "interview", "spec", "plan", "integration_notes")}
     files["plan_tdd"] = artifacts["tdd"]
@@ -199,7 +209,6 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
         resume_step = 11
         resume_label = "write_plan"
 
-    warnings: list[str] = []
     if files["interview"]:
         warnings.extend(_projects.interview_warning_messages(planning_dir, "plan"))
 
@@ -217,6 +226,7 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
         "reviews": reviews,
         "section_progress": section_progress,
         "scaffold": scaffold,
+        "sealed_tests": sealed.setup_summary(config),
         "warnings": warnings,
     }
     if _gates.effective_flight_mode(args) != "off":
@@ -276,7 +286,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
     if progress["state"] in {"invalid_index", "no_index"}:
         return _output.print_json({"success": False, "section_progress": progress}, 1)
 
-    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile)
+    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
     if not admission["success"]:
         return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before implementation."}, 1)
 
@@ -297,6 +307,8 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         config_path = legacy_config_path
     if not state_path.exists() and legacy_state_path.exists():
         state_path = legacy_state_path
+    from . import sealed
+
     config = {
         "sections_dir": str(sections_dir),
         "target_dir": str(target_dir),
@@ -305,6 +317,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         "runtime": progress.get("project_config", {}).get("runtime"),
         "profile": args.profile,
         "depth_mode": admission["depth_mode"],
+        **sealed.pin(planning_dir),
     }
     repo = _storage.git_info(target_dir)
     # The first setup fixes what Finish's integrity scan compares against: the commit and, since setup allows a
@@ -399,7 +412,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
     planning_dir = sections_dir.parent
     state = _state.load_implementation_state(planning_dir)
     target_dir = mutable_inputs.target_directory(planning_dir, getattr(args, "target_dir", None))
-    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile)
+    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
     if not admission["success"]:
         return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before recording implementation."}, 1)
     progress = _sections.check_section_progress(planning_dir)

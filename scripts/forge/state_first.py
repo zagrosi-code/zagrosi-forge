@@ -705,6 +705,8 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
         return failure(planning_dir, "state-first-setup", str(exc))
     warnings = [f"{req_id} from the brief is not in {PLAN}; add it to Acceptance or a section row."
                 for req_id in markdown.requirement_ids(storage.read_text(spec_file)) if req_id not in plan["req_ids"]]
+    if getattr(args, "sealed_tests", None) == "on":
+        warnings.append("Sealed tests need the standard plan; this state-first plan runs without them.")
     payload = {"success": not errors, "created": created, "errors": errors, "warnings": warnings,
                **summary(planning_dir, status, plan)}
     if errors:

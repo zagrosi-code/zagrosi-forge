@@ -72,6 +72,20 @@ TEAM_REFS = ("refs/heads/nicodeen/team", "refs/heads/forge/team")
 REF_NAMESPACES = ("refs/nicodeen/", "refs/forge/")
 
 
+# Sealed tests: new seals write the current form; Forge-era seals keep theirs and still verify.
+SEALED_REFS = tuple(f"{namespace}sealed/" for namespace in REF_NAMESPACES)
+
+
+REQUIREMENT_MARKERS = ("nicodeen-req:", "forge-req:")
+
+
+CANARY_PREFIXES = ("nicodeen-canary-", "forge-canary-")
+
+
+# Mutation tools receive the changed files and ranges under each prefix.
+CHANGED_ENV_PREFIXES = ("NICODEEN", "FORGE")
+
+
 # Product identity: plugin, marketplace, repository and skill names live only here.
 PRODUCT = "nicodeen"
 

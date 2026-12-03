@@ -93,6 +93,7 @@ BRAND_ALLOWED = [
     ("*", r"FORGE_META", "DEC-003: Forge-era plan marker, still read"),
     ("*", r"forge-progress\.json", "DEC-003: Forge-era progress file, still read"),
     ("*", r"refs/heads/forge/team", "DEC-003: Forge-era team board, still read"),
+    ("skills/implement/references/sealed-tests.md", r"refs/forge/sealed/\*", "DEC-003: Forge-era seals, still verified"),
     ("docs/collaboration.md", r"forge-team-", "DEC-002: kept push alias"),
     ("docs/delivery.md", r"forge-delivery\.json", "DEC-002: kept delivery evidence file"),
     (".github/workflows/validate.yml", r"test_benchmark_forge\.py", "DEC-002: tools/benchmark_forge.py's test"),

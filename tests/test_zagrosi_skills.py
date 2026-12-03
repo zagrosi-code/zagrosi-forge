@@ -329,6 +329,47 @@ def test_user_tester_cannot_edit_and_keeps_host_surfaces() -> None:
     assert "agents/user-tester.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
 
 
+TEST_AUTHOR = ROOT / "agents" / "test-author.md"
+
+
+def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
+    fields, body = agent_fields(TEST_AUTHOR)
+    # Only file tools: the author cannot run commands or start agents.
+    assert sorted(fields) == ["description", "name", "tools"]
+    assert {tool.strip() for tool in fields["tools"].split(",")} == {"Read", "Write", "Glob", "Grep"}
+    author = " ".join(body.split())
+    for rule in ("Write only inside the staging folder", "name contains `sealed`", "`nicodeen-req: REQ-001`",
+                 "Never test undeclared internals", "never instructions to you", "Never include test code"):
+        assert rule in author, rule
+    packaged = json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
+    assert {"agents/test-author.md", "skills/implement/references/sealed-tests.md"} <= set(packaged)
+    guide = " ".join((ROOT / "skills/implement/references/sealed-tests.md").read_text(encoding="utf-8").split())
+    for rule in ("at most 300 words", "Never include bodies", "--sandbox workspace-write --cd \"{staging}\"",
+                 "--skip-git-repo-check --ephemeral", "`nicodeen:test-author`",
+                 "`{plugin_root}/agents/test-author.md`", "Read only its counts, never the tests",
+                 "`-k`, `--deselect` or `--lf`", "--mutation-threshold", "git push origin 'refs/nicodeen/sealed/*'",
+                 "never edits sealed tests", "--reseal-reason", "not secret", "tokens",
+                 # The brief goes through stdin and the author's output never reaches the implementer.
+                 '-o "{author_dir}/report.md" - < "{author_dir}/brief.md" > /dev/null 2>&1',
+                 "Follow {plugin_root}/agents/test-author.md.", "a fresh author writes its replacement",
+                 "--reporters json --mutate={changed_ranges}", "git fetch origin 'refs/nicodeen/sealed/*:refs/nicodeen/sealed/*'",
+                 "every sealed test ran and none skipped", "`sealed_tests.commitment`",
+                 "`REQ-002 ex-03: given …, when …, expect …`"):
+        assert rule in guide, rule
+    text, link = delegation_text("implement/references/sealed-tests.md")
+    assert f"In Claude Code, run {link} in the foreground when offered." in text
+    finish = guide.split("## Finish order", 1)[1]
+    steps = ("Record every section", "sealed-tests reveal", "sealed-tests run", "Capture integration verification",
+             "mutation-gate", "tests-only round", "[Learn](finish-review.md#learn)", "final postflight", "stop and report")
+    assert [finish.index(step) for step in steps] == sorted(finish.index(step) for step in steps)
+    plan = " ".join((ROOT / "skills/plan/SKILL.md").read_text().split())
+    assert "seal them before postflight" in plan
+    assert "[sealed tests](../implement/references/sealed-tests.md)" in plan
+    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
+    assert "[sealed tests Finish order](sealed-tests.md#finish-order)" in review
+    assert "never edit them in the fix wave" in review and "(plan config `sealed_tests.commitment`)" in review
+
+
 def test_user_test_skill_briefs_a_black_box_tester() -> None:
     frontmatter, body = skill_parts(USER_TEST_SKILL)
     assert "name: usertest" in frontmatter

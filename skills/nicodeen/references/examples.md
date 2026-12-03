@@ -99,9 +99,9 @@ spec as the user wrote it. Notes and generated reports do not count.
 - `journeys`: JSON objects for the owning section's fenced `json` array under
   `## Acceptance journeys` ([format](../../plan/references/section-format.md#acceptance-journeys));
   Implement captures each one before recording the section. A journey's `check` and
-  `argv` may name another test that proves the same result. When a sealed acceptance
-  test mechanism is available, hand it these rows; otherwise they are the plan's
-  acceptance tests.
+  `argv` may name another test that proves the same result, never a
+  [sealed test](../../implement/references/sealed-tests.md) file. A sealed
+  plan's test author also gets each ruled example as one brief line.
 - `clarifications`: one `REQ-… clarified by examples:` line, on its own line under
   each requirement.
 - `decisions`: rows for a decision log table with the header

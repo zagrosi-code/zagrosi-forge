@@ -78,6 +78,9 @@ ones, ask at most five costly ones per round, and log each under `## Decisions`.
    none, assign IDs there with source line links, preserving every constraint.
    Rule a requirement with several plausible meanings by [examples](../nicodeen/references/examples.md).
    Generated/delegated prompts: at most 300 words, precise links, no copied context.
+5. When setup reports `sealed_tests` policy `required`, have another author write
+   acceptance tests and seal them before postflight, following
+   [sealed tests](../implement/references/sealed-tests.md).
 
 Load only applicable packs: [auth](references/domain-auth.md),
 [frontend](references/domain-frontend.md), [payments](references/domain-payments.md),
