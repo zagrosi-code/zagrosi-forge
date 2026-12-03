@@ -1,5 +1,21 @@
 # Releases
 
+## 0.7.23 — proof-carrying pull requests
+
+- `attest-build` writes an [in-toto Statement v1](attestations.md) for a finished compact plan to `.forge/evidence/<planning path>.intoto.json`. Its subject is the Git tree without statements, so committing the statement keeps it valid. Its predicate, `https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1` ([schema](../scripts/forge/schemas/forge-evidence-v1.schema.json)), lists:
+  - the requirements and the sections covering each
+  - each section's red runs before its green run, late red runs before integration, green run, review, notes and compatibility mode
+  - the integration run and the Finish rulings with the reviewer's model
+  - the SHA-256 of every planning file and receipt it was lifted from
+
+  Build refuses, each with an error code and the next step, a dirty tree, unfinished sections, a failed or stale integration run, a capture that failed after it, missing rulings, partly committed records, records Git converts on checkout, runs that finish before they start, statement paths Git ignores, planning paths that signing would split, and plans another checkout could not resolve. It warns when a recorded string names the checkout or home folder.
+- `attest-verify` rechecks statements offline: the tree as the only subject, a clean checkout, the schema, real dates and runs that finish after they start, every section built and every requirement covered with none unknown, passing runs, and red runs that failed in order; a capture that never ran (exit 126 or 127) is not red. Where the planning folder is present it rehashes every record and, under the Forge release that built the statement, recollects the predicate. It reads statements as data, refuses repeated keys, `NaN`, out-of-range numbers, nesting past 64 levels and files over 16 MiB, and never runs a recorded command. `--changed-since`, `--predicate-output` and `--require-records` serve CI; `--pretty` lists each statement with its problems, and refusals with their dirty paths or remaining sections.
+- [Attestations](attestations.md) gives a GitHub Actions recipe: pull requests and pushes run the same strict checks, one changed statement each, and print the report on failure; pushes to the default branch sign keylessly with `actions/attest@v4`; consumers check with `gh attestation verify` pinned to the signing workflow and `refs/heads/main`. This repository does not sign its own statements yet.
+- Implement's [Finish](../skills/zagrosi-implement/references/finish-review.md) ends with an attest step when commits are authorized: build, verify and commit the statement after the final postflight.
+- Receipts ignore statements under `.forge/evidence/`, so a statement committed after the integration capture keeps them current.
+
+No model trials were run for this release.
+
 ## 0.7.22 — lean route card and gated references
 
 - A one-page [lean route](../skills/zagrosi-forge/references/lean-route.md) gives a one-section `lean` run its command sequence, a section skeleton that passes the strict lean plan gates, and when to read each longer reference. Its one review runs on the [most capable tier](../skills/zagrosi-forge/references/providers.md#model-tiers), and its commands record the models that planned, wrote and reviewed. At `lean`, Forge's router sends a feature or a fix with a known cause there first; the card turns away state-first, Direct, detached and sealed runs. Plan and Implement send one lean section there instead of the plan and section formats and, when its fresh review saw the final diff and the integrity scan flags nothing, the whole-change review; a lean run builds the [review map](../skills/zagrosi-implement/references/review-map.md) only for a PR body. Cleanup's route now excludes any request with a new feature, bug fix or intended behavior change.
