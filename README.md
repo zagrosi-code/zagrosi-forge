@@ -14,20 +14,20 @@
 Forge is a Claude Code and Codex plugin that takes a task from brief to tested,
 reviewed change.
 
-- **Plans first:** requirements, owned files and the tests that prove them.
+- **Plans first:** requirements, owned files and proving tests; [examples](skills/zagrosi-forge/references/examples.md) settle ambiguity.
 - **Builds test-first** and saves progress to disk; another session or host resumes it.
 - **Behavior-preserving cleanup:** passing checks run before the edit and replay unchanged after.
 - **Optional second opinions:** Codex, Claude or Gemini review one packet; one agent writes.
 
-[Evaluation results](examples/evals/README.md#session-break-protocol) include
+[Evaluations](examples/evals/README.md#session-break-protocol) include
 runs where Forge lost. Skip Forge for one-line fixes.
 
 [Install](#install) · [Use](#use) · [Multiple models](#multiple-models) · [Privacy](#privacy-and-data) · [Contribute](#contribute)
 
 ## Install
 
-Requires Python 3.11+; on Windows, use `python` or `py -3` for `python3`.
-Install the plugin, then restart; skill-only installs such as `npx skills add`
+Requires Python 3.11+; Windows uses `python` or `py -3` for `python3`.
+Install the plugin, then restart; skill-only installs like `npx skills add`
 lack the helper the skills run.
 
 ### Claude Code
@@ -75,7 +75,8 @@ python3 scripts/zagrosi_skills.py self-update --pretty
 
 ## Use
 
-Describe the task; optionally request `standard` or `deep`.
+Describe the task; optionally request `standard`, `deep` or, for small changes,
+[Direct](skills/zagrosi-implement/references/direct.md).
 Try the [first task](examples/first-task/README.md).
 
 **Claude Code**
@@ -108,7 +109,7 @@ Ask for independent Codex, Claude or Gemini reviews:
 Implement this feature with independent Codex and Claude reviews. Keep one writer.
 ```
 
-Forge uses each CLI's own login and default model, or one you name; missing
+Forge uses each CLI's login and default model, or one you name; missing
 access is reported, never silently replaced. See [provider setup](skills/zagrosi-forge/references/providers.md).
 Check CLIs (`{plugin_root}` holds `scripts/zagrosi_skills.py`; `--check-auth` adds login status):
 

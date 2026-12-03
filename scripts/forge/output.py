@@ -152,6 +152,24 @@ def format_state_first(payload: dict[str, Any]) -> list[str]:
     return lines
 
 
+def format_direct(payload: dict[str, Any]) -> list[str]:
+    lines = ["ZAGROSI FORGE DIRECT", f"Status: {plain_status(payload.get('success'))}",
+             f"Planning dir: {payload.get('planning_dir')}"]
+    if payload.get("request"):
+        lines.append(f"Request: {payload['request']}")
+    if scope := payload.get("scope"):
+        risky = f"; risk-term paths: {', '.join(scope['risky_paths'])}" if scope.get("risky_paths") else ""
+        lines.append(f"Scope: {scope.get('lines')} of {scope.get('limit')} lines in {len(scope.get('files') or [])} files{risky}")
+    for name, step in (payload.get("steps") or {}).items():
+        if step:
+            state = step.get("outcome") or "recorded"
+            lines.append(f"  {name}: {state}{'' if step.get('fresh') else ' (stale)'} {step.get('result') or step.get('notes') or ''}".rstrip())
+    lines.extend(f"Note {note['heading'] or ''}: {note['text']}" for note in payload.get("notes") or [])
+    if blocking := (payload.get("postflight") or {}).get("blocking_gates"):
+        lines.append(f"Blocking: {', '.join(blocking)}")
+    return lines
+
+
 def format_workflow_details(payload: dict[str, Any]) -> list[str]:
     lines = []
     if "recorded" in payload:
@@ -524,6 +542,8 @@ def format_pretty(payload: dict[str, Any]) -> str:
             lines.append(f"  [{plain_status(result.get('returncode') == 0)}] {result.get('command')}")
     elif payload.get("mode") == "state-first":
         lines = format_state_first(payload)
+    elif payload.get("mode") == "direct":
+        lines = format_direct(payload)
     elif any(key in payload for key in ("preflight", "postflight", "resume_label", "next_section")):
         lines = format_setup(payload)
     elif "next_action" in payload:

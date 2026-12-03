@@ -100,15 +100,6 @@ def is_ancestor(root: Path, commit: str, head: str) -> bool:
     return git(root, "merge-base", "--is-ancestor", commit, head, check=False) is not None
 
 
-def setup_base(target_dir: Path) -> str | None:
-    """Base a plan's first setup saves: HEAD, ROOT_BASE before the first commit, None outside Git."""
-    try:
-        root = repo_root(target_dir)
-    except ValueError:
-        return None
-    return commit_id(root, "HEAD") or ROOT_BASE
-
-
 def normalize(line: str) -> str:
     return " ".join(line.split())
 
@@ -247,12 +238,14 @@ def _base(root: Path, planning_dir: Path, explicit: str | None, head: str | None
     if head is None:
         return None
     saved = _state.load_implementation_config(planning_dir).get("base_commit")
-    if saved == ROOT_BASE:
-        return None
-    if isinstance(saved, str) and commit_id(root, saved) and is_ancestor(root, saved, head):
-        return saved
-    # Plans set up without a saved base start just before their earliest recorded commit.
+    saved = commit_id(root, saved) if isinstance(saved, str) else None
     reachable = [commit for commit in recorded if is_ancestor(root, commit, head)]
+    # The first setup saves its HEAD; one run after a section committed work saved too late a base. A section
+    # recorded at the base itself committed nothing.
+    if (saved and is_ancestor(root, saved, head)
+            and not any(commit != saved and is_ancestor(root, commit, saved) for commit in reachable)):
+        return saved
+    # Plans without a usable saved base start just before their earliest recorded commit.
     if reachable and (common := git(root, "merge-base", "--octopus", *reachable, check=False)):
         common = common.strip()
         return commit_id(root, f"{common}^") if common in reachable else common

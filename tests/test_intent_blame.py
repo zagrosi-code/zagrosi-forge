@@ -274,64 +274,15 @@ def test_finish_postflight_reports_map_errors_without_failing(tmp_path, capsys, 
     assert not (planning / "implementation/provenance.json").exists()
 
 
-def test_setup_keeps_first_base_commit(tmp_path, capsys):
-    forge, planning, repo = finished_plan(tmp_path)
-    commit(repo, "Human work in progress")
-    first = git(repo, "rev-parse", "HEAD")
-    arguments = ("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(repo),
-                 "--depth", "lean", "--flight", "off")
-    code, payload = run(forge, capsys, *arguments)
-    assert code == 0, payload
-    config = planning / "implementation/zagrosi_implement_config.json"
-    assert json.loads(config.read_text())["base_commit"] == first
+def test_record_map_ignores_a_saved_base_that_already_holds_section_work(forge, history):
+    repo, planning, base = history
+    write(planning / "implementation/zagrosi_implement_config.json",
+          json.dumps({"base_commit": git(repo, "rev-parse", "HEAD")}))
 
-    write(repo / "src/labels.py", "# later\n", append=True)
-    commit(repo, "Later work")
-    code, payload = run(forge, capsys, *arguments)
-    assert code == 0, payload
-    assert json.loads(config.read_text())["base_commit"] == first
+    document = record(forge, planning, repo, None)
 
-
-def test_setup_saves_no_base_once_section_work_started(tmp_path, capsys):
-    forge, planning, repo = finished_plan(tmp_path)
-    write(planning / "implementation/forge-progress.json", json.dumps({"events": [{"section": SECTION, "stage": "red"}]}))
-
-    code, payload = run(forge, capsys, "implement-setup", "--sections-dir", str(planning / "sections"),
-                        "--target-dir", str(repo), "--depth", "lean", "--flight", "off")
-
-    assert code == 0, payload
-    assert "base_commit" not in json.loads((planning / "implementation/zagrosi_implement_config.json").read_text())
-
-
-def test_setup_saves_a_base_only_before_sections_are_recorded(tmp_path, capsys):
-    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
-    unborn = tmp_path / "unborn"
-    init_repo(unborn)
-    plan = make_plan(unborn / "plan")
-    code, payload = run(forge, capsys, "implement-setup", "--sections-dir", str(plan / "sections"),
-                        "--target-dir", str(unborn), "--depth", "lean", "--flight", "off")
-    assert code == 0, payload
-    assert json.loads((plan / "implementation/zagrosi_implement_config.json").read_text())["base_commit"] == "root"
-
-    forge, planning, repo = finished_plan(tmp_path)
-    record_section(forge, capsys, planning, repo)
-    config = planning / "implementation/zagrosi_implement_config.json"
-    if config.exists():
-        config.write_text(json.dumps({key: value for key, value in json.loads(config.read_text()).items()
-                                      if key != "base_commit"}))
-    commit(repo, "Section work")
-    code, payload = run(forge, capsys, "implement-setup", "--sections-dir", str(planning / "sections"),
-                        "--target-dir", str(repo), "--depth", "lean", "--flight", "off")
-    assert code == 0, payload
-    assert "base_commit" not in json.loads(config.read_text())
-
-    state_path = planning / "implementation/zagrosi_implement_state.json"
-    state = json.loads(state_path.read_text())
-    state["pending_sections"] = state.pop("completed_sections")
-    state_path.write_text(json.dumps(state))
-    code, payload = run(forge, capsys, "implement-setup", "--sections-dir", str(planning / "sections"),
-                        "--target-dir", str(repo), "--depth", "lean", "--flight", "off")
-    assert "base_commit" not in json.loads(config.read_text()), payload
+    assert document["base"] == base
+    assert [hunk["attribution"] for hunk in hunks(document, "section-01-parse", "src/app.py")] == ["commit"]
 
 
 def test_record_map_ignores_symbolic_commits_and_stale_records(forge, history):
