@@ -93,7 +93,7 @@ FREE_FORM_DECISION = "DEC-001: reuse the function. Rationale: its ownership fits
 def log_decisions(planning: Path, log: str) -> Path:
     """Replace the compact plan's free-form decision note with a decision log."""
     section = planning / "sections" / f"{SECTION}.md"
-    section.write_text(section.read_text().replace(FREE_FORM_DECISION, log))
+    section.write_text(section.read_text(encoding="utf-8").replace(FREE_FORM_DECISION, log), encoding="utf-8")
     return section
 
 
@@ -113,7 +113,7 @@ def test_costly_default_decision_blocks_plan_postflight(forge, tmp_path, capsys,
     assert code == 1 and len(flagged) == 1, lint
     assert flagged[0]["severity"] == "high" and "DEC-002" in flagged[0]["message"]
 
-    section.write_text(section.read_text().replace(f"{reversibility} | default", f"{reversibility} | user"))
+    section.write_text(section.read_text(encoding="utf-8").replace(f"{reversibility} | default", f"{reversibility} | user"), encoding="utf-8")
     code, postflight = invoke(forge, capsys, "postflight", "--phase", "plan", "--planning-dir", str(planning), "--strict")
     assert code == 0, postflight
 
@@ -167,14 +167,14 @@ def test_legacy_decision_notes_stay_unchecked(forge, tmp_path, capsys):
     planning = make_plan(tmp_path / "planning")
     costly_default = DECISION_LOG + DECISION_ROWS.replace("costly | user", "costly | default")
     section = planning / "sections" / f"{SECTION}.md"
-    section.write_text(section.read_text().replace(
-        FREE_FORM_DECISION, FREE_FORM_DECISION + "```markdown\n" + costly_default + "```\n<!--\n" + costly_default + "-->\n"))
+    section.write_text(section.read_text(encoding="utf-8").replace(
+        FREE_FORM_DECISION, FREE_FORM_DECISION + "```markdown\n" + costly_default + "```\n<!--\n" + costly_default + "-->\n"), encoding="utf-8")
     spec = planning / "spec.md"
-    spec.write_text(spec.read_text()
+    spec.write_text(spec.read_text(encoding="utf-8")
                     + "\n| Topic | Decided by |\n|---|---|\n| Casing | PM |\n"
                     + "\n| Question | Answer | Decided by |\n|---|---|---|\n| Trim tabs? | Yes | default |\n"
-                    + "\n| Risk | Reversibility | Rollback |\n|---|---|---|\n| RISK-001 | irreversible | Restore the backup. |\n")
-    (planning / "decisions.md").write_text("# Decision Log\n\n" + costly_default)
+                    + "\n| Risk | Reversibility | Rollback |\n|---|---|---|\n| RISK-001 | irreversible | Restore the backup. |\n", encoding="utf-8")
+    (planning / "decisions.md").write_text("# Decision Log\n\n" + costly_default, encoding="utf-8")
 
     code, payload = invoke(forge, capsys, "lint-plan", "--planning-dir", str(planning), "--strict")
     assert code == 0 and not decision_codes(payload), payload
@@ -232,9 +232,9 @@ def test_plan_checks_decisions_in_the_source_spec(forge, tmp_path, capsys):
     code, payload = invoke(forge, capsys, "lint-plan", "--planning-dir", str(physical))
     assert not decision_codes(payload), payload
 
-    (compact / "spec.md").write_text((compact / "spec.md").read_text() + costly_default)
+    (compact / "spec.md").write_text((compact / "spec.md").read_text(encoding="utf-8") + costly_default, encoding="utf-8")
     # The physical plan's requirements come from codex-spec.md; the original brief still owns its decisions.
-    (physical / "spec.md").write_text("# Brief\n\nREQ-001: OAuth callbacks.\n" + costly_default)
+    (physical / "spec.md").write_text("# Brief\n\nREQ-001: OAuth callbacks.\n" + costly_default, encoding="utf-8")
     for planning in (compact, physical):
         code, payload = invoke(forge, capsys, "lint-plan", "--planning-dir", str(planning))
         assert code == 1 and "costly-default-decision" in decision_codes(payload), payload
@@ -244,11 +244,11 @@ def test_decision_ids_name_one_decision_across_records(forge, tmp_path, capsys):
     planning = make_plan(tmp_path / "planning")
     log_decisions(planning, DECISION_LOG + DECISION_ROWS)
     spec = planning / "spec.md"
-    spec.write_text(spec.read_text() + "\n## Decisions\n" + DECISION_LOG + DECISION_ROWS.splitlines(keepends=True)[0])
+    spec.write_text(spec.read_text(encoding="utf-8") + "\n## Decisions\n" + DECISION_LOG + DECISION_ROWS.splitlines(keepends=True)[0], encoding="utf-8")
 
     code, payload = invoke(forge, capsys, "lint-plan", "--planning-dir", str(planning), "--strict")
     assert code == 0 and not decision_codes(payload), payload
-    spec.write_text(spec.read_text().replace("Its owner fits.", "Fewer files."))
+    spec.write_text(spec.read_text(encoding="utf-8").replace("Its owner fits.", "Fewer files."), encoding="utf-8")
     code, payload = invoke(forge, capsys, "lint-plan", "--planning-dir", str(planning), "--strict")
     assert code == 1 and decision_codes(payload) == ["duplicate-decision"], payload
 
@@ -256,16 +256,16 @@ def test_decision_ids_name_one_decision_across_records(forge, tmp_path, capsys):
 def test_project_postflight_flags_costly_default_in_split_spec(tmp_path: Path) -> None:
     project = write_compact_project_fixture(tmp_path / "project")
     spec = project / "01-auth" / "spec.md"
-    spec.write_text(spec.read_text() + "\n## Decisions\n" + DECISION_LOG
+    spec.write_text(spec.read_text(encoding="utf-8") + "\n## Decisions\n" + DECISION_LOG
                     + "| DEC-001 | REQ-001 | Use the OAuth device flow | irreversible | default | Fastest to ship. |\n"
-                    + "| DEC-002 | REQ-404 | Keep tokens in the keychain | reversible | default | Existing store. |\n")
+                    + "| DEC-002 | REQ-404 | Keep tokens in the keychain | reversible | default | Existing store. |\n", encoding="utf-8")
 
     postflight = run_raw("postflight", "--phase", "project", "--planning-dir", str(project), "--flight", "strict")
     assert postflight.returncode != 0
     assert "lint-project-manifest" in json.loads(postflight.stdout)["blocking_gates"]
     assert {"costly-default-decision", "decision-traceability-gap"} <= project_manifest_codes(project)
 
-    spec.write_text(spec.read_text().replace("irreversible | default", "irreversible | user").replace("REQ-404", "REQ-001"))
+    spec.write_text(spec.read_text(encoding="utf-8").replace("irreversible | default", "irreversible | user").replace("REQ-404", "REQ-001"), encoding="utf-8")
     assert run_cmd("lint-project-manifest", "--planning-dir", str(project), "--strict")["success"] is True
 
 
@@ -273,16 +273,16 @@ def test_project_decision_ids_are_unique_across_splits(tmp_path: Path) -> None:
     project = write_compact_project_fixture(tmp_path / "project")
     for split, requirement in (("01-auth", "REQ-001"), ("02-billing", "REQ-002")):
         spec = project / split / "spec.md"
-        spec.write_text(spec.read_text() + "\n## Decisions\n" + DECISION_LOG
-                        + f"| DEC-001 | {requirement} | Keep the existing store | reversible | default | Fits. |\n")
+        spec.write_text(spec.read_text(encoding="utf-8") + "\n## Decisions\n" + DECISION_LOG
+                        + f"| DEC-001 | {requirement} | Keep the existing store | reversible | default | Fits. |\n", encoding="utf-8")
     assert "duplicate-decision" in project_manifest_codes(project)
 
 
 def test_elicitation_reference_is_shared_and_its_log_passes(forge) -> None:
     reference = ROOT / "skills/zagrosi-forge/references/elicitation.md"
-    text = reference.read_text()
+    text = reference.read_text(encoding="utf-8")
     for skill in ("zagrosi-project", "zagrosi-plan"):
-        assert "](../zagrosi-forge/references/elicitation.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text()
+        assert "](../zagrosi-forge/references/elicitation.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
     assert not (ROOT / "skills/zagrosi-project/references/interview.md").exists()
     assert "at most five questions per round" in text and "2–3 approaches" in text
     for value in (*forge.decisions.REVERSIBILITY, *forge.decisions.DECIDERS):
