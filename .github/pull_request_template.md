@@ -1,0 +1,3 @@
+- [ ] A runtime change raises `project.version` in `pyproject.toml`, runs `python3 tools/sync_release.py` and adds a `docs/releases.md` entry ([release rule](https://github.com/zagrosi-code/nicodeen/blob/main/AGENTS.md#releases)).
+- [ ] The runtime and package manifests are current: `python3 tools/update_runtime_manifest.py --check` and `python3 tools/update_package_manifest.py --check` pass.
+- [ ] Tests ran: `uv run --with pytest python -m pytest`, or the modules this change touches.

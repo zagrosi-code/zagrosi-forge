@@ -85,6 +85,20 @@ def test_listing_metadata_meets_directory_limits() -> None:
     assert codex["description"] == claude["description"] == claude_market["plugins"][0]["description"]
 
 
+# Context7's documented limits (checked 2026-12-03); it skips any field that breaks one.
+CONTEXT7_LIST_LIMITS = {"rules": 50, "folders": 50, "excludeFolders": 50, "excludeFiles": 100}
+
+
+def test_context7_config_meets_its_limits() -> None:
+    config = json.loads((ROOT / "context7.json").read_text(encoding="utf-8"))
+    assert isinstance(config, dict)
+    assert 0 < len(config["projectTitle"]) <= 100 and 0 < len(config["description"]) <= 500
+    for key, most in CONTEXT7_LIST_LIMITS.items():
+        entries = config.get(key, [])
+        assert isinstance(entries, list) and len(entries) <= most, key
+        assert all(isinstance(entry, str) and 0 < len(entry) <= 255 for entry in entries), key
+
+
 def relative_luminance(colour: str) -> float:
     channels = [int(colour[index:index + 2], 16) / 255 for index in (1, 3, 5)]
     red, green, blue = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels)

@@ -131,13 +131,13 @@ TEST_MANIFEST = {
     "test_release_bump.py": "a00ef4639d1998c715fd8f40d80cb36b70e8c2131226506881bc1549bb93e7ac",
     "test_release_example.py": "2e0b6c76b99e7e15e77ad7f967503c3a9c827c7f2bcb08f71a6d5c4455d964df",
     "test_release_handoff.py": "55e94f2fba503e0b19313f5b78b40457a17293c64d236390675c0b96b468bb4b",
-    "test_release_identity.py": "017f29b5e5675721e06e5f97cac7915157d80f9e3d768ce31814f8239a0f0110",
+    "test_release_identity.py": "b6599e1b4f3dcb121e475ac7fc1d83286216c1ab975e650c010a13e32ab5b232",
     "test_repository_paths.py": "3d8e63aa6ab85c4a5b7db1c0de6c3409a81f3f5ab831122333ebceeb2deece68",
     "test_required_delivery.py": "7a38db0eb7d4031e2686ca73d8f9e40900943c3618df73fad6ebc45028e45789",
     "test_resume_context.py": "eac97653b6cfc58c93c814df710097febe55706235d6b75db2a0900d90ac8c96",
     "test_resume_guidance.py": "b42a24ec169d0d5408283c6a354f39e654c786ef69afc5d315b99bbe2f6852f2",
     "test_retry_trial.py": "7dc38231f6157837bf5c4f6c428bb974c84971415cd55d2de751077559194a74",
-    "test_review_map.py": "063a1fae63cc07d366eea6a7431d2fb90683cb8a2809bf5e5f66a6c70f296e42",
+    "test_review_map.py": "d4db126245272dcc47b2b9138c9fdb85b76f51c967af91b9cd366f162c418b13",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
     "test_runtime_binding.py": "833ff518ccb72a12c6d18dd9b2f9c22f192e95a9110f741edc1f03b33f9b558f",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
@@ -185,7 +185,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "a2b1b718471be6968dbbe260ef795a191e456f95266f3bc6ea25c597de157017",
     "test_workflow_sequences.py": "9a32ad1ddcd8981c2f4731c4cc8852de4a21c070c214da176b232cbe9a4605df",
-    "test_zagrosi_skills.py": "9da4c8f0a3e8ee981c4682c2aeafcd6a95f08a2aeb0a67f6274ab572e41dbe5f"
+    "test_zagrosi_skills.py": "a35e939699531665b38bd25558740a44517a8d527c2e130fd398cbd33b6e2d9a"
 }
 # END TEST MANIFEST
 
