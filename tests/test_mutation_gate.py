@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -214,7 +215,7 @@ def test_assertion_free_tests_fail_the_threshold(forge, capsys, project):
 def test_failing_baseline_and_controls_are_refused(forge, capsys, project, suite, code):
     import hashlib
 
-    digest = hashlib.sha256(PRICING.encode()).hexdigest()
+    digest = hashlib.sha256(PRICING.replace("\n", os.linesep).encode()).hexdigest()  # write_text writes os.linesep.
     build(forge, capsys, project, suite.replace("DIGEST", repr(digest)).replace("REAL", repr(str(project.target))))
     status, result = gate(forge, capsys, project)
     assert status == 1 and result["error_code"] == code, result
@@ -437,7 +438,8 @@ def test_links_the_copy_cannot_make_become_notes(forge, capsys, project, monkeyp
     build(forge, capsys, project, STRONG)
     (project.target / "docs").mkdir()
     try:
-        (project.target / "docs/latest").symlink_to("../src", target_is_directory=True)
+        # Native separators: Windows cannot resolve a relative link target written with "/".
+        (project.target / "docs/latest").symlink_to(Path("..", "src"), target_is_directory=True)
     except OSError:
         pytest.skip("Symlinks are unavailable")
 
