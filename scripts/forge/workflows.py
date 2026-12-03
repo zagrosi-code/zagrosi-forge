@@ -293,6 +293,19 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         config_path = legacy_config_path
     if not state_path.exists() and legacy_state_path.exists():
         state_path = legacy_state_path
+    try:
+        saved = _storage.load_json(config_path) if config_path.exists() else {}
+    except (OSError, ValueError):
+        saved = {}
+    from . import provenance
+
+    # Provenance maps count lines added since the first setup's HEAD; once section work has started,
+    # HEAD may hold it, so a plan set up without a base keeps none.
+    base_commit = saved.get("base_commit") if isinstance(saved, dict) else None
+    started = (state.get("completed_sections") or state.get("pending_sections")
+               or (planning_dir / "implementation" / "forge-progress.json").exists())
+    if not isinstance(base_commit, str) and not started:
+        base_commit = provenance.setup_base(target_dir)
     config = {
         "sections_dir": str(sections_dir),
         "target_dir": str(target_dir),
@@ -301,6 +314,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         "runtime": progress.get("project_config", {}).get("runtime"),
         "profile": args.profile,
         "depth_mode": admission["depth_mode"],
+        **({"base_commit": base_commit} if base_commit else {}),
     }
     repo = _storage.git_info(target_dir)
     warnings: list[str] = []
