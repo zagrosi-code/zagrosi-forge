@@ -20,12 +20,14 @@ from detached_test_support import (
     protected_source_observation_for_test,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     load_zagrosi_module,
     run_raw,
     run_script_raw,
 )
 
 
+@DETACHED_POSIX_ONLY
 def test_detached_record_derives_and_reverifies_exact_privileged_evidence_name_and_path(
     tmp_path: Path,
     monkeypatch,
@@ -102,6 +104,7 @@ def test_detached_record_derives_and_reverifies_exact_privileged_evidence_name_a
         assert json.loads(caller_exact.stdout)["error_code"] == "reserved-evidence-row"
 
 
+@DETACHED_POSIX_ONLY
 def test_detached_record_rejects_copied_raw_privileged_result(tmp_path: Path) -> None:
     fixture = make_detached_record_fixture(tmp_path)
     raw_result = fixture.implementation_root / "evidence" / "copied-root-result.json"
@@ -151,6 +154,7 @@ def test_implement_evidence_handoff_selector_errors_are_silent_exit_two(
     assert result.stderr == ""
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize(
     ("section_token", "section"),
     (

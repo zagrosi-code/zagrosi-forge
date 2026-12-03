@@ -21,9 +21,12 @@ from fault_injection_support import (
     instrument_record_crashpoints,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     load_zagrosi_module,
     run_script_raw,
 )
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 def test_identical_same_second_leaf_rerecord_refuses_before_transaction_publication(

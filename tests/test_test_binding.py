@@ -17,10 +17,11 @@ from detached_test_support import (
     make_detached_record_fixture,
     planning_tree_snapshot,
 )
-from forge_test_helpers import ROOT, run_script_raw
+from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, run_script_raw
 from runtime_support import load_runtime
 
 
+@DETACHED_POSIX_ONLY
 @pytest.mark.parametrize("stage", ["admission", "after-setup"])
 @pytest.mark.parametrize("change", ["bytes", "missing", "symlink", "hardlink"])
 def test_moved_test_drift_cannot_admit_or_mutate_detached_state(tmp_path, stage, change):

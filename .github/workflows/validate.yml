@@ -5,9 +5,15 @@ on:
   push:
     branches: [main]
 
+# A newer push to a pull request cancels its older run; pushes to main get their own group and always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,7 +47,7 @@ jobs:
       - name: Check package membership
         run: python tools/update_package_manifest.py --check
       - name: Run tests
-        run: uv run --with pytest python -m pytest --durations=20 --durations-min=1
+        run: uv run --with pytest --with pytest-xdist python -m pytest -n auto --dist loadgroup --durations=20 --durations-min=1
       - name: Run strict example gates
         run: |
           python scripts/zagrosi_skills.py lint-project-manifest --planning-dir examples/saas --strict
@@ -58,25 +64,43 @@ jobs:
         run: python scripts/zagrosi_skills.py eval-suite --examples-dir examples --check-snapshots --output examples/evals/latest.json
 
   compatibility:
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        # Linux runs the whole suite; macOS and Windows split it into shards balanced by duration.
+        # macOS runs both portable shards in one job; tests/test_ci_coverage.py proves every module runs on each platform.
         include:
           - os: ubuntu-latest
             python: "3.11"
-            group: all
+            shard: all
           - os: macos-latest
             python: "3.12"
-            group: shared
+            shard: shared-1
           - os: macos-latest
             python: "3.12"
-            group: portable
+            shard: shared-2
+          - os: macos-latest
+            python: "3.12"
+            shard: shared-3
+          - os: macos-latest
+            python: "3.12"
+            shard: portable
           - os: windows-latest
             python: "3.12"
-            group: shared
+            shard: shared-1
           - os: windows-latest
             python: "3.12"
-            group: portable
+            shard: shared-2
+          - os: windows-latest
+            python: "3.12"
+            shard: shared-3
+          - os: windows-latest
+            python: "3.12"
+            shard: portable-1
+          - os: windows-latest
+            python: "3.12"
+            shard: portable-2
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -88,23 +112,33 @@ jobs:
           node-version: "24"
       - name: Install trial compiler
         run: npm ci --prefix tools
-      - run: python -m pip install "pytest>=8"
+      - run: python -m pip install "pytest>=8" "pytest-xdist>=3.8"
       - run: python tools/update_runtime_manifest.py --check
-      - name: Check shared host packaging and review
-        if: matrix.group != 'portable'
-        run: python -m pytest -q tests/test_claude_plugin.py tests/test_capabilities.py tests/test_host_detection.py tests/test_release_identity.py tests/test_portable_gate_batch.py tests/test_cross_host_resume.py tests/test_trial_hosts.py tests/test_complete_plan_admission.py tests/test_providers.py tests/test_provider_output.py tests/test_installation_contract.py tests/test_cli_helper_timeouts.py tests/test_verification_symlinks.py tests/test_verification_repositories.py tests/test_project_session_validation.py tests/test_native_workflow_trials.py tests/test_trial_planning_roots.py tests/test_mutable_state_safety.py tests/test_directory_observations.py tests/test_pretty_workflows.py tests/test_completion_output.py tests/test_workflow_handoff.py tests/test_verification_diagnostics.py tests/test_verification_history.py tests/test_verification_allowance.py tests/test_runtime_lifecycle.py tests/test_provider_recovery.py tests/test_provider_preflight.py tests/test_native_package_identity.py tests/test_workflow_sequences.py tests/test_typescript_contract.py tests/test_ci_coverage.py tests/test_compatibility_checks.py tests/test_compatibility_workflows.py tests/test_compatibility_admission.py tests/test_heldout_contracts.py tests/test_team_state.py tests/test_team_git.py tests/test_repository_paths.py tests/test_team_config.py tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_guidance.py tests/test_team_plan_claims.py tests/test_team_plans.py tests/test_team_plan_workflows.py tests/test_team_plan_integration.py tests/test_team_protocol_upgrade.py tests/test_team_dependencies.py tests/test_team_dependency_workflows.py tests/test_section_groups.py tests/test_delivery.py tests/test_group_binding.py tests/test_delivery_workflow.py tests/test_required_delivery.py tests/test_delivery_artifacts.py tests/test_engineering_guidance.py tests/test_release_handoff.py tests/test_release_example.py tests/test_acceptance_journeys.py tests/test_build_measurements.py --durations=20 --durations-min=1
-      - name: Check explicitly owned verification inputs
-        if: matrix.group != 'portable'
-        run: python -m pytest -q tests/test_owned_verification.py --durations=20 --durations-min=1
-      - name: Check portable workflows and runtime loading
-        if: matrix.group != 'shared'
-        run: python -m pytest -q tests/test_compact_plan.py tests/test_state_first.py tests/test_state_first_progress.py tests/test_plan_names.py tests/test_risk_terms.py tests/test_trial_plan_names.py tests/test_completion_contracts.py tests/test_context_packets.py tests/test_context_usability.py tests/test_coding_trials.py tests/test_trial_realism.py tests/test_runtime_loading.py tests/test_workflow_admission.py tests/test_runtime_reuse.py tests/test_evidence_discovery.py tests/test_mutable_state.py tests/test_resume_context.py tests/test_parsed_plan_reuse.py tests/test_cache_publication.py tests/test_adapter_loading.py tests/test_install_config_safety.py tests/test_verification_contracts.py tests/test_trial_matrix.py tests/test_controlled_trials.py tests/test_planning_contract.py tests/test_implementation_phase_reuse.py tests/test_installation.py::test_update_check_invalid_package_returns_json_without_mutation tests/test_retry_trial.py tests/test_trial_workspaces.py --durations=20 --durations-min=1
+      - name: Run full suite
+        if: matrix.shard == 'all'
+        run: python -m pytest -q -n auto --dist loadgroup --durations=20 --durations-min=1
+      - name: Check shared shard 1
+        if: matrix.shard == 'shared-1'
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_acceptance_journeys.py tests/test_benchmark_forge.py tests/test_capabilities.py tests/test_compact_evaluations.py tests/test_compact_helpers.py tests/test_compatibility_admission.py tests/test_cross_host_resume.py tests/test_delivery_artifacts.py tests/test_detached_authorities.py tests/test_detached_dependencies.py tests/test_detached_lock_anchor.py tests/test_detached_locks.py tests/test_detached_recording.py tests/test_detached_recovery.py tests/test_evaluation_docs.py tests/test_evaluations.py tests/test_gate_diagnostics.py tests/test_handoff_failures.py tests/test_handoff_readiness.py tests/test_handoff_transport.py tests/test_handoff_wire.py tests/test_implementation_drift.py tests/test_native_package_identity.py tests/test_native_workflow_trials.py tests/test_patch_scope.py tests/test_portable_gate_batch.py tests/test_provider_preflight.py tests/test_release_example.py tests/test_runtime_performance.py tests/test_team_collaboration.py tests/test_team_config.py tests/test_team_dependency_workflows.py tests/test_team_git.py tests/test_team_plan_claims.py tests/test_team_plan_workflows.py tests/test_team_state.py tests/test_trial_hosts.py tests/test_verification_diagnostics.py tests/test_verification_preparation.py tests/test_verification_receipts.py tests/test_workflow_efficiency.py --durations=20 --durations-min=1
+      - name: Check shared shard 2
+        if: matrix.shard == 'shared-2'
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_ci_coverage.py tests/test_claude_plugin.py tests/test_cli_helper_timeouts.py tests/test_compatibility_checks.py tests/test_completion_output.py tests/test_completion_records.py tests/test_detached_resources.py tests/test_detached_setup.py tests/test_directory_observations.py tests/test_group_binding.py tests/test_heldout_contracts.py tests/test_helper_termination.py tests/test_host_aware_commands.py tests/test_installation_contract.py tests/test_invoice_contract.py tests/test_provider_diagnostics.py tests/test_provider_recovery.py tests/test_providers.py tests/test_quality_gates.py tests/test_release_bump.py tests/test_release_identity.py tests/test_repository_paths.py tests/test_required_delivery.py tests/test_section_contracts.py tests/test_session_break_trials.py tests/test_team_dependencies.py tests/test_team_plans.py tests/test_team_workflows.py tests/test_test_binding.py tests/test_transaction_rollback.py tests/test_trial_planning_roots.py tests/test_typescript_contract.py tests/test_verification_allowance.py tests/test_verification_history.py tests/test_zagrosi_skills.py --durations=20 --durations-min=1
+      - name: Check shared shard 3
+        if: matrix.shard == 'shared-3'
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_build_measurements.py tests/test_compatibility_workflows.py tests/test_complete_plan_admission.py tests/test_delivery.py tests/test_delivery_workflow.py tests/test_engineering_guidance.py tests/test_gate_reports.py tests/test_handoff_authority.py tests/test_host_detection.py tests/test_interview.py tests/test_mutable_state_safety.py tests/test_native_host_selection.py tests/test_owned_verification.py tests/test_packet_coverage_output.py tests/test_parallel_ownership.py tests/test_pinner_reads.py tests/test_plan_modes.py tests/test_pretty_workflows.py tests/test_project_commands.py tests/test_project_contracts.py tests/test_project_session_validation.py tests/test_provider_output.py tests/test_release.py tests/test_release_handoff.py tests/test_resume_guidance.py tests/test_runtime_binding.py tests/test_runtime_lifecycle.py tests/test_section_groups.py tests/test_team_guidance.py tests/test_team_plan_integration.py tests/test_team_protocol_upgrade.py tests/test_transaction_publication.py tests/test_verification_repositories.py tests/test_verification_symlinks.py tests/test_workflow_handoff.py tests/test_workflow_sequences.py --durations=20 --durations-min=1
+      - name: Check portable shard 1
+        if: matrix.shard == 'portable' || matrix.shard == 'portable-1'
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_controlled_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_install_config_safety.py tests/test_installation.py tests/test_mutable_state.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_realism.py tests/test_trial_workspaces.py tests/test_workflow_admission.py --durations=20 --durations-min=1
+      - name: Check portable shard 2
+        if: matrix.shard == 'portable' || matrix.shard == 'portable-2'
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_adapter_loading.py tests/test_cache_publication.py tests/test_coding_trials.py tests/test_compact_plan.py tests/test_context_packets.py tests/test_context_usability.py tests/test_retry_trial.py tests/test_risk_terms.py tests/test_runtime_loading.py tests/test_runtime_reuse.py tests/test_state_first_progress.py tests/test_trial_matrix.py tests/test_trial_plan_names.py tests/test_verification_contracts.py --durations=20 --durations-min=1
       - name: Check native processes on macOS
-        if: runner.os == 'macOS' && matrix.group == 'portable'
+        if: runner.os == 'macOS' && matrix.shard == 'portable'
         run: python -m pytest -q tests/test_native_process.py --durations=20 --durations-min=1
 
   native-plugins:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -120,6 +154,7 @@ jobs:
 
   latest-runtimes:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -138,6 +173,6 @@ jobs:
           node --version
       - name: Install trial compiler
         run: npm ci --prefix tools
-      - run: python -m pip install "pytest>=8"
+      - run: python -m pip install "pytest>=8" "pytest-xdist>=3.8"
       - name: Run full suite on latest stable runtimes
-        run: python -m pytest -q
+        run: python -m pytest -q -n auto --dist loadgroup

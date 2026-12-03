@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 import errno
 import fcntl
 import os
@@ -15,19 +16,44 @@ from . import models as _models
 from . import processes as _processes
 from . import secure_io as _secure_io
 
-def require_safe_detached_global_anchor(anchor_fd: int) -> tuple[int, int, int, int, int, int]:
+class GlobalLockAnchor(NamedTuple):
+    path: Path
+    owner: int
+    forbidden_mode: int
+    requirement: str
+
+
+def detached_global_lock_anchor() -> GlobalLockAnchor:
+    """Production locks the root-owned filesystem root; tests may name a private directory."""
+    override = os.environ.get(_detached_contract.DETACHED_GLOBAL_LOCK_ANCHOR_ENV)
+    if override is None:
+        return GlobalLockAnchor(
+            _detached_contract.DETACHED_GLOBAL_LOCK_PATH,
+            0,
+            0o022,
+            "The fixed global detached lock anchor must remain a root-owned, non-writable filesystem root directory.",
+        )
+    requirement = (
+        "A private detached lock anchor must be an absolute directory owned by the current user "
+        "without group or other permissions."
+    )
+    if not os.path.isabs(override):
+        raise _models.DetachedImplementationError("unsafe-detached-global-lock", requirement, path=override)
+    return GlobalLockAnchor(Path(override), os.geteuid(), 0o077, requirement)
+
+
+def require_safe_detached_global_anchor(
+    anchor_fd: int, anchor: GlobalLockAnchor
+) -> tuple[int, int, int, int, int, int]:
     observed = os.fstat(anchor_fd)
     mode = stat.S_IMODE(observed.st_mode)
     if (
         not stat.S_ISDIR(observed.st_mode)
-        or observed.st_uid != 0
+        or observed.st_uid != anchor.owner
         or observed.st_nlink < 1
-        or mode & 0o022
+        or mode & anchor.forbidden_mode
     ):
-        raise _models.DetachedImplementationError(
-            "unsafe-detached-global-lock",
-            "The fixed global detached lock anchor must remain a root-owned, non-writable filesystem root directory.",
-        )
+        raise _models.DetachedImplementationError("unsafe-detached-global-lock", anchor.requirement)
     return (
         observed.st_dev,
         observed.st_ino,
@@ -40,12 +66,13 @@ def require_safe_detached_global_anchor(anchor_fd: int) -> tuple[int, int, int, 
 
 @contextmanager
 def detached_global_lock(deadline: float):
+    anchor = detached_global_lock_anchor()
     anchor_fd: int | None = None
     locked = False
     try:
-        anchor_fd = os.open(_detached_contract.DETACHED_GLOBAL_LOCK_PATH, _processes._directory_open_flags())
+        anchor_fd = os.open(anchor.path, _processes._directory_open_flags())
         os.set_inheritable(anchor_fd, False)
-        acquired_metadata = require_safe_detached_global_anchor(anchor_fd)
+        acquired_metadata = require_safe_detached_global_anchor(anchor_fd, anchor)
         while True:
             try:
                 fcntl.flock(anchor_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -56,7 +83,7 @@ def detached_global_lock(deadline: float):
                     raise _models.DetachedImplementationError(
                         "detached-lock-timeout",
                         "Timed out waiting for the fixed global detached lifecycle lock.",
-                        path=str(_detached_contract.DETACHED_GLOBAL_LOCK_PATH),
+                        path=str(anchor.path),
                     )
                 time.sleep(0.01)
             except OSError as exc:
@@ -73,15 +100,15 @@ def detached_global_lock(deadline: float):
                     "unsafe-detached-global-lock",
                     "The fixed global detached lifecycle lock is not held.",
                 )
-            if require_safe_detached_global_anchor(anchor_fd) != acquired_metadata:
+            if require_safe_detached_global_anchor(anchor_fd, anchor) != acquired_metadata:
                 raise _models.DetachedImplementationError(
                     "unsafe-detached-global-lock",
                     "The fixed global detached lock anchor metadata changed while held.",
                 )
-            reopened_fd = os.open(_detached_contract.DETACHED_GLOBAL_LOCK_PATH, _processes._directory_open_flags())
+            reopened_fd = os.open(anchor.path, _processes._directory_open_flags())
             try:
                 os.set_inheritable(reopened_fd, False)
-                reopened_metadata = require_safe_detached_global_anchor(reopened_fd)
+                reopened_metadata = require_safe_detached_global_anchor(reopened_fd, anchor)
                 if reopened_metadata != acquired_metadata:
                     raise _models.DetachedImplementationError(
                         "unsafe-detached-global-lock",

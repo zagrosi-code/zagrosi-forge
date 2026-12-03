@@ -16,17 +16,24 @@ def git(path, *args, input=None, check=True):
                           capture_output=True, check=check, env=env, timeout=15)
 
 
-@pytest.fixture(params=["sha1", "sha256"])
+def pytest_generate_tests(metafunc):
+    # Only this module proves both object formats; importing modules reuse sha1 repositories.
+    if "repositories" in metafunc.fixturenames:
+        metafunc.parametrize("repositories", ["sha1", "sha256"], indirect=True)
+
+
+@pytest.fixture
 def repositories(tmp_path, request):
+    object_format = getattr(request, "param", "sha1")
     remote = tmp_path / "remote.git"
-    result = git(tmp_path, "init", "--bare", f"--object-format={request.param}", str(remote), check=False)
+    result = git(tmp_path, "init", "--bare", f"--object-format={object_format}", str(remote), check=False)
     if result.returncode:
-        pytest.skip(f"Git does not support {request.param}")
+        pytest.skip(f"Git does not support {object_format}")
     git(remote, "config", "receive.denyNonFastForwards", "true")
     roots = []
     for name in ("alice", "bob"):
         root = tmp_path / name
-        git(tmp_path, "init", f"--object-format={request.param}", str(root))
+        git(tmp_path, "init", f"--object-format={object_format}", str(root))
         git(root, "config", "user.name", "Engineer")
         git(root, "config", "user.email", "test@example.invalid")
         git(root, "remote", "add", "origin", str(remote))

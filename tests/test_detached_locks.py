@@ -21,16 +21,33 @@ from detached_test_support import (
     write_test_admission_pinner,
 )
 from fault_injection_support import (
+    await_pause,
     instrument_record_crashpoints,
     instrument_root_lifecycle_points,
+    paused_children,
 )
 from forge_test_helpers import (
+    DETACHED_LOCK_ANCHOR_ENV,
+    DETACHED_POSIX_ONLY,
     load_zagrosi_module,
     write_single_section_fixture,
 )
 
+pytestmark = DETACHED_POSIX_ONLY
 
-def test_global_anchor_serializes_concurrent_setup_processes(tmp_path: Path) -> None:
+
+# The production root anchor is machine-wide: tests that really acquire it run on one xdist worker.
+REAL_GLOBAL_LOCK = pytest.mark.xdist_group("detached-global-lock")
+
+
+def test_each_test_locks_its_own_private_anchor() -> None:
+    assert load_zagrosi_module().detached_contract.DETACHED_GLOBAL_LOCK_ANCHOR_ENV == DETACHED_LOCK_ANCHOR_ENV
+    anchor = Path(os.environ[DETACHED_LOCK_ANCHOR_ENV])
+    assert anchor.is_absolute() and anchor.is_dir() and anchor.stat().st_mode & 0o077 == 0
+
+
+@REAL_GLOBAL_LOCK
+def test_global_anchor_serializes_concurrent_setup_processes(tmp_path: Path, real_detached_lock) -> None:
     plugin_root = copy_implementation_plugin(tmp_path / "setup-global-contention")
     script = instrument_root_lifecycle_points(plugin_root)
     planning = tmp_path / "planning"
@@ -70,30 +87,22 @@ def test_global_anchor_serializes_concurrent_setup_processes(tmp_path: Path) -> 
             "ZAGROSI_TEST_ROOT_RELEASE": str(release),
         }
     )
-    first = subprocess.Popen(
-        arguments,
-        cwd=plugin_root,
-        env=environment,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    deadline = time.monotonic() + 5.0
-    while not ready.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert ready.exists()
-    second = subprocess.Popen(
-        arguments,
-        cwd=plugin_root,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    time.sleep(0.2)
-    assert second.poll() is None
-    release.write_text("release\n")
-    first_stdout, first_stderr = first.communicate(timeout=10)
-    second_stdout, second_stderr = second.communicate(timeout=10)
+    with paused_children(release) as start:
+        first = start(
+            arguments,
+            cwd=plugin_root,
+            env=environment,
+        )
+        await_pause(ready, first)
+        second = start(
+            arguments,
+            cwd=plugin_root,
+        )
+        time.sleep(0.2)
+        assert second.poll() is None
+        release.write_text("release\n")
+        first_stdout, first_stderr = first.communicate(timeout=10)
+        second_stdout, second_stderr = second.communicate(timeout=10)
     assert first.returncode == 0, first_stderr + first_stdout
     assert second.returncode == 0, second_stderr + second_stdout
     assert json.loads(first_stdout)["planning_tree_sha256"] == json.loads(second_stdout)["planning_tree_sha256"]
@@ -113,38 +122,30 @@ def test_u_root_flock_hides_candidate_window_from_concurrent_reader(tmp_path: Pa
             "ZAGROSI_TEST_RECORD_RELEASE": str(release),
         }
     )
-    writer = subprocess.Popen(
-        [sys.executable, str(script), *detached_record_arguments(fixture)],
-        cwd=plugin_root,
-        env=environment,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    deadline = time.monotonic() + 5.0
-    while not ready.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert ready.exists()
-    reader = subprocess.Popen(
-        [
-            sys.executable,
-            str(script),
-            "next-section",
-            "--planning-dir",
-            str(fixture.planning),
-            "--implementation-root",
-            str(fixture.implementation_root),
-        ],
-        cwd=plugin_root,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    time.sleep(0.2)
-    assert reader.poll() is None
-    release.write_text("release\n")
-    writer_stdout, writer_stderr = writer.communicate(timeout=10)
-    reader_stdout, reader_stderr = reader.communicate(timeout=10)
+    with paused_children(release) as start:
+        writer = start(
+            [sys.executable, str(script), *detached_record_arguments(fixture)],
+            cwd=plugin_root,
+            env=environment,
+        )
+        await_pause(ready, writer)
+        reader = start(
+            [
+                sys.executable,
+                str(script),
+                "next-section",
+                "--planning-dir",
+                str(fixture.planning),
+                "--implementation-root",
+                str(fixture.implementation_root),
+            ],
+            cwd=plugin_root,
+        )
+        time.sleep(0.2)
+        assert reader.poll() is None
+        release.write_text("release\n")
+        writer_stdout, writer_stderr = writer.communicate(timeout=10)
+        reader_stdout, reader_stderr = reader.communicate(timeout=10)
     assert writer.returncode == 0, writer_stderr + writer_stdout
     assert reader.returncode == 0, reader_stderr + reader_stdout
     assert json.loads(reader_stdout)["completed_sections"] == [fixture.section]
@@ -164,31 +165,51 @@ def test_late_commit_reopens_staged_and_final_pinner_before_journal_removal(tmp_
             "ZAGROSI_TEST_RECORD_RELEASE": str(release),
         }
     )
-    writer = subprocess.Popen(
-        [sys.executable, str(script), *detached_record_arguments(fixture)],
-        cwd=plugin_root,
-        env=environment,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    deadline = time.monotonic() + 5.0
-    while not ready.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert ready.exists()
-    transaction_dir = fixture.implementation_root / "pinners" / ".record-section-transaction-v1"
-    transaction = assert_canonical_json_file(transaction_dir / "transaction.json")
-    final_path = fixture.implementation_root / transaction["pinner_path"]
-    assert final_path.stat().st_ino == (transaction_dir / "pinner.json").stat().st_ino
-    final_path.write_bytes(b'{"schema":"mutated-after-validation"}\n')
-    release.write_text("release\n")
+    with paused_children(release) as start:
+        writer = start(
+            [sys.executable, str(script), *detached_record_arguments(fixture)],
+            cwd=plugin_root,
+            env=environment,
+        )
+        await_pause(ready, writer)
+        transaction_dir = fixture.implementation_root / "pinners" / ".record-section-transaction-v1"
+        transaction = assert_canonical_json_file(transaction_dir / "transaction.json")
+        final_path = fixture.implementation_root / transaction["pinner_path"]
+        assert final_path.stat().st_ino == (transaction_dir / "pinner.json").stat().st_ino
+        final_path.write_bytes(b'{"schema":"mutated-after-validation"}\n')
+        release.write_text("release\n")
 
-    writer_stdout, writer_stderr = writer.communicate(timeout=10)
+        writer_stdout, writer_stderr = writer.communicate(timeout=10)
     assert writer.returncode == 1, writer_stderr + writer_stdout
     assert json.loads(writer_stdout)["error_code"] == "section-record-recovery-required"
     assert (transaction_dir / "transaction.json").is_file()
     state = assert_canonical_json_file(fixture.implementation_root / "zagrosi_implement_state.json")
     assert fixture.section in state["completed_sections"]
+
+
+def test_unreleased_pausepoint_exits_after_its_deadline(tmp_path: Path) -> None:
+    plugin_root = copy_implementation_plugin(tmp_path / "pause-deadline")
+    script = instrument_record_crashpoints(plugin_root)
+    fixture = make_detached_record_fixture(tmp_path / "fixture-pause-deadline", plugin_root=plugin_root)
+    ready = tmp_path / "pause-deadline-ready"
+    environment = {
+        **os.environ,
+        "ZAGROSI_TEST_RECORD_PAUSEPOINT": "state-cas-fsync",
+        "ZAGROSI_TEST_RECORD_READY": str(ready),
+        "ZAGROSI_TEST_RECORD_RELEASE": str(tmp_path / "never-released"),
+        "ZAGROSI_TEST_PAUSE_SECONDS": "0.5",
+    }
+    writer = subprocess.run(
+        [sys.executable, str(script), *detached_record_arguments(fixture)],
+        cwd=plugin_root,
+        env=environment,
+        text=True,
+        capture_output=True,
+        timeout=60,
+    )
+    assert ready.exists()
+    assert writer.returncode == 124, writer.stderr + writer.stdout
+    assert "Test pausepoint was never released" in writer.stderr
 
 
 def test_global_anchor_blocks_replacement_u_contender_until_original_holder_closes(tmp_path: Path) -> None:
@@ -206,54 +227,48 @@ def test_global_anchor_blocks_replacement_u_contender_until_original_holder_clos
             "ZAGROSI_TEST_RECORD_RELEASE": str(release),
         }
     )
-    writer = subprocess.Popen(
-        [sys.executable, str(script), *detached_record_arguments(fixture)],
-        cwd=plugin_root,
-        env=environment,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    deadline = time.monotonic() + 5.0
-    while not ready.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert ready.exists()
+    with paused_children(release) as start:
+        writer = start(
+            [sys.executable, str(script), *detached_record_arguments(fixture)],
+            cwd=plugin_root,
+            env=environment,
+        )
+        await_pause(ready, writer)
 
-    displaced = tmp_path / "displaced-implementation-root"
-    replacement = fixture.implementation_root
-    replacement.rename(displaced)
-    replacement.mkdir(mode=0o700)
-    reader = subprocess.Popen(
-        [
-            sys.executable,
-            str(script),
-            "next-section",
-            "--planning-dir",
-            str(fixture.planning),
-            "--implementation-root",
-            str(replacement),
-        ],
-        cwd=plugin_root,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    time.sleep(0.2)
-    assert reader.poll() is None
-    replacement.rmdir()
-    displaced.rename(replacement)
-    release.write_text("release\n")
+        displaced = tmp_path / "displaced-implementation-root"
+        replacement = fixture.implementation_root
+        replacement.rename(displaced)
+        replacement.mkdir(mode=0o700)
+        reader = start(
+            [
+                sys.executable,
+                str(script),
+                "next-section",
+                "--planning-dir",
+                str(fixture.planning),
+                "--implementation-root",
+                str(replacement),
+            ],
+            cwd=plugin_root,
+        )
+        time.sleep(0.2)
+        assert reader.poll() is None
+        replacement.rmdir()
+        displaced.rename(replacement)
+        release.write_text("release\n")
 
-    writer_stdout, writer_stderr = writer.communicate(timeout=10)
-    reader_stdout, reader_stderr = reader.communicate(timeout=10)
+        writer_stdout, writer_stderr = writer.communicate(timeout=10)
+        reader_stdout, reader_stderr = reader.communicate(timeout=10)
     assert writer.returncode == 0, writer_stderr + writer_stdout
     assert reader.returncode == 0, reader_stderr + reader_stdout
     assert json.loads(reader_stdout)["completed_sections"] == [fixture.section]
 
 
+@REAL_GLOBAL_LOCK
 def test_global_and_u_lock_fds_are_noninheritable_closed_and_reverse_released(
     tmp_path: Path,
     monkeypatch,
+    real_detached_lock,
 ) -> None:
     module = load_zagrosi_module()
     root = tmp_path / "detached-root"
@@ -289,7 +304,7 @@ def test_global_and_u_lock_fds_are_noninheritable_closed_and_reverse_released(
         os.close(root_fd)
 
 
-def test_global_anchor_unsupported_flock_fails_closed_and_closes_fd(monkeypatch) -> None:
+def test_global_anchor_unsupported_flock_fails_closed_and_closes_fd(monkeypatch, real_detached_lock) -> None:
     module = load_zagrosi_module()
     real_open = os.open
     opened: list[int] = []

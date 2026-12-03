@@ -12,11 +12,14 @@ from detached_test_support import (
     write_test_admission_pinner,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     load_zagrosi_module,
     run_cmd,
     run_raw,
     write_non_topological_section_fixture,
 )
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 def test_detached_rerecord_rejects_completed_transitive_dependants_and_current_pointer_drift(tmp_path: Path) -> None:

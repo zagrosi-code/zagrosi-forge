@@ -23,6 +23,7 @@ from detached_test_support import (
     write_test_admission_pinner,
 )
 from forge_test_helpers import (
+    DETACHED_POSIX_ONLY,
     DETACHED_CONTRACT_RELATIVE_PATH,
     IMPLEMENTATION_SOURCE_RELATIVE_PATHS,
     ROOT,
@@ -32,6 +33,8 @@ from forge_test_helpers import (
     run_script_raw,
     write_non_topological_section_fixture,
 )
+
+pytestmark = DETACHED_POSIX_ONLY
 
 
 def test_detached_implementation_mode_uses_dependency_ready_order_and_preserves_planning_bytes(tmp_path: Path) -> None:
