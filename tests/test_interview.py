@@ -240,6 +240,19 @@ def test_plan_checks_decisions_in_the_source_spec(forge, tmp_path, capsys):
         assert code == 1 and "costly-default-decision" in decision_codes(payload), payload
 
 
+def test_source_decision_log_cites_requirements_but_never_declares_them(forge, tmp_path, capsys):
+    planning = make_plan(tmp_path / "planning")
+    spec = planning / "spec.md"
+    spec.write_text(spec.read_text(encoding="utf-8") + "\n## Decisions\n" + DECISION_LOG
+                    + DECISION_ROWS.replace("| DEC-002 | REQ-001 |", "| DEC-002 | REQ-999 |"), encoding="utf-8")
+    # The plan repeats the typo, so only the decision check can tell it names no requirement.
+    log_decisions(planning, "REQ-999: keep internal whitespace.\n")
+
+    code, payload = invoke(forge, capsys, "lint-plan", "--planning-dir", str(planning), "--strict")
+    gaps = [item["message"] for item in payload["findings"] if item["code"] == "decision-traceability-gap"]
+    assert code == 1 and gaps == ["DEC-002 links unknown requirements: REQ-999."], payload
+
+
 def test_decision_ids_name_one_decision_across_records(forge, tmp_path, capsys):
     planning = make_plan(tmp_path / "planning")
     log_decisions(planning, DECISION_LOG + DECISION_ROWS)

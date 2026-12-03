@@ -106,8 +106,10 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
                 )
             )
 
+    # Decision logs cite requirements, so an ID that only the source spec's logs name is unknown.
+    logged = _decisions.logged_only_requirements(_storage.read_text(spec_path)) if spec_path else set()
     records = _decision_records(planning_dir, _artifacts.configured_source_spec(planning_dir), spec_path, plan_path)
-    findings.extend(_decisions.decision_findings(records, spec_ids or None))
+    findings.extend(_decisions.decision_findings(records, set(spec_ids) - logged if spec_ids else None))
 
     if not tdd_path:
         tdd_words = 0

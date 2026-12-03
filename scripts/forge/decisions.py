@@ -45,10 +45,7 @@ def decision_findings(
     findings: list[_models.Finding] = []
     seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
-        for header, rows in _tables(text):
-            names = [re.sub(r"[^a-z]+", " ", cell.lower()).strip() for cell in header]
-            if not LOG_MARKERS <= set(names):
-                continue
+        for names, rows, _ in _logs(_unfenced_lines(text)):
             columns = {name: next((index for index, cell in enumerate(names) if cell in aliases), -1)
                        for name, aliases in COLUMNS.items()}
             missing = [name for name, index in columns.items() if index < 0]
@@ -66,6 +63,16 @@ def decision_findings(
                 else:
                     findings.extend(_row_findings(path, cells, seen, requirement_ids))
     return findings
+
+
+def logged_only_requirements(text: str) -> set[str]:
+    """REQ-* IDs that text names only in decision logs, which cite requirements but never declare them."""
+    lines = _unfenced_lines(text)
+    logged: set[str] = set()
+    for _, _, span in _logs(lines):
+        logged.update(_markdown.requirement_ids("\n".join(lines[span])))
+        lines[span] = [""] * (span.stop - span.start)
+    return logged - set(_markdown.requirement_ids("\n".join(lines)))
 
 
 def _row_findings(
@@ -111,14 +118,23 @@ def _row_findings(
     return findings
 
 
-def _tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
-    """GitHub-style tables outside fences and comments: optional outer pipes, escaped `\\|` in cells.
+def _logs(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
+    """Tables whose header names both Reversibility and Decided by: normalized header, rows and lines spanned."""
+    logs: list[tuple[list[str], list[list[str]], slice]] = []
+    for header, rows, span in _tables(lines):
+        names = [re.sub(r"[^a-z]+", " ", cell.lower()).strip() for cell in header]
+        if LOG_MARKERS <= set(names):
+            logs.append((names, rows, span))
+    return logs
+
+
+def _tables(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
+    """GitHub-style tables in visible lines, with the lines each spans: optional outer pipes, escaped `\\|` in cells.
 
     Unlike `markdown.markdown_tables`, a row missing an outer pipe or a pipe-less line
     stays in its table, so a log cannot hide a row from these checks.
     """
-    tables: list[tuple[list[str], list[list[str]]]] = []
-    lines = _unfenced_lines(text)
+    tables: list[tuple[list[str], list[list[str]], slice]] = []
     number = 0
     while number < len(lines) - 1:
         line, delimiter = lines[number], lines[number + 1].strip()
@@ -130,7 +146,7 @@ def _tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
             if not row.strip() or BLOCK_START_RE.match(row):
                 break
             rows.append(_cells(row))
-        tables.append((_cells(line), rows))
+        tables.append((_cells(line), rows, slice(number - 1, number + 1 + len(rows))))
         number += 1 + len(rows)
     return tables
 
