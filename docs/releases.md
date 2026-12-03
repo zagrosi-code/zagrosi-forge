@@ -1,5 +1,14 @@
 # Releases
 
+## 0.7.25 — honest blocked and disputed outcomes
+
+- An ordinary section can now end `blocked`, when something it needs is missing, or `disputed`, when its contract is wrong, instead of done: `implement-progress --stage blocked|disputed --reason "<one line>"` cites `--receipt`, `--requirement` or both. The receipt must be this section's current `implement-verify --section` capture that failed with the check's own nonzero exit or timed out against current inputs; the requirement must be a `REQ-*` the section names. Manual evidence, other paths, stale or passing receipts, exits 125, 127 and 130, which are not the check's verdict, and placeholder or multi-line reasons are refused. The progress event keeps the reason and evidence, including the receipt's SHA-256. State-first and detached plans refuse outcomes.
+- An outcome stands, even after inputs change, until `--stage started` reopens the section; until then that section takes no other progress stage and `implement-record-section` refuses it. A section with required compatibility checks must be activated first, so an outcome never blocks its activation.
+- Unproven sections never count complete. `status`, `next-section`, `implement-setup` and section records list `unproven_sections` with their reasons and evidence, offer other ready sections first, and stop at an unproven next section with only the postflight command. Final postflight fails `unproven-sections` with one `section-blocked` or `section-disputed` finding per section and still runs the test-integrity scan. `--pretty` lists them as `Unproven:` lines before other details.
+- [Blocked or disputed](../skills/zagrosi-implement/references/verification.md#blocked-or-disputed) says how to end a section; at Finish, list unproven sections first, claim only recorded sections done and ask the user to rule.
+
+No model trials were run for this release.
+
 ## 0.7.19 — completion needs every section, the declared suite and returned reviews
 
 - Final `postflight --phase implement` now fails `implementation-progress` until every section is recorded complete, and its error names the sections that remain, also in `--pretty`. Before, it passed while sections were still unbuilt: the gate only deferred state lint, and a stale record, such as one left by a renamed section, sent it through state lint, which blocks unrecorded sections only under `--flight strict`. A section record's own flight still defers that lint. Detached runs finish through their pinned protocol; this postflight is for ordinary plans.
