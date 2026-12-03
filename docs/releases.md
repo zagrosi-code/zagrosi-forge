@@ -8,6 +8,22 @@
 
 No model trials were run for this release.
 
+## 0.7.20 — proof-weighted review map
+
+- New `review-map` helper command. For each changed code line it reports one status:
+  - **proven:** a green test runs the line and every mutant there is detected, by the normal suite or by sealed acceptance tests.
+  - **weak:** tests run the line, but a mutant there survives, errored, was skipped or is stale, or no current mutation results cover it.
+  - **unproven:** no green test runs the line.
+
+  The [review map](../skills/zagrosi-implement/references/review-map.md) lists line ranges per file with the tests that prove them, shows each surviving mutant once as a diff that passes every test, and ranks "look here first" hotspots, unproven before weak, by gap, decision points and sensitive code (auth, money, migrations, concurrency). A Python line takes the status of the statement coverage.py reports it on; in other languages, a line no report measures takes the status of the nearest measured line. It saves Markdown, compact JSON and a PR-body snippet under `implementation/code_review/`, which receipts ignore.
+- The map binds to the current passing integration receipt by digest and run. Coverage comes from coverage.py JSON, Istanbul JSON or lcov, detected by content. A report that the integration capture wrote, into a file or folder its command names, is labelled `integration`, so the suite runs once when `test_command` carries the coverage options; any other report is `supplied` and earns no whole-file mutation credit. Otherwise `review-map` can run the argv given after `--`, and nothing else, with `{coverage_dir}` and `COVERAGE_FILE` pointing into the records folder, and charges the verification allowance. That run must exit 0 and leave sources unchanged.
+- PROJECT_CONFIG may declare `coverage_command` as a JSON array. Plan text never runs: `review-map` builds the map without coverage and returns the command as an explicit `next_command` to check and run.
+- Mutation results use a versioned `forge-mutation-results` file. A mutant whose original text no longer matches is stale, and results bound to other sources are stale as a whole. A covered line with no mutant counts as proven only when results bound to the receipt's sources mutated its whole file.
+- `review_map.attestation_summary()` returns a digest-bound summary for evidence attestations, or nothing once the integration receipt, its sources or the mutation results read change. A map whose sources change while it is built, or whose save fails, is not kept.
+- Finish builds the map once after the whole-change rulings and Learn, in a new [review map step](../skills/zagrosi-implement/references/finish-review.md#review-map), and a resumed session rebuilds it before postflight. It reports proof and never gates completion.
+
+No model trials were run for this release.
+
 ## 0.7.19 — completion needs every section, the declared suite and returned reviews
 
 - Final `postflight --phase implement` now fails `implementation-progress` until every section is recorded complete, and its error names the sections that remain, also in `--pretty`. Before, it passed while sections were still unbuilt: the gate only deferred state lint, and a stale record, such as one left by a renamed section, sent it through state lint, which blocks unrecorded sections only under `--flight strict`. A section record's own flight still defers that lint. Detached runs finish through their pinned protocol; this postflight is for ordinary plans.

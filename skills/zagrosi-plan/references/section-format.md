@@ -20,6 +20,14 @@ program, with no shell syntax, and backslashes only as path separators, never
 escapes. Quote words with spaces, and wrap a compound command as `sh -c '...'`.
 Plan postflight refuses one that cannot bind.
 
+PROJECT_CONFIG may add `coverage_command: ["<arg>", ...]` on one line: a JSON
+array of strings for the [review map](../../zagrosi-implement/references/review-map.md),
+where `{coverage_dir}` names its report folder. Add it now; a later edit stales
+every receipt. Plan text never runs: the helper offers it as a command to check.
+To map coverage without a second suite run, put the map's
+[coverage options](../../zagrosi-implement/references/review-map.md#coverage)
+in `test_command` instead.
+
 Add [compact-plan metadata](plan-format.md) for a single canonical section.
 For detached execution, omit it and follow [physical authoring](detached-plan-format.md).
 For multiple sections, use `| Section | Depends on | REQ | Owns | Tests |`;
