@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, NoReturn
 from importlib import import_module
 
-from . import exact_handoff_cli_shape
+from . import exact_handoff_cli_shape, selects_handoff
 from .delivery_cli import add_delivery_commands
 from .team_cli import add_team_commands
 import argparse
@@ -646,7 +646,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
-    if "implement-evidence-handoff" in raw_args and not exact_handoff_cli_shape(raw_args):
+    if selects_handoff(raw_args) and not exact_handoff_cli_shape(raw_args):
         return 2
     boundary = raw_args.index("--") if "--" in raw_args else len(raw_args)
     pretty = "--pretty" in raw_args[:boundary]
