@@ -171,7 +171,7 @@ TEST_MANIFEST = {
     "test_verification_symlinks.py": "c722812b7b97b365765a0e33789d3c0c767ae6d2faf9785741fce66dbbb0a3a2",
     "test_workflow_admission.py": "a02a13a709a13c8553891a8431a0b7c11063cf72d9bb321f397d5e121b111cba",
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
-    "test_workflow_handoff.py": "fb2da0794624c7e6e5a61d47d4a0ab4cc36b4e21462fb99c224fda369be0c53e",
+    "test_workflow_handoff.py": "85f3b219d49920cfae97aad9fada20d9804787ace0e7db55dde2d7561e8e2b80",
     "test_workflow_sequences.py": "b1f18dff1358350530bbb3dcaabb8910c7d12fca9c8934278719c00be43e67f0",
     "test_zagrosi_skills.py": "636b991f081b7b56288ee5aa2acb8d21ea10489c47230c0c6909bfff1996291f"
 }
