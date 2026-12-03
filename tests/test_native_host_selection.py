@@ -6,10 +6,11 @@ import sys
 
 import pytest
 
+from forge_test_helpers import ROOT
 from test_native_workflow_trials import native, trials
 
 MANIFEST = ".codex-plugin/package-files.json"
-SKILLS = ("zagrosi-cleanup", "zagrosi-forge", "zagrosi-implement", "zagrosi-plan", "zagrosi-project")
+SKILLS = ("zagrosi-cleanup", "zagrosi-forge", "zagrosi-implement", "zagrosi-plan", "zagrosi-project", "zagrosi-usertest")
 FAKE_CLAUDE = r'''
 import json, os, shutil, sys
 from pathlib import Path
@@ -145,6 +146,12 @@ def test_claude_install_rejects_mismatched_or_escaped_copies(tmp_path, fake_cli,
         native.prepare_live(package(tmp_path / "source"), tmp_path / "staging", hosts=("claude",))
 
 
+def test_native_trials_expect_every_packaged_skill():
+    packaged = sorted(path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md"))
+    assert list(SKILLS) == packaged
+    assert trials.EXPECTED_SKILLS == {"zagrosi-forge:" + name for name in packaged}
+
+
 def test_single_host_matrix_continues_on_the_same_host():
     rows = trials.matrix(("claude",))
     assert [row["id"] for row in rows] == [row["id"] for row in trials.matrix() if row["host"] == "claude"]
@@ -208,7 +215,7 @@ def test_failed_discovery_removes_the_codex_namespace(tmp_path, fake_cli, monkey
     monkeypatch.setattr(trials, "codex_skills", lambda *args, **kwargs: [
         {"name": "zagrosi-forge:" + name, "path": str(Path(staged["codex_plugin"], "skills", name, "SKILL.md")), "enabled": True}
         for name in SKILLS])
-    with pytest.raises(ValueError, match="Native Claude did not register"):
+    with pytest.raises(ValueError, match=r"Native Claude discovery .* missing \['zagrosi-forge:zagrosi-cleanup'\], unexpected \[\]"):
         trials.prepare(tmp_path / "matrix", package(tmp_path / "plugin"), {"codex": "pinned", "claude": "pinned"},
                        {"codex": "medium", "claude": "medium"})
     cache = Path(staged["temporary_cache"])

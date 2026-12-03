@@ -25,7 +25,7 @@
   "interface": {
     "displayName": "Zagrosi Forge",
     "shortDescription": "Plan, build and clean up code",
-    "longDescription": "Forge takes a task from brief to tested change: a plan with requirements, owned files and tests; test-first implementation that saves progress to disk, so another session or host can resume; and cleanup that captures passing checks before an edit and replays them unchanged after. Optional reviews from Codex, Claude or Gemini, with one agent writing. No telemetry.",
+    "longDescription": "Forge takes a task from brief to tested change: a plan with requirements, owned files and tests; test-first implementation that saves progress to disk, so another session or host can resume; and cleanup that captures passing checks before an edit and replays them unchanged after. Black-box user tests try the running product the way its users would. Optional reviews from Codex, Claude or Gemini, with one agent writing. No telemetry.",
     "developerName": "Zagrosi",
     "category": "Developer Tools",
     "capabilities": [

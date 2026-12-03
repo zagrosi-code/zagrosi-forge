@@ -83,6 +83,7 @@ Try the [first task](examples/first-task/README.md).
 ```text
 /zagrosi-forge:zagrosi-forge Add this feature and finish verification.
 /zagrosi-forge:zagrosi-cleanup Simplify this subsystem while preserving behavior.
+/zagrosi-forge:zagrosi-usertest User-test this app.
 ```
 
 **Codex**
@@ -90,6 +91,7 @@ Try the [first task](examples/first-task/README.md).
 ```text
 Use $zagrosi-forge:zagrosi-forge to add this feature and finish verification.
 Use $zagrosi-forge:zagrosi-cleanup to simplify this subsystem while preserving behavior.
+Use $zagrosi-forge:zagrosi-usertest to user-test this app.
 ```
 
 The router picks the phases (`zagrosi-project`, `zagrosi-plan`, `zagrosi-implement`);
@@ -101,7 +103,7 @@ planning-only requests stop at the plan. Optional
 Ask for independent Codex, Claude or Gemini reviews:
 
 ```text
-Implement this feature with independent Codex and Claude reviews. Keep one writer; report missing access.
+Implement this feature with independent Codex and Claude reviews. Keep one writer.
 ```
 
 Forge uses each CLI's own login and default model, or one you name; missing
@@ -135,6 +137,7 @@ stacked PRs, checks and deployment ([example](examples/release-handoff/README.md
 | Plan | `sections/index.md` and ordered sections with tests, evidence, risks and review |
 | Implement | Code, tests and machine-readable section records |
 | Cleanup | Simpler code, preserved behavior and regression evidence |
+| User test | Task outcomes and findings |
 
 | Depth | Use |
 |---|---|
