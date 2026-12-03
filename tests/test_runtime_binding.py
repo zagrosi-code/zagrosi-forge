@@ -67,7 +67,7 @@ def test_detached_sources_still_reject_symlink_aliases(bundle, tmp_path, kind):
     assert caught.value.code == "unsafe-implement-source"
 
 
-@pytest.mark.skipif(Path("/tmp").resolve() == Path("/tmp"), reason="The /tmp alias is platform-specific")
+@pytest.mark.skipif(not Path("/tmp").is_symlink(), reason="The /tmp alias is platform-specific")
 def test_ordinary_cli_accepts_macos_tmp_directory_alias(capsys):
     with tempfile.TemporaryDirectory(dir="/tmp") as temporary:
         bundle = copy_implementation_plugin(Path(temporary))

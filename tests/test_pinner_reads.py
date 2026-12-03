@@ -14,6 +14,8 @@ from detached_test_support import detached_record_arguments, make_detached_recor
 from forge_test_helpers import DETACHED_POSIX_ONLY, SCRIPT, run_cmd
 from runtime_support import load_runtime
 
+pytestmark = DETACHED_POSIX_ONLY
+
 
 @pytest.fixture
 def graph(tmp_path, monkeypatch):
@@ -87,7 +89,6 @@ def test_completed_pinners_are_loaded_once_in_each_fresh_pass(graph):
         assert graph.reads == Counter({record["pinner_path"]: count for record in graph.completed.values()})
 
 
-@DETACHED_POSIX_ONLY
 def test_record_keeps_completion_evidence_identical_in_state_and_canonical_pinner(tmp_path):
     fixture = make_detached_record_fixture(tmp_path)
     result = run_cmd(*detached_record_arguments(
