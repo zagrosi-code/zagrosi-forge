@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, declare_test_command, write_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -23,6 +23,7 @@ def complete_plan(forge, capsys, planning: Path, target: Path, depth: str = "lea
              "--target-dir", str(target), "--depth", depth, "--flight", "off")
     code, payload = invoke(forge, capsys, *setup)
     assert code == 0, payload
+    declare_test_command(planning, sys.executable, "-c", "pass")
     code, receipt = invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning),
                            "--target-dir", str(target), "--section", SECTION, "--integration",
                            "--", sys.executable, "-c", "pass")
@@ -89,6 +90,10 @@ def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch)
     guide = " ".join((ROOT / "skills/zagrosi-implement/references/finish-review.md").read_text().split())
     for marker, values in ((actions.WHOLE_CHANGE_FINDINGS, "{findings}"), (actions.WHOLE_CHANGE_RULINGS, "{rulings}")):
         assert f"--stage review --notes '{marker} {{model}}: {values}'" in guide
+    # Learn follows the rulings on every path, so each resumed Finish reaches it before postflight.
+    for action in actions.FINISH_ACTIONS.values():
+        assert "apply Learn from finish-review.md" in action, action
+        assert action.index("Learn") < action.index("postflight"), action
 
     def status():
         code, result = invoke(forge, capsys, "status", "--path", str(planning))
@@ -131,7 +136,7 @@ def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch)
     save("review", rulings)
     review, action, commands = status()
     assert review["state"] == "done" and review["notes"] == [findings, rulings]
-    assert action.startswith("postflight") and "whole_change_review.notes" in action and "verify_integration" not in commands
+    assert action.startswith("apply Learn") and "whole_change_review.notes" in action and "verify_integration" not in commands
     source.write_text("value = 3\n")
     review, action, commands = status()
     assert review["state"] == "done" and "verify_integration" in commands
@@ -139,7 +144,7 @@ def test_finish_follows_saved_whole_change_review(tmp_path, capsys, monkeypatch)
     # Rulings older than the receipt still end the review: recaptures never repeat it.
     capture()
     review, action, commands = status()
-    assert review["state"] == "done" and action.startswith("postflight") and "verify_integration" not in commands
+    assert review["state"] == "done" and action.startswith("apply Learn") and "verify_integration" not in commands
     progress = planning / "implementation" / "forge-progress.json"
     progress.write_text("{")
     review, action, _ = status()
@@ -213,6 +218,32 @@ def test_missing_or_invalid_receipt_requests_verification(tmp_path, receipt):
         path.write_text(receipt)
     result = forge.actions.implementation_commands(planning, target_dir=target)
     assert not result["integration_verification"]["success"]
+    assert result["commands"]["verify_integration"][-5:] == ["--", "uv", "run", "pytest", "tests/test_labels.py"]
+
+
+def test_integration_command_names_host_shell_assignments(tmp_path):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = make_plan(tmp_path / "plan")
+    write_test_command(planning, "PYTHONPATH=src python3 -m unittest")
+    target = tmp_path / "repo"
+    target.mkdir()
+    result = forge.actions.implementation_commands(planning, target_dir=target)
+    assert result["commands"]["verify_integration"][-4:] == ["--", "python3", "-m", "unittest"]
+    assert "Set PYTHONPATH=src in the host shell" in result["integration_inputs"]
+    # Agent hosts' compact view keeps both: the declared argv as next_command and the host-shell inputs.
+    view = forge.output.agent_view(result)
+    assert view["next_command"].endswith(" -- python3 -m unittest")
+    assert view["integration_inputs"] == result["integration_inputs"]
+
+
+@pytest.mark.parametrize("declared", ['pytest "unterminated', "cd web && npm run test"])
+def test_unbindable_test_command_keeps_integration_placeholders(tmp_path, declared):
+    forge = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    planning = make_plan(tmp_path / "plan")
+    write_test_command(planning, declared)
+    target = tmp_path / "repo"
+    target.mkdir()
+    result = forge.actions.implementation_commands(planning, target_dir=target)
     assert result["commands"]["verify_integration"][-3:] == ["--", "<command>", "<argument>"]
 
 

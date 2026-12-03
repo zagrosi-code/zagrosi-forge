@@ -1,6 +1,6 @@
 ---
 name: zagrosi-cleanup
-description: Simplify existing code while preserving behavior. Use when asked to clean an AI-generated or difficult repository, split godfiles, remove duplication or dead layers, or review a PR for unnecessary complexity.
+description: Simplify existing code while preserving behavior. Use when asked to clean an AI-generated or difficult repository, split godfiles, remove duplication or dead layers, or review a PR for unnecessary complexity. Not for new features, bug fixes or intended behavior changes.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -73,7 +73,7 @@ Run targeted regression checks before and after each meaningful change. Review
 the actual structural gain and regressions. Where the host supports fresh-context
 subagents, have one independently check the diff and affected callers for preserved
 behavior ([same-host review](../zagrosi-forge/references/providers.md#same-host-review)).
-In Claude Code, run [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
+Wait for [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 Use [another provider](../zagrosi-forge/references/providers.md) when requested or
 useful for a concrete risk. Resolve findings rather than counting approvals.
 Run the integration suite once after the final changes and capture its receipt.

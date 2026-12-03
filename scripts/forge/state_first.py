@@ -7,6 +7,7 @@ choices and the last verification more than per-section assurance records.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -21,12 +22,15 @@ PLAN = "plan.md"
 STATUS = "status.json"
 NOTES = "notes.md"
 SNAPSHOT = "implementation/state-snapshot.json"
-MODE_MARKER = '"state-first"'
+BOOKKEEPING = (STATUS, NOTES, "implementation")  # Never observed: edits here never stale a receipt.
+MODE_RE = re.compile(r'"mode"\s*:\s*"(state-first|direct)"')
 STATES = ("pending", "active", "done")
 FILE_COLUMNS = {"files", "owns", "owned files"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD)\b")
 ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(\S.*)$")
 ROW_EXAMPLE = "| section-01-labels | src/labels.py, tests/test_labels.py | `pytest tests/test_labels.py` passes |"
+SECTIONS_TABLE = "## Sections\n| Section | Files | Done when |\n|---|---|---|\n"
+TODO_CHECK = "TODO: the targeted check that proves it"
 NOTES_HEADER = "# Notes\n\nAppend-only: decisions, clarifications, verification results and the next step. Newest last.\n"
 NOTE_LIMIT, NOTE_CHARACTERS = 3, 2000
 # A tag's reason ends at sentence punctuation or code, so "risk: low. `pytest` passes" stays quiet.
@@ -39,16 +43,28 @@ CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 FINISH_ACTION = "capture the full suite with implement-verify, which also runs postflight"
 
 
-def active(planning_dir: Path) -> bool:
-    """A status.json naming this mode routes every later command; nothing converts in place.
+def record_mode(planning_dir: Path) -> str | None:
+    """The mode status.json names, state-first or direct; it routes every later command.
 
-    The marker survives hand edits that break the JSON, so load errors stay visible.
+    Broken JSON still routes by its mode key, so load errors stay visible; other values never count.
     """
     path = planning_dir / STATUS
     try:
-        return path.is_file() and not path.is_symlink() and MODE_MARKER in storage.read_text(path)
+        text = storage.read_text(path) if path.is_file() and not path.is_symlink() else ""
     except (OSError, UnicodeDecodeError):
-        return False
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        match = MODE_RE.search(text)
+        return match[1] if match else None
+    mode = data.get("mode") if isinstance(data, dict) else None
+    return mode if mode in ("state-first", "direct") else None
+
+
+def active(planning_dir: Path) -> bool:
+    """Only a Direct record converts in place, into this mode."""
+    return record_mode(planning_dir) == "state-first"
 
 
 def host() -> str:
@@ -141,8 +157,7 @@ def draft(spec_file: Path) -> str:
             f"Brief: `{spec_file.name}`. Replace every TODO, then rerun plan-setup.\n\n"
             "## Goal\nTODO: what changes and why, in one paragraph.\n\n"
             "## Acceptance\n" + "\n".join(acceptance or ["- TODO: observable result"]) + "\n\n"
-            "## Sections\n| Section | Files | Done when |\n|---|---|---|\n"
-            "| section-01-TODO | TODO | TODO: the targeted check that proves it |\n\n"
+            f"{SECTIONS_TABLE}| section-01-TODO | TODO | {TODO_CHECK} |\n\n"
             "Add `risk: <reason>` to a row when that section needs standard evidence.\n")
 
 
@@ -163,13 +178,18 @@ def target_dir(planning_dir: Path, status: dict[str, Any]) -> Path:
     return (planning_dir / status["target_dir"]).resolve()
 
 
+def stored_target(planning_dir: Path, target: Path) -> str:
+    """Relative when the plan lives inside the target, so a moved checkout still resolves."""
+    return Path(os.path.relpath(target, planning_dir)).as_posix() if planning_dir.is_relative_to(target) else str(target)
+
+
 def observe_tree(planning_dir: Path, target: Path) -> dict[str, str]:
     """Digest each source entry except this plan's bookkeeping, whose edits never stale a receipt.
 
     The plan and the brief stay observed: a receipt certifies the tree against the requirements it was run for.
     """
     paths = mutable_inputs.source_paths(target)
-    own = [planning_dir / name for name in (STATUS, NOTES, "implementation")]
+    own = [planning_dir / name for name in BOOKKEEPING]
     observed = [path.relative_to(target).as_posix() for path in paths
                 if not any(path == item or path.is_relative_to(item) for item in own)]
     return {name: mutable_inputs.digest(identity)
@@ -342,9 +362,11 @@ def final_error(status: dict[str, Any], current: dict[str, str]) -> str | None:
 
 def capture(planning_dir: Path, target: Path, argv: list[str], timeout: float,
             allowance_seconds: float | None, before: dict[str, str] | None = None,
-            *, section: str | None = None) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+            *, section: str | None = None,
+            previous: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     """Run one explicit check under the state lock; edits during the run fail it, as receipts do.
 
+    `previous` holds the records this check replaces; omitted, they come from the saved status.
     Returns the record, output tails and the tree observed afterwards.
     """
     from . import verification_allowance
@@ -370,10 +392,11 @@ def capture(planning_dir: Path, target: Path, argv: list[str], timeout: float,
         record.update({key: result[key] for key in ("run_id", "started_at", "finished_at") if key in result})
         # Status replaces the previous check. Keep its small measurement separately.
         folder = planning_dir / "implementation/verification/measurements"
-        saved = load_status(planning_dir)
-        entry = saved["sections"].get(section, {}) if section else {"final": saved.get("final")}
+        if previous is None:
+            saved = load_status(planning_dir)
+            previous = saved["sections"].get(section, {}) if section else {"final": saved.get("final")}
         if any(isinstance(old, dict) and old.get("source") == "captured" and not old.get("run_id")
-               for old in entry.values()):
+               for old in previous.values()):
             # Older status retained only its latest attempt. Its unknown history stays visible after a retry.
             legacy = folder / f"legacy-{section or 'integration'}.json"
             verification._check_managed_path(planning_dir, legacy, single_link=True)
@@ -648,13 +671,11 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
     if first and (existing := _existing_plan(planning_dir)):
         return failure(planning_dir, "state-first-existing-plan", f"{planning_dir} already holds {existing}; nothing "
                        "converts in place, so use a new planning directory.")
-    # Relative when the plan lives inside the target, so a moved checkout still resolves.
-    stored_target = (Path(os.path.relpath(target, planning_dir)).as_posix() if planning_dir.is_relative_to(target)
-                     else str(target))
     try:
         with verification._verification_lock(planning_dir):
             created = []
-            status = {"version": 1, "mode": "state-first", "spec": spec_file.name, "target_dir": stored_target,
+            status = {"version": 1, "mode": "state-first", "spec": spec_file.name,
+                      "target_dir": stored_target(planning_dir, target),
                       "created_at": storage.now_iso(), "sections": {}} if first else load_status(planning_dir)
             if args.target_dir and target != target_dir(planning_dir, status):
                 return failure(planning_dir, "state-first-target", f"This plan targets {target_dir(planning_dir, status)}; "
@@ -684,6 +705,8 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
         return failure(planning_dir, "state-first-setup", str(exc))
     warnings = [f"{req_id} from the brief is not in {PLAN}; add it to Acceptance or a section row."
                 for req_id in markdown.requirement_ids(storage.read_text(spec_file)) if req_id not in plan["req_ids"]]
+    if getattr(args, "sealed_tests", None) == "on":
+        warnings.append("Sealed tests need the standard plan; this state-first plan runs without them.")
     payload = {"success": not errors, "created": created, "errors": errors, "warnings": warnings,
                **summary(planning_dir, status, plan)}
     if errors:

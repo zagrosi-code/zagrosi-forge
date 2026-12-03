@@ -1,6 +1,6 @@
 ---
 name: zagrosi-usertest
-description: Test a running project the way its users would. Personas attempt goal-based tasks through the real interface, CLI, API or device in black-box sessions; findings are triaged and confirmed bugs fixed with regression checks. Use to user-test, dogfood, try out or QA an app or change, or when Implement calls for a user test.
+description: Test a running project as its users would. Personas attempt goal-based tasks through the real interface, CLI, API or device in black-box sessions, then confirmed bugs are fixed. Use when asked to user-test, dogfood, try out or QA an app or change, or when Implement calls for one. Not for unit tests or code review.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -76,8 +76,8 @@ test; report any difference.
 Give each persona a fresh `zagrosi-forge:forge-user-tester` subagent where the
 host lists that agent; otherwise give a fresh subagent
 `{plugin_root}/agents/forge-user-tester.md` as its instructions, without edit
-tools where the host allows. In Claude Code, run
-[delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
+tools where the host allows. Wait for
+[delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 Run testers concurrently only with separate accounts, data, ports and browser
 profiles, never on one shared screen or simulator.
 

@@ -14,18 +14,32 @@ WHOLE_CHANGE_FINDINGS = "Whole-change findings:"
 WHOLE_CHANGE_RULINGS = "Whole-change rulings:"
 CAPTURE_INTEGRATION = "capture the authorized full test command once with implement-verify"
 # A fix stales any receipt, so a current one already covers the fixes made before it.
+# Learn follows the rulings on every path, including a skipped review; its target edits stale the receipt.
+LEARN = "apply Learn from finish-review.md unless done"
 FIX_WAVE = ("finish the whole-change fix wave from the findings in whole_change_review.notes: fix what is still open "
-            "once, then {capture}, re-review only the fixes, save the rulings, then postflight; never review the whole change again")
+            "once, then {capture}, re-review only the fixes, save the rulings, " + LEARN + ", then postflight; "
+            "never review the whole change again")
 FINISH_ACTIONS = {
-    ("due", True): "run the whole-change review, then postflight with the current passing integration receipt, then summarize",
-    ("due", False): f"{CAPTURE_INTEGRATION}, run the whole-change review, then postflight; an unchanged receipt is reused",
+    ("due", True): (f"run the whole-change review, {LEARN}, then postflight with the current passing integration "
+                    "receipt, then summarize"),
+    ("due", False): f"{CAPTURE_INTEGRATION}, run the whole-change review, {LEARN}, then postflight; an unchanged receipt is reused",
     ("fixing", True): FIX_WAVE.format(capture=f"{CAPTURE_INTEGRATION} only if that changes files"),
     ("fixing", False): FIX_WAVE.format(capture=f"{CAPTURE_INTEGRATION} after the fixes"),
-    ("done", True): "postflight with the current passing integration receipt, then summarize with the rulings in whole_change_review.notes",
-    ("done", False): f"{CAPTURE_INTEGRATION}, then postflight; the whole-change review is done",
+    ("done", True): (f"{LEARN}, then postflight with the current passing integration receipt, then summarize with the "
+                     "rulings in whole_change_review.notes"),
+    ("done", False): f"{LEARN}, then {CAPTURE_INTEGRATION}, then postflight; the whole-change review is done",
 }
 # Agents pass the saved start commit to git, so only a full object name may reach them.
 OBJECT_NAME = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def _integration_command(planning_dir: Path) -> tuple[list[str], list[str]]:
+    from .verification import integration_command
+
+    try:
+        return integration_command(planning_dir)
+    except ValueError:
+        return [], ["<command>", "<argument>"]
 
 
 def implementation_profile(planning_dir: Path, profile: str | None = None) -> str:
@@ -132,8 +146,13 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
         payload["test_command"] = sections.check_section_progress(planning_dir).get("project_config", {}).get("test_command")
         review = payload["whole_change_review"] = whole_change_review(planning_dir)
         if not integration["success"]:
+            environment, argv = _integration_command(planning_dir)
             commands["verify_integration"] = command("implement-verify", "--planning-dir", str(planning_dir),
-                                                     "--target-dir", target, "--", "<command>", "<argument>")
+                                                     "--target-dir", target, "--", *argv)
+            if environment:
+                from .verification import host_shell_inputs
+
+                payload["integration_inputs"] = host_shell_inputs(environment)
         payload["next_action"] = (
             "repair the file at whole_change_review.path, then check status again"
             if review["state"] == "unreadable" else FINISH_ACTIONS[review["state"], integration["success"]]

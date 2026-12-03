@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, simulate_detached_host
+from forge_test_helpers import ROOT, declare_test_command, simulate_detached_host
 from test_compact_plan import SECTION, forge, invoke, make_plan
 
 
@@ -62,6 +62,7 @@ def write_checks(target):
 @pytest.mark.parametrize("kind", ["compatibility", "integration"])
 def test_malformed_receipt_source_is_rejected_without_execution(forge, tmp_path, capsys, source, kind):
     planning, target = workspace(tmp_path, mode="required" if kind == "compatibility" else None)
+    declare_test_command(planning, sys.executable, "-B", "tests/callers.py")
     assert setup(forge, capsys, planning, target)[0] == 0
     write_checks(target)
     marker = tmp_path / "executed"

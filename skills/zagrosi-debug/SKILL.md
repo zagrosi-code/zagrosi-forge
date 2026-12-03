@@ -1,6 +1,6 @@
 ---
 name: zagrosi-debug
-description: Find and fix the root cause of a bug, failing test, crash, regression or flaky behavior whose cause is unknown, with a captured reproduction, falsifiable hypotheses and evidence before any fix. Use to debug, diagnose or root-cause a failure.
+description: Find and fix the root cause of a bug, failing test, crash, regression or flaky behavior whose cause is unknown, with a captured reproduction, falsifiable hypotheses and evidence before any fix. Use when asked to debug, diagnose or root-cause a failure. Not for a fix whose cause is already known.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -123,17 +123,18 @@ Three failed fixes mean the cause or the design is wrong. Forge refuses a fourth
 until `--escalation` records a route:
 
 - `design`: question the design, and re-plan rather than patch.
-- `model`: hand the record to a fresh
-  [most capable](../zagrosi-forge/references/providers.md#model-tiers) subagent or
-  another provider via [provider reviews](../zagrosi-forge/references/providers.md).
-  In Claude Code, run [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
+- `model`: give the record to a fresh
+  [most capable](../zagrosi-forge/references/providers.md#model-tiers) subagent, or to
+  another provider through [provider reviews](../zagrosi-forge/references/providers.md).
+  Wait for [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 - `user`: report the record and ask how to proceed.
 
 ## Learn
 
 Once fixed, record what would have caught the bug earlier with `--lesson` and
-`--applies-when`. Lessons stay in the record for a future learning loop; apply
-them elsewhere only when the user asks.
+`--applies-when`. A plan's Finish routes them through
+[Learn](../zagrosi-implement/references/finish-review.md#learn); otherwise apply
+them only when the user asks.
 
 ## Report
 
