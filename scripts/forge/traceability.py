@@ -62,7 +62,7 @@ def traceability_analysis(planning_dir: Path) -> tuple[list[_models.Finding], di
             journey_findings.append(_quality.finding("high", "invalid-acceptance-journey", str(exc), sections_dir / filename))
 
     uncovered = [req_id for req_id, item in coverage.items() if not item["covered"]]
-    findings = journey_findings + _artifacts.compact_plan_findings(planning_dir) + [
+    findings = journey_findings + _debug_links(planning_dir, coverage, spec_path) + _artifacts.compact_plan_findings(planning_dir) + [
         _quality.finding("high", "traceability-gap", f"{req_id} is not fully covered.", spec_path or planning_dir)
         for req_id in uncovered
     ]
@@ -107,6 +107,38 @@ def traceability_analysis(planning_dir: Path) -> tuple[list[_models.Finding], di
         },
     }
     return findings, extras
+
+
+def _debug_links(planning_dir: Path, coverage: dict[str, Any], spec_path: Path | None) -> list[_models.Finding]:
+    """Attach recorded debug fixes to the requirements they name, and spec deltas to the requirements they change."""
+    from . import debugging
+
+    record = debugging.record_path(planning_dir)
+    changed = _contract.spec_delta_requirements(planning_dir)
+    for req_id in changed & coverage.keys():
+        coverage[req_id]["spec_delta"] = True
+    try:
+        fixes = debugging.requirement_fixes(planning_dir)
+    except (OSError, ValueError) as exc:
+        return [_quality.finding("high", "debug-record-damaged", str(exc), record)]
+    findings = []
+    for req_id, items in fixes.items():
+        if req_id not in coverage:
+            # The record is append-only, so a requirement a later plan dropped leaves history, not a blocker.
+            findings.append(_quality.finding(
+                "low", "debug-fix-unknown-requirement",
+                f"Debug fix {', '.join(item['fix'] for item in items)} names {req_id}, which is not a requirement here.",
+                record, recommendation=f"Keep the link as history, or restore {req_id} if it was dropped by mistake."))
+            continue
+        coverage[req_id]["fixes"] = items
+        # Only a fix that held changed the requirement; a failed or superseded correction may leave the spec.
+        deltas = [item["fix"] for item in items if item["spec_delta"] and item["held"]]
+        if deltas and req_id not in changed:
+            findings.append(_quality.finding(
+                "high", "missing-spec-delta",
+                f"Debug fix {', '.join(deltas)} changed {req_id}, but the spec has no Spec deltas line for it.",
+                spec_path or planning_dir, recommendation=f"Restore the {req_id} line under ## Spec deltas."))
+    return findings
 
 
 def existing_traceability_cells(path: Path) -> dict[str, dict[str, str]]:
@@ -179,6 +211,11 @@ def traceability_matrix_content(planning_dir: Path) -> str | None:
         implementation_evidence = "; ".join(item for item in evidence_items if item and item != "-") or previous.get("Implementation Evidence") or "-"
         status = requirement_implementation_status(item, completed)
         lines.append(f"| {req_id} | {plan_coverage} | {sections} | {test_coverage} | {implementation_evidence} | {status} |")
+    fixed = [(req_id, item) for req_id, item in coverage.items() if item.get("fixes")]
+    if fixed:
+        lines.extend(["", "Debug fixes:"])
+        lines.extend(f"- {req_id}: " + "; ".join(f"{fix['fix']} {fix['outcome']} for {fix['case']}" for fix in item["fixes"])
+                     + ("; spec delta" if item.get("spec_delta") else "") for req_id, item in fixed)
     if findings:
         lines.extend(["", "Open traceability findings:"])
         lines.extend(f"- {item.severity}: {item.code} - {item.message}" for item in findings)

@@ -196,11 +196,33 @@ def format_workflow_details(payload: dict[str, Any]) -> list[str]:
         lines.append(f"Notes: {resume['notes']}")
     lines.extend(format_dependency_awareness(payload.get("team"), scope="Current task"))
     lines.extend(format_actions(payload))
+    if isinstance(payload.get("debug"), dict):
+        lines.extend(format_debug(payload))
+    # Only a next-section entry is a result; a recorded debug or state-first entry has no success of its own.
     entry = payload.get("entry")
-    if isinstance(entry, dict):
-        lines.append(f"Next entry: {'READY' if entry.get('success') else 'BLOCKED'}")
+    if isinstance(entry, dict) and "success" in entry:
+        lines.append(f"Next entry: {'READY' if entry['success'] else 'BLOCKED'}")
         lines.extend(format_dependency_awareness(entry.get("team"), scope="Next entry"))
         lines.extend(format_actions(entry))
+    return lines
+
+
+def format_debug(payload: dict[str, Any]) -> list[str]:
+    """The entry just recorded, the case's symptom and state or why its record is unreadable, and its next action
+    unless the payload already leads with it."""
+    debug, entry = payload["debug"], payload.get("entry")
+    lines = []
+    if isinstance(entry, dict) and "id" in entry and "success" not in entry:
+        lines.append(f"Recorded: {entry['id']}" + (f" ({entry['outcome']})" if "outcome" in entry else ""))
+        if isinstance(run := entry.get("run"), dict):
+            lines.append(f"Run: {run.get('outcome')}, exit {run.get('exit_code')}")
+    symptom = debug.get("symptom") or {}
+    lines.append(f"Debug case: {symptom['id']} ({debug['state']}): {symptom['text']}" if symptom
+                 else f"Debug case: {debug['state']}")
+    if debug.get("error"):
+        lines.append(f"Debug record: {debug['error']}")
+    if debug["next_action"] != payload.get("next_action"):
+        lines.append(f"Debug next: {debug['next_action']}")
     return lines
 
 
@@ -293,7 +315,7 @@ def _format_diagnostics(payload: dict[str, Any], label: str, *, actions_shown: b
     shown: dict[str, set[str]] = {}
     if actions_shown:
         fields = {"message", "next_action", "next_command", "commands"}
-        actions = [(payload, fields), (payload.get("entry") or {}, fields)]
+        actions = [(payload, fields), (payload.get("entry") or {}, fields), (payload.get("debug") or {}, fields | {"path"})]
         # format_actions prints only the error from an embedded packet.
         actions.extend((action.get("packet") or {}, {"message"}) for action, _ in list(actions))
         for action, fields in actions:
@@ -549,7 +571,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
                 lines.append(f"Sections: {progress.get('progress', 'n/a')} ({progress.get('state', 'unknown')})")
     else:
         lines = ["ZAGROSI FORGE", f"Status: {plain_status(payload.get('success', True))}"]
-        for key in ("planning_dir", "output", "state_path", "path"):
+        for key in ("planning_dir", "output", "state_path", "path", "record_path"):
             if payload.get(key):
                 lines.append(f"{key.replace('_', ' ').title()}: {payload[key]}")
     lines.extend(format_workflow_details(payload))

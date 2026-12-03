@@ -17,6 +17,13 @@ from test_state_first import PLAN, write_workspace
 FAIL = [sys.executable, "-c", "import pathlib, sys; print('total 0'); sys.exit(0 if pathlib.Path('fixed').exists() else 3)"]
 PASS = [sys.executable, "-c", "pass"]
 MISSING = ["forge-no-such-command"]
+UNRUNNABLE = [sys.executable, "-c", "raise SystemExit(127)"]
+# Fails on its first run only; the count sits in the plan's bookkeeping, outside the observed tree.
+FLAKY = [sys.executable, "-c", ("import pathlib, sys; p = pathlib.Path('.planning/implementation/runs'); "
+                                 "p.parent.mkdir(parents=True, exist_ok=True); n = len(p.read_text()) if p.exists() else 0; "
+                                 "p.write_text('x' * (n + 1)); sys.exit(0 if n else 3)")]
+# A regression check that fails until a fix creates `checked`.
+CHECK = [sys.executable, "-c", "import pathlib, sys; sys.exit(0 if pathlib.Path('checked').exists() else 5)"]
 
 
 class Debug:
@@ -62,6 +69,19 @@ def refused(debug: Debug, *args: str, argv: list[str] | None = None) -> str:
     return result["error"]
 
 
+def rehash(debug: Debug, index: int, change) -> None:
+    """Change one saved entry and chain the digests again, as an edit that knows the hash would."""
+    saved = json.loads(debug.record.read_text())
+    entries = saved["entries"]
+    change(entries[index])
+    previous = entries[index - 1]["digest"] if index else None
+    for entry in entries[index:]:
+        entry["previous"] = previous
+        entry["digest"] = previous = debug.forge.mutable_inputs.digest(
+            {key: item for key, item in entry.items() if key != "digest"})
+    debug.record.write_text(json.dumps({**saved, "entries": entries, "head": previous}))
+
+
 def investigated(debug) -> None:
     ok(debug, "--symptom", "Checkout total is 0 with a coupon", argv=FAIL)
     ok(debug, "--hypothesis", "The coupon applies twice", "--falsifier", "One coupon line still totals 0")
@@ -88,7 +108,8 @@ def test_hypotheses_need_falsifiers_and_follow_evidence(debug):
     ok(debug, "--hypothesis", "Rounding drops cents", "--falsifier", "Totals without fractions also fail")
     ok(debug, "--hypothesis", "Stale price cache", "--falsifier", "A cold cache still totals 0", "--rank", "1")
     view = ok(debug, "--evidence", "Logged prices at the cart boundary", argv=PASS)["debug"]
-    assert view["evidence"][0]["run"] == {"command": PASS, "exit_code": 0, "outcome": "passed"}
+    assert view["evidence"][0]["run"] == {"command": PASS, "target": str(debug.target.resolve()), "exit_code": 0,
+                                          "outcome": "passed"}
     assert [(item["id"], item["rank"]) for item in view["hypotheses"]] == [("H1", 1), ("H3", 1), ("H2", 2)]
     assert "H1" in view["next_action"]
     assert "--about" in refused(debug, "--evidence", "Saw it", "--verdict", "refutes")
@@ -127,34 +148,46 @@ def test_only_the_user_redefines_an_investigated_symptom(debug):
 
 
 def test_fixes_need_a_cause_and_stop_after_three_failures(debug):
+    make_plan(debug.planning)
     investigated(debug)
-    assert "--cause" in refused(debug, "--fix", "Apply the coupon once", argv=PASS)
+    assert "--cause" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)
     assert "E9" in refused(debug, "--cause", "The coupon applies per line", "--cites", "E9")
     assert "H1" in refused(debug, "--cause", "The coupon applies per line", "--cites", "H1")
     assert "--cites" in refused(debug, "--cause", "The coupon applies per line")
     assert "--applies-when" in refused(debug, "--lesson", "Test coupons per line")
     ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
-    assert "Could not start" in refused(debug, "--fix", "Apply the coupon once", argv=MISSING)
     assert "either" in refused(debug, "--fix", "Apply the coupon once")
     assert "either" in refused(debug, "--fix", "Apply the coupon once", "--failed", argv=FAIL)
-    view = ok(debug, "--fix", "Apply the coupon once per cart", argv=FAIL)["debug"]
+    # Each attempt changes the tree; the reproduction still fails.
+    attempt = debug.target / "attempt.txt"
+    attempt.write_text("once per cart")
+    view = ok(debug, "--fix", "Apply the coupon once per cart", "--req", "REQ-001", argv=FAIL)["debug"]
     assert view["state"] == "fixing" and view["failed_fixes"] == 1 and "1 of 3" in view["next_action"]
+    # A failed attempt is the latest red run, so retrying it unchanged proves nothing.
+    assert "Nothing changed since F1" in refused(debug, "--fix", "Apply the coupon once per cart", "--req", "REQ-001",
+                                                 argv=FAIL)
     ok(debug, "--fix", "Move the coupon to the total; broke tax tests", "--failed")
-    view = ok(debug, "--fix", "Apply the coupon after tax", argv=FAIL)["debug"]
+    attempt.write_text("after tax")
+    view = ok(debug, "--fix", "Apply the coupon after tax", "--req", "REQ-001", argv=FAIL)["debug"]
     assert view["state"] == "escalate" and "--escalation" in view["next_action"]
     # Refused before its check runs, so a blocked fix never spends a capture.
     marker = [sys.executable, "-c", "open('ran', 'w').close()"]
-    assert "escalat" in refused(debug, "--fix", "Clamp the total at zero", argv=marker)
+    assert "escalat" in refused(debug, "--fix", "Clamp the total at zero", "--req", "REQ-001", argv=marker)
     assert not (debug.target / "ran").exists()
     assert "--route" in refused(debug, "--escalation", "Ask a stronger model")
     view = ok(debug, "--escalation", "A fresh model reviewed the record", "--route", "model")["debug"]
     assert view["state"] == "fixing" and view["failed_fixes"] == 0
     # A passing check is not enough while the case's own reproduction still fails.
-    fix = ok(debug, "--fix", "Clamp the total at zero", argv=PASS)["debug"]["fixes"][-1]
-    assert fix["outcome"] == "failed" and fix["run"]["outcome"] == "passed" and fix["reproduction"]["exit_code"] == 3
+    ok(debug, "--evidence", "The regression check fails before the fix", argv=CHECK)
+    (debug.target / "checked").touch()
+    assert "reproduction after the fix" in refused(debug, "--fix", "Clamp the total at zero", "--req", "REQ-001", argv=CHECK)
+    ok(debug, "--evidence", "The reproduction still fails", argv=FAIL)
+    fix = ok(debug, "--fix", "Clamp the total at zero", "--req", "REQ-001", argv=CHECK)["entry"]
+    assert fix["outcome"] == "failed" and fix["run"]["outcome"] == "passed" and fix["reproduction"] == "E3"
     (debug.target / "fixed").touch()
-    view = ok(debug, "--fix", "Deduplicate coupon lines at the source", argv=PASS)["debug"]
-    assert view["state"] == "resolved" and view["fixes"][-1]["reproduction"]["outcome"] == "passed"
+    ok(debug, "--evidence", "The reproduction passes after deduplication", argv=FAIL)
+    view = ok(debug, "--fix", "Deduplicate coupon lines at the source", "--req", "REQ-001", argv=CHECK)["debug"]
+    assert view["state"] == "resolved" and view["fixes"][-1]["reproduction"] == "E4"
     assert "resolved" in refused(debug, "--hypothesis", "Tax added twice", "--falsifier", "Tax-free carts fail too")
     assert "resolved" in refused(debug, "--evidence", "Late observation")
     assert "--lesson" in view["next_action"]
@@ -164,7 +197,14 @@ def test_fixes_need_a_cause_and_stop_after_three_failures(debug):
     # A fix that later breaks a wider check reopens the case and counts toward escalation.
     view = ok(debug, "--fix", "Deduplication broke the tax suite", "--failed")["debug"]
     assert view["state"] == "fixing" and view["failed_fixes"] == 2
-    assert ok(debug, "--fix", "Deduplicate before tax", argv=PASS)["debug"]["state"] == "resolved"
+    # The reopened case needs a check seen failing since the last passing fix, such as the broken suite.
+    assert "failing first" in refused(debug, "--fix", "Deduplicate before tax", "--req", "REQ-001", argv=FAIL)
+    tax = [sys.executable, "-c", "import pathlib, sys; sys.exit(0 if pathlib.Path('taxed').exists() else 6)"]
+    ok(debug, "--evidence", "The tax suite fails", argv=tax)
+    (debug.target / "taxed").touch()
+    assert "reproduction after the fix" in refused(debug, "--fix", "Deduplicate before tax", "--req", "REQ-001", argv=tax)
+    ok(debug, "--evidence", "The reproduction still passes", argv=FAIL)
+    assert ok(debug, "--fix", "Deduplicate before tax", "--req", "REQ-001", argv=tax)["debug"]["state"] == "resolved"
     view = ok(debug, "--symptom", "Refund total is negative", argv=[sys.executable, "-c", "raise SystemExit(4)"])["debug"]
     assert view["cases"] == 2 and view["symptom"]["id"] == "S2" and view["hypotheses"] == [] and view["cause"] is None
 
@@ -180,22 +220,215 @@ def test_lessons_need_a_cause_and_flags_their_kind(debug):
 
 
 def test_rules_are_checked_again_under_the_lock(debug, monkeypatch):
+    make_plan(debug.planning)
     investigated(debug)
     ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
     ok(debug, "--fix", "First attempt", "--failed")
     ok(debug, "--fix", "Second attempt", "--failed")
     capture = debug.forge.debugging._capture
 
-    def racing(command, target, timeout):
+    def racing(*args):
         # Another session records the third failure while this check runs.
         monkeypatch.setattr(debug.forge.debugging, "_capture", capture)
         ok(debug, "--fix", "Third attempt from another session", "--failed")
-        return capture(command, target, timeout)
+        return capture(*args)
 
     monkeypatch.setattr(debug.forge.debugging, "_capture", racing)
-    code, result = debug("--fix", "Fourth attempt", argv=PASS)
+    (debug.target / "attempt.txt").write_text("fourth")
+    code, result = debug("--fix", "Fourth attempt", "--req", "REQ-001", argv=FAIL)
     assert code == 1 and "escalat" in result["error"]
     assert sum(entry["kind"] == "fix" for entry in json.loads(debug.record.read_text())["entries"]) == 3
+
+
+def test_an_entry_never_lands_in_a_case_opened_during_its_capture(debug, monkeypatch):
+    investigated(debug)
+    ok(debug, "--escalation", "The user is narrowing the bug", "--route", "user")
+    capture = debug.forge.debugging._capture
+
+    def racing(*args):
+        # Another session redefines the bug while this observation runs.
+        monkeypatch.setattr(debug.forge.debugging, "_capture", capture)
+        ok(debug, "--symptom", "Coupons fail only for guests", argv=FAIL)
+        return capture(*args)
+
+    monkeypatch.setattr(debug.forge.debugging, "_capture", racing)
+    code, result = debug("--evidence", "Member carts total correctly", argv=PASS)
+    assert code == 1 and "changed the case" in result["error"]
+    assert json.loads(debug.record.read_text())["entries"][-1]["id"] == "S2"
+
+
+def test_runs_keep_their_target_and_a_fix_never_reruns_a_saved_command(debug):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    elsewhere = debug.target / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "fixed").touch()
+    # The reproduction failed here; passing in another directory proves nothing.
+    before = debug.record.read_bytes()
+    code, result = debug.run("debug-record", "--planning-dir", str(debug.planning), "--target-dir", str(elsewhere),
+                             "--fix", "Apply the coupon once", "--req", "REQ-001", "--", *FAIL)
+    assert code == 1 and "failing first" in result["error"] and debug.record.read_bytes() == before
+    ok(debug, "--evidence", "The regression check fails", argv=CHECK)
+    (debug.target / "checked").touch()
+    assert "reproduction after the fix" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)
+    ok(debug, "--target-dir", str(elsewhere), "--evidence", "The reproduction passes elsewhere", argv=FAIL)
+    assert "reproduction after the fix" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)
+    (debug.target / "fixed").touch()
+    view = ok(debug, "--evidence", "The reproduction passes", argv=FAIL)["debug"]
+    assert view["evidence"][-1]["run"] == {"command": FAIL, "target": str(debug.target.resolve()),
+                                           "exit_code": 0, "outcome": "passed"}
+    fix = ok(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)["entry"]
+    assert fix["outcome"] == "passed" and fix["run"]["command"] == CHECK and fix["reproduction"] == "E4"
+
+
+def test_a_fix_runs_only_the_commands_its_caller_wrote(debug):
+    counted = [sys.executable, "-c", ("import pathlib, sys; pathlib.Path('runs.log').open('a').write('x'); "
+                                      "sys.exit(0 if pathlib.Path('fixed').exists() else 3)")]
+    make_plan(debug.planning)
+    ok(debug, "--symptom", "Checkout total is 0 with a coupon", argv=counted)
+    ok(debug, "--hypothesis", "The coupon applies twice", "--falsifier", "One coupon line still totals 0")
+    ok(debug, "--evidence", "Discount logged once per line", "--about", "H1", "--verdict", "supports")
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    ok(debug, "--evidence", "The regression check fails", argv=CHECK)
+    (debug.target / "checked").touch()
+    (debug.target / "fixed").touch()
+    ok(debug, "--evidence", "The reproduction passes", argv=counted)
+    assert ok(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)["entry"]["outcome"] == "passed"
+    assert (debug.target / "runs.log").read_text() == "xx"
+
+
+def test_a_fix_stands_on_runs_of_the_tree_it_checks(debug):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    ok(debug, "--evidence", "The regression check fails", argv=CHECK)
+    # A reproduction captured before the fix shows nothing about it.
+    ok(debug, "--evidence", "The reproduction still fails", argv=FAIL)
+    (debug.target / "checked").touch()
+    assert "reproduction after the fix" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)
+    # Nor does one captured before the tree changed again.
+    (debug.target / "fixed").touch()
+    ok(debug, "--evidence", "The reproduction passes", argv=FAIL)
+    (debug.target / "fixed").write_text("second attempt")
+    assert "reproduction after the fix" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)
+    ok(debug, "--evidence", "The reproduction passes again", argv=FAIL)
+    fix = ok(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)["entry"]
+    assert fix["outcome"] == "passed" and fix["reproduction"] == "E5"
+    assert debug.status()["debug"]["failed_fixes"] == 0
+
+
+def test_a_fix_needs_a_change_since_its_check_failed(debug):
+    make_plan(debug.planning)
+    ok(debug, "--symptom", "Checkout total is 0 now and then", argv=FLAKY)
+    ok(debug, "--hypothesis", "A race applies the coupon twice", "--falsifier", "Serial checkouts fail too")
+    ok(debug, "--evidence", "Two workers log the coupon", "--about", "H1", "--verdict", "supports")
+    ok(debug, "--cause", "Workers share the coupon flag", "--cites", "E1")
+    # The second run passes by chance; with nothing changed it proves no fix.
+    assert "Nothing changed since S1" in refused(debug, "--fix", "Nothing yet", "--req", "REQ-001", argv=FLAKY)
+
+
+def test_a_command_that_cannot_run_is_no_symptom_and_no_red_run(debug):
+    assert "could not run (exit 127)" in refused(debug, "--symptom", "Checkout fails", argv=UNRUNNABLE)
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    ok(debug, "--evidence", "The check cannot start", argv=UNRUNNABLE)
+    assert "failing first" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=UNRUNNABLE)
+
+
+def test_a_run_that_leaves_processes_behind_proves_nothing(debug, monkeypatch):
+    make_plan(debug.planning)
+    capture = debug.forge.verification._capture
+
+    def leaves_processes(*args, **kwargs):
+        return {**capture(*args, **kwargs), "termination_error": "a child process kept running"}
+
+    monkeypatch.setattr(debug.forge.verification, "_capture", leaves_processes)
+    assert "did not finish on its own (a child process" in refused(debug, "--symptom", "Checkout fails", argv=FAIL)
+    monkeypatch.undo()
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    (debug.target / "fixed").touch()
+    monkeypatch.setattr(debug.forge.verification, "_capture", leaves_processes)
+    error = refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)
+    assert "check did not finish on its own" in error and "symptom" not in error
+    assert debug.status()["debug"]["failed_fixes"] == 0
+
+
+def test_debug_captures_spend_the_verification_allowance(debug):
+    make_plan(debug.planning)
+    verify = ["implement-verify", "--planning-dir", str(debug.planning), "--target-dir", str(debug.target),
+              "--section", SECTION]
+    assert debug.run(*verify, "--allowance-seconds", "0", "--", *PASS)[0] == 1
+    marker = [sys.executable, "-c", "open('ran', 'w').close(); raise SystemExit(3)"]
+    assert "allowance is exhausted" in refused(debug, "--symptom", "Checkout fails", argv=marker)
+    assert not (debug.target / "ran").exists()
+    assert debug.run(*verify, "--allowance-seconds", "60", "--", *PASS)[0] == 0
+    account = debug.planning / "implementation/verification/allowance.json"
+    spent = json.loads(account.read_text())["measured_seconds"]
+    ok(debug, "--symptom", "Checkout fails", argv=marker)
+    after = json.loads(account.read_text())
+    assert after["measured_seconds"] > spent and after["pending_seconds"] == 0
+    # A capture in another directory, such as a bisect worktree, still spends this plan's allowance.
+    elsewhere = debug.target / "elsewhere"
+    elsewhere.mkdir()
+    ok(debug, "--target-dir", str(elsewhere), "--evidence", "It fails there too", argv=marker)
+    assert json.loads(account.read_text())["measured_seconds"] > after["measured_seconds"]
+
+
+def test_a_capture_cut_short_by_the_allowance_says_so(debug, monkeypatch):
+    make_plan(debug.planning)
+    account = debug.planning / "implementation/verification/allowance.json"
+    account.parent.mkdir(parents=True)
+    account.write_text(json.dumps({"version": 1, "planning_dir": str(debug.planning.resolve()),
+                                   "target_dir": str(debug.target.resolve()), "limit_seconds": 0.5,
+                                   "measured_seconds": 0, "unmeasured_seconds": 0, "pending_seconds": 0}))
+    hang = [sys.executable, "-c", "import time; time.sleep(30)"]
+    code, result = debug("--symptom", "Checkout hangs", argv=hang)
+    assert code == 1 and "--allowance-seconds" in result["error"] and "allowance" in result["error"]
+    assert result["allowance"]["effective_timeout_seconds"] == 0.5
+    assert "allowance is exhausted" in refused(debug, "--symptom", "Checkout hangs", argv=hang)
+    ok(debug, "--allowance-seconds", "60", "--symptom", "Checkout total is 0 with a coupon", argv=FAIL)
+
+    def busy(*args, **kwargs):
+        raise TimeoutError("Timed out waiting for state lock: .mutable-state.lock")
+
+    monkeypatch.setattr(debug.forge.storage, "file_lock", busy)
+    assert "retry" in refused(debug, "--evidence", "The total is 0", argv=FAIL)
+
+
+def test_a_run_that_never_finishes_is_neither_a_symptom_nor_a_fix(debug):
+    make_plan(debug.planning)
+    hang = [sys.executable, "-c", "import time; time.sleep(30)"]
+    assert "did not finish" in refused(debug, "--timeout", "0.5", "--symptom", "Checkout hangs", argv=hang)
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    # A timed-out observation is kept, but it is not a red run of its check.
+    assert ok(debug, "--timeout", "0.5", "--evidence", "The check hangs", argv=hang)["entry"]["run"]["outcome"] == "timed_out"
+    assert "failing first" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=hang)
+    # A check that fails, then hangs after the fix, shows neither a fix nor a failure.
+    stalls = [sys.executable, "-c", "import pathlib, sys, time; pathlib.Path('checked').exists() and time.sleep(30); sys.exit(5)"]
+    ok(debug, "--evidence", "The regression check fails", argv=stalls)
+    (debug.target / "checked").touch()
+    (debug.target / "fixed").touch()
+    ok(debug, "--evidence", "The reproduction passes", argv=FAIL)
+    assert "did not finish" in refused(debug, "--timeout", "0.5", "--fix", "Apply the coupon once", "--req", "REQ-001",
+                                       argv=stalls)
+    assert debug.status()["debug"]["failed_fixes"] == 0
+
+
+@pytest.mark.parametrize(("index", "field", "value"), [
+    (2, "kind", []), (1, "id", "H²"), (0, "run", {"command": [], "exit_code": 3, "outcome": "failed"}),
+    (0, "run", {"command": [1], "exit_code": 3, "outcome": "failed"}),
+    (0, "run", {"command": FAIL, "target": 1, "exit_code": 3, "outcome": "failed"}),
+    (0, "run", {"command": FAIL, "exit_code": 3, "outcome": ["failed"]}), (2, "req", ["REQ-001"]),
+    (2, "spec_delta", "yes"), (1, "text", [])])
+def test_a_rehashed_entry_with_unusable_fields_is_damaged(debug, index, field, value):
+    investigated(debug)
+    rehash(debug, index, lambda entry: entry.__setitem__(field, value))
+    assert debug.status()["debug"]["state"] == "damaged"
+    assert "changed outside" in refused(debug, "--hypothesis", "Tax added twice", "--falsifier", "Tax-free carts fail too")
 
 
 def test_debug_record_is_cataloged_with_parsable_examples(debug):
@@ -232,6 +465,65 @@ def test_a_rehashed_malformed_entry_is_refused_without_a_crash(debug):
     assert debug.status()["debug"]["state"] == "damaged"
 
 
+def test_status_trims_a_reproduction_saved_whole(debug):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    (debug.target / "fixed").touch()
+    ok(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)
+    rehash(debug, 4, lambda entry: entry.__setitem__("reproduction", {**entry["run"], "stdout_tail": "total 0"}))
+    reproduction = debug.status()["debug"]["fixes"][-1]["reproduction"]
+    assert reproduction["outcome"] == "passed" and "stdout_tail" not in reproduction
+
+
+def test_status_reads_the_case_from_its_record_path(debug):
+    investigated(debug)
+    for path in (debug.record, debug.record.parent):
+        code, view = debug.run("status", "--path", str(path))
+        assert code == 0 and view["debug"]["state"] == "investigating", path
+        assert view["next_action"] == view["debug"]["next_action"]
+    make_plan(debug.planning)
+    debug.record.unlink()
+    assert debug.run("status", "--path", str(debug.record))[1]["planning_dir"] == str(debug.planning.resolve())
+    named = make_plan(debug.target / "implementation")
+    for path in (named, named / "spec.md"):
+        assert debug.run("status", "--path", str(path))[1]["planning_dir"] == str(named.resolve()), path
+
+
+def test_readable_output_shows_the_case(debug):
+    def pretty(*command: str) -> str:
+        assert debug.forge.entrypoint.main(["--pretty", *command]) == 0
+        return debug.capsys.readouterr().out
+
+    text = pretty("debug-record", "--planning-dir", str(debug.planning), "--target-dir", str(debug.target),
+                  "--symptom", "Checkout total is 0 with a coupon", "--", *FAIL)
+    assert "Next entry" not in text and str(debug.record) in text and "Recorded: S1" in text
+    assert "Debug case: S1 (investigating): Checkout total is 0 with a coupon" in text and "Debug next: check the run" in text
+    # Without a plan the case leads, so its next action is printed once.
+    text = pretty("status", "--path", str(debug.planning))
+    assert "Debug case: S1 (investigating)" in text and "Debug next" not in text
+    make_plan(debug.planning)
+    ok(debug, "--hypothesis", "The coupon applies twice", "--falsifier", "One coupon line still totals 0")
+    ok(debug, "--evidence", "Discount logged once per line", "--about", "H1", "--verdict", "supports")
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    # With a plan, the plan leads while the case is fixing, but the case stays visible.
+    text = pretty("status", "--path", str(debug.planning))
+    assert "Debug case: S1 (fixing)" in text and "Debug next: capture a regression check" in text
+    assert "Run: failed, exit 5" in pretty("debug-record", "--planning-dir", str(debug.planning), "--target-dir",
+                                            str(debug.target), "--evidence", "The regression check fails", "--", *CHECK)
+    (debug.target / "fixed").touch()
+    assert "Recorded: F1 (passed)" in pretty("debug-record", "--planning-dir", str(debug.planning), "--target-dir",
+                                             str(debug.target), "--fix", "Apply the coupon once", "--req", "REQ-001",
+                                             "--", *FAIL)
+    # A damaged record shows its error in the case block, not again as a generic gate error.
+    debug.record.write_text("{")
+    text = pretty("status", "--path", str(debug.record))
+    assert f"Debug record: {debug.status()['debug']['error']}" in text and "gate-error" not in text
+    # A state-first progress entry is not a next-section entry.
+    assert "Next entry" not in debug.forge.output.format_pretty(
+        {"success": True, "section": "section-01", "stage": "done", "entry": {"state": "done"}})
+
+
 def test_a_plan_leads_unless_the_case_needs_attention(debug):
     make_plan(debug.planning)
     plan_action = debug.status()["next_action"]
@@ -249,7 +541,7 @@ def test_a_plan_leads_unless_the_case_needs_attention(debug):
     assert view["debug"]["state"] == "awaiting_user" and view["next_action"] == plan_action
     debug.record.write_text("{")
     view = debug.status()
-    assert view["debug"]["state"] == "damaged" and view["next_action"] == plan_action
+    assert view["debug"]["state"] == "damaged" and view["next_action"] == view["debug"]["next_action"]
 
 
 def test_state_first_status_shows_the_case(debug):
@@ -274,3 +566,196 @@ def test_debug_entries_keep_receipts_current(debug):
     investigated(debug)
     assert debug.forge.verification.receipt_error(receipts[0], debug.planning, debug.target, SECTION) is None
     assert debug.forge.verification.integration_report(debug.planning, debug.target)["success"]
+
+
+def traced(debug: Debug) -> tuple[dict, dict[str, str]]:
+    result = debug.run("traceability", "--planning-dir", str(debug.planning))[1]
+    return result["coverage"], {finding["code"]: finding["severity"] for finding in result["findings"]}
+
+
+def test_a_fix_restores_a_requirement_through_a_check_seen_red(debug):
+    investigated(debug)
+    assert "--req" in ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")["debug"]["next_action"]
+    assert "--req" in refused(debug, "--fix", "Apply the coupon once", argv=FAIL)
+    # Without a plan there is no requirement to restore yet.
+    assert "REQ-001 is not a requirement" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)
+    make_plan(debug.planning)
+    spec = debug.planning / "spec.md"
+    assert f"REQ-009 is not a requirement of {spec}" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-009",
+                                                                argv=FAIL)
+    assert f"Spec deltas in {spec}" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", "--spec-delta",
+                                               argv=FAIL)
+    assert "requirement ID" in refused(debug, "--fix", "Apply the coupon once", "--req", "coupon", argv=FAIL)
+    assert "--req" in refused(debug, "--fix", "Apply the coupon once", "--spec-delta", "--failed")
+    assert "--fix" in refused(debug, "--evidence", "Saw it", "--req", "REQ-001")
+    # A check never captured failing proves nothing, so it is refused before it runs.
+    marker = [sys.executable, "-c", "open('ran', 'w').close()"]
+    assert "failing first" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=marker)
+    assert not (debug.target / "ran").exists()
+    (debug.target / "fixed").touch()
+    fix = ok(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)["entry"]
+    assert fix["req"] == "REQ-001" and fix["outcome"] == "passed" and "spec_delta" not in fix
+
+
+def test_runs_saved_before_runs_kept_their_directory_still_count(debug):
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    make_plan(debug.planning)
+    rehash(debug, 0, lambda entry: entry["run"].pop("target"))
+    ok(debug, "--evidence", "The regression check fails", argv=CHECK)
+    (debug.target / "checked").touch()
+    (debug.target / "fixed").touch()
+    ok(debug, "--evidence", "The reproduction passes", argv=FAIL)
+    fix = ok(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)["entry"]
+    assert fix["outcome"] == "passed" and fix["reproduction"] == "E3"
+
+
+def test_a_direct_record_takes_fixes_without_req(debug):
+    debug.planning.mkdir()
+    (debug.planning / "status.json").write_text(json.dumps({"version": 1, "mode": "direct"}))
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    (debug.target / "fixed").touch()
+    assert "without --req" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)
+    assert ok(debug, "--fix", "Apply the coupon once", argv=FAIL)["entry"]["outcome"] == "passed"
+
+
+def test_a_state_first_fix_names_a_requirement_of_its_plan(debug):
+    write_workspace(debug.target)
+    spec, plan = debug.planning / "spec.md", debug.planning / "plan.md"
+    spec.write_text("# Labels\n\nTrim label edges.\n")
+    plan.write_text(PLAN)
+    code, result = debug.run("plan-setup", "--file", str(spec), "--target-dir", str(debug.target), "--state-first")
+    assert code == 0, result
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    (debug.target / "fixed").touch()
+    assert f"requirement of {plan}" in refused(debug, "--fix", "Apply the coupon once", argv=FAIL)
+    assert f"REQ-002 is not a requirement of {plan}" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-002",
+                                                                argv=FAIL)
+    assert ok(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)["entry"]["outcome"] == "passed"
+
+
+def test_traceability_links_fixes_to_their_requirements(debug):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    ok(debug, "--fix", "First attempt broke totals", "--req", "REQ-001", "--failed")
+    (debug.target / "fixed").touch()
+    ok(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)
+    coverage, codes = traced(debug)
+    assert coverage["REQ-001"]["fixes"] == [
+        {"fix": "F1", "case": "S1", "outcome": "failed", "spec_delta": False, "held": False},
+        {"fix": "F2", "case": "S1", "outcome": "passed", "spec_delta": False, "held": True}]
+    assert not codes.keys() & {"debug-fix-unknown-requirement", "missing-spec-delta", "debug-record-damaged"}
+    assert "- REQ-001: F1 failed for S1; F2 passed for S1\n" in debug.forge.traceability.traceability_matrix_content(debug.planning)
+    spec = debug.planning / "spec.md"
+    spec.write_text(spec.read_text().replace("REQ-001", "REQ-002"))
+    assert traced(debug)[1]["debug-fix-unknown-requirement"] == "low"
+    debug.record.write_text("{")
+    assert "debug-record-damaged" in traced(debug)[1]
+
+
+def test_a_changed_requirement_carries_its_spec_delta(debug):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "REQ-001 itself asked for the wrong edge rule", "--cites", "E1")
+    (debug.target / "fixed").touch()
+    assert "Spec deltas" in refused(debug, "--fix", "Strip edges once", "--req", "REQ-001", "--spec-delta", argv=FAIL)
+    spec = debug.planning / "spec.md"
+    original = spec.read_text()
+    spec.write_text(original + "\n## Spec deltas\n\n- REQ-001 changed: strip edges once per label. Debug S1.\n")
+    assert ok(debug, "--fix", "Strip edges once", "--req", "REQ-001", "--spec-delta", argv=FAIL)["entry"]["spec_delta"] is True
+    coverage, codes = traced(debug)
+    assert coverage["REQ-001"]["spec_delta"] is True and "missing-spec-delta" not in codes
+    assert "F1 passed for S1; spec delta" in debug.forge.traceability.traceability_matrix_content(debug.planning)
+    spec.write_text(original)
+    assert traced(debug)[1]["missing-spec-delta"] == "high"
+    spec.write_text(original + "\n## Spec deltas\n\n- REQ-001 changed: strip edges once per label. Debug S1.\n")
+    debug.record.write_text("{")
+    coverage, codes = traced(debug)
+    assert "debug-record-damaged" in codes and coverage["REQ-001"]["spec_delta"] is True
+
+
+def test_only_a_passing_fix_needs_its_spec_delta(debug):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "REQ-001 itself asked for the wrong edge rule", "--cites", "E1")
+    spec = debug.planning / "spec.md"
+    original = spec.read_text()
+    spec.write_text(original + "\n## Spec deltas\n\n- REQ-001 changed: strip edges once per label. Debug S1.\n")
+    assert ok(debug, "--fix", "Strip edges per label", "--req", "REQ-001", "--spec-delta", argv=FAIL)["entry"]["outcome"] == "failed"
+    # The abandoned correction leaves the spec; the fix that holds changed no requirement.
+    spec.write_text(original)
+    (debug.target / "fixed").touch()
+    ok(debug, "--fix", "Strip edges at the source", "--req", "REQ-001", argv=FAIL)
+    coverage, codes = traced(debug)
+    assert "missing-spec-delta" not in codes and "spec_delta" not in coverage["REQ-001"]
+
+
+def test_a_superseded_spec_delta_fix_needs_no_delta(debug):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "REQ-001 itself asked for the wrong edge rule", "--cites", "E1")
+    spec = debug.planning / "spec.md"
+    original = spec.read_text()
+    spec.write_text(original + "\n## Spec deltas\n\n- REQ-001 changed: strip edges once per label. Debug S1.\n")
+    (debug.target / "fixed").touch()
+    assert ok(debug, "--fix", "Strip edges once", "--req", "REQ-001", "--spec-delta", argv=FAIL)["entry"]["outcome"] == "passed"
+    # A wider check broke, so the correction is abandoned, its delta removed and the bug fixed another way.
+    ok(debug, "--fix", "Stripping once broke wider checks", "--failed")
+    spec.write_text(original)
+    (debug.target / "fixed").unlink()
+    ok(debug, "--evidence", "The reproduction fails again", argv=FAIL)
+    (debug.target / "fixed").write_text("at the source")
+    ok(debug, "--fix", "Strip edges at the source", "--req", "REQ-001", argv=FAIL)
+    assert "missing-spec-delta" not in traced(debug)[1]
+
+
+def test_spec_deltas_name_the_requirement_each_line_changes(debug):
+    make_plan(debug.planning)
+    (debug.planning / "spec.md").write_text(
+        "REQ-001: Strip edges.\nREQ-002: Keep case.\n\n## Spec deltas\n\n- REQ-002 changed: keep case, unlike REQ-001.\n")
+    rows = "".join(f"### {req}\nSource: spec.md#L1-L6\nBehavior: {req} holds\nExpected: {req} holds\n"
+                   "Command: uv run pytest tests/test_labels.py\n" for req in ("REQ-001", "REQ-002"))
+    (debug.planning / "sections" / f"{SECTION}.md").write_text(f"# {SECTION}\n\n## Contract\n{rows}")
+    assert debug.forge.planning_contract.requirements(debug.planning) == (["REQ-001", "REQ-002"], [])
+    assert debug.forge.planning_contract.spec_delta_requirements(debug.planning) == {"REQ-002"}
+
+
+def test_a_contract_links_an_added_requirement_into_spec_deltas(debug):
+    make_plan(debug.planning)
+    (debug.planning / "spec.md").write_text(
+        "Labels keep their internal spacing.\n\n## Spec deltas\n\n- Added: labels lose edge whitespace. Debug S1.\n")
+
+    def contract(added: str) -> None:
+        rows = "".join(f"### {req}\nSource: spec.md#{lines}\nBehavior: {text}\nExpected: {text}\n"
+                       "Command: uv run pytest tests/test_labels.py\n"
+                       for req, lines, text in (("REQ-001", "L1", "internal spacing stays"),
+                                                ("REQ-002", added, "edges are stripped")))
+        (debug.planning / "sections" / f"{SECTION}.md").write_text(f"# {SECTION}\n\n## Contract\n{rows}")
+
+    investigated(debug)
+    ok(debug, "--cause", "The spec never asked for edge stripping", "--cites", "E1")
+    (debug.target / "fixed").touch()
+    # The delta heading is part of the brief, so a contract that leaves it out is invalid and admits no fix.
+    contract("L5")
+    assert "cover the visible brief" in refused(debug, "--fix", "Strip label edges", "--req", "REQ-002", "--spec-delta",
+                                                argv=FAIL)
+    contract("L3-L5")
+    assert debug.forge.planning_contract.requirements(debug.planning) == (["REQ-001", "REQ-002"], [])
+    assert debug.forge.planning_contract.spec_delta_requirements(debug.planning) == {"REQ-002"}
+    fix = ok(debug, "--fix", "Strip label edges", "--req", "REQ-002", "--spec-delta", argv=FAIL)["entry"]
+    assert fix["spec_delta"] is True and fix["outcome"] == "passed"
+
+
+@pytest.mark.parametrize(("spec", "changed"), [
+    # A fenced example of the block is not the block.
+    ("REQ-001: Strip edges.\n\n```markdown\n## Spec deltas\n- REQ-002 added: an example.\n```\n\nREQ-002: Keep case.\n", set()),
+    # Nor does it hide the real block below it, or a fenced comment end the real block early.
+    (("REQ-001: Strip edges.\n\n```markdown\n## Spec deltas\n```\n\n## Spec deltas\n\n```sh\n# rerun\n```\n"
+      "- REQ-001 changed: strip once.\n"), {"REQ-001"})])
+def test_spec_deltas_ignore_fenced_examples(debug, spec, changed):
+    make_plan(debug.planning)
+    (debug.planning / "spec.md").write_text(spec)
+    assert debug.forge.planning_contract.spec_delta_requirements(debug.planning) == changed
