@@ -1,5 +1,14 @@
 # Releases
 
+## 0.7.17 — compact agent output
+
+- In Claude Code and Codex, a successful `plan-setup`, `status`, `implement-setup`, `next-section`, `implement-record-section`, `implement-progress`, `implement-verify`, `preflight` or `postflight` now prints a compact view. One `next_command` line replaces the `commands` arrays; follow it as `next_action` says. Echoed inputs, saved records, readiness lists and passed gates are left out; failed gates, a failed admission and their findings stay. One lean section's 11 calls printed 5.4k characters instead of 27.7k.
+  - `next_command` and the planning, receipt and found-file paths are relative to the working directory, with forward slashes on Windows. The check after `--` is kept exactly, so a compatibility candidate still repeats its baseline.
+  - Section activation (`implement-setup --section`) replaces the packet with a note naming `next-section` when one section is ready and it has no resume brief: the setup or record entry before it sent that packet. `next-section` always sends it. `files_found` lists each path once, under all its roles. `ready_sections` shows only when several can run in parallel; `implement-progress` shows only a contract snapshot error.
+  - `--full-output`, `--pretty`, failures, detached runs, team commands, Direct and state-first keep the full JSON. `tools/benchmark_forge.py` drops the host markers so it still measures the full JSON.
+- Returned argv now start with `python3` (`python` on Windows) and the launcher path the host ran, not the resolved interpreter, so host pre-approvals match them.
+
+No model trials were run for this release.
 ## 0.7.16 — learning loop
 
 - Implement's Finish ends with a [Learn](../skills/implement/references/finish-review.md#learn) step after the rulings, on every path, a skipped or finding-free review included. Each confirmed review finding, reverted fix, debug-record lesson and surprise while building goes to the cheapest durable form that would have caught it earlier: a regression test, a rule in a lint or static check the repository already runs, one line in a standards file it keeps, or an entry in the target's `.forge/lessons.md` with `applies_when` and `retire_when`. Deferred findings and reverted fixes take only an entry, and `status` names Learn in each Finish action.
