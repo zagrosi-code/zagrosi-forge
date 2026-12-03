@@ -6,11 +6,11 @@ import subprocess
 
 import pytest
 
-from forge_test_helpers import load_zagrosi_module
+from forge_test_helpers import ROOT, load_zagrosi_module
 
 
 SKILLS = [f"zagrosi-forge:{name}" for name in (
-    "zagrosi-forge", "zagrosi-project", "zagrosi-plan", "zagrosi-implement", "zagrosi-cleanup",
+    "zagrosi-forge", "zagrosi-project", "zagrosi-plan", "zagrosi-implement", "zagrosi-cleanup", "zagrosi-usertest",
 )]
 
 
@@ -68,3 +68,9 @@ def test_stalled_doctor_fails_before_installation_mutates_files(tmp_path, monkey
     assert config.read_bytes() == original
     assert not list(tmp_path.glob("config.toml.bak-*"))
     assert not (tmp_path / "plugins").exists()
+
+
+def test_advertised_skills_are_exactly_the_packaged_skills():
+    # Doctor and Codex install verification read SKILL_NAMES, so a new skill directory must join it.
+    packaged = {path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md")}
+    assert set(load_zagrosi_module().doctor.SKILL_NAMES) == packaged

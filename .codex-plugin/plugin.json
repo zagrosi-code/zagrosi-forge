@@ -1,6 +1,6 @@
 {
   "name": "zagrosi-forge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Lean project decomposition, planning, and test-first implementation.",
   "author": {
     "name": "Zagrosi",
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "Zagrosi Forge",
     "shortDescription": "Lean plans and test-first delivery",
-    "longDescription": "One entry point for compact plans, verified implementation, and behavior-preserving cleanup; shared with Claude Code.",
+    "longDescription": "One entry point for compact plans, verified implementation, behavior-preserving cleanup, and black-box user tests; shared with Claude Code.",
     "developerName": "Zagrosi",
     "category": "Coding",
     "capabilities": [

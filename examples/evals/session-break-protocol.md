@@ -166,7 +166,7 @@ accepted figures the way `trial_matrix.py report` does.
 ## Procedure
 
 **Preflight (no model calls).** Freeze an evaluator checkout and a plugin
-snapshot. Confirm that native Claude installs and discovers all five skills
+snapshot. Confirm that native Claude installs and discovers every packaged skill
 without Codex or user settings:
 
 ```bash

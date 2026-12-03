@@ -1,5 +1,14 @@
 # Releases
 
+## 0.7.0 — user tests
+
+- [User tests](../skills/zagrosi-usertest/SKILL.md) (`zagrosi-forge:zagrosi-usertest`) exercise a running project the way its users would. Personas attempt goal-based tasks through the product's interface, CLI, HTTP API or simulator, built from the tree under test, in scratch directories and signed-out browser profiles. Findings are reproduced as untrusted reports and triaged; when implementation is authorized, each confirmed in-scope bug gets a failing user-visible check before its fix. `report.md` and redacted evidence stay outside the repository and record task outcomes (`passed`, `friction`, `failed`, `blocked`), findings and limits.
+- The packaged `forge-user-tester` agent runs each persona black-box from user-facing material only. In Claude Code it has no file-editing, nested-agent, skill or Claude in Chrome tools and starts without the project's `CLAUDE.md`; the shell and other browser and simulator tools remain, so its black-box and safety rules rest on instructions. Other hosts give a fresh subagent its instructions; without subagents the writer follows them itself and labels the report `self-run`.
+- Forge routes user-test requests to the new skill. Implement runs one user test before its final review and verification when asked, or at `standard` and `deep` for runnable user-facing changes, and reports user-facing changes no user test exercised. An agent user test never counts as delivery `acceptance` or verification evidence.
+- Doctor, Codex install verification and native trials expect six skills. Receipt history moved from Implement to the [verification reference](../skills/zagrosi-implement/references/verification.md#receipt-history).
+
+Runtime changes are limited to the doctor's skill list and regenerated manifests. No model trials were run for this release.
+
 ## 0.6.0 — PR handoffs and delivery evidence
 
 - [Section groups](section-groups.md) let a team reserve multiple sections of one plan, run a check in a clean checkout of a specific commit, and give another worktree the selection, Git identities and prior results.
