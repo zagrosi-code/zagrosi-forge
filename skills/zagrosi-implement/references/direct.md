@@ -80,6 +80,6 @@ each TODO, rerun `plan-setup --state-first` and continue there.
 ## Resume
 
 A new session starts with `status --path "{planning_dir}"`: the request, each step
-and whether it still matches the tree, scope as last measured, the latest notes and
-the next command. Other setup, progress and verify commands refuse a Direct record
+and whether it still matches the tree, scope as last measured, the latest notes, any
+open [debug](../../zagrosi-debug/SKILL.md) case and the next command. Other setup, progress and verify commands refuse a Direct record
 by name.

@@ -63,3 +63,13 @@ def test_pretty_status_lists_steps_and_scope(forge, run, workspace, capsys):
     text = capsys.readouterr().out
     assert "ZAGROSI FORGE DIRECT" in text and "Scope: 2 of 100 lines in 1 files" in text
     assert "  red: failed" in text and "  integration: passed" in text and "Next action: review" in text
+
+
+def test_status_shows_a_debug_case_beside_the_record(run, workspace):
+    planning = started(run, workspace)
+    code, payload = run("debug-record", "--planning-dir", str(planning), "--target-dir", str(workspace),
+                        "--symptom", "Labels keep their edges", "--", *CHECK)
+    assert code == 0, payload
+    code, payload = run("status", "--path", str(planning))
+    assert code == 0 and payload["mode"] == "direct" and payload["debug"]["state"] == "investigating"
+    assert payload["next_action"] == payload["debug"]["next_action"]
