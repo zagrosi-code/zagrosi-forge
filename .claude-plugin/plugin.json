@@ -1,7 +1,7 @@
 {
   "name": "zagrosi-forge",
   "displayName": "Zagrosi Forge",
-  "version": "0.7.5",
+  "version": "0.7.8",
   "description": "Test-first planning, implementation and behavior-preserving cleanup for Claude Code and Codex, with optional cross-model review.",
   "author": {
     "name": "Zagrosi",

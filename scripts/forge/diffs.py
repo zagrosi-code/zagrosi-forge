@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import argparse
+import re
+import subprocess
 
 from . import markdown as _markdown
 from . import models as _models
@@ -12,6 +14,50 @@ from . import ownership as _ownership
 from . import quality as _quality
 from . import sections as _sections
 from . import storage as _storage
+
+# Git C-quotes a name holding `"`, `\`, control bytes or, by default, non-ASCII bytes.
+_QUOTED_NAME = re.compile(r'"(?:[^"\\]|\\.)*"')
+_ESCAPE = re.compile(rb'\\([0-3][0-7]{2}|[abtnvfr"\\])')
+_ESCAPES = dict(zip(b'abtnvfr"\\', b'\a\b\t\n\v\f\r"\\'))
+# A backslash, control characters and undecodable bytes; each is escaped so no two names render alike.
+_UNPRINTABLE = re.compile(r"[\\\x00-\x1f\x7f-\x9f\udc80-\udcff]")
+
+
+def _escape(match: re.Match) -> str:
+    if match[0] == "\\":
+        return "\\\\"
+    return "".join(f"\\x{byte:02x}" for byte in match[0].encode("utf-8", "surrogateescape"))
+
+
+def _decoded(raw: bytes) -> str:
+    """UTF-8 name; a backslash reads `\\\\` and each byte of a control character or invalid UTF-8 `\\xNN`."""
+    return _UNPRINTABLE.sub(_escape, raw.decode("utf-8", "surrogateescape"))
+
+
+def git_name(name: str) -> str:
+    """Decode one name as Git prints it; an unquoted name is returned unchanged."""
+    if not _QUOTED_NAME.fullmatch(name):
+        return name
+    return _decoded(_ESCAPE.sub(lambda match: bytes([int(match[1], 8) if len(match[1]) == 3 else _ESCAPES[match[1][0]]]),
+                                name[1:-1].encode("utf-8", "surrogateescape")))
+
+
+def _header_name(header: str) -> str | None:
+    """New-side name of `diff --git <old> <new>`; None when unquoted spaces leave it ambiguous."""
+    if quoted := _QUOTED_NAME.match(header):
+        new = header[quoted.end() + 1:]
+    elif header.endswith('"'):
+        new = header[header.find(' "') + 1:]
+    else:
+        # Git leaves spaces unquoted: only equal halves (`a/N b/N`) or a single space split safely.
+        half = len(header) // 2
+        new = header[half + 1:]
+        if header[half:half + 1] != " " or header[:half].removeprefix("a/") != new.removeprefix("b/"):
+            if header.count(" ") != 1:
+                return None
+            new = header.partition(" ")[2]
+    return git_name(new).removeprefix("b/")
+
 
 def changed_files_from_diff(text: str) -> list[str]:
     lines = text.splitlines()
@@ -23,17 +69,29 @@ def changed_files_from_diff(text: str) -> list[str]:
         return sorted({
             path
             for line in lines
-            if (path := line.strip().removeprefix("./")) and path != "/dev/null"
+            if (path := git_name(line.strip()).removeprefix("./")) and path != "/dev/null"
         })
 
     files: set[str] = set()
+    in_header = False
     for line in lines:
         if line.startswith("diff --git "):
-            parts = line.split()
-            if len(parts) >= 4:
-                files.add(parts[3].removeprefix("b/"))
-        elif line.startswith("+++ b/"):
-            files.add(line[6:].strip())
+            in_header = True
+            # Hand-edited diffs may end a header with spaces Git never writes.
+            name = _header_name(line[11:])
+            if name is None:
+                name = _header_name(line[11:].rstrip())
+            if name is not None:
+                files.add(name)
+        elif line.startswith(("--- ", "+++ ", "@@ ")):
+            in_header = False
+            if line.startswith("+++ "):
+                # Git ends a name holding a space with a tab; GNU diff adds a tab and a timestamp.
+                name = git_name(line[4:].split("\t", 1)[0] if "\t" in line else line[4:].rstrip())
+                if name.startswith("b/"):
+                    files.add(name[2:])
+        elif in_header and line.startswith(("rename to ", "copy to ")):
+            files.add(git_name(line.partition(" to ")[2]))
     return sorted(file for file in files if file != "/dev/null")
 
 
@@ -47,10 +105,12 @@ def git_changed_files(repo: Path, staged: bool) -> tuple[list[str], str | None]:
         ]
     changed: set[str] = set()
     for command in commands:
-        result = _storage.git(command, repo)
+        # -z prints names unquoted and NUL-terminated; it follows the subcommand, ahead of any pathspec.
+        result = subprocess.run(["git", command[0], "-z", *command[1:]], cwd=repo, capture_output=True)
         if result.returncode != 0:
-            return [], result.stderr.strip() or result.stdout.strip()
-        changed.update(line.strip() for line in result.stdout.splitlines() if line.strip())
+            return [], (result.stderr.decode("utf-8", "replace").strip()
+                        or result.stdout.decode("utf-8", "replace").strip())
+        changed.update(_decoded(name) for name in result.stdout.split(b"\0") if name)
     return sorted(changed), None
 
 
