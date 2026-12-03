@@ -11,7 +11,7 @@ import tomllib
 
 import pytest
 
-from forge_test_helpers import ROOT, SCRIPT, run_raw
+from forge_test_helpers import ROOT, SCRIPT, hold_lock_for, run_raw
 from runtime_support import load_runtime
 
 
@@ -262,28 +262,10 @@ def test_publication_rejects_same_size_rewrite_with_restored_timestamps(installe
 @pytest.mark.parametrize("blocked_seconds", [7, 31])
 def test_install_waits_for_slow_concurrent_publication(installer, tmp_path, monkeypatch, capsys, blocked_seconds):
     import argparse
-    import errno
-    from types import SimpleNamespace
 
     # Advance only the lock's clock: a slow package publication must not turn a
     # second install into an unsafe-configuration error after the old five seconds.
-    elapsed = [0.0]
-    monkeypatch.setattr(installer._storage, "time", SimpleNamespace(
-        monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds)))
-    if os.name == "nt":
-        import msvcrt
-        module, name, acquire = msvcrt, "locking", msvcrt.LK_NBLCK
-    else:
-        import fcntl
-        module, name, acquire = fcntl, "flock", fcntl.LOCK_EX | fcntl.LOCK_NB
-    original_lock = getattr(module, name)
-
-    def busy_until_copy_finishes(fd, operation, *rest):
-        if operation == acquire and elapsed[0] < blocked_seconds:
-            raise OSError(errno.EAGAIN, "Simulated concurrent package copy")
-        return original_lock(fd, operation, *rest)
-
-    monkeypatch.setattr(module, name, busy_until_copy_finishes)
+    elapsed = hold_lock_for(monkeypatch, installer._storage, blocked_seconds)
     config = tmp_path / "config.toml"
     original = b'# user-owned bytes\nsecret = "SYNTHETIC_CONFIG_CANARY"\n'
     config.write_bytes(original)

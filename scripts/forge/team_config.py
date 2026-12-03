@@ -9,10 +9,9 @@ import os
 import re
 import stat
 import tempfile
-import time
 import uuid
 
-from . import policy
+from . import policy, storage
 from .team_git import decode_json
 from .team_state import MAX_SESSIONS, TeamError, validate_board
 
@@ -244,46 +243,28 @@ class LocalTeam:
             raise TeamError("team-local-capacity", "Local task or plan binding capacity is full; finish retained work before adding another binding.")
 
     @contextmanager
-    def locked(self, timeout=5):
+    def locked(self, timeout=storage.LOCK_WAIT_SECONDS):
         _directory(self.directory)
         lock_path = self.directory / "lock"
         if lock_path.is_symlink():
             raise TeamError("team-local-state", "The team state lock cannot be a symbolic link.")
         descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        acquired = False
         try:
             observed = os.fstat(descriptor)
             if not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1:
                 raise TeamError("team-local-state", "The team lock must be a regular single-link file.")
             if observed.st_size == 0:
                 os.write(descriptor, b"\0")
-            deadline = time.monotonic() + timeout
-            while not acquired:
+            # Held across the board publication: a free lock is what lets a later command
+            # treat a leftover pending receipt as abandoned and reconcile or retry it.
+            with storage.exclusive_lock(descriptor, timeout, lambda: TeamError(
+                    "team-local-busy", "Another nicodeen process is updating local team state; retry shortly.")):
+                self._held = True
                 try:
-                    if os.name == "nt":
-                        import msvcrt
-                        os.lseek(descriptor, 0, os.SEEK_SET)
-                        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    acquired = True
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise TeamError("team-local-busy", "Another nicodeen process is updating local team state; retry shortly.")
-                    time.sleep(.02)
-            self._held = True
-            yield self
+                    yield self
+                finally:
+                    self._held = False
         finally:
-            self._held = False
-            if acquired:
-                if os.name == "nt":
-                    import msvcrt
-                    os.lseek(descriptor, 0, os.SEEK_SET)
-                    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(descriptor, fcntl.LOCK_UN)
             os.close(descriptor)
 
     def load(self):
