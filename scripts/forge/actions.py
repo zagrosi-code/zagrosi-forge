@@ -2,21 +2,64 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-import sys
 
 from . import artifacts, mutable_inputs, sections, state, storage
 from .command_args import command
 
-# Finish's whole-change review saves its rulings as a progress event this text cannot see,
-# so it names the condition skills/zagrosi-implement/references/finish-review.md resumes on.
-WHOLE_CHANGE_REVIEW = "run the whole-change review unless its rulings are newer than the integration receipt"
+# Finish's whole-change review (skills/zagrosi-implement/references/finish-review.md) saves
+# review progress events with these note prefixes; whether they exist, not when, decides what is left.
+WHOLE_CHANGE_FINDINGS = "Whole-change findings:"
+WHOLE_CHANGE_RULINGS = "Whole-change rulings:"
+CAPTURE_INTEGRATION = "capture the authorized full test command once with implement-verify"
+# A fix stales any receipt, so a current one already covers the fixes made before it.
+FIX_WAVE = ("finish the whole-change fix wave from the findings in whole_change_review.notes: fix what is still open "
+            "once, then {capture}, re-review only the fixes, save the rulings, then postflight; never review the whole change again")
+FINISH_ACTIONS = {
+    ("due", True): "run the whole-change review, then postflight with the current passing integration receipt, then summarize",
+    ("due", False): f"{CAPTURE_INTEGRATION}, run the whole-change review, then postflight; an unchanged receipt is reused",
+    ("fixing", True): FIX_WAVE.format(capture=f"{CAPTURE_INTEGRATION} only if that changes files"),
+    ("fixing", False): FIX_WAVE.format(capture=f"{CAPTURE_INTEGRATION} after the fixes"),
+    ("done", True): "postflight with the current passing integration receipt, then summarize with the rulings in whole_change_review.notes",
+    ("done", False): f"{CAPTURE_INTEGRATION}, then postflight; the whole-change review is done",
+}
+# Agents pass the saved start commit to git, so only a full object name may reach them.
+OBJECT_NAME = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
 def implementation_profile(planning_dir: Path, profile: str | None = None) -> str:
     if profile is not None:
         return profile
     return state.load_implementation_config(planning_dir).get("profile", "solo")
+
+
+def _valid_start(start: object) -> bool:
+    if not isinstance(start, dict):
+        return False
+    commit, branch, dirty = start.get("commit"), start.get("branch"), start.get("dirty")
+    return ((commit is None or isinstance(commit, str) and OBJECT_NAME.fullmatch(commit) is not None)
+            and (branch is None or isinstance(branch, str))
+            and isinstance(dirty, list) and all(isinstance(line, str) for line in dirty))
+
+
+def whole_change_review(planning_dir: Path) -> dict:
+    """Finish's review state and marked notes from saved progress, and the commit implement setup started from."""
+    review: dict = {"start": state.load_implementation_state(planning_dir).get("start")}
+    if review["start"] is not None and not _valid_start(review["start"]):
+        # Ignored rather than sent for repair: the same file holds every section record.
+        review.update(start=None, start_error=(f"Ignored the saved start in {state.implementation_state_path(planning_dir)}: "
+                                               "it needs a full commit object name or null, a branch or null, and git status lines."))
+    path = planning_dir / "implementation" / "forge-progress.json"
+    try:
+        progress = state.validate_implementation_progress(storage.load_json(path), path) if path.exists() else {}
+        notes = [event["notes"] for event in progress.get("events", [])
+                 if isinstance(event, dict) and event.get("stage") == "review" and isinstance(event.get("notes"), str)
+                 and event["notes"].startswith((WHOLE_CHANGE_FINDINGS, WHOLE_CHANGE_RULINGS))]
+    except (OSError, ValueError) as exc:
+        return {**review, "state": "unreadable", "error": str(exc), "path": str(path)}
+    done = any(note.startswith(WHOLE_CHANGE_RULINGS) for note in notes)
+    return {**review, "state": "done" if done else "fixing" if notes else "due", "notes": notes}
 
 
 def plan_commands(planning_dir: Path, depth: str, target_dir: Path, *, detached: bool = False) -> dict:
@@ -60,6 +103,7 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
                                              "--target-dir", target, "--section", section, "--", "<command>", "<argument>")
         payload["record_options"] = {"--test-file": "Repeat for actual changed test files.",
                                      "--commit": "Existing commit only; follow the user's Git authorization.",
+                                     "--notes": "One string holding every justified review deferral; the whole-change review at Finish reports them.",
                                      "manual_evidence": "Replace --verification-receipt with --verification-source attestation|inspection --verification-outcome passed --verification TEXT. This labels manual evidence, not captured execution."}
         from . import compatibility
 
@@ -85,12 +129,12 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
         integration = integration_report(planning_dir, Path(target))
         payload["integration_verification"] = integration
         payload["test_command"] = sections.check_section_progress(planning_dir).get("project_config", {}).get("test_command")
-        if integration["success"]:
-            payload["next_action"] = (f"{WHOLE_CHANGE_REVIEW}, then postflight with the current passing "
-                                      "integration receipt, then summarize")
-        else:
+        review = payload["whole_change_review"] = whole_change_review(planning_dir)
+        if not integration["success"]:
             commands["verify_integration"] = command("implement-verify", "--planning-dir", str(planning_dir),
                                                      "--target-dir", target, "--", "<command>", "<argument>")
-            payload["next_action"] = ("capture the authorized full test command once with implement-verify, "
-                                      f"{WHOLE_CHANGE_REVIEW}, then postflight; an unchanged receipt is reused")
+        payload["next_action"] = (
+            "repair the file at whole_change_review.path, then check status again"
+            if review["state"] == "unreadable" else FINISH_ACTIONS[review["state"], integration["success"]]
+        )
     return payload
