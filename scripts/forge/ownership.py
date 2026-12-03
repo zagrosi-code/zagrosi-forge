@@ -91,18 +91,29 @@ def extract_section_owned_paths(text: str) -> list[str]:
     return paths
 
 
-def _parse_section_owned_paths(text: str) -> list[str]:
-    found_ownership_section = False
+def _ownership_bodies(text: str) -> list[str]:
+    """Bodies of the h2 sections an ownership title or declaration opens, after any declaration."""
+    bodies = []
     for title, body in _markdown.markdown_h2_sections(text):
-        title_declares_ownership = bool(_policy.OWNERSHIP_TITLE_RE.search(title))
         declaration_end = ownership_declaration_end(body)
-        if not (title_declares_ownership or declaration_end is not None):
-            continue
-        found_ownership_section = True
-        ownership_body = body[declaration_end:] if declaration_end is not None else body
-        if paths := owned_paths_from_body(ownership_body):
+        if declaration_end is not None:
+            bodies.append(body[declaration_end:])
+        elif _policy.OWNERSHIP_TITLE_RE.search(title):
+            bodies.append(body)
+    return bodies
+
+
+def declares_ownership(text: str) -> bool:
+    """An ownership heading or declaration states ownership; paths named elsewhere do not."""
+    return bool(_ownership_bodies(text))
+
+
+def _parse_section_owned_paths(text: str) -> list[str]:
+    bodies = _ownership_bodies(text)
+    for body in bodies:
+        if paths := owned_paths_from_body(body):
             return paths
-    return [] if found_ownership_section else safe_legacy_file_paths(text)
+    return [] if bodies else safe_legacy_file_paths(text)
 
 
 def add_shell_token_owned_path_reference(

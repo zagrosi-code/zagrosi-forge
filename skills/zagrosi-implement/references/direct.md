@@ -49,8 +49,8 @@ review, adds a decision to `notes.md`.
 
 Review the saved diff once, as in the [whole-change review](finish-review.md): one
 fresh-context reviewer gets the request, the diff and the checks run, never your
-claims that it is correct. In Claude Code, run
-[delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
+claims that it is correct. Wait for
+[delegated agents](../../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 Fix confirmed findings in one wave: a red check for each behavioral defect, then
 green and integration again. Integration clears earlier rulings, so save them after
 the last run:

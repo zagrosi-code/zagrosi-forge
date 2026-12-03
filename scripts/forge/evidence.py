@@ -156,7 +156,9 @@ def repository_commands(target_dir: Path, files: list[Path]) -> list[str]:
     commands = []
 
     def add(directory: Path, command: str) -> None:
-        commands.append(command if directory == Path(".") else f"cd {shlex.quote(directory.as_posix())} && {command}")
+        # One program, so any suggestion can be the declared test_command an integration receipt binds.
+        commands.append(command if directory == Path(".") else
+                        shlex.join(["sh", "-c", f"cd {shlex.quote(directory.as_posix())} && {command}"]))
 
     for directory, package in packages.items():
         scripts = package.get("scripts", {})

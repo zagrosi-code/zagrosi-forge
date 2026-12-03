@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, declare_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_state_first import PLAN, write_workspace
@@ -557,6 +557,7 @@ def test_state_first_status_shows_the_case(debug):
 
 def test_debug_entries_keep_receipts_current(debug):
     make_plan(debug.planning)
+    declare_test_command(debug.planning, *PASS)
     receipts = []
     for scope in (["--section", SECTION], []):
         code, result = debug.run("implement-verify", "--planning-dir", str(debug.planning), "--target-dir",

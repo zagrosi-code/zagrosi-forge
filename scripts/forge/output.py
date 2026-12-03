@@ -169,8 +169,41 @@ def format_direct(payload: dict[str, Any]) -> list[str]:
     return lines
 
 
+def unproven_summary(section: str, entry: dict[str, Any]) -> str:
+    """One line: the section, its outcome and reason, then the requirement or failing check it cites."""
+    evidence = entry.get("evidence") if isinstance(entry.get("evidence"), dict) else {}
+    cited = [str(evidence["requirement"])] if evidence.get("requirement") else []
+    receipt = evidence.get("receipt")
+    if isinstance(receipt, dict):
+        command = receipt.get("command")
+        if not (isinstance(command, list) and all(isinstance(part, str) for part in command)):
+            command = "check"
+        verdict = (f"timed out after {receipt.get('seconds')} s" if receipt.get("outcome") == "timed_out"
+                   else f"exited {receipt.get('exit_code')}")
+        cited.append(f"`{pretty_command(command)}` {verdict}")
+    return f"{section} {entry.get('outcome')}: {entry.get('reason')}" + (f" [{'; '.join(cited)}]" if cited else "")
+
+
+def format_attestation(payload: dict[str, Any]) -> list[str]:
+    lines = ["ZAGROSI FORGE ATTESTATION", f"Status: {plain_status(payload.get('success'))}"]
+    if payload.get("statement_path"):
+        lines += [f"Statement: {payload['statement_path']}", f"Tree: {payload.get('tree')}",
+                  f"Sections: {', '.join(payload.get('sections') or [])}"]
+    lines.extend(f"Warning: {warning}" for warning in payload.get("warnings") or [])
+    reports = payload.get("statements")
+    if isinstance(reports, list):
+        lines.append(f"Statements: {len(reports) or 'none'}")
+        for report in reports:
+            checked = "records rechecked" if report.get("records_checked") else "records not rechecked"
+            lines.append(f"  [{plain_status(not report.get('errors'))}] {report.get('statement')} ({checked})")
+            lines.extend(f"    error: {error}" for error in report.get("errors") or [])
+            lines.extend(f"    warning: {warning}" for warning in report.get("warnings") or [])
+    return lines
+
+
 def format_workflow_details(payload: dict[str, Any]) -> list[str]:
-    lines = []
+    # Unproven sections lead, so the reader sees what is not done before any progress.
+    lines = [f"Unproven: {unproven_summary(section, entry)}" for section, entry in (payload.get("unproven_sections") or {}).items()]
     if "recorded" in payload:
         lines.append(f"Recorded: {'yes' if payload['recorded'] else 'no'}")
     if payload.get("section"):
@@ -551,6 +584,10 @@ def format_pretty(payload: dict[str, Any]) -> str:
         ]
         for result in payload.get("results", []):
             lines.append(f"  [{plain_status(result.get('returncode') == 0)}] {result.get('command')}")
+    elif "statement_path" in payload or "statements" in payload:
+        lines = format_attestation(payload)
+        # Each statement's problems are listed under it; diagnostics keep only the command's own refusal.
+        payload = {key: value for key, value in payload.items() if key != "statements"}
     elif payload.get("mode") == "state-first":
         lines = format_state_first(payload)
     elif payload.get("mode") == "direct":
@@ -571,9 +608,12 @@ def format_pretty(payload: dict[str, Any]) -> str:
                 lines.append(f"Sections: {progress.get('progress', 'n/a')} ({progress.get('state', 'unknown')})")
     else:
         lines = ["ZAGROSI FORGE", f"Status: {plain_status(payload.get('success', True))}"]
-        for key in ("planning_dir", "output", "state_path", "path", "record_path"):
-            if payload.get(key):
-                lines.append(f"{key.replace('_', ' ').title()}: {payload[key]}")
+        # Refusals list what to act on, such as dirty paths or sections still to record.
+        for key in ("planning_dir", "output", "state_path", "path", "record_path", "paths", "remaining_sections",
+                    "pending_sections"):
+            if value := payload.get(key):
+                shown = ", ".join(map(str, value)) if isinstance(value, list) else value
+                lines.append(f"{key.replace('_', ' ').title()}: {shown}")
     lines.extend(format_workflow_details(payload))
     if "required_words" in payload and "max_words" in payload:
         lines.append(f"Context words: {payload['required_words']} required; {payload['max_words']} budget")
@@ -623,10 +663,12 @@ def failure_summary(payload: dict[str, Any], *, pretty: bool = False) -> dict[st
         if gate.get("success") is not False or not isinstance(gate.get("payload"), dict):
             return gate
         body = gate["payload"]
-        # Keep actions and operative scope inline; derived metrics remain in the report.
+        # Keep actions and operative scope inline, such as the sealed files to restore or the surviving mutants to
+        # kill; derived metrics remain in the report.
         keep = {"error", "error_code", "errors", "message", "recommendation", "path", "files", "owned_paths",
                 "content", "next_action", "next_command", "commands", "pending_sections", "unknown_predecessors",
-                "incomplete_predecessors", "score", "forge_score", "finding_count", "finding_refs", "output"}
+                "incomplete_predecessors", "score", "forge_score", "finding_count", "finding_refs", "output",
+                "edited", "extra", "copies", "survivors", "threshold", "unmutated"}
         summary = {key: value for key, value in body.items() if key in keep}
         pending, refs = [body], []
         while pending:
@@ -666,16 +708,133 @@ def failure_summary(payload: dict[str, Any], *, pretty: bool = False) -> dict[st
             "output_schema": "forge-flight-summary-v1"}
 
 
+AGENT_VIEW_COMMANDS = frozenset({"plan-setup", "status", "implement-setup", "next-section", "implement-record-section",
+                                 "implement-progress", "implement-verify", "preflight", "postflight"})
+# Inputs the agent already passed, readiness bookkeeping and saved records; --full-output keeps them.
+_AGENT_ECHOES = frozenset({
+    "artifacts_created", "completed_sections", "config_path", "files", "git", "initial_file",
+    "integration_verification", "path", "phase", "plan_artifacts", "plugin_root", "record", "record_inputs",
+    "record_options", "resume_step", "section_progress", "sections_dir", "seconds", "source", "stage", "state_dir",
+    "state_path", "stderr_bytes", "stderr_truncated", "stdout_bytes", "stdout_truncated", "target_dir"})
+_PATH_KEYS = frozenset({"files_found", "integration_receipt_path", "planning_dir", "receipt_path", "reviews"})
+_NEXT_COMMANDS = ("retry_context", "activate", "verify_baseline", "verify_candidate", "verify_section",
+                  "verify_integration", "verify_plan", "postflight")
+_WORKFLOW_COMMANDS = frozenset({*_NEXT_COMMANDS, "record", "implement_after_pass"})
+_FLIGHTS = ("preflight", "postflight", "admission")
+_OWN_FORMATS = frozenset({"direct", "state-first", "detached-frozen"})
+PACKET_SENT = "sent with the previous setup or record entry; next-section repeats it"
+
+
+def _relative(value: Any, roots: tuple[str, ...]) -> Any:
+    """Shorten absolute paths under the working directory, where returned commands run."""
+    if isinstance(value, dict):
+        return {key: _relative(item, roots) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_relative(item, roots) for item in value]
+    if not isinstance(value, str) or not os.path.isabs(value):
+        return value
+    for root in roots:
+        prefix = root.rstrip(os.sep) + os.sep
+        if value == root or value.startswith(prefix):
+            value = value[len(prefix):] or "."
+            break
+    # Git Bash drops unquoted backslashes; it and PowerShell both accept forward slashes.
+    return value.replace(os.sep, "/") if os.name == "nt" else value
+
+
+def _shell_command(argv: list[str], roots: tuple[str, ...]) -> str:
+    interpreter, launcher, *args = argv
+    # The check after -- stays byte-identical: a compatibility candidate must repeat its baseline exactly.
+    split = args.index("--") if "--" in args else len(args)
+    args = [*_relative(args[:split], roots), *args[split:]]
+    # Keep the launcher absolute and double-quoted as documented, so host pre-approvals match it.
+    quoted = shlex.quote(launcher) if os.name != "nt" and set(launcher) & set('"$`\\') else f'"{launcher}"'
+    return f"{interpreter} {quoted} {shlex.join(args)}"
+
+
+def _omitted(key: str, item: Any, value: dict[str, Any]) -> bool:
+    """Echoes, empty values and states that ask nothing of the agent."""
+    if key in _AGENT_ECHOES or item is None or item in ("", [], {}):
+        return True
+    if key in {"stdout_tail", "stderr_tail"}:
+        return value.get("outcome") == "passed"
+    if key == "ready_sections":
+        return isinstance(item, list) and len(item) < 2  # One is next_section; several can run in parallel.
+    if key == "compatibility":
+        return isinstance(item, dict) and not item.get("stage") and not item.get("error")
+    if key == "scaffold":
+        return isinstance(item, dict) and not item.get("created") and not item.get("unfinished")
+    return False
+
+
+def _agent_entry(value: dict[str, Any], roots: tuple[str, ...], *, repeat_packet: bool) -> dict[str, Any]:
+    view: dict[str, Any] = {}
+    for key, item in value.items():
+        if _omitted(key, item, value):
+            continue
+        if key == "commands" and isinstance(item, dict) and set(item) <= _WORKFLOW_COMMANDS:
+            chosen = next((name for name in _NEXT_COMMANDS if name in item), None)
+            if chosen:
+                view["next_command"] = _shell_command(item[chosen], roots)
+            continue
+        if key == "packet" and isinstance(item, dict) and item.get("success") is not False:
+            # With one ready section, the setup or record entry before activation already sent this packet.
+            sent = repeat_packet and not value.get("resume") and len(value.get("ready_sections") or []) < 2
+            item = PACKET_SENT if sent else {"content": item.get("content")}
+        elif key in _FLIGHTS and isinstance(item, dict):
+            item = _agent_entry(item, roots, repeat_packet=False)
+            if (item.get("success") is True and not item.get("gates")
+                    and all(warning in (value.get("warnings") or []) for warning in item.get("warnings", []))):
+                continue
+        elif key == "entry" and isinstance(item, dict):
+            item = _agent_entry(item, roots, repeat_packet=False)
+        elif key == "gates" and isinstance(item, list):
+            item = [gate for gate in item if not isinstance(gate, dict) or gate.get("success") is not True]
+            if not item:
+                continue
+        elif key == "event" and isinstance(item, dict):
+            # The event repeats the agent's own progress input; only an unrecognized section is news.
+            if not item.get("snapshot_error"):
+                continue
+            item = {"snapshot_error": item["snapshot_error"]}
+        elif key == "files_found" and isinstance(item, dict):
+            roles: dict[str, list[str]] = {}
+            for name, path in item.items():
+                roles.setdefault(path, []).append(name)
+            item = {"+".join(names): path for path, names in roles.items()}
+        view[key] = _relative(item, roots) if key in _PATH_KEYS else item
+    return view
+
+
+def agent_view(payload: dict[str, Any], *, repeat_packet: bool = False) -> dict[str, Any]:
+    """Successful workflow JSON for agent hosts: decisions, blocking findings and one next command."""
+    commands = payload.get("commands")
+    # Direct, state-first, detached and team payloads keep the fields their own references document.
+    if (payload.get("mode") in _OWN_FORMATS or payload.get("workflow") in _OWN_FORMATS
+            or isinstance(commands, dict) and not set(commands) <= _WORKFLOW_COMMANDS):
+        return payload
+    try:
+        cwd = os.getcwd()
+    except OSError:  # A deleted working directory leaves every path absolute.
+        roots: tuple[str, ...] = ()
+    else:
+        roots = tuple(dict.fromkeys((cwd, os.path.realpath(cwd))))
+    return _agent_entry(payload, roots, repeat_packet=repeat_packet)
+
+
 def print_json(payload: dict[str, Any], exit_code: int = 0) -> int:
     streams = _session._GATE_STREAMS.get()
     context = _session._CLI_CONTEXT.get()
     pretty = context["pretty"] if context is not None else _session.PRETTY_OUTPUT
+    view = (context or {}).get("agent_view")
     flights = [payload, payload.get("preflight"), payload.get("postflight")]
     if pretty:
         flights.append(payload.get("admission"))
     if (streams is None and not (context or {}).get("full_output")
             and any(isinstance(item, dict) and item.get("success") is False and "gates" in item for item in flights)):
         payload = failure_summary(payload, pretty=pretty)
+    elif streams is None and view is not None and payload.get("success") is True:
+        payload = agent_view(payload, repeat_packet=view["repeat_packet"])
     if streams is None and pretty:
         print(format_pretty(payload))
     else:

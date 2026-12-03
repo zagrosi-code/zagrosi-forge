@@ -14,10 +14,10 @@
 Forge is a Claude Code and Codex plugin that takes a task from brief to tested,
 reviewed change.
 
-- **Plans first:** requirements, owned files and the tests that prove them.
-- **Builds test-first** and saves progress to disk; another session or host resumes it.
+- **Plans first:** requirements, owned files and proving tests; [examples](skills/zagrosi-forge/references/examples.md) settle ambiguity.
+- **Builds test-first** with sealed tests, a mutation gate and [attestations](docs/attestations.md); any session or host resumes it from disk.
 - **Behavior-preserving cleanup:** passing checks run before the edit and replay unchanged after.
-- **Optional second opinions:** Codex, Claude or Gemini review one packet; one agent writes.
+- **Optional second opinions:** Codex or Claude review one packet; one agent writes.
 
 [Evaluations](examples/evals/README.md#session-break-protocol) include
 runs where Forge lost. Skip Forge for one-line fixes.
@@ -103,7 +103,7 @@ planning-only requests stop at the plan. Optional
 
 ## Multiple models
 
-Ask for independent Codex, Claude or Gemini reviews:
+Ask for independent Codex or Claude reviews:
 
 ```text
 Implement this feature with independent Codex and Claude reviews. Keep one writer.
@@ -138,7 +138,7 @@ stacked PRs, checks and deployment ([example](examples/release-handoff/README.md
 |---|---|
 | Project | `project-manifest.md` and child `spec.md` files |
 | Plan | `sections/index.md` and ordered sections with tests, evidence, risks and review |
-| Implement | Code, tests and machine-readable section records |
+| Implement | Code, tests, section records, [review map](skills/zagrosi-implement/references/review-map.md) |
 | Cleanup | Simpler code, preserved behavior and regression evidence |
 | User test | Task outcomes and findings |
 | Debug | Root cause and tested fix |
@@ -165,7 +165,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" status --path "/absolute/path/
 python3 "{plugin_root}/scripts/zagrosi_skills.py" next-section --planning-dir "/absolute/path/to/planning/01-auth" --target-dir "/absolute/path/to/target project" --pretty
 ```
 
-Older Forge artifacts and aliases still load.
+Older artifacts and aliases still load.
 [Detached execution](skills/zagrosi-implement/references/detached-frozen.md) needs
 Darwin/arm64 and APFS for privileged handoff.
 

@@ -127,7 +127,7 @@ def _well_formed(entry: dict[str, Any]) -> bool:
             and (kind != "fix" or entry.get("outcome") in ("passed", "failed"))
             and ("req" not in entry or isinstance(entry["req"], str) and bool(policy.REQ_ID_RE.fullmatch(entry["req"])))
             and ("spec_delta" not in entry or entry["spec_delta"] is True)
-            # Fixes saved before 0.7.10 kept their whole reproduction run; later ones name its evidence.
+            # Fixes saved before 0.7.30 kept their whole reproduction run; later ones name its evidence.
             and ("reproduction" not in entry or isinstance(entry["reproduction"], (str, dict))))
 
 
@@ -324,7 +324,7 @@ def _refusal(kind: str, run: dict[str, Any], limit: float | None) -> str | None:
 def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     """An entry without its chain fields; its run keeps what ran where, and how it ended."""
     brief = {key: value for key, value in entry.items() if key not in {"kind", "recorded_at", "previous", "digest"}}
-    for key in ("run", "reproduction"):  # A fix saved before 0.7.10 kept its whole reproduction run.
+    for key in ("run", "reproduction"):  # A fix saved before 0.7.30 kept its whole reproduction run.
         if isinstance(brief.get(key), dict):
             brief[key] = {name: brief[key][name] for name in ("command", "target", "exit_code", "outcome")
                           if name in brief[key]}

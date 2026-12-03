@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 import argparse
+import hashlib
+import json
 
 from . import markdown as _markdown
 from . import models as _models
@@ -86,6 +88,74 @@ def completed_sections(planning_dir: Path, state: dict[str, Any] | None = None, 
     return valid
 
 
+UNPROVEN_OUTCOMES = ("blocked", "disputed")
+RULING = "amend the contract, supply what is missing, or drop the requirement"
+
+
+def unproven_sections(planning_dir: Path, sections) -> dict[str, dict[str, Any]]:
+    """Sections whose latest progress event ends them blocked or disputed, with its reason and evidence.
+
+    Only an explicit --stage started or a new outcome follows such an event, so the outcome stands until reopened.
+    A completion record outranks an outcome, so status callers pass only unrecorded sections. Unreadable progress
+    reads as none here: other progress readers send that file for repair, and an unrecorded section never counts
+    complete either way."""
+    path = planning_dir / "implementation" / "forge-progress.json"
+    try:
+        events = validate_implementation_progress(_storage.load_json(path), path).get("events", []) if path.exists() else []
+    except (OSError, ValueError):
+        return {}
+    latest = {event["section"]: event for event in events if isinstance(event, dict) and isinstance(event.get("section"), str)}
+    return {section: {"outcome": event["stage"], "reason": event.get("reason"), "evidence": event.get("evidence")}
+            for section in sections if (event := latest.get(section)) and event.get("stage") in UNPROVEN_OUTCOMES}
+
+
+def reopen_error(planning_dir: Path, section: str) -> str | None:
+    """An unproven section takes no other step, record included, until it is reopened."""
+    if entry := unproven_sections(planning_dir, [section]).get(section):
+        return f"{section} is {entry['outcome']}; once the user rules, reopen it with implement-progress --stage started."
+    return None
+
+
+def unproven_outcome(planning_dir: Path, section: str, *, reason: str | None, receipt: str | None,
+                     requirement: str | None) -> dict[str, Any]:
+    """The reason and evidence that end a section blocked or disputed instead of done: this section's current
+    captured receipt that failed or timed out against current inputs, a requirement it cannot meet as written, or both."""
+    from . import compatibility, context, decisions, mutable_inputs, planning_contract, verification
+
+    reason = (reason or "").strip()
+    if reason.lower() in decisions.BLANK or not reason.isprintable():
+        raise ValueError("Give --reason: one printable line saying why the section cannot be done as written.")
+    if not receipt and not requirement:
+        raise ValueError("Cite evidence: --receipt with this section's failing implement-verify receipt, "
+                         "--requirement with the REQ it cannot meet as written, or both.")
+    if section not in _sections.check_section_progress(planning_dir).get("sections", []):
+        raise ValueError(f"{section} is not a section of this plan.")
+    target_dir = mutable_inputs.target_directory(planning_dir)
+    if section in completed_sections(planning_dir, target_dir=target_dir):
+        raise ValueError(f"{section} is recorded complete; a completion record outranks blocked and disputed outcomes.")
+    declared = compatibility.declaration(planning_dir, section)
+    if declared and declared["mode"] == "required" and not compatibility.receipt_path(planning_dir, section).exists():
+        # Activation refuses a section with saved progress, so an earlier outcome would block it for good.
+        raise ValueError(f"Activate {section} first with implement-setup --section {section}.")
+    evidence: dict[str, Any] = {}
+    if requirement:
+        named = context.context_requirement_ids(_storage.read_text(planning_dir / "sections" / f"{section}.md"))
+        if requirement not in (named or planning_contract.requirements(planning_dir)[0]):
+            raise ValueError(f"{requirement} is not a requirement {section} implements.")
+        evidence["requirement"] = requirement
+    if receipt:
+        path, current = _storage.resolve_path(receipt), verification.receipt_path(planning_dir, section).resolve()
+        if path != current:
+            raise ValueError(f"Cite {section}'s current receipt, {current}; capture it with implement-verify --section {section}.")
+        raw = path.read_bytes()
+        result = json.loads(raw)
+        if error := verification.failing_receipt_error(result, planning_dir, target_dir, section):
+            raise ValueError(error)
+        evidence["receipt"] = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
+                               **{key: result.get(key) for key in ("outcome", "command", "exit_code", "seconds")}}
+    return {"reason": reason, "evidence": evidence}
+
+
 def implementation_recording_status(planning_dir: Path, state: dict[str, Any] | None = None, *, target_dir: Path | None = None) -> dict[str, Any]:
     state = load_implementation_state(planning_dir) if state is None else state
     progress = _sections.check_section_progress(planning_dir)
@@ -112,6 +182,7 @@ def implementation_recording_status(planning_dir: Path, state: dict[str, Any] | 
         "sections_recorded_complete": sections_recorded_complete,
         "recorded_sections": recorded_known,
         "remaining_sections": remaining,
+        "unproven_sections": unproven_sections(planning_dir, remaining),
         "pending_sections": pending,
         "invalid_completed_sections": invalid,
         "unknown_recorded_sections": sorted(recorded - known_sections),
@@ -144,20 +215,27 @@ def mutable_readiness_snapshot(
     progress: dict[str, Any],
     dependencies: dict[str, list[str]],
     completed: set[str],
+    *,
+    planning_dir: Path,
 ) -> dict[str, Any]:
+    """Unproven sections wait for the user's ruling, so ready_sections never offers them as work."""
     ready = _sections.ready_sections(progress, dependencies, completed)
     remaining = [section for section in progress["sections"] if section not in completed]
+    unproven = unproven_sections(planning_dir, remaining)
+    actionable = [section for section in ready if section not in unproven]
     blocked = {
         section: [dependency for dependency in dependencies.get(section, []) if dependency not in completed]
         for section in remaining
         if section not in ready
     }
     return {
-        "next_section": ready[0] if ready else None,
-        "ready_sections": ready,
+        # With no other ready work, next_section still names an unproven one so its stop guidance comes back.
+        "next_section": (actionable or ready or [None])[0],
+        "ready_sections": actionable,
         "remaining_sections": remaining,
         "blocked_sections": blocked,
         "completed_sections": sorted(completed),
+        "unproven_sections": unproven,
     }
 
 
@@ -167,10 +245,12 @@ def mutable_admitted_readiness(planning_dir: Path, *, state=None, profile=None, 
 
     state = load_implementation_state(planning_dir) if state is None else validate_implementation_state(state, implementation_state_path(planning_dir))
     progress = _sections.check_section_progress(planning_dir) if progress is None else progress
-    admission = flights.plan_admission_report(planning_dir, profile=actions.implementation_profile(planning_dir, profile)) if admission is None else admission
+    admission = flights.plan_admission_report(planning_dir, profile=actions.implementation_profile(planning_dir, profile),
+                                              target_dir=target_dir) if admission is None else admission
     readiness = mutable_readiness_snapshot(
         {**progress, "sections": progress.get("sections", [])},
         _sections.dependency_graph(planning_dir, progress), completed_sections(planning_dir, state, target_dir=target_dir),
+        planning_dir=planning_dir,
     )
     if not admission["success"]:
         readiness.update(next_section=None, ready_sections=[])

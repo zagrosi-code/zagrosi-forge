@@ -1,6 +1,6 @@
 ---
 name: zagrosi-debug
-description: Find and fix the root cause of a bug, failing test, crash, regression or flaky behavior whose cause is unknown, with a captured reproduction, falsifiable hypotheses and evidence before any fix. Use to debug, diagnose or root-cause a failure.
+description: Find and fix the root cause of a bug, failing test, crash, regression or flaky behavior whose cause is unknown, with a captured reproduction, falsifiable hypotheses and evidence before any fix. Use when asked to debug, diagnose or root-cause a failure. Not for a fix whose cause is already known.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -15,10 +15,9 @@ allowed-tools:
 
 # Forge Debug
 
-For a Git target, check `team status --target-dir "{target_dir}"` with Forge’s
-helper before work or resume.
-Follow [team coordination](../zagrosi-forge/references/collaboration.md) when configured or unavailable;
-reuse the same task across phases and delegated agents.
+For a Git target, run Forge’s `team status --target-dir "{target_dir}"` before
+work or resume and, unless it reports `unconfigured`, follow [team coordination](../zagrosi-forge/references/collaboration.md),
+reusing one task across phases and delegated agents.
 
 Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
 folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code
@@ -109,7 +108,8 @@ plan's section for that behavior, or else a one-section plan. Capture a
 regression check failing, fix, then capture the reproduction again unless it is
 the check. Record `--fix` with `--req` when the plan lists requirements, and the
 check after `--`; it passes only when the reproduction passes too. Record
-`--failed` when a fix does not hold or later breaks other checks. Finish through
+`--failed` instead when a fix does not hold or later breaks other checks; retry
+on the [most capable tier](../zagrosi-forge/references/providers.md#model-tiers). Finish through
 Implement: green `implement-verify`, the integration receipt, the
 [whole-change review](../zagrosi-implement/references/finish-review.md), then
 postflight.
@@ -120,16 +120,18 @@ Three failed fixes mean the cause or the design is wrong. Forge refuses a fourth
 until `--escalation` records a route:
 
 - `design`: question the design, and re-plan rather than patch.
-- `model`: give the record to a fresh subagent on the most capable model, or to
+- `model`: give the record to a fresh
+  [most capable](../zagrosi-forge/references/providers.md#model-tiers) subagent, or to
   another provider through [provider reviews](../zagrosi-forge/references/providers.md).
-  In Claude Code, run [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) in the foreground when offered.
+  Wait for [delegated agents](../zagrosi-forge/references/providers.md#delegated-agents) before recording or editing what they inspect.
 - `user`: report the record and ask how to proceed.
 
 ## Learn
 
 Once fixed, record what would have caught the bug earlier with `--lesson` and
-`--applies-when`. Lessons stay in the record for a future learning loop; apply
-them elsewhere only when the user asks.
+`--applies-when`. A plan's Finish routes them through
+[Learn](../zagrosi-implement/references/finish-review.md#learn); otherwise apply
+them only when the user asks.
 
 ## Report
 

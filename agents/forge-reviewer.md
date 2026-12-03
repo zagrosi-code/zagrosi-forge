@@ -38,7 +38,8 @@ If an input is missing, review what you can and name the gap under Limits.
 - Security and integrity: validation, authorization, path and command handling,
   secrets and rollback.
 - Tests: whether each assertion fails for a plausible wrong implementation, and
-  which changed behavior no test exercises.
+  which changed behavior no test exercises. For each integrity-scan flag you
+  are given, rule whether the request needs that loosening; if not, report it.
 - Readability and reuse. Trace a changed caller. Point out a name that confuses
   states or units, a branch that obscures error order, or a shared helper that
   changes a caller's contract. Show the decision a maintainer could get wrong.
@@ -50,8 +51,9 @@ If an input is missing, review what you can and name the gap under Limits.
   look for a test of the API the change uses. Identify missing release evidence
   under Limits.
 
-Use the [engineering standard](../skills/zagrosi-implement/references/engineering.md)
-for concrete examples of shared ownership and measurement.
+Apply the [engineering standard](../skills/zagrosi-implement/references/engineering.md);
+for a refactor, a change to existing behavior, performance or a dependency, read
+the guidance it links.
 
 Ground each finding in a concrete input, call sequence, failure path or likely
 maintenance change. Cite the affected code and explain the consequence.

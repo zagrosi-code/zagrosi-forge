@@ -35,6 +35,27 @@ review rounds and context usage by section. Add `--group <group-result.json>`
 for PR totals. Supply provider or native usage files explicitly. Missing
 observations stay unknown. See [Build measurements](../../../docs/build-measurements.md).
 
+## Integration
+
+A captured integration receipt runs the declared `test_command` as literal argv;
+set its leading `NAME=value` words in the host shell, which `status` names as
+`integration_inputs`. Backslashes stay literal, as in Windows paths, so one
+before whitespace, a quote, `$`, a backtick or another backslash, or at the end,
+is refused, since a shell may read it as an escape. Quote instead, nesting the
+other kind of quote. Only the program's directory, Windows suffix or Python
+version may differ.
+`implement-verify` refuses other argv before running it, and postflight rejects
+a receipt with another command. Shell syntax such as `&&`, `|` or `>` cannot
+bind, since its literal words would run only the first program: declare one
+program, such as `sh -c "..."`, while planning. When `test_command` cannot
+bind, `status` gives the refusal's reason as `test_command_error`. Changing
+`test_command` after sections are recorded stales their records: re-verify and
+re-record each one.
+The binding covers argv, not environment variables or which executable a name
+resolves to.
+State-first plans declare no suite. Manual evidence stays labeled as attestation
+or inspection.
+
 ## Receipt history
 
 Ordinary verification preserves superseded receipt bytes under
@@ -42,3 +63,28 @@ Ordinary verification preserves superseded receipt bytes under
 bounded output tails. Identical bytes are stored once per scope; archives cannot
 establish run counts or cumulative execution time. Only current receipts determine
 completion. Archives are never pruned automatically.
+
+## Blocked or disputed
+
+When a section cannot be done as written, end it with evidence instead of
+weakening a check or claiming done. Ordinary plans only:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage blocked --reason "{one line}" --receipt "{receipt}"
+```
+
+Use `blocked` when something the section needs is missing and `disputed` when
+its contract is wrong. `--reason` is one printable line. Cite `--receipt`, this
+section's current `implement-verify --section` capture that failed with the
+check's own nonzero exit or timed out against current inputs; `--requirement`, a
+`REQ-*` the section names; or both. Activate a required
+[compatibility](compatibility.md) section first.
+
+The outcome stands, even after inputs change, until `--stage started` reopens
+the section; meanwhile it takes no other stage, outcome or record. Status,
+`next-section` and records list `unproven_sections`, which never count complete
+or appear in `ready_sections`; final postflight fails `unproven-sections` and
+still runs the test-integrity scan. At
+Finish, list unproven sections first with their reasons and evidence, claim only
+recorded sections done, and ask the user to rule: amend the contract, supply what
+is missing, or drop the requirement.

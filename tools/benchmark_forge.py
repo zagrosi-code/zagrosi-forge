@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -78,8 +79,10 @@ def measure(root: Path, source: Path, name: str, depth: str) -> dict:
         planning, target = fixture(source, directory, depth)
         command = commands(root, planning, target, depth)[name]
         start = time.perf_counter()
+        # Agent-host markers select the compact agent view; every root is measured on its full JSON.
+        environment = {name: value for name, value in os.environ.items() if name not in {"CLAUDECODE", "CODEX_THREAD_ID"}}
         result = subprocess.run([sys.executable, str(root / "scripts/zagrosi_skills.py"), *command],
-                                cwd=target, capture_output=True, text=True, timeout=60)
+                                cwd=target, capture_output=True, text=True, timeout=60, env=environment)
         elapsed = (time.perf_counter() - start) * 1000
         try:
             payload = json.loads(result.stdout)
