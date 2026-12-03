@@ -262,7 +262,7 @@ def rewritten(repo: Path, change) -> None:
     ("over-statement", "invalid-output", "outside the checkout"), ("too-large", "certificate-too-large", "shorten"),
     ("not-git", "not-git", ""),
 ])
-def test_build_refuses_with_code(runtime, copy, monkeypatch, case, code, words):
+def test_build_refuses_with_code(runtime, attested, copy, tmp_path, monkeypatch, case, code, words):
     args = ()
     if case == "tree-mismatch":
         (copy / "source.py").write_text("value = 2\n")
@@ -283,8 +283,8 @@ def test_build_refuses_with_code(runtime, copy, monkeypatch, case, code, words):
         args = ("--output", str(copy / STATEMENT))
     elif case == "too-large":
         monkeypatch.setattr(runtime.certificate, "CERTIFICATE_LIMIT", 1024)
-    elif case == "not-git":
-        shutil.rmtree(copy / ".git")
+    elif case == "not-git":  # Windows will not delete Git's read-only objects, so the work tree is copied without them.
+        copy = Path(shutil.copytree(attested, tmp_path / "no-git", symlinks=True, ignore=shutil.ignore_patterns(".git")))
     if case not in ("not-git", "uncommitted"):
         commit(copy, case)
     status, result = build(runtime, copy, *args)
