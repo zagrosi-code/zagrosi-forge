@@ -97,6 +97,11 @@ DEFAULT_DEPTH = "lean"
 DEPTH_MODES = {"lean", "fast", "standard", "deep"}
 
 
+# The section review status of a lean plan with several sections: Finish's whole-change review replaces each
+# fresh section review, and the final postflight needs rulings from a review that ran declaring every such section.
+DEFERRED_REVIEW = "deferred"
+
+
 PROJECT_CONTRACT_VERSION = "compact-v1"
 
 

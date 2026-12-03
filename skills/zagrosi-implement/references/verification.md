@@ -86,5 +86,7 @@ the section; meanwhile it takes no other stage, outcome or record. Status,
 or appear in `ready_sections`; final postflight fails `unproven-sections` and
 still runs the test-integrity scan. At
 Finish, list unproven sections first with their reasons and evidence, claim only
-recorded sections done, and ask the user to rule: amend the contract, supply what
-is missing, or drop the requirement.
+recorded sections done, naming `deferred` ones as still awaiting the whole-change
+review, and ask the user to rule: amend the contract, supply what is missing, or
+drop the requirement. Rulings never cover an unproven section: once reopened and
+recorded, it needs rulings saved after its record.

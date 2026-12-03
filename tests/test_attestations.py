@@ -463,6 +463,7 @@ CONTENT_EDITS = {
     "reversed-integration": lambda data: data["predicate"]["integration"].update(started_at=LATER),
     "failed-integration": lambda data: data["predicate"]["integration"].update(exit_code=1),
     "uncovered-requirement": lambda data: entry(data).update(requirements=[]),
+    "undeclared-deferred-review": lambda data: entry(data).update(review="deferred"),
     "unknown-requirement": lambda data: entry(data)["requirements"].append("REQ-999"),
     "removed-section": lambda data: data["predicate"]["sections"].pop(SECTION),
     "unknown-section": lambda data: data["predicate"]["sections"].update({"section-99-extra": entry(data)}),
@@ -507,6 +508,7 @@ SOURCE_EDITS = {
     ("deeply-nested-statement", "invalid-statement: nested deeper than"),
     ("edited-receipt", "record-digest-mismatch"),
     ("uncovered-requirement", "uncovered-requirement: REQ-001"),
+    ("undeclared-deferred-review", f"uncovered-deferred-review: {SECTION}"),
     ("added-requirement", "record-digest-mismatch"),
     ("removed-section", f"unbuilt-section: {SECTION}"),
     ("linked-statement", "invalid-statement: not a regular file"),
@@ -563,3 +565,19 @@ def test_documented_attestation_commands_parse(runtime, capsys):
     codes = {*re.findall(r'(?:_refuse|EvidenceError)\("([a-z-]+)"', source), *re.findall(r'f?"([a-z]+(?:-[a-z]+)+): ', source)}
     assert {"not-git", "tree-mismatch", "invalid-red", "subject-mismatch", "recollect-skipped"} <= codes, codes
     assert [code for code in sorted(codes) if f"`{code}`" not in doc] == []
+
+
+@pytest.mark.parametrize(("rulings", "change", "uncovered"), [
+    (f"Reviewed: {SECTION}. No findings.", {}, []),
+    ("No findings.", {}, [SECTION]),
+    (f"No findings. Reviewed: {SECTION}.", {}, [SECTION]),
+    (f"Reviewed: {SECTION}. No findings.", {"reviewed": False, "model": None}, [SECTION]),
+    (f"Reviewed: {SECTION}. No findings.", {"recorded_at": "2000-01-01T00:00:00+00:00"}, [SECTION]),
+])
+def test_deferred_reviews_need_finish_rulings_that_declare_them(runtime, attested, rulings, change, uncovered):
+    """A deferred section had no fresh review, so only the Finish rulings, saved after its record by a review that
+    ran, can cover it by declaring it right after the model."""
+    data = statement(attested)
+    entry(data)["review"] = "deferred"
+    data["predicate"]["finish_review"].update(rulings=rulings, **change)
+    assert runtime.attestation.statement_errors(data) == [f"uncovered-deferred-review: {name}" for name in uncovered]
