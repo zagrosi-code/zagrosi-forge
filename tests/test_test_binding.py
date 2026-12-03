@@ -95,6 +95,7 @@ def test_ordinary_cli_does_not_require_the_extracted_test_sources(tmp_path):
     assert result.returncode == 0, result.stdout
 
 
+@DETACHED_POSIX_ONLY
 def test_test_directory_swap_cannot_hide_unbound_sources_and_closes_fds(tmp_path, monkeypatch):
     bundle = copy_implementation_plugin(tmp_path)
     runtime = load_runtime(bundle / "scripts/zagrosi_skills.py")
