@@ -1,12 +1,19 @@
 # Releases
 
-## 0.7.14 — sealed acceptance tests and a mutation gate
+## 0.7.15 — sealed acceptance tests and a mutation gate
 
 - New standard and deep plans in Git default to [sealed acceptance tests](../skills/zagrosi-implement/references/sealed-tests.md); `plan-setup --sealed-tests auto|on|off` chooses, and setup output shows the cost in tokens and time. Lean plans, targets outside Git and existing plans are unchanged.
 - At Plan, another provider (`codex exec`) or the new `forge-test-author` agent writes acceptance tests from a brief of at most 300 words. `sealed-tests seal` stores them as a Git blob under `refs/forge/sealed/`, which `git log --all` skips; the plan records only a SHA-256 commitment and counts per requirement. The seal also fixes the run command, the mutation threshold and the base commit.
 - At Finish, `sealed-tests reveal` waits until every section is recorded, checks the commitment and refuses leaks: canary copies in source or planning files, copies in commits since the base, or sealed folders created early. `sealed-tests run` records a receipt. `implement-setup` pins the seal; plan postflight fails on a tampered or dropped seal, and final postflight also fails on an edited or added sealed test or a missing, failed or stale run.
 - `mutation-gate` mutates changed lines outside tests and generated files, counting from the seal's base plus work from the remote default branch merged or rebased in since, in a copy of the target: built-in Python operators, constants, conditions and returns, at most 100 mutants. Two passing baselines and two controls come first and an unchanged run comes last, so a suite that ignores the copy, checks source bytes or depends on earlier runs is refused instead of scored. The copy links only `node_modules`, holds tracked `.env` files as Git has them, and drops variables named like secrets unless `--keep-env NAME` passes one. `--report` reads Stryker, PIT or cosmic-ray results for other languages; a run that scores no mutant while changed files stay unmutated fails as untested. The record at `implementation/verification/mutation.json` uses the review-map v1 shape, and the final `mutation-score` gate checks its mutants against the current change and fails below the sealed threshold, untested or stale.
 - A wrong sealed test is never edited: resealing after implementation starts needs `--reseal-reason`, kept with the old ref in the plan.
+
+No model trials were run for this release.
+
+## 0.7.14 — Implement fits Codex's skill cap
+
+- Codex cuts an agent-plugin skill after 8,000 bytes, frontmatter included. [Implement](../skills/zagrosi-implement/SKILL.md) was 8,660 bytes, so Codex lost its closing completion gate: the final `postflight --phase implement` and "Require success". It is now 7,896 bytes: sentences its linked references already state are gone, and every rule stays.
+- A test fails when any `skills/*/SKILL.md` grows past 8,000 bytes.
 
 No model trials were run for this release.
 
