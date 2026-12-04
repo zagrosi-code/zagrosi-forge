@@ -1,13 +1,14 @@
 # Human review packet
 
-One page for the person who approves a nicodeen change: what the run checked, what it could not,
-and where to look first. `review-packet` composes it from records the run already saved, with no
-model call and no network, so the same records give the same bytes. Compact section plans only, as
-for [attestations](attestations.md); state-first runs keep their checks in `status.json`. Commands
-below run the helper in `{plugin_root}`, the installed plugin folder that holds
-`scripts/zagrosi_skills.py`, and read relative paths from the current folder. A plan folder that holds
-neither `sections/index.md` nor `status.json`, such as a mistyped one, is refused as `missing-plan`
-before anything is written.
+One page for the person who approves a nicodeen change: what the run checked, what it could not, and
+where to look first. `review-packet` composes it from records the run already saved, with no model
+call and no network, so the same records give the same bytes, built with the same home and temp
+folders, which the packet names by alias. Compact section plans only, as for
+[attestations](attestations.md); state-first runs keep their checks in `status.json`. Commands below
+run the helper in `{plugin_root}`, the installed plugin folder that holds
+`scripts/zagrosi_skills.py`, and read relative paths from the current folder. A plan folder that
+holds neither `sections/index.md` nor `status.json`, such as a mistyped one, is refused as
+`missing-plan` before anything is written.
 
 ## Build it
 
@@ -23,19 +24,22 @@ It needs a current integration run and refuses with an `error_code`: `no-integra
 receipt it cannot read, named in the error), `failed-integration`, `stale-integration` (capture
 integration again), `state-first`, `unsupported-plan` or `external-plan-file` (a plan that is not a
 compact plan below the target root), or `invalid-record` (a record it cannot read, named in the
-error).
+error). It holds the plan's verification lock, as a capture does for its whole run, and reads each
+findings record under that record's lock, as a check holds it; when either stays held past 60
+seconds it refuses `plan-busy`, so build it once any capture or check running in the background
+ends.
 
 The packet has five parts:
 
 - **Needs human eyes**, most doubtful first: the unproven, then weak, lines of the review map's top
   five hotspots, and a note when the map measured no coverage; a review map that is not built, stale
   or malformed; findings that are unsupported, or confirmed (with the check that confirmed them and
-  the last line it printed), reviews that changed since their check, and a note when no review was
-  checked; an integrity scan that did not run or failed, and its flags with their justification;
-  runs that passed on manual evidence; sections not recorded, whose record no longer holds, or with
-  no captured failing run before their passing run (a capture that exited 0, 125, 126, 127 or 130
-  shows no check failing); runtime exhibits to view, missing or changed; and the whole-change
-  rulings recorded at Finish, cut at 600 characters.
+  the last line it printed), reviews that changed since their check, saved reviews with no findings
+  record, or else a note when no review was checked; an integrity scan that did not run or failed,
+  and its flags with their justification; runs that passed on manual evidence; sections not
+  recorded, whose record no longer holds, or with no captured failing run before their passing run
+  (a capture that exited 0, 125, 126, 127 or 130 shows no check failing); runtime exhibits to view,
+  missing or changed; and the whole-change rulings recorded at Finish, cut at 600 characters.
 - **Machines verified**, from captured runs and records that still hold: the integration run and its
   source digest, sections passing on a captured run, sections with a captured failing run first,
   acceptance journeys, the review map score with its coverage source and, when loaded, mutants, the
@@ -49,13 +53,18 @@ The packet has five parts:
   and the command that checks it offline; `certificate build` for the delivery certificate; and
   [`why REQ-ID`](intent-blame.md) for a requirement's history.
 
-Paths under the checkout appear as `.` and paths under your home folder as `~` (written with
-either slash, and on Windows in any case), and secrets the captured-output filter knows are
-redacted, line by line, so the packet can be committed or shared. Free text from
-records, such as finding summaries and rulings, appears as code, so no link, image or HTML in it
-renders, and commands appear quoted as a shell takes them; long ones are cut short. A command
-recorded with another absolute path appears as recorded: capture with relative argv. Machine-verified lines restate receipts: they show which recorded commands exited how on which
-sources, not that the tests are good ([what a statement proves](attestations.md#what-a-statement-proves)).
+Paths under the checkout appear as `.`, paths under your home folder as `~`, and paths under the
+system temp folder as `$TMPDIR`, each written with either slash, and on Windows in any case; the
+temp folder counts only where a path starts, so `src/tmp` keeps its name when the temp folder is
+`/tmp`. Pytest's `pytest-of-<account>` folder appears as `pytest-of-$USER` wherever it is, and
+secrets the captured-output filter knows are redacted, line by line, so the packet can be committed
+or shared. Free text from records, such as finding summaries and rulings, appears as code, so no
+link, image or HTML in it renders, and commands appear quoted as a shell takes them, with only a
+leading `~/` left bare: `$TMPDIR` in one is text to replace by hand. Long ones are cut short. A
+command recorded with another absolute path appears as recorded: capture with relative argv.
+Machine-verified lines restate receipts: they show which recorded commands exited how on which
+sources, not that the tests are good ([what a statement
+proves](attestations.md#what-a-statement-proves)).
 
 ## Findings that carry evidence
 
@@ -66,8 +75,10 @@ in the code (in a code span, a path may hold brackets, parentheses and spaces), 
 `implementation/verification/`, as a path from the checkout root. Quote the file as it now reads:
 a quote copied from a diff with every line marked `+` also matches without the markers, and
 removed code is backed by the nearest line that remains. A bullet that says `none` or `n/a`, even
-with a note such as `none (quote only)`, cites nothing. Save each review verbatim in `planning/feature/implementation/code_review/` (a saved
-provider-review JSON works as is), then check it:
+with a note such as `none (quote only)`, cites nothing. Save each review verbatim in
+`planning/feature/implementation/code_review/` as `NAME-review.md`, or `NAME-review.json` for a
+saved provider-review result, which works as is. The packet lists each one there, in any letter
+case, that no findings record covers, such as one check refused. Then check it:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings check --report planning/feature/implementation/code_review/whole-change-review.md --planning-dir planning/feature --target-dir .
@@ -82,18 +93,26 @@ reasons in this order: `no-location`, `outside-target`, `plan-file`, `missing-fi
 `line-out-of-range`, `no-evidence`, `quote-too-short`, `quote-not-found`, `invalid-receipt`. The
 severity is a tag that leads the text before or after the location, never a word in the prose,
 and each summary keeps the reviewer's words after the location, without that tag. `Reviewed:` or
-`Limits:` before the first finding is skipped; after it, they close the list. Numbered items after
-them, and top-level bullets citing a location, are never read as findings, and the result counts
-them in `unread_items`; such a bullet or a heading ends the finding above it, so a quote under it
-is never that finding's.
+`Limits:` before the first finding is skipped with its indented lines and, when only emphasis
+follows its colon, the top-level list that starts after it, up to the next blank line, such as the
+files the reviewer read; an item citing `path:line` with a severity tag is a finding all the same.
+After the first finding, they close the list: numbered items after them, and top-level bullets
+citing a location, are never read as findings, and the result counts them in `unread_items`; such
+a bullet or a heading ends the finding above it, so a quote under it is never that finding's.
 
 Check refuses `unparsed-report` for a review with no numbered findings that does not say only
 `No findings.`, such as bullets under severity headings, or with a code fence never closed;
-`report-outside-records` for one saved elsewhere; `missing-report`; and `invalid-report` for a
-link, a findings record, text that is not UTF-8 or exceeds 4 MiB, or a provider review that did
-not succeed. Rule the findings disputed as unsupported when check refuses `unparsed-report` or a
-provider review that did not succeed; after other refusals, save the review where and as the
-error says and check it again.
+`report-outside-records` for one saved elsewhere; `missing-report`; and `invalid-report` for a link,
+a findings record, text that is not UTF-8 or exceeds 4 MiB, or a provider review that did not
+succeed. Rule the findings disputed as unsupported when check refuses `unparsed-report` or a
+provider review that did not succeed; after `capture-running`, check it again once the capture or
+other plan command running ends; after other refusals, save the review where and as the error says
+and check it again. Check takes its findings record's own lock, not the plan's verification lock, so
+it runs while a capture, such as a full-suite `implement-verify` in the background, holds that lock.
+It refuses `capture-running` for a review citing a receipt still pending while a capture or another
+plan command holds the plan's verification lock, since that receipt may yet be written. A pending
+receipt cited while no command holds the lock, such as one whose capture stopped, is an
+`invalid-receipt`, as are an archived copy under a `history/` folder and manual evidence.
 
 Only findings in `fix_loop` are verified and fixed. Rule an unsupported finding disputed as
 unsupported and never fix it, unless one fresh check confirms it:
@@ -102,8 +121,9 @@ unsupported and never fix it, unless one fresh check confirms it:
 python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report planning/feature/implementation/code_review/whole-change-review.md --planning-dir planning/feature --target-dir . --finding F2 -- python3 -m pytest -q tests/test_labels.py
 ```
 
-It runs the check after `--` once in the target, without a shell, under `--timeout` (default 540
-seconds) and any [verification allowance](../skills/implement/references/verification.md). Only the
+It runs the check after `--` once in the target, without a shell, holding the plan's verification
+lock as a capture does, under `--timeout` (default 540 seconds) and any
+[verification allowance](../skills/implement/references/verification.md). Only the
 check's own nonzero exit code or a timeout confirms. Exit 0, 125 (a pass whose child processes
 escaped cleanup), 126 (a shell could not run the command), 127 (the command never started) and
 130 (cancelled) do not, nor does a timeout
@@ -115,7 +135,9 @@ The latest run for a finding decides, so a later run that confirms nothing withd
 confirmation: run the right check to replace a wrong one. Checking an unchanged report again keeps
 the runs. Confirm refuses `missing-command` (also a check given without `--`), `invalid-timeout`,
 `unchecked-report`, `invalid-record` (check the report again), `unknown-finding`, and
-`changed-report` until a changed report is checked again. A check script saved in the repository
+`changed-report` until a changed report is checked again, or when the report, or the finding the
+ID names, changed during the run, whose result it then shows but does not save. A check script
+saved in the repository
 changes its sources, so the packet then needs integration captured again: keep it outside the
 repository, or give the check inline.
 

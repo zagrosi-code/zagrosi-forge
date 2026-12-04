@@ -1,6 +1,7 @@
 """Review findings cite a location and evidence; unsupported ones stay out of the fix loop unless a check confirms
 them."""
 
+import contextlib
 import json
 from pathlib import Path
 import re
@@ -257,6 +258,43 @@ def test_a_summary_before_the_findings_is_skipped(forge, repo, text):
     assert code == 0 and result["findings"] == 0, result
 
 
+EQUALITY = "1. `high` `src/app.py:2`: equality.\n   - Quote: `if amount < limit:`\n"
+UNTAGGED = "1. src/app.py has no test.\n\n"  # numbered, citing no line: a finding only outside a label's list
+
+
+@pytest.mark.parametrize("text, count, fix_loop", [
+    ("Reviewed:\n- src/app.py\n\nNo findings.\n", 0, []),
+    ("Reviewed:\n1. src/app.py\n   - and its callers\n\n" + EQUALITY, 1, ["F1"]),
+    ("**Limits:**\n1. no coverage\n2. packet only\n\n" + EQUALITY, 1, ["F1"]),
+    ("**Limits:**\n\n1. no coverage\n2. packet only\n\n" + EQUALITY, 1, ["F1"]),  # the list may follow a blank line
+    ("- Reviewed:\n" + EQUALITY, 1, ["F1"]),  # a finding is never the label's list
+    ("Reviewed:\n- src/app.py\n  \n" + UNTAGGED + EQUALITY, 2, ["F2"]),  # a line of spaces ends the list
+    ("Reviewed:\n- src/app.py\n## Findings\n" + UNTAGGED + EQUALITY, 2, ["F2"]),  # so does any other line
+    ("Reviewed:\n- src/app.py\n```text\nlog\n```\n" + UNTAGGED + EQUALITY, 2, ["F2"]),  # or a fence
+    ("- Reviewed:\n  - src/app.py\n" + UNTAGGED + EQUALITY, 2, ["F2"]),  # the label's own lines start no list
+    ("Limits: packet only.\n" + UNTAGGED + EQUALITY, 2, ["F2"]),  # nor does a label with text
+])
+def test_a_leading_label_takes_the_list_under_it(forge, repo, text, count, fix_loop):
+    code, result = findings(forge, repo, review(repo, text))
+    assert code == 0 and result["findings"] == count, result
+    assert result["fix_loop"] == fix_loop and "unread_items" not in result, result
+
+
+def test_runs_stay_with_the_finding_they_confirmed(forge, repo):
+    """Checking an unchanged report again keeps its runs, even when a newer parser numbers its findings otherwise."""
+    report = review(repo, EQUALITY + "2. `high` `src/app.py:5`: the limit.\n   - Quote: `return limit`\n" + LIMITS)
+    assert findings(forge, repo, report)[0] == 0
+    assert confirm(forge, repo, report, "F2", *exits(3))[0] == 0
+    saved = record(report)
+    first, second = saved["findings"]
+    first["id"], second["id"] = "F2", "F1"  # as an earlier parser might have numbered the same report
+    saved["findings"] = [second, first]
+    report.with_name(f"{report.stem}.findings.json").write_text(
+        json.dumps(forge.review_findings._summarize(saved)), encoding="utf-8")
+    code, result = findings(forge, repo, report)
+    assert code == 0 and result["confirmed"] == ["F2"] and result["fix_loop"] == ["F1", "F2"], result
+
+
 def test_bullet_findings_and_headings_end_the_finding_above(forge, repo):
     (repo / "src/other.py").write_text("value = compute(5)\n", encoding="utf-8")
     report = review(repo, (
@@ -403,7 +441,7 @@ MALFORMED = {  # a saved run whose output tail is not text, a report outside the
     ("checked", "F1", (), "missing-command"),
     ("checked", "F1", None, "missing-command"),
     ("timeout", "F1", exits(1), "invalid-timeout"),
-    *((name, "F1", exits(1), "invalid-record") for name in MALFORMED),
+    *((name, "F1", exits(1), "invalid-record") for name in (*MALFORMED, "unplaced")),
 ])
 def test_confirm_refuses_without_a_current_record_or_a_command(forge, repo, prepare, finding, argv, error):
     report = review(repo, "1. `high` `src/app.py:2`: x.\n   - Quote: `if amount <= limit:`\n" + LIMITS)
@@ -411,13 +449,12 @@ def test_confirm_refuses_without_a_current_record_or_a_command(forge, repo, prep
         findings(forge, repo, report)
     if prepare == "changed":
         report.write_text(report.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    if prepare in MALFORMED:
+    if prepare in MALFORMED or prepare == "unplaced":
         saved = record(report)
-        change = MALFORMED[prepare]
-        if "report" in change:
-            saved.update(change)
-        else:
-            saved["findings"][0].update(change)
+        change = MALFORMED.get(prepare, {})
+        (saved if "report" in change else saved["findings"][0]).update(change)
+        if prepare == "unplaced":  # a finding saved with no place at all, not even none, as a hand edit might
+            del saved["findings"][0]["location"]
         report.with_name(f"{report.stem}.findings.json").write_text(json.dumps(saved), encoding="utf-8")
     if argv is None:  # the check given without --, as implement-verify refuses it too
         status, result = run(forge, "review-findings", "confirm", "--report", str(report), "--planning-dir",
@@ -425,6 +462,184 @@ def test_confirm_refuses_without_a_current_record_or_a_command(forge, repo, prep
     else:
         status, result = confirm(forge, repo, report, finding, *argv, timeout="0" if prepare == "timeout" else "60")
     assert status == 1 and result["error_code"] == error, result
+
+
+@pytest.fixture
+def no_lock_wait(forge, monkeypatch):
+    """A held lock refuses at once rather than after the full wait; returns the unpatched lock."""
+    lock = forge.storage.file_lock
+    monkeypatch.setattr(forge.storage, "file_lock", lambda path, timeout_seconds=0: lock(path, timeout_seconds=0))
+    return lock
+
+
+def test_a_check_never_waits_on_a_running_capture(forge, repo, no_lock_wait):
+    report = review(repo, EQUALITY + LIMITS)
+    with forge.verification._verification_lock(repo / PLAN):  # as a capture holds it for its whole run
+        status, result = findings(forge, repo, report)
+    assert status == 0 and result["supported"] == ["F1"], result
+    assert record(report)["findings"][0]["status"] == "supported"
+
+
+PENDING = {"version": 1, "source": "captured", "outcome": "pending"}
+COMPLETED = "2026-01-01T00:00:00+00:00"
+
+
+@pytest.mark.parametrize("name, receipt, locked", [
+    (f"{SECTION}.json", PENDING, True),
+    (f"{SECTION}.json", PENDING, False),  # its capture stopped: no command holds the plan's lock
+    (f"history/{SECTION}/0.json", PENDING, True),  # archived copies never end
+    (f"journeys/{SECTION}/history/case-J1/0.json", PENDING, True),
+    (f"{SECTION}.json", {**PENDING, "source": "attestation"}, True),  # as manual evidence is first saved
+    (f"{SECTION}.json", {**PENDING, "completed_at": COMPLETED}, True),
+], ids=["running", "stopped", "archived", "archived-journey", "manual", "completed"])
+def test_a_check_never_waits_but_refuses_a_receipt_still_being_captured(forge, repo, monkeypatch, no_lock_wait, name,
+                                                                        receipt, locked):
+    """A capture writes its receipt as pending until it ends: no verdict yet, so neither supported nor invalid. The
+    check tries the plan's lock once, never waiting, as a capture or another plan command may hold it; a pending
+    receipt no command can still write is no run, as before."""
+    cited = f"{PLAN}/implementation/verification/{name}"
+    (repo / cited).parent.mkdir(parents=True, exist_ok=True)
+    (repo / cited).write_text(json.dumps(receipt), encoding="utf-8")
+    report = review(repo, f"{EQUALITY}   - Receipt: `{cited}`\n" + LIMITS)
+    waits, zero_wait = [], forge.storage.file_lock
+
+    def file_lock(path: Path, timeout_seconds: float = forge.storage.LOCK_WAIT_SECONDS):
+        waits.append((path.name, timeout_seconds))
+        return zero_wait(path)
+
+    with contextlib.ExitStack() as held:
+        if locked:
+            held.enter_context(forge.verification._verification_lock(repo / PLAN))
+        monkeypatch.setattr(forge.storage, "file_lock", file_lock)
+        status, result = findings(forge, repo, report)
+    probed = name == f"{SECTION}.json" and receipt == PENDING
+    assert [wait for lock, wait in waits if lock == ".mutable-state"] == ([0] if probed else []), waits
+    if probed and locked:
+        assert status == 1 and result["error_code"] == "capture-running" and cited in result["error"], result
+        assert "verification lock" in result["error"], result
+        assert not report.with_name(f"{report.stem}.findings.json").exists()
+    else:
+        assert status == 0 and unsupported(result) == [("F1", ["invalid-receipt"])], result
+
+
+@pytest.mark.parametrize("when", ["check", "confirm", "after the run"])
+def test_checks_and_confirms_take_turns_on_the_record_lock(forge, repo, monkeypatch, no_lock_wait, when):
+    """Each reads and saves a findings record only under its lock; a refusal after confirm's run still shows it."""
+    report = review(repo, EQUALITY + LIMITS)
+    findings(forge, repo, report)
+    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification._capture
+    saved = path.read_bytes()
+    with contextlib.ExitStack() as held:
+        def hold_the_record(*args):
+            held.enter_context(no_lock_wait(path))
+            return capture(*args)
+
+        if when == "after the run":
+            monkeypatch.setattr(forge.verification, "_capture", hold_the_record)
+        else:
+            held.enter_context(no_lock_wait(path))
+        status, result = (findings(forge, repo, report) if when == "check"
+                          else confirm(forge, repo, report, "F1", *exits(1)))
+    assert status == 1 and f"{path.name}.lock" in result["error"], result
+    assert path.read_bytes() == saved
+    assert ("exit_code" in result) == (when == "after the run"), result
+
+
+def test_checks_and_confirms_take_turns_reading_the_record(forge, repo, monkeypatch, no_lock_wait):
+    """Every read of a findings record happens under its lock, so none sees a record another check is saving."""
+    report = review(repo, EQUALITY + LIMITS)
+    findings(forge, repo, report)
+    path, load, reads = report.with_name(f"{report.stem}.findings.json"), forge.review_findings.load_record, []
+
+    def load_record(record: Path) -> dict:
+        with pytest.raises(TimeoutError), no_lock_wait(record, timeout_seconds=0):
+            pass
+        reads.append(record)
+        return load(record)
+
+    monkeypatch.setattr(forge.review_findings, "load_record", load_record)
+    assert findings(forge, repo, report)[0] == 0
+    assert confirm(forge, repo, report, "F1", *exits(1))[0] == 0
+    assert reads == [path] * 3  # the record check replaces, and confirm's before and after its run
+
+
+@pytest.mark.parametrize("link", ["symbolic", "dangling", "hard"])
+@pytest.mark.parametrize("command", ["check", "confirm"])
+def test_checks_and_confirms_take_turns_only_on_a_safe_record_lock(forge, repo, link, command):
+    """A link at the record's lock file could make a check and a confirm lock different files, and taking the lock
+    would write through it, outside the plan."""
+    report = review(repo, EQUALITY + LIMITS)
+    findings(forge, repo, report)
+    path = report.with_name(f"{report.stem}.findings.json")
+    saved, lock, other = path.read_bytes(), path.with_name(f"{path.name}.lock"), repo.parent / "elsewhere.lock"
+    if link != "dangling":
+        other.write_bytes(b"")
+    lock.unlink(missing_ok=True)
+    try:
+        lock.hardlink_to(other) if link == "hard" else lock.symlink_to(other)
+    except OSError:
+        pytest.skip(f"this system cannot make {link} links")
+    status, result = (findings(forge, repo, report) if command == "check"
+                      else confirm(forge, repo, report, "F1", *exits(1)))
+    assert status == 1 and "Unsafe verification path" in result["error"], result
+    assert path.read_bytes() == saved
+    assert other.read_bytes() == b"" if link != "dangling" else not other.exists()
+
+
+TWO = EQUALITY + "2. `high` `src/app.py:5`: the limit.\n   - Quote: `return limit`\n" + LIMITS
+CHANGED = "1. `high` `src/app.py:4`: compute.\n   - Quote: `total = compute(amount, limit)`\n" + LIMITS
+# Two findings alike but for their place, and two alike but for their summary.
+TWINS = EQUALITY + "2. `high` `src/app.py:5`: equality.\n   - Quote: `return limit`\n" + LIMITS
+NEIGHBOURS = EQUALITY + "2. `high` `src/app.py:2`: the bound.\n   - Quote: `if amount < limit:`\n" + LIMITS
+
+
+@pytest.mark.parametrize("text, finding, during, code, saved", [
+    (EQUALITY + LIMITS, "F1", "check", 0, [("equality.", [], [1])]),
+    (EQUALITY + LIMITS, "F1", CHANGED, 1, [("compute.", [], [])]),
+    (EQUALITY + LIMITS, "F1", "No findings.\n" + LIMITS, 1, []),
+    (EQUALITY + LIMITS, "F1", "delete", 1, [("equality.", [], [])]),
+    (EQUALITY + LIMITS, "F1", "edit", 1, [("equality.", [], [])]),
+    (EQUALITY + LIMITS, "F1", "unsupport", 0, [("equality.", ["quote-not-found"], [1])]),
+    (TWO, "F2", "renumber", 1, [("the limit.", [], []), ("equality.", [], [])]),
+    (TWINS, "F2", "renumber", 1, [("equality.", [], []), ("equality.", [], [])]),
+    (NEIGHBOURS, "F2", "renumber", 1, [("the bound.", [], []), ("equality.", [], [])]),
+], ids=["unchanged", "changed", "emptied", "deleted", "edited", "saved-again", "renumbered", "renumbered-twins",
+        "renumbered-neighbours"])
+def test_confirm_saves_its_run_only_to_the_report_it_ran_for(forge, repo, monkeypatch, no_lock_wait, text, finding,
+                                                              during, code, saved):
+    """A check can save the record while confirm's check runs. The run is saved to the record read again, and only
+    while it holds the same finding of the unchanged report; otherwise confirm refuses and keeps that record."""
+    report = review(repo, text)
+    findings(forge, repo, report)
+    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification._capture
+
+    def during_the_run(*args):
+        if during == "delete":
+            report.unlink()
+        elif during == "edit":  # no check saved the record again
+            report.write_bytes(report.read_bytes() + b"\n")
+        elif during in ("unsupport", "renumber"):  # as a check by another runtime might save it
+            kept = record(report)
+            first = kept["findings"][0]
+            if during == "unsupport":
+                first.update(status="unsupported", reasons=["quote-not-found"])
+            else:
+                second = kept["findings"][1]
+                first["id"], second["id"] = "F2", "F1"
+                kept["findings"] = [second, first]
+            path.write_text(json.dumps(forge.review_findings._summarize(kept)), encoding="utf-8")
+        else:
+            if during != "check":
+                report.write_text(during, encoding="utf-8")
+            assert findings(forge, repo, report)[0] == 0
+        return capture(*args)
+
+    monkeypatch.setattr(forge.verification, "_capture", during_the_run)
+    status, result = confirm(forge, repo, report, finding, *exits(1))
+    assert status == code and (code == 0 or result["error_code"] == "changed-report"), result
+    assert result["exit_code"] == 1, result  # the run's result shows even when it is not saved
+    assert [(item["summary"], item["reasons"], [run["exit_code"] for run in item["confirmations"]])
+            for item in record(report)["findings"]] == saved
 
 
 def test_reviewer_and_provider_guide_send_findings_through_the_check(forge):

@@ -18,10 +18,10 @@ applies_when: changing how review_packet.py shows check output or which private 
 retire_when: the packet maps the system temp folder, `pytest-of-<account>` included, as it maps home
 A confirming check's last printed line can name `pytest-of-<account>`.
 
-## Plan commands wait while a capture holds the plan lock
-applies_when: running review-findings or another plan-writing command during a background implement-verify capture
-retire_when: plan commands that write only review records stop waiting on a capture's lock
-`review-findings check` timed out on `.mutable-state.lock` while the full suite ran; run it after the capture ends.
+## Plan commands other than review-findings check wait on a capture
+applies_when: running review-map, review-packet, review-findings confirm, implement-record-section or another command that writes plan state during a background implement-verify capture
+retire_when: those commands report a running capture at once instead of waiting on its lock
+`review-findings check` no longer waits; the others hold the plan's verification lock, which a capture holds for its whole run, so run them after it ends.
 
 ## The packet lists only checked reviews
 applies_when: changing how review_packet.py finds saved reviews, or where Finish saves them

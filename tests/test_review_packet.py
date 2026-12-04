@@ -1,5 +1,6 @@
 """The one-page review packet: composed from saved records, deterministic, private, and plain about exhibits."""
 
+import getpass
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import sys
+import tempfile
 
 import pytest
 
@@ -153,6 +155,82 @@ def test_a_home_or_checkout_one_folder_below_the_root_is_made_private(forge, mon
     assert forge.review_packet._private(text, top / "solorepo") == f"~/notes.txt ./src {(top / 'etc/hosts').as_posix()}"
 
 
+def pytest_temp(tmp_path: Path, monkeypatch) -> Path:
+    """A temp folder holding pytest's folder for the account `someone`, as the system names them."""
+    temp = tmp_path / "temp"
+    (temp / "pytest-of-someone").mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setattr(getpass, "getuser", lambda: "someone")
+    return temp
+
+
+def test_the_temp_folder_and_pytest_account_folder_are_made_private(forge, tmp_path, monkeypatch):
+    """Pytest's temp folders name the account; the temp folder is mapped as home is, and a command quotes its alias."""
+    temp, checkout = pytest_temp(tmp_path, monkeypatch), tmp_path / "repo"
+    text = " ".join(path.as_posix() for path in (temp / "pytest-of-someone/pytest-3/x.py", temp / "other"))
+    assert forge.review_packet._private(text, checkout) == "$TMPDIR/pytest-of-$USER/pytest-3/x.py $TMPDIR/other"
+    argv = [(temp / "pytest-of-someone/a b.py").as_posix(), (temp / "c d").as_posix(), temp.as_posix()]
+    assert forge.review_packet._command(argv, checkout) == "`'$TMPDIR/pytest-of-$USER/a b.py' '$TMPDIR/c d' '$TMPDIR'`"
+
+
+def test_the_temp_folder_is_made_private_only_where_a_path_starts(forge, monkeypatch):
+    """A short temp folder such as `/tmp` also ends folders named `tmp` elsewhere, which keep their names."""
+    top = Path(os.path.abspath(os.sep))
+    monkeypatch.setattr(tempfile, "tempdir", str(top / "tmp"))
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(top / "home/u"))
+    text = " ".join(path.as_posix() for path in (top / "home/u/tmp/a.py", Path("src/tmp/b.py"), top / "tmp/c.py",
+                                                 top / "home/u/repo/tmp/d.py"))
+    assert forge.review_packet._private(text, top / "home/u/repo") == (
+        "~/tmp/a.py src/tmp/b.py $TMPDIR/c.py ./tmp/d.py")
+
+
+def test_a_pytest_folder_anywhere_names_no_account(forge, tmp_path, monkeypatch):
+    """Pytest names its folder after the account under any temp folder, even one recorded home-relative."""
+    checkout = tmp_path / "repo"
+    monkeypatch.setattr(getpass, "getuser", lambda: "some one")
+    text = ("/var/tmp/pytest-of-some one/a.py ~/AppData/Local/Temp/pytest-of-other.name/b.py "
+            "D:\\T\\pytest-of-x_y\\c.py pytest-of-someone")
+    assert forge.review_packet._private(text, checkout) == (
+        "/var/tmp/pytest-of-$USER/a.py ~/AppData/Local/Temp/pytest-of-$USER/b.py D:\\T\\pytest-of-$USER\\c.py "
+        "pytest-of-$USER")
+
+    # Only a whole folder name: an account that starts another's name, or text that merely ends in `pytest-of-`.
+    monkeypatch.setattr(getpass, "getuser", lambda: "some")
+    assert forge.review_packet._private("/t/pytest-of-someone/a.py /t/xpytest-of-a/b.py", checkout) == (
+        "/t/pytest-of-$USER/a.py /t/xpytest-of-a/b.py")
+    for error in (KeyError, ImportError, OSError):  # as getuser raises with no account name to read
+        def unknown(error: type[Exception] = error) -> str:
+            raise error("no account name")
+
+        monkeypatch.setattr(getpass, "getuser", unknown)
+        assert forge.review_packet._private("/var/tmp/pytest-of-someone/a.py", checkout) == (
+            "/var/tmp/pytest-of-$USER/a.py")
+
+
+def test_a_linked_temp_folder_is_made_private_in_both_spellings(forge, tmp_path, monkeypatch):
+    real, link = tmp_path / "real-temp", tmp_path / "temp-link"
+    real.mkdir()
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system cannot make links")
+    monkeypatch.setattr(tempfile, "tempdir", str(link))
+    text = f"{(link / 'a.py').as_posix()} {(real.resolve() / 'b.py').as_posix()}"
+    assert forge.review_packet._private(text, tmp_path / "repo") == "$TMPDIR/a.py $TMPDIR/b.py"
+
+
+def test_commands_leave_only_a_home_path_bare_never_the_temp_folder(forge, tmp_path, monkeypatch):
+    """A shell expands a bare `~/` to the reader's home folder, but `~\\` to nothing and `$TMPDIR` maybe to nothing; an
+    argument recorded with a `~` or `$TMPDIR` of its own reached the check as that text."""
+    home = tmp_path / "home"
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    pytest_temp(tmp_path, monkeypatch)
+    argv = [(home / "a b.py").as_posix(), f"{home}\\c d.py", "~/x", "$TMPDIR/x"]
+    assert forge.review_packet._command(argv, tmp_path / "repo") == "`~/'a b.py' '~\\c d.py' '~/x' '$TMPDIR/x'`"
+
+
 def test_packet_is_stable_across_the_statement_that_covers_it(forge, tmp_path):
     repo = finished(forge, tmp_path)
     assert packet(forge, repo)[0] == 0
@@ -288,9 +366,104 @@ def test_needs_human_eyes_puts_unproven_lines_first(forge, tmp_path):
     assert not any(line.startswith("- Finding ") for line in eyes) and "Review findings as checked:" not in text
 
 
-def test_exhibits_are_listed_apart_and_verify_nothing(forge, tmp_path):
+def test_a_confirming_checks_last_line_names_no_account(forge, tmp_path, monkeypatch):
     repo = finished(forge, tmp_path)
-    evidence = evidence_folder(tmp_path, {"home.png": PNG, "run.log": b"Opened the page.\n", "gone.png": PNG})
+    temp = pytest_temp(tmp_path, monkeypatch)
+    report = repo / RECORDS / "whole-change-review.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("1. `high` `src/labels.py:3`: returns the value.\n   - Quote: `return value`\n", encoding="utf-8")
+    review = ("--report", str(report), "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
+    assert run(forge, "review-findings", "check", *review)[0] == 0
+    printed = (temp / "pytest-of-someone/pytest-3/test_a0/x.py").as_posix()
+    code, result = run(forge, "review-findings", "confirm", *review, "--finding", "F1", "--", sys.executable, "-c",
+                       f"print({printed!r}); raise SystemExit(3)")
+    assert code == 0 and result["status"] == "confirmed", result
+    assert packet(forge, repo)[0] == 0
+    text = body(repo)
+    line = next(line for line in part(text, "Needs human eyes") if line.startswith("- Finding F1 "))
+    assert line.endswith(" which exited 3 after printing `$TMPDIR/pytest-of-$USER/pytest-3/test_a0/x.py`: "
+                         "`returns the value.`"), line
+    assert temp.as_posix() not in text and str(temp) not in text and "someone" not in text
+
+
+def test_saved_reviews_never_checked_are_listed(forge, tmp_path):
+    """Each saved review no findings record covers is listed, in any case: a readable record covers the review it
+    names, and a malformed one the reviews its name may be for. One check refused, such as a failed provider review,
+    also leaves no record."""
+    repo = finished(forge, tmp_path)
+    folder = repo / RECORDS
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, data in (("codex-review.json", '{"success": false, "review": "x"}'),
+                       ("section-01-review.md", "No findings.\n"), ("Upper-Review.JSON", "{}"),
+                       ("x-review", "No findings.\n"), ("x-review.md", "No findings.\n"), ("notes.md", "No findings.\n"),
+                       ("broken-review.md", "No findings.\n"), ("broken-review.findings.json", "{")):
+        (folder / name).write_text(data, encoding="utf-8")
+    review = ("--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
+    assert run(forge, "review-findings", "check", "--report", str(folder / "x-review"), *review)[0] == 0
+    code, result = run(forge, "review-findings", "check", "--report", str(folder / "codex-review.json"), *review)
+    assert code == 1 and result["error_code"] == "invalid-report", result
+    unchecked = [f"- The review `{name}` has no findings record, so none of its findings was checked against the code "
+                 "it cites (`review-findings check`)."
+                 for name in ("Upper-Review.JSON", "codex-review.json", "section-01-review.md", "x-review.md")]
+    assert packet(forge, repo)[0] == 0
+    eyes = part(body(repo), "Needs human eyes")
+    assert [line for line in eyes if "no findings record" in line] == unchecked and NO_REVIEW not in eyes, eyes
+    assert "- Findings record `broken-review.findings.json` is malformed; check its review again." in eyes
+    report = folder / "whole-change-review.md"
+    report.write_text("No findings.\n", encoding="utf-8")
+    assert run(forge, "review-findings", "check", "--report", str(report), *review)[0] == 0
+    assert packet(forge, repo)[0] == 0
+    eyes = part(body(repo), "Needs human eyes")
+    assert [line for line in eyes if "no findings record" in line] == unchecked and NO_REVIEW not in eyes, eyes
+    assert not any("whole-change-review.md" in line or "notes.md" in line for line in eyes), eyes
+
+
+def test_a_review_checked_under_another_letter_case_has_its_record(forge, tmp_path):
+    """Where the filesystem ignores case, a check given the review's name in another case saves a record naming that
+    spelling, which is still the same file."""
+    repo = finished(forge, tmp_path)
+    folder = repo / RECORDS
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "x-review.md").write_text("No findings.\n", encoding="utf-8")
+    if not (folder / "X-REVIEW.md").exists():
+        pytest.skip("this filesystem tells names apart by case")
+    assert run(forge, "review-findings", "check", "--report", str(folder / "X-review.md"), "--planning-dir",
+               str(repo / PLAN), "--target-dir", str(repo))[0] == 0
+    assert packet(forge, repo)[0] == 0
+    eyes = part(body(repo), "Needs human eyes")
+    assert not any("no findings record" in line for line in eyes) and NO_REVIEW not in eyes, eyes
+
+
+def test_the_packet_reads_each_findings_record_under_its_record_lock(forge, tmp_path, monkeypatch):
+    """A check replaces its record holding that lock alone, so the packet never opens one being replaced."""
+    repo = finished(forge, tmp_path)
+    report = repo / RECORDS / "whole-change-review.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("No findings.\n", encoding="utf-8")
+    assert run(forge, "review-findings", "check", "--report", str(report), "--planning-dir", str(repo / PLAN),
+               "--target-dir", str(repo))[0] == 0
+    lock, load, path = forge.storage.file_lock, forge.review_findings.load_record, report.with_name(
+        "whole-change-review.findings.json")
+    monkeypatch.setattr(forge.storage, "file_lock", lambda path, timeout_seconds=0: lock(path, timeout_seconds=0))
+    with lock(path):
+        code, result = packet(forge, repo)
+    assert code == 1 and result["error_code"] == "plan-busy" and f"{path.name}.lock" in result["error"], result
+    reads = []
+
+    def load_record(record: Path) -> dict:
+        with pytest.raises(TimeoutError), lock(record, timeout_seconds=0):
+            pass
+        reads.append(record)
+        return load(record)
+
+    monkeypatch.setattr(forge.review_findings, "load_record", load_record)
+    assert packet(forge, repo)[0] == 0 and reads == [path]
+
+
+def test_exhibits_are_listed_apart_and_verify_nothing(forge, tmp_path, monkeypatch):
+    repo = finished(forge, tmp_path)
+    temp = pytest_temp(tmp_path, monkeypatch)
+    evidence = evidence_folder(temp, {"home.png": PNG, "run.log": b"Opened the page.\n", "gone.png": PNG})
     record_exhibits(forge, repo, evidence, "home.png", "run.log", "gone.png")
     (evidence / "run.log").write_text("Edited later.\n", encoding="utf-8")
     (evidence / "gone.png").unlink()
@@ -300,7 +473,11 @@ def test_exhibits_are_listed_apart_and_verify_nothing(forge, tmp_path):
     text = body(repo)
     rows = part(text, "Runtime exhibits (non-verifying)")
     assert rows[0] == forge.review_packet.NON_VERIFYING and "verify nothing" in rows[0]
-    folder = forge.exhibits.home_relative(evidence.resolve())
+    # Recorded under `~` when the temp folder is in the home folder, as on Windows, where pytest's folder still names
+    # the account; otherwise the packet shows the temp folder as `$TMPDIR`.
+    stored = forge.exhibits.home_relative(evidence.resolve())
+    folder = re.sub(r"pytest-of-[^/]+", "pytest-of-$USER", stored) if stored.startswith("~") else "$TMPDIR/evidence"
+    assert str(evidence.resolve()) not in text and re.search(r"pytest-of-(?!\$USER)", text) is None
     head, digest = git(repo, "rev-parse", "HEAD")[:12], hashlib.sha256(PNG).hexdigest()[:12]
     assert (f"| E1 `home.png` | screenshot | REQ-001 | `{head}` | `{digest}` | same sources | not scanned | "
             f"here: `{folder}/home.png` |") in rows
@@ -455,6 +632,12 @@ def test_finish_checks_findings_then_builds_the_packet(forge):
     parser = forge.cli.build_parser()
     for command in re.findall(r'zagrosi_skills\.py" ((?:review-findings|review-packet) [^\n]+)', text):
         parser.parse_args(shlex.split(command.replace("{check argv}", "pytest -q")))
+    # Saved reviews follow one naming rule, so the packet can list each one no check covers.
+    for path in (ROOT / "skills/implement/references/finish-review.md",
+                 ROOT / "skills/nicodeen/references/providers.md", GUIDE):
+        names = set(re.findall(r"`(NAME-review\.\w+)`", path.read_text(encoding="utf-8")))
+        assert names == {"NAME-review.md", "NAME-review.json"}, path
+        assert all(forge.review_packet.SAVED_REVIEW.fullmatch(name) for name in names)
 
 
 def test_guide_documents_each_command_refusal_and_limit(forge):
@@ -471,7 +654,7 @@ def test_guide_documents_each_command_refusal_and_limit(forge):
                       for name in ("review_findings.py", "exhibits.py", "review_packet.py"))
     # Beside the refusals these modules raise: the codes they return or pass through from the records they read.
     codes = {*re.findall(r'EvidenceError\("([a-z0-9-]+)"', sources), "invalid-record", "not-confirmed",
-             "unsupported-plan", "external-plan-file"}
+             "unsupported-plan", "external-plan-file", "plan-busy"}
     assert sorted(code for code in codes if f"`{code}`" not in text) == []
     for phrase in ("Exhibits verify nothing", "Keep them outside the repository", "Nothing is uploaded",
                    "disputed as unsupported", "`unscanned`", "no model call and no network", "`exhibits_not_here`",

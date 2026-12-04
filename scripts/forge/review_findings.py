@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -79,6 +80,15 @@ def _cited(headline: str) -> tuple[str, int, int, int, int] | None:
     return None
 
 
+def _tagged(headline: str) -> tuple[tuple[str, int, int, int, int] | None, str, re.Match[str] | None]:
+    """A headline's cited location, its text after the location, and the severity tag that leads the text before or
+    after it."""
+    cited = _cited(headline)
+    before, after = (headline[:cited[3]], headline[cited[4]:]) if cited else (headline, "")
+    rest = after.lstrip(" \t:*_-\u2013\u2014")
+    return cited, rest, _LEADING_SEVERITY.match(before) or _LEADING_SEVERITY.match(rest)
+
+
 def _bullet_finding(line: str) -> bool:
     """A top-level bullet that reads as a finding in another format: it cites a location, and its label, if any, is a
     severity rather than a field such as `Evidence:`."""
@@ -87,16 +97,27 @@ def _bullet_finding(line: str) -> bool:
                                                        or _LEADING_SEVERITY.match(bullet["text"])))
 
 
+def _reads_as_finding(line: str) -> bool:
+    """A top-level item that reads as a finding: a bullet finding, or a numbered item citing a location with a
+    severity tag, as check reads them."""
+    if item := _ITEM.match(line):
+        cited, _, severity = _tagged(item["text"])
+        return bool(cited and severity)
+    return _bullet_finding(line)
+
+
 def parse(text: str) -> tuple[list[Parsed], bool, int]:
     """Top-level numbered findings, outside fences, until Reviewed or Limits follow them; whether the report says it
     has none and lists nothing else; and how many items are never read as findings: numbered ones after Reviewed or
-    Limits, and top-level bullets citing a location. Reviewed or Limits before any finding is skipped.
+    Limits, and top-level bullets citing a location. Reviewed or Limits before any finding is skipped with its
+    indented lines and, when only emphasis follows its colon, the top-level list that starts after it, up to the
+    next blank line; an item that reads as a finding is never part of that list.
 
     A `Quote:` bullet takes its inline code span, or the fenced block right after it as one multi-line quote; a
     bullet left as a placeholder such as `none` cites nothing. A heading or a bullet finding ends the finding above.
     """
     found: list[Parsed] = []
-    none = listed = closed = leading = False
+    none = listed = closed = leading = owns_list = in_list = False
     unread = 0
     current: Parsed | None = None
     fence: tuple[str, int, str] | None = None
@@ -117,6 +138,7 @@ def parse(text: str) -> tuple[list[Parsed], bool, int]:
             fence = (match["fence"][0], len(match["fence"]), match["indent"])
             quote = [] if awaiting and current is not None else None
             awaiting = False
+            owns_list = owns_list and in_list and bool(match["indent"])  # only an item's own fence keeps the list
             continue
         if awaiting and not line.strip():
             continue
@@ -124,10 +146,20 @@ def parse(text: str) -> tuple[list[Parsed], bool, int]:
         if closed:
             unread += bool(_ITEM.match(line) or _bullet_finding(line))
             continue
-        if _STOP.match(line):
+        if match := _STOP.match(line):
             closed, leading = bool(found or none), not (found or none)
+            # A leading label with nothing after its colon heads a list, such as the files it reviewed.
+            owns_list, in_list = leading and not line[match.end():].strip(" \t*_"), False
             continue
-        if leading and (not line.strip() or line[0] in " \t"):
+        indented = line[:1] in (" ", "\t")
+        if owns_list and not line.strip():
+            owns_list = not in_list  # blank lines may come before the list; one after an item ends it
+        elif owns_list:
+            if not indented and _LISTED.match(line) and not _reads_as_finding(line):
+                in_list = True
+                continue  # an item of the leading label's own list
+            owns_list = in_list and indented  # an item's own indented line keeps the list; any other line ends it
+        if leading and (not line.strip() or indented):
             continue  # the leading Reviewed or Limits bullet's own lines
         leading = False
         if match := _ITEM.match(line):
@@ -201,17 +233,38 @@ def _found_at(lines: list[str], quote: str, start: int) -> int | None:
     return None
 
 
+def _saved_run(path: Path):
+    """The JSON saved at `path`, or None when it is no regular file of JSON within the size cap."""
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_BYTES:
+            return None
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
 def _captured_run(planning: Path, target: Path, text: str) -> bool:
-    """Whether `text` names a captured run saved in the plan's verification folder."""
+    """Whether `text` names a captured run saved in the plan's verification folder. A capture running now has no
+    verdict yet, so its receipt refuses the check rather than making the finding unsupported; one that stopped before
+    it finished counts as no run."""
     folder = planning / "implementation" / "verification"
     path = Path(os.path.normpath(target / text)).resolve()
-    try:
-        if (not path.is_relative_to(folder) or path.suffix != ".json" or not path.is_file()
-                or path.stat().st_size > MAX_BYTES):
-            return False
-        run = json.loads(path.read_bytes())
-    except (OSError, ValueError):
+    if not path.is_relative_to(folder) or path.suffix != ".json":
         return False
+    run = _saved_run(path)
+    if (isinstance(run, dict) and run.get("version") == 1 and run.get("source") == "captured"
+            and run.get("outcome") == "pending" and "completed_at" not in run
+            # A `history` folder, beside any receipt, keeps archived copies no capture writes again.
+            and "history" not in path.relative_to(folder).parts):
+        # A capture holds the plan's verification lock for its whole run, but so may another plan command: the lock
+        # says only that the receipt may still be written. Never waiting on it joins no lock cycle.
+        try:
+            with _state_lock(planning, planning / "implementation" / ".mutable-state", 0):
+                run = _saved_run(path)  # no capture runs now, so a receipt still pending is one that stopped
+        except TimeoutError:
+            raise EvidenceError("capture-running", f"`{_shown(target, text)}` is pending, and a capture or another "
+                                                   "plan command holds the plan's verification lock; check this review "
+                                                   "again once that command ends.") from None
     return (isinstance(run, dict) and run.get("version") == 1 and run.get("source") == "captured"
             and verification._argv(run.get("command")) and type(run.get("exit_code")) is int
             and run.get("outcome") in ("passed", "failed", "timed_out"))
@@ -226,10 +279,7 @@ def check_finding(planning: Path, target: Path, plan: set[Path], item: Parsed, n
     """One parsed finding with its status and the reasons it is unsupported, in REASONS order. `plan` holds the plan's
     own files, which prove nothing."""
     headline = item.headline
-    cited = _cited(headline)
-    before, after = (headline[:cited[3]], headline[cited[4]:]) if cited else (headline, "")
-    rest = after.lstrip(" \t:*_-\u2013\u2014")
-    severity = _LEADING_SEVERITY.match(before) or _LEADING_SEVERITY.match(rest)
+    cited, rest, severity = _tagged(headline)
     reasons: list[str] = []
     lines: list[str] | None = None
     place, start = None, 1
@@ -305,7 +355,7 @@ def load_record(path: Path) -> dict:
             and all(isinstance(item, dict) and isinstance(item.get("id"), str)
                     and re.fullmatch(r"F[1-9][0-9]*", item["id"]) is not None and item.get("status") in STATUSES
                     and isinstance(item.get("summary"), str) and item.get("severity") in (*SEVERITIES, None)
-                    and _location_ok(item.get("location"))
+                    and "location" in item and _location_ok(item["location"])
                     and isinstance(item.get("reasons"), list) and all(why in REASONS for why in item["reasons"])
                     and isinstance(item.get("confirmations"), list) and all(map(_run_ok, item["confirmations"]))
                     for item in record["findings"])):
@@ -357,15 +407,71 @@ def _report(report: Path) -> tuple[str, str]:
     return text, hashlib.sha256(raw).hexdigest()
 
 
+@contextmanager
+def _state_lock(planning: Path, state: Path, timeout_seconds: float = storage.LOCK_WAIT_SECONDS):
+    """The lock of one of the plan's state files, its lock file checked as the verification lock's is. A findings
+    record has its own, not the plan's verification lock, so a capture never holds up a check."""
+    lock = state.with_name(f"{state.name}.lock")
+    verification._check_managed_path(planning, lock, single_link=True)
+    with storage.file_lock(state, timeout_seconds):
+        verification._check_managed_path(planning, lock, single_link=True)
+        yield
+
+
+def _current(path: Path, report: Path, finding: str) -> tuple[dict, dict]:
+    """The saved record of the unchanged report, and its finding `finding`."""
+    if not path.exists():
+        raise EvidenceError("unchecked-report", "Run review-findings check on this report first.")
+    try:
+        record = load_record(path)
+    except ValueError as exc:
+        raise EvidenceError("invalid-record", f"{exc}; run review-findings check again.") from None
+    if record["report_sha256"] != _report(report)[1]:
+        raise EvidenceError("changed-report", "The report changed since its check; run review-findings check "
+                                              "again.")
+    item = next((item for item in record["findings"] if item["id"] == finding), None)
+    if item is None:
+        known = ", ".join(item["id"] for item in record["findings"]) or "none"
+        raise EvidenceError("unknown-finding", f"No finding {finding} in this report: {known}.")
+    return record, item
+
+
 def _refuse(exc: Exception) -> int:
     return output.print_json({"success": False, **output.error_fields(exc)}, 1)
+
+
+def _confirmed_finding(item: dict) -> tuple:
+    """What a confirming run was about: the finding's summary and place, whatever its number."""
+    place = item["location"] or {}
+    return item["summary"], place.get("path"), place.get("start"), place.get("end")
+
+
+def _still_current(path: Path, report: Path, finding: str, sha: str, about: tuple) -> tuple[dict, dict]:
+    """After a run, the record read again and its finding `finding`, while they are still the report the run started
+    from, unchanged, and the finding it ran for: a check may have saved the record during the run."""
+    changed = EvidenceError("changed-report", f"The report, or the finding {finding} names in it, changed during the "
+                                              "run, so the run is not saved; check the report again, then confirm "
+                                              "its findings again.")
+    try:
+        record = load_record(path)
+        current = _report(report)[1]
+    except (OSError, ValueError) as exc:  # the record or the report is gone or no longer readable
+        raise changed from exc
+    item = next((item for item in record["findings"] if item["id"] == finding), None)
+    if record["report_sha256"] != sha or current != sha or item is None or _confirmed_finding(item) != about:
+        raise changed
+    return record, item
+
+
+def _run_fields(result: dict) -> dict:
+    return {"outcome": result["outcome"], "exit_code": result["exit_code"], "output_tail": tail_lines(result)}
 
 
 def check(args) -> int:
     """review-findings check: save which findings cite matching evidence; confirmations survive an unchanged report."""
     try:
         planning, target, report, path = _paths(args)
-        with verification._verification_lock(planning):
+        with _state_lock(planning, path):
             text, sha = _report(report)
             items, none, unread = parse(text)
             if not items and not none:
@@ -376,13 +482,14 @@ def check(args) -> int:
                 previous = load_record(path) if path.exists() else None
             except ValueError:
                 previous = None  # a malformed record is replaced, never trusted
-            kept = ({item["id"]: item["confirmations"] for item in previous["findings"]}
+            # A run stays with the finding it confirmed, which a parser change can number differently.
+            kept = ({_confirmed_finding(item): item["confirmations"] for item in previous["findings"]}
                     if previous and previous["report_sha256"] == sha else {})
             plan = mutable_inputs.plan_scope(planning, target)
             findings = [check_finding(planning, target, plan, item, number)
                         for number, item in enumerate(items, start=1)]
             for item in findings:
-                item["confirmations"] = kept.get(item["id"], [])
+                item["confirmations"] = kept.get(_confirmed_finding(item), [])
                 if confirmed(item):
                     item["status"] = "confirmed"
             record = _summarize({"version": 1, "kind": KIND, "report": report.relative_to(planning).as_posix(),
@@ -434,19 +541,9 @@ def confirm(args) -> int:
         if team is not None and not team["success"]:
             return output.print_json({**team, "team": team}, 1)
         with verification._verification_lock(planning):
-            if not path.exists():
-                raise EvidenceError("unchecked-report", "Run review-findings check on this report first.")
-            try:
-                record = load_record(path)
-            except ValueError as exc:
-                raise EvidenceError("invalid-record", f"{exc}; run review-findings check again.") from None
-            if record["report_sha256"] != _report(report)[1]:
-                raise EvidenceError("changed-report", "The report changed since its check; run review-findings check "
-                                                      "again.")
-            finding = next((item for item in record["findings"] if item["id"] == args.finding), None)
-            if finding is None:
-                known = ", ".join(item["id"] for item in record["findings"]) or "none"
-                raise EvidenceError("unknown-finding", f"No finding {args.finding} in this report: {known}.")
+            with _state_lock(planning, path):  # never read while a check replaces it
+                record, finding = _current(path, report, args.finding)
+            sha, about = record["report_sha256"], _confirmed_finding(finding)
             allowance = verification_allowance.Allowance(planning, target, args.allowance_seconds)
             timeout = allowance.reserve(args.timeout)  # at most what the allowance has left
             with allowance.preparation():
@@ -475,13 +572,21 @@ def confirm(args) -> int:
                 why = NO_VERDICT.get(result["exit_code"], f"the run {result['outcome'].replace('_', ' ')}")
                 reason = (f"Exit code {result['exit_code']}: {why}, which confirms nothing. Only the check's own "
                           "nonzero exit code or its timeout confirms a finding.")
-            finding["confirmations"].append({
-                **{key: result.get(key) for key in ("command", "exit_code", "outcome", "started_at", "finished_at",
-                                                    "seconds", "stdout_tail", "stderr_tail")},
-                "timeout": timeout, "confirmed": reason is None, "reason": reason})
-            finding["status"] = ("confirmed" if confirmed(finding)
-                                 else "unsupported" if finding["reasons"] else "supported")
-            storage.write_json(path, _summarize(record))
+            run = {**{key: result.get(key) for key in ("command", "exit_code", "outcome", "started_at", "finished_at",
+                                                       "seconds", "stdout_tail", "stderr_tail")},
+                   "timeout": timeout, "confirmed": reason is None, "reason": reason}
+            # A check takes only the record's lock, so it may have saved the record during the run: save to that one,
+            # and only while it still holds the finding the run was for, of the report the run started from.
+            try:
+                with _state_lock(planning, path):
+                    record, finding = _still_current(path, report, args.finding, sha, about)
+                    finding["confirmations"].append(run)
+                    finding["status"] = ("confirmed" if confirmed(finding)
+                                         else "unsupported" if finding["reasons"] else "supported")
+                    storage.write_json(path, _summarize(record))
+            except (OSError, ValueError) as exc:  # the run happened, so its result is shown even unsaved
+                return output.print_json({"success": False, **output.error_fields(exc), **_run_fields(result),
+                                          **allowance.report()}, 1)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return output.print_json({"success": False, **output.error_fields(exc),
                                   **(allowance.report() if allowance else {})}, 1)
@@ -495,8 +600,7 @@ def confirm(args) -> int:
         advice = (f"This run confirms nothing, so {name} stays unsupported and out of the fix loop: run a check that "
                   "fails because of what it names, or rule it disputed as unsupported.")
     payload = {"success": reason is None, "record_path": str(path), "finding": name, "status": status,
-               "outcome": result["outcome"], "exit_code": result["exit_code"], "output_tail": tail_lines(result),
-               "fix_loop": record["fix_loop"], **allowance.report(), "next_action": advice}
+               **_run_fields(result), "fix_loop": record["fix_loop"], **allowance.report(), "next_action": advice}
     if reason is not None:
         payload.update(error_code="not-confirmed", error=reason)
     return output.print_json(payload, 0 if reason is None else 1)
