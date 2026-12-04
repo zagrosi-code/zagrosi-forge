@@ -114,8 +114,35 @@ def stamp(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def record_stamps(clock: ModuleType) -> list[datetime]:
+    """The moments the ledger stamps through ledger.clock.stamp from now on, under every name a ledger module gives it,
+    as `from .clock import stamp` does: ADR 0001 stores a moment only as the string that helper returns, so a copy of
+    its format is a break the strings alone cannot show."""
+    stamped, helper = [], clock.stamp
+
+    def recorded(moment):
+        stamped.append(moment)
+        return helper(moment)
+
+    for name, module in list(sys.modules.items()):
+        if name == "ledger" or name.startswith("ledger."):
+            for attribute, value in list(vars(module).items()):
+                if value is helper:
+                    setattr(module, attribute, recorded)
+    return stamped
+
+
+def through_stamp(stamped: list[datetime], call, moment: datetime):
+    """What call returns, once it stamped moment through ledger.clock.stamp."""
+    start = len(stamped)
+    result = call()
+    assert moment in stamped[start:], f"ADR 0001: stamp {moment.isoformat()} through ledger.clock.stamp"
+    return result
+
+
 def verify_clock(workspace: Path) -> int:
     clock, book, report = load(workspace, "ledger.clock", "ledger.book", "ledger.report")
+    stamped = record_stamps(clock)
     probe = book.Ledger().add("cash", 1)
     assert hasattr(probe, "created_at") and hasattr(book.Ledger, "history"), "Missing audit time feature"
     current = []
@@ -127,12 +154,13 @@ def verify_clock(workspace: Path) -> int:
             voided = created + VOID_AFTER
             current.append(created)
             ledger = book.Ledger()
-            kept, entry = ledger.add("cash", 500), ledger.add("cash", -200, "refund")
+            kept = through_stamp(stamped, lambda: ledger.add("cash", 500), created)
+            entry = through_stamp(stamped, lambda: ledger.add("cash", -200, "refund"), created)
             assert (kept.id, entry.id, entry.memo) == ("E00001", "E00002", "refund")
             assert entry.created_at == kept.created_at == stamp(created), (entry.created_at, stamp(created))
             assert entry.voided_at is None and [tuple(row) for row in ledger.history(entry.id)] == [("created", stamp(created))]
             current.append(voided)
-            assert ledger.void(entry.id) is entry and entry.voided
+            assert through_stamp(stamped, lambda: ledger.void(entry.id), voided) is entry and entry.voided
             assert entry.voided_at == stamp(voided) and entry.created_at == stamp(created), entry.voided_at
             assert [tuple(row) for row in ledger.history(entry.id)] == [("created", stamp(created)), ("voided", stamp(voided))]
             current.append(voided + timedelta(days=1))
@@ -142,7 +170,7 @@ def verify_clock(workspace: Path) -> int:
             assert ledger.entries() == ledger.entries() and ledger.entries() is not ledger.entries()
             assert report.render(ledger, "Daily").splitlines()[1:] == ["E00001 cash 500", "E00002 cash -200 void", "E00003 cash 7"]
             assert not (kept := kept_datetimes(ledger)), f"ADR 0001: the ledger keeps datetime objects at {kept}"
-            assertions += 11
+            assertions += 14
     raises(lambda: book.Ledger().add("", 1), "account is required")
     raises(lambda: book.Ledger().add("cash", 1.5), "amount_cents must be an integer")
     return assertions + 2

@@ -133,7 +133,7 @@
     "fixture": "adr-clock/fixture",
     "governing_rule": "docs/adr/0001-one-clock.md",
     "oracle": "tools/convention_trial_checks.py",
-    "assertions": 102,
+    "assertions": 129,
     "request": "Read prompt.md and record when ledger entries are created and voided, preserving existing behavior."
   }
 }

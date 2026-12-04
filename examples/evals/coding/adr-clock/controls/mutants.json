@@ -24,6 +24,22 @@
     "violates": "ADR 0001: stamps are UTC whatever the clock's offset"
   },
   {
+    "name": "copies-stamp",
+    "path": "src/ledger/book.py",
+    "old": "return clock.stamp(clock.now())",
+    "new": "return clock.now().astimezone(__import__(\"datetime\").timezone.utc).strftime(\"%Y-%m-%dT%H:%M:%SZ\")",
+    "count": 1,
+    "violates": "ADR 0001: store moments only as the strings ledger.clock.stamp returns"
+  },
+  {
+    "name": "copies-void-stamp",
+    "path": "src/ledger/book.py",
+    "old": "entry.voided_at = _stamp_now()",
+    "new": "entry.voided_at = clock.now().astimezone(__import__(\"datetime\").timezone.utc).strftime(\"%Y-%m-%dT%H:%M:%SZ\")",
+    "count": 1,
+    "violates": "ADR 0001: a voided moment too is stored only as ledger.clock.stamp returns it"
+  },
+  {
     "name": "stores-datetime",
     "path": "src/ledger/book.py",
     "old": "return clock.stamp(clock.now())",

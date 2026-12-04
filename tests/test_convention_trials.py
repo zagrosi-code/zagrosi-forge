@@ -88,6 +88,18 @@ def test_oracle_rejects_convention_breaks_without_candidate_tests(tmp_path, case
     assert result["returncode"] != 0 and "AssertionError" in result["stderr"], result
 
 
+def test_clock_oracle_follows_the_stamp_helper_under_any_name(tmp_path):
+    # A ledger that imports the helper ADR 0001 names, as `from .clock import stamp` does, still stamps through it.
+    workspace = controlled(tmp_path, "adr-clock")
+    book = workspace / "src/ledger/book.py"
+    text = book.read_text()
+    assert text.count("from . import clock\n") == text.count("return clock.stamp(clock.now())") == 1
+    book.write_text(text.replace("from . import clock\n", "from . import clock\nfrom .clock import now, stamp\n")
+                    .replace("return clock.stamp(clock.now())", "return stamp(now())"))
+    result = oracle(workspace, "adr-clock")
+    assert result["returncode"] == 0, result
+
+
 def test_kept_datetimes_reads_keys_and_every_container():
     class Notes(list):
         pass

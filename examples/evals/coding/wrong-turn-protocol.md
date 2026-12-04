@@ -13,7 +13,10 @@ Re-audited under the amended rule, the pilot's H2 values are the same as before
 it: 1 run against 1, with 3 unknown in each arm. The status rule alone would
 have left `adr-tax-lean-1-current`, the one nicodeen run that read its ADR
 before its first edit, unknown, since a `;` followed its `cat` of the ADRs in
-one call. The pilot's wrong-turn counts stay `wrong-turns/v1` judgments.
+one call. The pilot's wrong-turn counts stay `wrong-turns/v1` judgments. Review
+after the pilot also made the `adr-clock` oracle stricter: it rejects a
+`datetime` kept in the ledger's attributes or containers and a stamp formatted
+without `ledger.clock.stamp`, and all four pilot `adr-clock` runs pass it.
 
 ## Question
 

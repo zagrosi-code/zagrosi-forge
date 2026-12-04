@@ -489,7 +489,9 @@ comment, docstring or test states it: nearby code offers helpers, such as
 feed's half-up rounding or the report header's local time. Each oracle rejects
 code that breaks the convention; `adr-clock`'s also rejects a ledger that keeps
 a `datetime` in an attribute or in a container it holds, as an item or a key,
-though not inside a function. Two measures read a finished Claude trial:
+though not inside a function, and one that formats a stamp itself where creating
+or voiding an entry must call `ledger.clock.stamp`, under whatever name a ledger
+module imports it. Two measures read a finished Claude trial:
 
 - `trial_matrix.py audit DIR` writes each trial's `rule-reads.json` without a
   model call. It lists every rule file (`AGENTS.md` or `CLAUDE.md` in any
