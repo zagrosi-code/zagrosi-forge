@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import CAPTURE_FIRST, ROOT
 from runtime_support import load_runtime
 from test_compact_plan import SECTION
 from test_verification_receipts import passing_plan
@@ -153,7 +153,7 @@ def test_agent_entries_say_to_capture_the_check_failing_first(ws, capsys, monkey
         assert code == 0 and "record_options" not in payload, payload  # The compact view agents get.
         return payload["next_action"]
 
-    assert action() == f"implement {SECTION}: capture its check failing first, or record a --red-waiver"
+    assert action() == f"implement {SECTION}: {CAPTURE_FIRST}"
     assert verify(ws, capsys)[1]["outcome"] == "failed"
     assert action() == f"implement {SECTION} until its captured red check passes"
     verdict(ws, 0)
@@ -169,7 +169,7 @@ def test_a_started_section_says_to_capture_its_check_failing_first(ws, capsys):
     assert code == 0, result
     code, payload = call(ws, capsys, "next-section", "--planning-dir", ws[1], "--full-output")
     assert code == 0, payload
-    assert payload["next_action"] == f"implement {SECTION}: capture its check failing first, or record a --red-waiver"
+    assert payload["next_action"] == f"implement {SECTION}: {CAPTURE_FIRST}"
 
 
 def test_a_started_section_reads_its_green_against_the_given_target(ws, capsys):
@@ -181,8 +181,9 @@ def test_a_started_section_reads_its_green_against_the_given_target(ws, capsys):
     assert entry(ws, capsys)["next_action"] == f"review {SECTION}, then record it: its green reruns its captured red run"
 
 
-def test_the_scope_hook_leaves_the_source_tree_unhashed(ws, capsys, monkeypatch):
-    """The scope line shows no next action, so the hook skips the green's freshness check that status still runs."""
+def test_only_the_scope_hook_leaves_the_source_tree_unhashed(ws, capsys, monkeypatch):
+    """The scope line shows no next action, so that hook skips the green's freshness check, which status and the
+    compact brief keep."""
     red_then_green(ws, capsys)
     implementation = ws[1] / "implementation"
     (implementation / "zagrosi_implement_config.json").write_text(json.dumps({"target_dir": str(ws[2])}))
@@ -196,6 +197,9 @@ def test_the_scope_hook_leaves_the_source_tree_unhashed(ws, capsys, monkeypatch)
     assert ws[0].status.status_payload(str(ws[1]))["next_action"] == (
         f"review {SECTION}, then record it: its green reruns its captured red run")
     assert calls
+    (ws[2] / "check.py").write_text((ws[2] / "check.py").read_text() + "# reviewed\n")
+    answer = ws[0].hooks.answer("compact", {"hook_event_name": "SessionStart", "source": "compact"}, ws[1])
+    assert f"- Next action: rerun {SECTION}'s passing check" in answer["hookSpecificOutput"]["additionalContext"], answer
 
 
 def test_a_journey_red_is_rerun_as_that_journey(ws, capsys):
@@ -268,6 +272,8 @@ def test_docs_waiver_covers_prose_files_only(ws, capsys):
     assert result["error"].startswith("Cannot record --red-waiver: ")
     code, result = record(ws, capsys, "--red-waiver", "docs", "No files named")
     assert code == 1 and result["error_code"] == "invalid-red-waiver" and "--red-waiver" in result["error"]
+    code, result = record(ws, capsys, "--red-waiver", "docs", "Wording only", "--file", "tests/README.md")
+    assert code == 1 and "an inspection green and --red-waiver manual" in result["error"], result
 
 
 @pytest.mark.parametrize("path,prose", [("README", True), ("docs/README", True), ("requirements.txt", False),
@@ -289,7 +295,11 @@ def test_docs_waiver_covers_prose_files_only(ws, capsys):
                                         ("__tests__/a.md", False), ("__mocks__/api.md", False),
                                         ("unittests/notes.txt", False), ("pkg/testing/golden.txt", False),
                                         ("latest/notes.md", True), ("contest/rules.md", True), ("api-spec/README.md", True),
-                                        ("docs/specs/overview.md", True)])
+                                        ("docs/specs/overview.md", True), ("gcc/testsuite/data/out.txt", False),
+                                        ("testcases/out.txt", False), ("cypress/e2e/out.txt", False),
+                                        ("integrationtests/out.txt", False), ("goldens/out.txt", False),
+                                        ("docs/topics/testing/overview.txt", False), ("attestations/notes.md", True),
+                                        ("e2e-guide/README.md", True)])
 def test_docs_waiver_reads_prose_by_name(ws, capsys, path, prose):
     verdict(ws, 0)
     assert verify(ws, capsys)[0] == 0
@@ -327,7 +337,7 @@ def test_a_stale_green_without_a_red_says_to_capture_the_red_first(ws, capsys, m
     monkeypatch.setenv("CLAUDECODE", "1")
     code, payload = call(ws, capsys, "next-section", "--planning-dir", ws[1], "--target-dir", ws[2])
     assert code == 0 and payload["next_action"] == (
-        f"implement {SECTION}: capture its check failing first, or record a --red-waiver"), payload
+        f"implement {SECTION}: {CAPTURE_FIRST}"), payload
 
 
 @pytest.mark.parametrize("waiver", [("refactor", "Rename only"), ("manual", "Checked by hand"), ("config", "TBD"),

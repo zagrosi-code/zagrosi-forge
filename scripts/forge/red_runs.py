@@ -23,10 +23,12 @@ EDGES = re.compile(r"^[\W_]+|[\W_]+$")
 EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 WAIVER_HELP = ("--red-waiver KIND REASON, KIND docs (prose files outside test folders), config, refactor (needs a "
                "baseline or differential probes) or manual (attestation or inspection green)")
-# Words of folder names whose files tests read as data, such as golden files and snapshots, as in `tests`,
-# `test-data`, `MyLib.Tests` or `__snapshots__`, and RSpec's `spec` folder: no docs waiver covers their files.
-TEST_WORDS = {"test", "tests", "testing", "testdata", "testfixtures", "unittest", "unittests", "fixture", "fixtures",
-              "snapshot", "snapshots", "mock", "mocks"}
+# Folders whose files tests read as data, such as golden files and snapshots, known by the words of their names
+# split at case changes, digits and punctuation: a word starting with test or ending in tests, as in `tests`,
+# `testdata`, `testsuite`, `unittests` or `MyLib.Tests`, or one of TEST_WORDS; or by a name in TEST_FOLDERS. Stored
+# waivers are rechecked at every status, so the rule errs toward test data: prose there takes a manual waiver.
+TEST_WORDS = {"fixture", "fixtures", "snapshot", "snapshots", "mock", "mocks", "golden", "goldens"}
+TEST_FOLDERS = {"spec", "e2e"}
 WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
 
@@ -244,9 +246,13 @@ def _docs(path: str) -> bool:
     from .review_map import is_prose
 
     path = path.replace("\\", "/")
-    return is_prose(path) and not any(
-        folder.lower() == "spec" or TEST_WORDS & {word.lower() for word in WORDS.findall(folder)}
-        for folder in path.split("/")[:-1])
+    return is_prose(path) and not any(_test_data(folder) for folder in path.split("/")[:-1])
+
+
+def _test_data(folder: str) -> bool:
+    words = [word.lower() for word in WORDS.findall(folder)]
+    return folder.lower() in TEST_FOLDERS or any(
+        word in TEST_WORDS or word.startswith("test") or word.endswith("tests") for word in words)
 
 
 def _waiver_problem(waiver: Any, record: dict) -> str | None:
@@ -267,7 +273,8 @@ def _waiver_problem(waiver: Any, record: dict) -> str | None:
         if not files:
             return "a docs waiver needs the section's files: pass --file or --test-file for each changed file"
         if code := [path for path in files if not _docs(path)]:
-            return f"a docs waiver covers prose outside test folders; capture a red run for {', '.join(code)}"
+            return (f"a docs waiver covers prose outside test folders; capture a red run for {', '.join(code)}, or "
+                    "record prose in a test folder with an inspection green and --red-waiver manual")
     green = record.get("verification_result")
     if waiver["kind"] == "manual" and (not isinstance(green, dict) or green.get("source") not in MANUAL_SOURCES):
         return "a manual waiver is for an attestation or inspection green; capture a red run for a captured check"

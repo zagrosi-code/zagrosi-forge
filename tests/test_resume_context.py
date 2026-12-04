@@ -10,7 +10,7 @@ from types import ModuleType
 
 import pytest
 
-from forge_test_helpers import MANUAL_WAIVER, simulate_detached_host
+from forge_test_helpers import CAPTURE_FIRST, MANUAL_WAIVER, simulate_detached_host
 from test_compact_plan import SECTION, make_plan
 
 
@@ -99,7 +99,7 @@ def test_a_started_section_keeps_its_start_action_as_its_files_change(forge, wor
     code, result = invoke(forge, capsys, "next-section", "--planning-dir", str(planning))
     assert code == 0, result
     assert result["resume"]["evidence_current"] is False and result["resume"]["changed_inputs"], result
-    assert result["next_action"] == f"implement {SECTION}: capture its check failing first, or record a --red-waiver"
+    assert result["next_action"] == f"implement {SECTION}: {CAPTURE_FIRST}"
 
 
 def test_unrelated_file_changes_do_not_discard_current_progress(forge, workspace, capsys):

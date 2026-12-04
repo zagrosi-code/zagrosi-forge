@@ -14,7 +14,7 @@ import pytest
 
 from attestation_support import PLAN, commit, new_repository
 from detached_test_support import make_detached_record_fixture, tree_bytes_metadata_snapshot
-from forge_test_helpers import DETACHED_POSIX_ONLY, MANUAL_WAIVER, ROOT, expanded_section_prompt, run_cmd, run_raw, write_non_topological_section_fixture
+from forge_test_helpers import CAPTURE_FIRST, DETACHED_POSIX_ONLY, MANUAL_WAIVER, ROOT, expanded_section_prompt, run_cmd, run_raw, write_non_topological_section_fixture
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_workflows import workspace
@@ -77,8 +77,7 @@ def test_status_uses_dependency_readiness_and_exposes_blocked_work(tmp_path):
     state.parent.mkdir()
     state.write_text('{"completed_sections":{}}')
     payload = run_cmd("status", "--path", str(sections))
-    assert payload["next_action"] == ("implement section-03-storage: capture its check failing first, "
-                                     "or record a --red-waiver")
+    assert payload["next_action"] == f"implement section-03-storage: {CAPTURE_FIRST}"
     assert payload["ready_sections"] == ["section-03-storage"]
     index = sections / "index.md"
     index.write_text(index.read_text().replace("| section-03-storage | none |", "| section-03-storage | section-02-endpoints |"))
@@ -106,7 +105,7 @@ def test_status_accepts_mutable_implementation_state_path(tmp_path):
     (state.parent / "zagrosi_implement_config.json").write_text(json.dumps({"planning_dir": str(planning)}))
     payload = run_cmd("status", "--path", str(state))
     assert payload["planning_dir"] == str(planning)
-    assert payload["next_action"] == f"implement {SECTION}: capture its check failing first, or record a --red-waiver"
+    assert payload["next_action"] == f"implement {SECTION}: {CAPTURE_FIRST}"
 
 
 @DETACHED_POSIX_ONLY

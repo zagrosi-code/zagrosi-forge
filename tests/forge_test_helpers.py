@@ -189,6 +189,8 @@ def declare_test_command(planning_dir: Path, *argv: str) -> None:
 
 # A manual green (attestation or inspection) has no captured red run, so its record states why.
 MANUAL_WAIVER = ("--red-waiver", "manual", "Fixture behavior checked by hand")
+# What a started section does before a red run pairs with its green.
+CAPTURE_FIRST = "capture its check failing first, or record a --red-waiver with a green captured after the last edit"
 
 
 def seed_red(planning_dir: Path, section: str, argv: list[str]) -> Path:
