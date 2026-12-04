@@ -1,5 +1,14 @@
 # Releases
 
+## 0.8.7 — statement mutants, hand-written wrong versions and seal totals
+
+- The built-in mutation gate adds statement mutants after its other operators: it drops a call whose result goes unused, deletes an assignment, `del`, `raise`, `break`, `await` or `yield`, empties a `for` loop's iterable, and swaps two adjacent statements, neither binding a name the other uses, when one may fail and the other records lasting state, such as journaling a delivery before sending it. Logging calls, `return`, `continue`, `assert`, imports and docstrings get none. Statement mutants fill only the slots the other operators leave within the 100-mutant cap, so every earlier mutant keeps its id.
+- Built-in receipts list `lines`, per changed file the ranges where every candidate mutant ran, and the final gate regenerates them. The review map proves a covered line there with no mutant as "executed; nothing to mutate", and a statement mutant, which drops or moves a whole statement, proves only its first line.
+- Builders can save hand-written wrong versions as unified diffs in `implementation/verification/wrong-versions/`. The gate runs up to 20 after the built-in mutants, within the 100, as `H001` onward with origin `hand-written`, and counts them like built-in mutants, except that they never lift built-in mutants that fail the threshold on their own and never turn an untested change scored. Invalid diffs are refused as `mutation-wrong-version-invalid`, and the final gate reads the folder again. The review map notes them in its reasons, survivors and sources line.
+- `sealed-tests seal` prints `tests`, the number of marked tests, and `tests_per_requirement`, where a test naming two requirements counts for each, instead of `counts`. The plan record keeps `counts`.
+
+No model trials were run for this release.
+
 ## 0.8.6 — token and time lines per stage
 
 - `status` and Finish add `usage`: one line per stage (plan, each section, Finish) and per delegated role, with input tokens and their cached share, output tokens, wall time and model. Finish is the final `postflight --phase implement`, a state-first plan's full-suite `implement-verify` or a Direct record's review. The lines come from the host's own Claude Code transcripts and Codex rollouts on this machine: each plan command run inside Claude Code or Codex links its session to the plan in the Git common directory, or, where `.git` is read-only as in Codex's sandbox, in a planning-directory folder Git ignores, so links are never committed, and the lines never show session IDs or paths. `next-section` shows the same lines for state-first plans and Direct records. A stage no linked transcript covers reads `unavailable`, and a missing transcript or unreadable lines add a `partial` note instead of a guess. [Usage lines](build-measurements.md#usage-lines) explains how stages are cut.
