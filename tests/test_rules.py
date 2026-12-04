@@ -119,6 +119,20 @@ def test_unusable_lessons_files_are_skipped_with_a_warning(forge, tmp_path, cont
     assert forge.rule_sources.load(tmp_path) == ([], [warning])
 
 
+def test_a_lessons_file_that_cannot_be_read_is_one_problem(forge, tmp_path, monkeypatch):
+    path = write(tmp_path, ".nicodeen/lessons.md", PLAIN)
+    read_bytes = type(path).read_bytes
+
+    def refuse(self):
+        if self == path:
+            raise PermissionError(13, "Permission denied")
+        return read_bytes(self)
+
+    monkeypatch.setattr(type(path), "read_bytes", refuse)
+    report = forge.lessons.check(tmp_path)
+    assert not report["success"] and report["problems"] == [".nicodeen/lessons.md cannot be read: Permission denied."]
+
+
 def test_superseded_lessons_stop_governing(forge, tmp_path):
     write(tmp_path, ".nicodeen/lessons.md", RULE.replace("id: ", "superseded_by: ADR-0009\nid: ") + PLAIN)
     assert forge.lessons.check(tmp_path)["success"]
@@ -336,6 +350,17 @@ def test_rule_file_headers_read_empty_values_and_mappings_in_lists(forge, tmp_pa
         rules, warnings)
 
 
+def test_rule_file_headers_read_nulls_empty_lists_blank_lines_and_the_root_folder(forge, tmp_path):
+    write(tmp_path, ".actual/rules/root.md", "---\n# Rules for the whole repository\nmetadata:\n\n  scope:\n"
+          "    root: .\n    paths: []\n  actual:\n    status: ~\n---\n"
+          "### Rules\n- **R-ROOT-001** MUST: Keep the root clean.\n")
+    write(tmp_path, ".actual/rules/empty.md", "---\n---\n### Rules\n- **R-EMPTY-001** MUST: Keep an empty header.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [("R-EMPTY-001", "MUST", ".actual/rules/empty.md", 4, "", []),
+                              ("R-ROOT-001", "MUST", ".actual/rules/root.md", 12, "", [])] and warnings == [], (
+        rules, warnings)
+
+
 def test_rule_file_headers_nest_up_to_32_levels(forge, tmp_path):
     def nested(levels):
         keys = "".join(f"{'  ' * (depth + 1)}k{depth}:\n" for depth in range(levels))
@@ -399,6 +424,18 @@ def test_indented_code_never_counts_in_any_source(forge, tmp_path):
     assert report["success"] and "warnings" not in report, report
     rules, warnings = forge.rule_sources.load(tmp_path)
     assert [rule["id"] for rule in rules] == [None, "R-REAL-001", "ADR-0007"] and warnings == [], (rules, warnings)
+
+
+def test_text_after_a_comment_opening_a_block_is_no_field(forge, tmp_path):
+    # After a blank line, a comment opening a line starts a raw HTML block, so the rest of the line is no field;
+    # after a paragraph line, only the comment is hidden and the rest still warns.
+    write(tmp_path, ".nicodeen/lessons.md", PLAIN + "\n<!-- draft --> level: MUST NOT\n")
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and "warnings" not in report, report
+    write(tmp_path, ".nicodeen/lessons.md", PLAIN + "<!-- draft --> level: MUST NOT\n")
+    warning = ("Lesson 'Pin the clock in tests' has level: on line 4, which does not count; write level: in lowercase "
+               "at the start of the line.")
+    assert forge.lessons.check(tmp_path)["warnings"] == [warning]
 
 
 def test_comment_and_code_span_openers_in_indented_code_are_text(forge, tmp_path):
@@ -512,6 +549,17 @@ def test_a_fence_that_never_closes_in_a_governing_source_warns(forge, tmp_path):
     (".actual/rules/nest.md", "---\nmetadata: [a, [b]]\n---\n", "nests a flow collection"),
     (".actual/rules/deep.md", "---\nmetadata:\n" + "".join(f"{'  ' * (depth + 1)}k{depth}:\n" for depth in range(40))
      + "---\n", "nests deeper than 32 levels"),
+    (".actual/rules/escape.md", '---\nmetadata: "a\\q"\n---\n', "double-quoted value the header subset does not read"),
+    (".actual/rules/open-list.md", "---\nmetadata: [a, b\n---\n", "unterminated flow list"),
+    (".actual/rules/open-item.md", "---\nmetadata: [a, 'b]\n---\n", "unterminated quoted value"),
+    (".actual/rules/gap.md", "---\nmetadata: [a, , b]\n---\n", "empty flow list item"),
+    (".actual/rules/bare.md", "---\nmetadata\n---\n", "a line the header subset does not read: metadata"),
+    (".actual/rules/text.md", "---\nmetadata: x\n---\n", "a header without a metadata mapping"),
+    (".actual/rules/scope.md", "---\nmetadata:\n  scope: x\n---\n", "metadata.scope or metadata.actual that is not"),
+    (".actual/rules/root-list.md", "---\nmetadata:\n  scope:\n    root: [a]\n---\n", "root that is not text"),
+    (".actual/rules/path-map.md", "---\nmetadata:\n  scope:\n    paths:\n      a: b\n---\n", "not a list of globs"),
+    ("docs/adr/0001-list.md", "---\n- a\n---\n# 1. List\n", "a YAML header that is not a mapping"),
+    ("docs/adr/--.md", "# Keep it\n", "a file name without ASCII letters or digits to make its id"),
 ])
 def test_unreadable_sources_are_skipped_with_a_warning(forge, tmp_path, relative, content, reason):
     write(tmp_path, relative, content)
@@ -1158,6 +1206,17 @@ def test_check_orders_statuses_caps_rules_and_holds_rulings_to_the_decision_log_
         assert code == 1 and payload["status"] == "blocked" and problem in payload["problems"][0], payload
 
 
+def test_decision_rows_without_a_decision_id_are_not_logged(forge, tmp_path):
+    table = ("| ID | REQ | Decision | Reversibility | Decided by | Rationale |\n|---|---|---|---|---|---|\n"
+             '| TBD | REQ-001 | Pending | costly | user | The user said "later". |\n'
+             '| DEC-001 | REQ-001 | Keep labels pure | costly | user | The user said "keep them pure". |\n')
+    assert list(forge.decisions.logged_rows([(tmp_path / "decisions.md", table)])) == ["DEC-001"]
+
+
+def test_rulings_link_any_requirement_when_the_plan_declares_none(forge, tmp_path):
+    assert forge.validation.decision_requirement_ids(tmp_path) is None
+
+
 def test_finish_check_without_git_quotes_the_touched_files_and_records_every_status(forge, capsys, tmp_path):
     target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
     write(target, ".nicodeen/lessons.md", RULES)
@@ -1316,6 +1375,40 @@ def test_limit_all_lets_the_gate_check_more_must_rules_than_the_largest_cap(forg
     assert record["limit"] is None
     code, payload = finish(forge, capsys, planning, target)
     assert code == 0 and rules_gate(payload)[1]["payload"]["state"] == f"conforming: {count} MUST rules checked"
+
+
+def test_finish_quotes_skip_touched_folders_and_unreadable_files(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    write(target, "src/blob.md", b"\xff\xfe")
+    verdicts = [verdict("labels-pure", "followed", "return value.strip()"),
+                verdict("no-sleep", "not_applicable", "No test in this change waits.")]
+    code, payload = check(forge, capsys, planning, target, "finish", verdicts, "--touched", "src",
+                          "--touched", "src/blob.md", "--touched", "src/labels.py")
+    assert code == 0 and payload["status"] == "conforming", payload
+
+
+def test_a_setup_snapshot_that_is_not_an_object_id_is_refused(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    setup(forge, capsys, planning, target)
+    config_path = planning / "implementation/zagrosi_implement_config.json"
+    key = forge.integrity.CHANGE_TREE
+    config_path.write_text(json.dumps({**json.loads(config_path.read_text()), key: "not-a-tree"}))
+    code, payload = check(forge, capsys, planning, target, "finish", [])
+    assert code == 1 and payload["error_code"] == "integrity-invalid-config", payload
+    assert payload["error"] == f"The implementation config's {key} is not an object id.", payload
+
+
+def test_a_rules_record_that_cannot_be_written_is_an_error(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    write(planning, "implementation/code_review", "A file stands where the folder belongs.\n")
+    verdicts = [verdict("labels-pure", "followed", "return value.strip()"),
+                verdict("no-sleep", "not_applicable", "No test in this change waits.")]
+    code, payload = check(forge, capsys, planning, target, "finish", verdicts)
+    assert code == 1 and payload["error_code"] == "rules-write-failed", payload
+    assert payload["error"].startswith("The rules record cannot be written: "), payload
 
 
 def test_gate_warns_pre_gate_runs_and_refuses_a_bad_record(forge, capsys, tmp_path):

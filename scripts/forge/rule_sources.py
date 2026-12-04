@@ -164,8 +164,6 @@ def _scalar(text: str) -> Any:
             value = json.loads(text)
         except ValueError as error:
             raise SourceError(f"has a double-quoted value the header subset does not read: {text}") from error
-        if not isinstance(value, str):
-            raise SourceError(f"has an unsupported value: {text}")
         return value
     if text[0] == "'":
         if len(text) < 2 or not text.endswith("'") or re.search(r"(?<!')'(?!')", text[1:-1]):
