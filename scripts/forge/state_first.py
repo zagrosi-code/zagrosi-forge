@@ -601,8 +601,13 @@ def finish(args: argparse.Namespace, planning_dir: Path) -> int:
         return failure(planning_dir, "state-first-finish", str(exc))
     report = postflight_report(planning_dir, "implement")
     success = final["outcome"] == "passed" and report["success"]
-    return output.print_json({"success": success, "mode": "state-first", "planning_dir": str(planning_dir), "final": final,
-                              **tails, "postflight": report}, 0 if success else 1)
+    payload = {"success": success, "mode": "state-first", "planning_dir": str(planning_dir), "final": final, **tails,
+               "postflight": report}
+    if success:
+        from .status import with_usage
+
+        with_usage(payload, planning_dir, link=True)
+    return output.print_json(payload, 0 if success else 1)
 
 
 def postflight_report(planning_dir: Path, phase: str) -> dict[str, Any]:

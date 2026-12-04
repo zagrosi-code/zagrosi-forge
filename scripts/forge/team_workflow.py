@@ -9,26 +9,31 @@ from pathlib import Path
 from . import actions, compatibility, hosts, ownership, policy, sections, storage, team_state
 
 
+def planning_from_args(args) -> Path | None:
+    """The planning directory a command's path arguments name, before any validation."""
+    if value := getattr(args, 'planning_dir', None):
+        return storage.absolute_path_no_follow(value)
+    if value := getattr(args, 'sections_dir', None):
+        return storage.absolute_path_no_follow(value).parent
+    if value := getattr(args, 'section_file', None):
+        return storage.absolute_path_no_follow(value).parent.parent
+    if value := getattr(args, 'file', None):
+        return storage.absolute_path_no_follow(value).parent
+    if value := getattr(args, 'path', None):
+        path = storage.absolute_path_no_follow(value)
+        if path.is_file() or path.name in {'zagrosi_implement_config.json', 'deep_implement_config.json',
+                                          'zagrosi_implement_state.json', 'deep_implement_state.json', *policy.PROGRESS_FILES}:
+            path = path.parent
+        return path.parent if path.name in {'sections', 'implementation'} else path
+    return None
+
+
 def command_guard(args) -> None:
     """Reject stale prepared inputs before handlers create locks or generated files."""
     if getattr(args, 'implementation_root', None) or args.handler[0] == 'team_cli':
         return
 
-    planning = None
-    if value := getattr(args, 'planning_dir', None):
-        planning = storage.absolute_path_no_follow(value)
-    elif value := getattr(args, 'sections_dir', None):
-        planning = storage.absolute_path_no_follow(value).parent
-    elif value := getattr(args, 'section_file', None):
-        planning = storage.absolute_path_no_follow(value).parent.parent
-    elif value := getattr(args, 'file', None):
-        planning = storage.absolute_path_no_follow(value).parent
-    elif value := getattr(args, 'path', None):
-        path = storage.absolute_path_no_follow(value)
-        if path.is_file() or path.name in {'zagrosi_implement_config.json', 'deep_implement_config.json',
-                                          'zagrosi_implement_state.json', 'deep_implement_state.json', *policy.PROGRESS_FILES}:
-            path = path.parent
-        planning = path.parent if path.name in {'sections', 'implementation'} else path
+    planning = planning_from_args(args)
     if planning is None:
         return
     from . import team_plans

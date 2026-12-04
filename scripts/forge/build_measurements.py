@@ -14,6 +14,9 @@ from . import output, sections, state_first, storage, verification
 
 TOKENS = ("input_tokens", "cached_input_tokens", "output_tokens")
 INTEGRATION = "integration"
+# Every line that carries request usage names one of these; other transcript lines are never parsed.
+REQUEST_MARKERS = {"claude": ('"usage"',), "codex": ('"token_count"', '"turn_context"', '"session_meta"')}
+CLAUDE_CACHE = ("cache_read_input_tokens", "cache_creation_input_tokens")
 
 
 def _integer(value):
@@ -73,6 +76,7 @@ def _telemetry(path):
     totals = None
     messages = {}
     sequence = 0
+    forked_from = None
     for event in _events(path):
         kind = event.get("type")
         payload = event.get("payload")
@@ -90,10 +94,17 @@ def _telemetry(path):
         if kind == "session_meta" or kind == "thread.started":
             current = payload.get("id") if kind == "session_meta" else event.get("thread_id")
             provider = "codex"
+            if kind == "session_meta" and identity is None:
+                forked_from = payload.get("forked_from_id")
+            elif kind == "session_meta" and current and current == forked_from:
+                current = None  # A forked rollout, such as a subagent's, repeats its parent's session_meta.
         else:
-            current = event.get("session_id")
+            # Claude Code transcripts name the session in camelCase; a subagent's lines add its agentId.
+            current = event.get("session_id") or event.get("sessionId")
             if current:
                 provider = "claude"
+                if event.get("agentId"):
+                    current = f"{current}/{event['agentId']}"
         if current:
             if identity is not None and current != identity:
                 raise ValueError("Supply one native session per telemetry file.")
@@ -126,14 +137,107 @@ def _telemetry(path):
     return (provider, identity), totals, complete, identified
 
 
-def _timestamp(value):
+def _moment(value):
+    """An ISO 8601 time with its offset; naive times have no defined instant."""
     if not isinstance(value, str):
         return None
     try:
         date = datetime.fromisoformat(value)
-        return date.timestamp() if date.utcoffset() is not None else None
-    except (ValueError, OverflowError, OSError):
+    except ValueError:
         return None
+    return date if date.utcoffset() is not None else None
+
+
+def _timestamp(value):
+    try:
+        return date.timestamp() if (date := _moment(value)) else None
+    except (OverflowError, OSError):
+        return None
+
+
+@dataclass(frozen=True)
+class Request:
+    """One model request in a host transcript: when it ran, its model and its token counts."""
+    at: datetime
+    model: str | None
+    counts: dict
+
+
+def merge_requests(into, rows):
+    """Count a request seen on several lines or in several files once: first time, largest counts, a known model."""
+    for key, row in rows.items():
+        known = into.get(key)
+        into[key] = row if known is None else Request(min(known.at, row.at), known.model or row.model,
+                                                     {name: max(known.counts[name], row.counts[name]) for name in TOKENS})
+    return into
+
+
+def _claude_request(event, _thread):
+    message = event.get("message")
+    if event.get("type") != "assistant":
+        return None  # Tool results can carry their own usage; only assistant messages are requests.
+    if not isinstance(message, dict) or not isinstance(message.get("usage"), dict):
+        raise ValueError("unreadable request")
+    model = message.get("model")
+    if model == "<synthetic>":  # Claude Code's own placeholder replies call no model.
+        return None
+    usage = message["usage"]
+    # The API leaves a request's cache counts null, or out, when it used no cache.
+    counts = _usage("claude", {**usage, **{name: 0 for name in CLAUDE_CACHE if usage.get(name) is None}})
+    at = _moment(event.get("timestamp"))
+    if not isinstance(message.get("id"), str) or not message["id"] or at is None or None in counts.values():
+        raise ValueError("unreadable request")
+    return message["id"], Request(at, model if isinstance(model, str) and model else None, counts)
+
+
+def _codex_request(event, thread):
+    payload = event.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    kind = event.get("type")
+    if kind == "session_meta":
+        if not isinstance(payload.get("id"), str):
+            raise ValueError("unreadable session")
+        thread.setdefault("id", payload["id"])  # The first names the thread; forks repeat their parent's.
+    elif kind == "turn_context" and isinstance(payload.get("model"), str):
+        thread["model"] = payload["model"]
+    elif kind == "event_msg" and payload.get("type") == "token_count":
+        info = payload.get("info")
+        if info is None:
+            return None  # Rate-limit updates carry no totals.
+        totals = _usage("codex", info.get("total_token_usage") if isinstance(info, dict) else None)
+        at = _moment(event.get("timestamp"))
+        if at is None or None in totals.values():
+            raise ValueError("unreadable token count")
+        previous = thread.get("totals")
+        # Totals are cumulative per thread; one that falls has restarted.
+        if previous is None or any(totals[name] < previous[name] for name in TOKENS):
+            previous = dict.fromkeys(TOKENS, 0)
+        thread["totals"] = totals
+        delta = {name: totals[name] - previous[name] for name in TOKENS}
+        if any(delta.values()):
+            return (thread.get("id"), tuple(totals.values())), Request(at, thread.get("model"), delta)
+    return None
+
+
+def transcript_requests(path, host):
+    """Requests in one Claude Code transcript or Codex rollout, and how many usage lines could not be read."""
+    read = _claude_request if host == "claude" else _codex_request
+    rows, skipped, thread = {}, 0, {}
+    with Path(path).open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            if not any(marker in line for marker in REQUEST_MARKERS[host]):
+                continue
+            try:
+                event = json.loads(line)
+                if not isinstance(event, dict):
+                    raise ValueError("not a JSON object")
+                found = read(event, thread)
+            except (ValueError, RecursionError):  # Python 3.11 to 3.13 raise RecursionError for JSON nested too deep.
+                skipped += line.endswith("\n")  # The host may still be writing its last line.
+                continue
+            if found:
+                merge_requests(rows, dict([found]))
+    return rows, skipped
 
 
 @dataclass(frozen=True)
@@ -269,7 +373,8 @@ def _read_checks(planning, names, observations):
                             observations.check(scope, item)
                         else:
                             observations.incomplete.add(scope)
-                except (UnicodeError, json.JSONDecodeError):
+                # Python 3.11 to 3.13 raise RecursionError for JSON nested too deep.
+                except (UnicodeError, json.JSONDecodeError, RecursionError):
                     observations.incomplete.add(scope)
     if state_first.active(planning):
         status = state_first.load_status(planning)
@@ -374,5 +479,5 @@ def run(args):
                               "verification": observations.summary({key}, {key})}
                              for (key, pr), members in unique_groups.items()]}
         return output.print_json(result)
-    except (KeyError, OSError, TypeError, ValueError) as exc:
+    except (KeyError, OSError, TypeError, ValueError, RecursionError) as exc:
         return output.print_json({"success": False, "error": str(exc)}, 1)
