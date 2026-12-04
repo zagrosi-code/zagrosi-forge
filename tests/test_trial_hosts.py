@@ -88,6 +88,8 @@ def test_claude_writer_environment_drops_host_session_variables_and_auto_memory(
                        "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_USE_POWERSHELL_TOOL",
                        "CLAUDE_PLUGIN_DATA"]
     # Provider routing stays, so Bedrock, Vertex AI and gateway writers reach the backend they are configured for.
+    # The only addition allowed is the Codex sign-in guard test_trial_registration checks.
+    assert environment.pop("CODEX_HOME", None) in (None, os.devnull)
     assert environment == {"PATH": "/bin", "CLAUDE_CONFIG_DIR": "/config", "ANTHROPIC_API_KEY": "key", **provider,
                            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
     assert writer_environment("codex", inherited) == (inherited, [])

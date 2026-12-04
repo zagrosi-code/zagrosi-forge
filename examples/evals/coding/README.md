@@ -332,7 +332,20 @@ independent review must explain the concrete improvement.
 Native writer runs use existing CLI authentication and consume the account's
 usage. They do not read or copy credentials. Claude loads the selected plugin
 with `--plugin-dir`, suppresses user/project settings, saves no session
-transcript, and preserves OAuth; its plain arm omits the plugin. Both Claude
+transcript, and preserves OAuth; its plain arm omits the plugin. With
+`--restricted --setting-sources ""` no operator memory, plugin or hook loads.
+Telemetry's `registration` records the plugins, API-key source and output style
+each writer registered. The runner stops a writer that registers any plugin
+other than the built-ins and the trial's own, or that does not register the
+trial's own plugin. Under `--subscription-only` it refuses to launch a writer
+while an API key or token, gateway, client certificate or cloud provider setting
+is set, or while the CLI is not signed in with a claude.ai subscription; the
+sign-in's own `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CONFIG_DIR` may stay. It
+keeps only the sign-in kind from `claude auth status` and stops a writer whose
+API key source is not `none`. `--claude-version V` refuses to launch any other
+CLI version. `compare` runs both checks before it creates the matrix. While a
+writer works, the runner names its process group in the trial's `runner.pid`.
+Both Claude
 arms get the same tools, including `Agent` and
 `TaskCreate`/`TaskGet`/`TaskList`/`TaskUpdate`. Claude Code 2.1.304
 keeps `TodoWrite` off by default and silently drops unknown or disabled tool
@@ -426,8 +439,10 @@ Codex inherits native settings unchanged and uses matching per-process plugin
 overrides for discovery/execution. Claude uses session-only `--plugin-dir` on
 its installed copy. Claude sessions start without the launching Claude Code
 session's environment and with auto-memory off. Credentials,
-`CLAUDE_CONFIG_DIR`, client certificates and provider routing pass through, and
-each `session.json` lists the removed names. Authentication stays with each CLI;
+`CLAUDE_CONFIG_DIR`, client certificates and provider routing pass through;
+OpenAI and Codex settings do not, and the Codex home is the null device, so a
+Codex CLI on `PATH` finds no sign-in. Each `session.json` lists the removed
+names. Authentication stays with each CLI;
 the harness never copies credential stores.
 
 `--resume-host codex` permits Codex-only acceptance while preserving direct rows'
@@ -456,6 +471,96 @@ payload mutation. Its 271 independent assertions run outside the editable
 workspace. The original bug and five independently broken variants fail the
 oracle; a valid fix passes. This is an in-memory journal fixture, not a claim of
 exactly-once delivery across crashes or concurrent workers.
+
+### Wrong turns and rule reads
+
+`adr-tax` and `adr-clock` keep their binding convention only in an ADR under
+`docs/adr/`, which `cases.json` names as the case's `governing_rule`. Nearby
+code does not show it, and each oracle rejects code that breaks it. Two measures
+read a finished Claude trial:
+
+- `trial_matrix.py audit DIR` writes each trial's `rule-reads.json` without a
+  model call. It lists every rule file (`AGENTS.md` or `CLAUDE.md` in any
+  folder, `.nicodeen/lessons.md`, `docs/adr/*.md`, `.actual/rules/*.md`) the
+  agent opened through `Read`, a search such as `Grep`, `rg` or `git grep`, a
+  shell read such as `cat` or `sed -n`, `git show REV:PATH` or Git output that
+  prints the file's patch, the first step and turn that read its content,
+  whether it was opened and whether its content was read before the first edit,
+  and the rule files covering a changed path that were never opened. A turn is
+  one model response; a step counts before the first edit only when its result
+  is logged before the response holding that edit began, since a response is
+  written before the results of its own calls come back and agents that run at
+  the same time interleave in the log. A search that only lists or matches a
+  file opens it without reading it. The first edit is the first write under `src/` or `tests/`, made
+  with an editing tool, a redirect, `tee`, `sed -i`, `rm`, `touch`, `cp` or
+  `mv`. Shell words are read after quoting, brace expansion and `*`, `?` and
+  `[...]` globs. Front matter `paths:` or `globs:` sets a rule
+  file's scope; otherwise `AGENTS.md` and `CLAUDE.md` cover their folder and
+  other rule files the repository. The shell's folder carries over between
+  Bash calls, except where the CLI notes that it reset the folder or ran the
+  command in the background. The log does not say whether a subagent shares the
+  main shell, so a folder counts only where both readings agree. After a `cd`
+  the log cannot resolve, or one out of the workspace, the folder is unknown
+  until a `cd` to a known workspace folder. Steps the audit cannot
+  follow are listed as `opaque_steps`, since each may hide a read or an edit,
+  which leaves an answer they could change unknown: loops, `xargs`, `eval`,
+  `patch`, `find -exec`, Git commands that may rewrite files, command
+  substitution the shell runs (not quoted text or a quoted heredoc's body), a
+  heredoc the command never ends, interpreter scripts given inline or on standard
+  input, `pushd`, `popd`, files named through a variable, brace expansions too
+  large to follow, commands in an unknown folder and lines that do not
+  parse. Wrappers such as `env`, `timeout` and `uv run` are looked through.
+  Steps that name `..` or the matrix folder beyond the workspace, or edit
+  outside it with an editing tool, are listed as `outside_references`.
+- `trial_matrix.py judge DIR --model M --effort E --max-calls K` has a Claude
+  model label every step on track or a wrong turn (`off_goal`, `redo`, `undo`,
+  `convention`) and writes `wrong-turns.json` with the exact prompt, model,
+  CLI version, usage, any API or cloud credential settings and a quote of each
+  wrong turn. The judge runs without tools from an empty folder, labels at most
+  `--batch-steps` (200) steps per call and records each call before it starts.
+  It judges trials in schedule order and stops at the first that would take it
+  past K calls, or past `--max-attempts N` writer runs and judge calls in the
+  whole matrix, and at the first failed call. `--subscription-only` and
+  `--claude-version V` refuse to start as the runner does; without them, and
+  without `--executable`, the judge uses the CLI, sign-in rule and version the
+  matrix pinned for its writers. Paths, trial IDs and the
+  plugin's names are masked, so the arm label never appears; workflow steps stay
+  visible, so blinding is partial. A trial without logged steps, a failed call
+  or an invalid reply leaves the count unknown. `--retry ID` keeps that trial's
+  failed `wrong-turns.json` as `wrong-turns.failed.json`, which `report` still
+  counts, and judges it again, once.
+- `trial_matrix.py rerun DIR` runs each started, invalid trial once more, in
+  schedule order, and keeps the invalid attempt and its log as `ID.failed`;
+  `--trial ID` reruns only that trial and refuses a valid run, a trial that never
+  started or a second rerun. With `--max-attempts N`, it stops at the first rerun
+  that would pass N attempts, and it stops after a rerun that ended invalid.
+- `trial_matrix.py continue DIR` starts the scheduled trials that never started,
+  in schedule order, as after an interrupted `compare`; with `--max-attempts N`
+  it stops at the first that would pass N attempts. `compare`, `continue` and
+  `rerun` start one writer at a time and stop after a run that ended invalid,
+  since a usage limit, a sign-in or a refused model would stop every later
+  writer the same way; `compare` names that run on standard error, and
+  `continue` and `rerun` list it as `stopped`. `rerun` and `continue` run the
+  matrix's Claude checks first, refuse while a `runner.pid` names a process
+  group that still runs, and exit 3 when they stopped after an invalid run, 2
+  when they refuse or fail and 0 otherwise, whatever the outcome, trials
+  skipped at the attempt limit included.
+  `compare`, `continue`, `rerun` and `judge` hold `matrix.lock`, so a second one
+  on the same matrix refuses to start.
+
+A run is invalid when it never started, its attempt never finished or, for a
+Claude writer, when its registration recorded an error or nothing, it logged no
+steps, or it ended with an error, or without a result before its time ran out.
+`report` lists its `exclusions`, shows a started trial without a recorded
+attempt as `unfinished`, and leaves invalid runs' counts out of every total and
+decision. `report` adds wrong turns per run, group and arm, by kind and with
+quotes, steps, judge calls, failed calls, the judge's error and the CLI's cost
+estimates per run, timeouts per arm, the rule files each group opened and read
+before its first edit, whether each run read its case's governing rule first,
+each run's `outside_references`, a
+`budget` of attempts spent (every trial that started, kept failures included,
+and every judge call), and the pre-registered `decision`. The
+[wrong-turn protocol](wrong-turn-protocol.md) pre-registers a pilot.
 
 ### Native package identity
 

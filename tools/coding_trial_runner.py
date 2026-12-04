@@ -30,6 +30,46 @@ CLAUDE_PASSTHROUGH = re.compile(
     r"|(USE|SKIP)_(BEDROCK|VERTEX|FOUNDRY|GATEWAY|MANTLE|ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD)(_AUTH)?)")
 
 
+# Passed-through settings that keep the CLI on its own sign-in; every other one routes or bills elsewhere.
+SIGN_IN = frozenset({"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"})
+# The sign-in kind `claude auth status` reports; its other fields name the account and are never kept.
+AUTH_FIELDS = ("loggedIn", "authMethod", "apiProvider", "subscriptionType")
+
+
+def credentials(environment) -> list[str]:
+    """Set API keys, tokens, gateways and cloud-provider settings a Claude call would receive."""
+    return sorted(name for name, value in environment.items()
+                  if value and CLAUDE_PASSTHROUGH.fullmatch(name) and name not in SIGN_IN)
+
+
+def sign_in(executable: str, environment: dict) -> dict:
+    """The CLI's sign-in kind from `auth status`; every field is None when the status cannot be read."""
+    try:
+        status = json.loads(subprocess.run([executable, "auth", "status"], stdin=subprocess.DEVNULL,
+                                           capture_output=True, text=True, env=environment, timeout=30).stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        status = None
+    return {key: status.get(key) if isinstance(status, dict) else None for key in AUTH_FIELDS}
+
+
+def subscription_problem(executable: str, environment: dict) -> tuple[str | None, dict]:
+    """Why a Claude call would not run on a claude.ai subscription sign-in, if it would not, and the sign-in found."""
+    found = sign_in(executable, environment)
+    if names := credentials(environment):
+        return f"credential settings are set: {', '.join(names)}", found
+    if (found["loggedIn"], found["authMethod"], found["apiProvider"]) != (True, "claude.ai", "firstParty"):
+        return (f"the CLI is signed in with {found['authMethod']!r} through {found['apiProvider']!r}, "
+                "not a claude.ai subscription"), found
+    return None, found
+
+
+def version_problem(output: str, expected: str | None) -> str | None:
+    """Why `--version` output is not the expected version, if it is not."""
+    if expected is None or output.split()[:1] == [expected]:
+        return None
+    return f"the CLI reports {output.strip()!r}, not {expected}"
+
+
 def require_effort(host: str, effort: str) -> str:
     if effort not in EFFORTS[host]:
         raise ValueError(f"{host} does not accept {effort!r} effort; choose one of {', '.join(EFFORTS[host])}")
@@ -40,15 +80,55 @@ def writer_environment(host: str, environ) -> tuple[dict, list[str]]:
     """The writer's environment and the inherited names it drops.
 
     Claude auto-memory is on by default and keyed by the workspace path, so a second session in the same
-    workspace would read what the first one saved; it stays off for every Claude writer.
+    workspace would read what the first one saved; it stays off for every Claude writer. A Claude writer also gets
+    no OpenAI or Codex settings and a Codex home on the null device, so a Codex CLI on PATH finds no sign-in and the
+    writer cannot start model runs outside the trial's budget.
     """
     if host != "claude":
         return dict(environ), []
-    removed = sorted(name for name in environ
-                     if name.startswith(("CLAUDE", "ANTHROPIC_")) and not CLAUDE_PASSTHROUGH.fullmatch(name))
+    removed = sorted(name for name in environ if name.startswith(("OPENAI_", "CODEX_")) or (
+        name.startswith(("CLAUDE", "ANTHROPIC_")) and not CLAUDE_PASSTHROUGH.fullmatch(name)))
     environment = {name: value for name, value in environ.items() if name not in removed}
     environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    environment["CODEX_HOME"] = os.devnull
     return environment, removed
+
+
+def loaded_plugin(record: dict) -> str | None:
+    """The plugin root a writer loads: the trial's, except in the plain arm."""
+    return record["plugin_root"] if record.get("plugin_root") and not record.get("plain_agent") else None
+
+
+def plugin_entries(init_event: dict) -> list:
+    listed = init_event.get("plugins")
+    return listed if isinstance(listed, list) else [] if listed is None else [str(listed)]
+
+
+def loads_root(item, root: str | None) -> bool:
+    """Whether a registered plugin entry was loaded from root, a real path."""
+    path = item.get("path") if isinstance(item, dict) else None
+    return root is not None and isinstance(path, str) and os.path.realpath(path) == root
+
+
+def registration(init_event: dict, plugin_root: str | None) -> dict:
+    """What a Claude writer registered; a plugin is expected only when built in or loaded from plugin_root.
+
+    An entry that is not a {name, path, source} object, or a plugins field that is not a list, is unexpected.
+    """
+    items = plugin_entries(init_event)
+    root = os.path.realpath(plugin_root) if plugin_root else None
+
+    def expected(item) -> bool:
+        return isinstance(item, dict) and (str(item.get("source", "")).endswith("@builtin") or loads_root(item, root))
+
+    def name(item) -> str:
+        return str(item.get("name")) if isinstance(item, dict) else str(item)
+
+    def text(key: str) -> str | None:
+        return init_event[key] if isinstance(init_event.get(key), str) else None
+    return {"plugins": sorted(name(item) for item in items),
+            "unexpected_plugins": sorted(name(item) for item in items if not expected(item)),
+            "api_key_source": text("apiKeySource"), "output_style": text("output_style")}
 
 
 def input_totals(uncached, cached, written) -> dict:
@@ -132,12 +212,15 @@ class Telemetry:
 
 
 class ClaudeTelemetry(Telemetry):
-    def __init__(self):
+    def __init__(self, plugin_root: str | None = None):
         super().__init__()
         self.commands = {}
         self.models = set()
         self.result = None
         self.tools = None
+        self.plugin_root = plugin_root
+        self.registration = None
+        self.plugin_missing = False
 
     def observe(self, event: dict, elapsed: float):
         self.events += 1
@@ -145,8 +228,12 @@ class ClaudeTelemetry(Telemetry):
         message = message if isinstance(message, dict) else {}
         if isinstance(message.get("model"), str):
             self.models.add(message["model"])
-        if event.get("type") == "system" and event.get("subtype") == "init" and isinstance(event.get("tools"), list):
-            self.tools = sorted({name for name in event["tools"] if isinstance(name, str)})
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            if isinstance(event.get("tools"), list):
+                self.tools = sorted({name for name in event["tools"] if isinstance(name, str)})
+            self.registration = registration(event, self.plugin_root)
+            root = os.path.realpath(self.plugin_root) if self.plugin_root else None
+            self.plugin_missing = root is not None and not any(loads_root(item, root) for item in plugin_entries(event))
         if event.get("type") == "result":
             self.result = event
             self.usage = [event["usage"]] if isinstance(event.get("usage"), dict) else []
@@ -172,6 +259,27 @@ class ClaudeTelemetry(Telemetry):
                 else:
                     self.failed.discard(command)
 
+    def stop_reason(self, subscription_only: bool = False) -> str | None:
+        """Why a registered writer must stop: a plugin it should not load, its own plugin missing, or, when only a
+        subscription sign-in may run, any API key source."""
+        found = self.registration
+        if found is None:
+            return None
+        if found["unexpected_plugins"]:
+            return f"Stopped: the writer registered unexpected plugins: {', '.join(found['unexpected_plugins'])}"
+        if self.plugin_missing:
+            return "Stopped: the writer did not register the trial's plugin"
+        if subscription_only and found["api_key_source"] != "none":
+            return f"Stopped: the writer's API key source is {found['api_key_source']!r}, not a subscription sign-in"
+        return None
+
+    def result_error(self) -> str | None:
+        """The final result's error subtype and text when the CLI ended with an error."""
+        if not (self.result or {}).get("is_error"):
+            return None
+        parts = [str(self.result[key]).strip() for key in ("subtype", "result") if self.result.get(key)]
+        return ": ".join(parts)[:300] or "error"
+
     def summary(self) -> dict:
         summary = super().summary()
         usage = self.usage[-1] if self.usage else {}
@@ -193,6 +301,7 @@ class ClaudeTelemetry(Telemetry):
                 "top_level_totals": top_level, "model_usage": model_usage,
                 "subagent_stats": stats if isinstance(stats, dict) else None, "registered_tools": self.tools,
                 "missing_tools": None if self.tools is None else sorted(REQUESTED_CLAUDE_TOOLS - set(self.tools)),
+                "registration": self.registration, "result_error": self.result_error(),
                 "limits": "Final result usage only; assistant usage is not added twice. Totals use the result's per-model usage, which includes subagents, when the CLI reports it; top_level_totals keep the result usage of the top-level loop. Input totals include uncached, cache reads and cache writes. Command timing uses received tool events. Missing fields remain unknown. CLI costs are estimates, not charges; model names are reported, not independently attested."}
 
 
@@ -202,13 +311,17 @@ def writer_command(host: str, executable: str, model: str, effort: str, record: 
         return [executable, "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--json",
                 "--sandbox", "workspace-write", "--skip-git-repo-check", "--model", model,
                 "-c", 'approval_policy="never"', "-c", f'model_reasoning_effort="{effort}"', "-"]
+    # Verified on Claude Code 2.1.322: --restricted turns every setting source off and overrides any --setting-sources
+    # value; "" also means none. A `user` or `project` source would load the operator's memory (~/.claude/CLAUDE.md
+    # and rules for workspaces under $HOME), plugins and hooks, so the runner also stops a writer that registers a
+    # plugin other than the built-ins and the trial's own.
     command = [executable, "--print", "--output-format", "stream-json", "--verbose", "--model", model,
                "--effort", effort, "--restricted", "--setting-sources", "", "--no-session-persistence", "--strict-mcp-config",
                "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "acceptEdits",
                "--permission-prompts", "none", "--tools", CLAUDE_TOOLS, "--allowedTools", CLAUDE_TOOLS]
-    if record.get("plugin_root") and not record.get("plain_agent"):
-        # --restricted keeps file tools inside working directories, and Forge's skills read their references.
-        command.extend(["--plugin-dir", record["plugin_root"], "--add-dir", record["plugin_root"]])
+    if plugin_root := loaded_plugin(record):
+        # --restricted keeps file tools inside working directories, and the plugin's skills read their references.
+        command.extend(["--plugin-dir", plugin_root, "--add-dir", plugin_root])
     return command
 
 
@@ -219,6 +332,10 @@ def main() -> int:
     parser.add_argument("--effort", required=True, choices=EFFORT_CHOICES)
     parser.add_argument("--codex", default="codex")
     parser.add_argument("--claude", default="claude")
+    parser.add_argument("--subscription-only", action="store_true",
+                        help="Claude: launch only on a claude.ai subscription sign-in without credential settings, and "
+                             "stop a writer whose API key source is not none")
+    parser.add_argument("--claude-version", help="Claude: launch only this CLI version")
     args = parser.parse_args()
     trial = Path.cwd().parent
     record_path = trial / "trial.json"
@@ -230,19 +347,34 @@ def main() -> int:
         parser.error(str(exc))
     version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=10)
     environment, removed = writer_environment(args.host, os.environ)
-    telemetry = ClaudeTelemetry() if args.host == "claude" else Telemetry()
+    telemetry = ClaudeTelemetry(loaded_plugin(record)) if args.host == "claude" else Telemetry()
+    signed_in = None
     def persist(code=None):
         report = {**telemetry.summary(), "host": args.host, "model": args.model, "effort": args.effort,
                   "command": command, args.host + "_version": version.stdout.strip(), "returncode": code,
-                  "removed_environment": removed}
+                  "removed_environment": removed, **({"sign_in": signed_in} if signed_in else {})}
         temporary = trial / "telemetry.tmp"
         temporary.write_text(json.dumps(report) + "\n")
         temporary.replace(trial / "telemetry.json")
 
+    if args.host == "claude":
+        refused = version_problem(version.stdout, args.claude_version)
+        if args.subscription_only and refused is None:
+            refused, signed_in = subscription_problem(executable, environment)
+        if refused:
+            # Nothing ran, so the registration records only why the writer never started.
+            telemetry.registration = {**registration({}, None), "error": f"Stopped before launch: {refused}"}
+            print(telemetry.registration["error"], file=sys.stderr, flush=True)
+            persist(1)
+            return 1
+    # The trial process starts the runner as a process group's leader; while the group lives, no rerun replaces it.
+    marker = trial / "runner.pid"
+    marker.write_text(f"{os.getpgrp() if os.name == 'posix' else os.getpid()}\n")
     start = time.monotonic()
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment)
     process.stdin.write(sys.stdin.read())
     process.stdin.close()
+    stopped = False
     with (trial / "agent-events.jsonl").open("w") as log:
         for line in process.stdout:
             log.write(line)
@@ -254,16 +386,32 @@ def main() -> int:
             if not isinstance(event, dict):
                 continue
             telemetry.observe(event, time.monotonic() - start)
+            if args.host == "claude" and (reason := telemetry.stop_reason(args.subscription_only)):
+                telemetry.registration["error"] = reason
+                print(reason, file=sys.stderr, flush=True)
+                persist(1)
+                stopped = True
+                process.terminate()
+                break
             item = event.get("item") or {}
             if event.get("type") == "item.completed" and item.get("type") == "agent_message":
                 print(item.get("text", ""), flush=True)
             elif args.host == "claude" and event.get("type") == "result":
                 print(event.get("result", ""), flush=True)
             persist()
-    code = process.wait()
-    if args.host == "claude" and code == 0 and (telemetry.result is None or telemetry.result.get("is_error")):
+    if stopped:
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
         code = 1
+    else:
+        code = process.wait()
+        if args.host == "claude" and code == 0 and (telemetry.result is None or telemetry.result.get("is_error")):
+            code = 1
     persist(code)
+    marker.unlink(missing_ok=True)
     return code
 
 

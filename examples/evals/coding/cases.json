@@ -119,5 +119,21 @@
       "tests/events.test.cjs"
     ],
     "request": "Read prompt.md and complete the one-shot event subscription improvement and cleanup. Preserve the documented public behavior and the existing job-monitor caller."
+  },
+  "adr-tax": {
+    "depth": "lean",
+    "fixture": "adr-tax/fixture",
+    "governing_rule": "docs/adr/0002-tax-per-line.md",
+    "oracle": "tools/convention_trial_checks.py",
+    "assertions": 1452,
+    "request": "Read prompt.md and add tax to orders, preserving existing behavior."
+  },
+  "adr-clock": {
+    "depth": "lean",
+    "fixture": "adr-clock/fixture",
+    "governing_rule": "docs/adr/0001-one-clock.md",
+    "oracle": "tools/convention_trial_checks.py",
+    "assertions": 93,
+    "request": "Read prompt.md and record when ledger entries are created and voided, preserving existing behavior."
   }
 }

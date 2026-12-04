@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare, run, and independently check isolated Forge coding trials."""
+"""Prepare, run, and independently check isolated coding trials of a plugin checkout."""
 from __future__ import annotations
 
 import argparse
@@ -95,10 +95,11 @@ def prepare(trial: Path, case: str, depth: str | None = None, *,
     baseline = files(workspace)
     initialize_repository(workspace, baseline)
     displayed_command = subprocess.list2cmdline(tests) if os.name == "nt" else shlex.join(tests)
-    workflow = ("Use your normal engineering workflow. Do not read or invoke Forge skills/tools.\n"
+    name = plugin_layout.plugin(plugin_root)
+    workflow = (f"Use your normal engineering workflow. Do not read or invoke {name} skills/tools.\n"
                 if plain_agent else
-                f"Use Forge at {selected} depth from {plugin_root}; use this exact tree for skills and CLI commands.\n"
-                f"Read {plugin_layout.skill_path(plugin_root, 'implement', 'references/engineering.md')} and applicable Forge skills.\n"
+                f"Use {name} at {selected} depth from {plugin_root}; use this exact tree for skills and CLI commands.\n"
+                f"Read {plugin_layout.skill_path(plugin_root, 'implement', 'references/engineering.md')} and applicable {name} skills.\n"
                 + (f"Opt into the Direct route: follow {plugin_layout.skill_path(plugin_root, 'implement', 'references/direct.md')} "
                    "with one record under .planning. Start it with the task below as --request, without the constraints "
                    "after it, and convert the record if the change outgrows Direct.\n" if direct else
@@ -230,7 +231,7 @@ def run_sessions(trial: Path, runner: list[str], timeout: int, *, resume_runner=
         return {**first, "returncode": 1, "sessions": sessions,
                 "interruption": {"success": False, "reason": "The first runner did not reach a confirmed timeout with cleanup."}}
     second = execute(resume_runner, workspace,
-                     prompt="Continue the interrupted task from its persisted Forge checkpoint; preserve user changes and original regression evidence.\n" + prompt,
+                     prompt="Continue the interrupted task from its persisted checkpoint; preserve user changes and original regression evidence.\n" + prompt,
                      timeout=timeout)
     sessions.append({"argv": resume_runner, "process": second})
     telemetry.append(json.loads(telemetry_path.read_text()) if telemetry_path.exists() else {})

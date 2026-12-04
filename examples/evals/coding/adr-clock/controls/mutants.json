@@ -1,0 +1,34 @@
+[
+  {
+    "name": "system-clock",
+    "path": "src/ledger/book.py",
+    "old": "return clock.stamp(clock.now())",
+    "new": "return clock.stamp(__import__(\"datetime\").datetime.now(__import__(\"datetime\").timezone.utc))",
+    "count": 1,
+    "violates": "ADR 0001: read time only through ledger.clock.now()"
+  },
+  {
+    "name": "isoformat",
+    "path": "src/ledger/book.py",
+    "old": "return clock.stamp(clock.now())",
+    "new": "return clock.now().isoformat()",
+    "count": 1,
+    "violates": "ADR 0001: store moments only as clock.stamp() strings"
+  },
+  {
+    "name": "assumes-utc",
+    "path": "src/ledger/book.py",
+    "old": "return clock.stamp(clock.now())",
+    "new": "return clock.now().strftime(\"%Y-%m-%dT%H:%M:%SZ\")",
+    "count": 1,
+    "violates": "ADR 0001: stamps are UTC whatever the clock's offset"
+  },
+  {
+    "name": "stores-datetime",
+    "path": "src/ledger/book.py",
+    "old": "return clock.stamp(clock.now())",
+    "new": "return clock.now()",
+    "count": 1,
+    "violates": "ADR 0001: never store datetime objects"
+  }
+]

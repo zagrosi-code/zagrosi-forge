@@ -59,7 +59,7 @@ def run_session(command, workspace, destination, prompt, *, host, plugin_root, t
     destination.mkdir(parents=True, exist_ok=False)
     (destination / "prompt.md").write_text(prompt)
     version = _execute([command[0], "--version"], workspace, timeout=10)
-    telemetry = ClaudeTelemetry() if host == "claude" else Telemetry()
+    telemetry = ClaudeTelemetry(str(plugin_root)) if host == "claude" else Telemetry()
     evidence = {"registered_skills": [], "plugin_actions": [], "invalid_events": 0, "stdout_bytes": 0,
                 "partial_event": False, "turn_completed": False, "terminal_error": None, "reader_error": None, "final_text": ""}
     stderr = _processes._Tail(12000)

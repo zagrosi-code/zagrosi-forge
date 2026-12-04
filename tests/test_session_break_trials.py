@@ -261,7 +261,9 @@ def test_arm_order_rotates_and_only_forge_loads_the_plugin(tmp_path, writer):
     order = [item["arm"] for item in read(directory / "matrix.json")["trials"]]
     assert order == ["forge-lean", "forge-state", "notes", "plain", "forge-state", "notes", "plain", "forge-lean"]
     prompts = {arm: (directory / f"import-preview-lean-1-{arm}/session-1.md").read_text() for arm in breaks.ARMS}
-    assert "Use Forge at lean depth" in prompts["forge-lean"] and "Do not read or invoke Forge" in prompts["plain"]
+    # The fixture plugin predates the rename, so its checkout's name is zagrosi-forge.
+    assert "Use zagrosi-forge at lean depth" in prompts["forge-lean"]
+    assert "Do not read or invoke zagrosi-forge" in prompts["plain"]
     assert prompts["notes"].startswith(breaks.NOTES) and breaks.NOTES not in prompts["plain"]
     # The first three arms keep their prompts: only notes has a standing instruction before the case prompt.
     for arm in ("forge-lean", "plain"):
@@ -282,7 +284,7 @@ def test_forge_state_loads_its_own_snapshot_and_instruction(tmp_path, writer):
         assert read(trial / "trial.json")["plugin_root"] == str(root) and not read(trial / "trial.json")["plain_agent"]
         for session in (1, 2):
             text = (trial / f"session-{session}.md").read_text()
-            assert f"Use Forge at lean depth from {root};" in text
+            assert f"Use zagrosi-forge at lean depth from {root};" in text
             assert text.startswith(instruction) is (arm == "forge-state")
     (state / breaks.state_reference(state)).write_text("# Changed\n")
     with pytest.raises(ValueError, match="state_plugin:skills/zagrosi-implement/references/state-first.md"):

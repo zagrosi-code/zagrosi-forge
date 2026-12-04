@@ -62,6 +62,15 @@ criteria. A [partial Claude Code run](https://github.com/zagrosi-code/nicodeen/b
 stopped after two of four repetitions, without blind review. Its `plain` agents
 kept notes on their own, so the probe could not separate them from `notes`.
 
+## Wrong-Turn Protocol
+
+[`coding/wrong-turn-protocol.md`](coding/wrong-turn-protocol.md) asks whether
+nicodeen takes fewer wrong turns than a plain agent, and whether agents read the
+repository's written rules before they edit. Two coding cases keep a convention
+only in an ADR. A model judge labels every step without the arm's label, though
+workflow steps can still reveal the arm, and a deterministic audit lists the
+rule files each run read before its first edit.
+
 ## Trigger Evals
 
 [`evals/`](../../evals) holds `claude plugin eval` cases that check whether skill

@@ -11,6 +11,8 @@ from coding_trial_outcomes import known_total
 
 EDIT_TOOLS = {"Edit", "Write"}
 PARENT = re.compile(r"(?:^|[\s'\"=:;&|(/\\])\.\.(?:$|[\s'\";&|)/\\])")
+# Characters that continue a file name, so a path followed or preceded by one names another file.
+NAME = r"\w.@+~\-"
 INPUT_USAGE = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
@@ -88,7 +90,11 @@ def workspace_path(path: str, workspace: Path) -> str | None:
     """The workspace-relative form of a logged path, or None outside the workspace."""
     candidate = os.path.normpath(path if os.path.isabs(path) else workspace / path)
     for root in spellings(workspace):
-        if os.path.commonpath([candidate, root]) == root:
+        try:
+            inside = os.path.commonpath([candidate, root]) == root
+        except ValueError:  # Another drive on Windows, or a relative root beside an absolute path.
+            continue
+        if inside:
             return Path(os.path.relpath(candidate, root)).as_posix()
     return None
 
@@ -98,13 +104,24 @@ def code_edit(path: str, workspace: Path) -> bool:
     return relative is not None and relative.split("/", 1)[0] in ("src", "tests")
 
 
+def names(text: str, root: str) -> bool:
+    """Whether text names a folder as a whole path, not as part of a longer name."""
+    return re.search(r"(?<![%s/\\])%s(?![%s])" % (NAME, re.escape(root), NAME), text) is not None
+
+
 def outside_reference(kind: str, text: str, workspace: Path) -> bool:
     """An edit outside the workspace, or a command or tool input naming `..` or the matrix beyond it."""
     if kind == "edit":
         return workspace_path(text, workspace) is None
     for root in spellings(workspace):
         text = text.replace(root, "")
-    return bool(PARENT.search(text)) or any(root in text for root in spellings(workspace.parent.parent))
+    return bool(PARENT.search(text)) or any(names(text, root) for root in spellings(workspace.parent.parent))
+
+
+def outside_references(rows, workspace: Path) -> list[str]:
+    """Up to 20 logged actions, clipped, that edit outside the workspace or name `..` or the matrix beyond it."""
+    return [text[:240] for _, event in rows for kind, text in actions(event)
+            if outside_reference(kind, text, workspace)][:20]
 
 
 def input_usage(rows, boundary: int | None = None, *, main_loop: bool = False) -> dict | None:
@@ -133,8 +150,7 @@ def session_evidence(path: Path, workspace: Path, first_edit: dict | None = None
     evidence = {"events": len(rows), "commands": len(commands), "input_usage": input_usage(rows),
                 "helper_calls": sum("zagrosi_skills.py" in text for text in commands),
                 "code_edits": sum(kind == "edit" and code_edit(text, workspace) for _, kind, text in started),
-                "outside_references": [text[:240] for _, kind, text in started
-                                       if outside_reference(kind, text, workspace)][:20]}
+                "outside_references": outside_references(rows, workspace)}
     if first_edit is None:
         return evidence
     boundary, source = first_edit.get("event_bytes"), "poll"

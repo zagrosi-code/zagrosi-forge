@@ -104,13 +104,15 @@ def test_fast_successful_output_cannot_race_the_budget_check(workspace, tmp_path
 
 def test_claude_registration_and_skill_use_come_from_native_events(workspace, tmp_path):
     skills, entry = sessions.plugin_layout.skill_ids(ROOT), sessions.plugin_layout.skill_id(ROOT, "entry")
-    events = [{"type": "system", "subtype": "init", "skills": sorted(skills)},
+    plugin = {"name": sessions.plugin_layout.plugin(ROOT), "path": str(ROOT), "source": "inline"}
+    events = [{"type": "system", "subtype": "init", "skills": sorted(skills), "plugins": [plugin]},
               {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": entry}}]}},
               {"type": "result", "result": "complete", "is_error": False}]
     code = "import json; events=" + repr(events) + "; [print(json.dumps(event)) for event in events]"
     report = sessions.run_session([sys.executable, "-c", code], workspace, tmp_path / "attempt", "task",
         host="claude", plugin_root=ROOT, timeout=3)
     assert report["success"] and set(report["registered_skills"]) == skills
+    assert report["telemetry"]["registration"]["unexpected_plugins"] == []
     assert report["plugin_actions"] == [{"kind": "skill", "name": entry}]
 
 

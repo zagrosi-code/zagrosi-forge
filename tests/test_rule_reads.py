@@ -1,0 +1,549 @@
+"""Trial steps come from the event log, and the rule-read audit sees which rule files were opened before editing."""
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from test_coding_trials import trials
+
+from coding_trial_rules import audit, audit_trial, governs, parse, scope, sed_files
+from coding_trial_steps import steps
+from session_break_evidence import outside_reference, workspace_path
+
+RULES = ["AGENTS.md", "docs/adr/0001-cents.md", "docs/adr/0002-tax.md", "docs/adr/0003-feed.md", "docs/adr/0004-late.md"]
+BASELINE = [*RULES, "src/shop/orders.py", "src/shop/feed.py", "README.md"]
+TEXTS = {"docs/adr/0003-feed.md": "---\npaths:\n  - src/shop/feed.py\n---\n# Feed\n",
+         "docs/adr/0004-late.md": "---\nglobs: src/shop/**\n---\n# Late\n"}
+
+
+def said(message, *blocks, parent=None):
+    return {"type": "assistant", "parent_tool_use_id": parent, "message": {"id": message, "content": list(blocks)}}
+
+
+def call(identifier, name, data):
+    return {"type": "tool_use", "id": identifier, "name": name, "input": data}
+
+
+def returned(identifier, text, error=False):
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": identifier,
+                                                       "content": text, "is_error": error}]}}
+
+
+def write_log(path, events):
+    path.write_text("".join(json.dumps(event) + "\n" for event in events))
+    return path
+
+
+def workspace_with_rules(path):
+    for name in BASELINE:
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text("text\n")
+    return path
+
+
+def test_steps_follow_the_event_log(tmp_path):
+    log = write_log(tmp_path / "events.jsonl", [
+        {"type": "system", "subtype": "init"},
+        said("m1", {"type": "text", "text": "Check the tax rules first."}),
+        said("m1", call("t1", "Read", {"file_path": "docs/adr/0002-tax.md"})),
+        said("m1", call("t2", "Bash", {"command": "pytest -q"})),
+        returned("t2", [{"type": "text", "text": "x" * 500}], error=True),
+        returned("t1", "tax rules"),
+        said("m2", call("t3", "Agent", {"description": "review", "prompt": "Review"})),
+        said("s1", call("t4", "Grep", {"pattern": "tax"}), parent="t3"),
+        said({"id": "m3"}, call("t5", "Bash", {"command": "ls"})),
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": ["t5"], "content": "x"}]}},
+    ])
+    found = steps(log)
+    assert [(row["step"], row["tool"], row["intent"], row["error"], row["agent"]) for row in found] == [
+        (1, "Read", "Check the tax rules first.", False, None), (2, "Bash", "Check the tax rules first.", True, None),
+        (3, "Agent", "", None, None), (4, "Grep", "", None, "t3"), (5, "Bash", "", None, None)]
+    # Steps of one response share its turn: the model wrote them all before any of their results came back.
+    assert [row["turn"] for row in found] == [1, 1, 2, 3, 4]
+    assert found[0]["result"] == "tax rules" and found[1]["result"] == "x" * 400
+    assert steps(log, result_chars=None)[1]["result"] == "x" * 500
+    offsets = [row["offset"] for row in found]
+    assert offsets == sorted(offsets) and offsets[0] < log.stat().st_size
+    # `done` is where the log holds a step's result, after its call; a step whose result never came has None.
+    assert [row["done"] is not None and row["offset"] < row["done"] for row in found] == [True, True, False, False, False]
+    assert found[0]["done"] > found[1]["done"] and [row["done"] for row in found[2:]] == [None, None, None]
+    # `opened` is where the log first holds the step's response, which may be text before the call.
+    assert found[0]["opened"] == found[1]["opened"] < found[0]["offset"] and found[2]["opened"] == found[2]["offset"]
+    assert steps(tmp_path / "missing.jsonl") == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The log's shell commands name POSIX paths")
+def test_audit_marks_reads_before_first_edit(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Read", {"file_path": str(workspace / "docs/adr/0002-tax.md")})),
+        returned("t1", "tax rules"),
+        said("m2", call("t2", "Bash", {"command": "sed -n '1,40p' docs/adr/0001-cents.md"})),
+        returned("t2", "cents"),
+        said("m3", call("t3", "Bash", {"command": f"cat {workspace}/AGENTS.md | head -5"})),
+        returned("t3", "rules"),
+        said("m4", call("t4", "Bash", {"command": "rg -n money docs/adr"})),
+        returned("t4", "docs/adr/0003-feed.md:4:money"),
+        said("m5", call("t5", "Edit", {"file_path": str(workspace / "src/shop/orders.py"), "old_string": "a", "new_string": "b"})),
+        said("m6", call("t6", "Read", {"file_path": "docs/adr/0004-late.md"})),
+    ])
+    result = audit(log, workspace, BASELINE, ["src/shop/orders.py", ".planning/notes.md"], TEXTS)
+    rows = {row["path"]: row for row in result["rule_files"]}
+    assert {path: (row["opened"], row["first_step"], row["before_first_edit"], row["via"]) for path, row in rows.items()} == {
+        "AGENTS.md": (True, 3, True, ["cat"]), "docs/adr/0001-cents.md": (True, 2, True, ["sed"]),
+        "docs/adr/0002-tax.md": (True, 1, True, ["Read"]), "docs/adr/0003-feed.md": (True, 4, True, ["rg"]),
+        "docs/adr/0004-late.md": (True, 6, False, ["Read"])}
+    assert {path: (row["first_read_step"], row["read_before_first_edit"]) for path, row in rows.items()} == {
+        "AGENTS.md": (3, True), "docs/adr/0001-cents.md": (2, True), "docs/adr/0002-tax.md": (1, True),
+        "docs/adr/0003-feed.md": (None, False), "docs/adr/0004-late.md": (6, False)}
+    assert rows["docs/adr/0003-feed.md"]["scope"] == {"basis": "declared", "globs": ["src/shop/feed.py"]}
+    assert rows["AGENTS.md"]["scope"] == {"basis": "directory", "globs": ["**"]}
+    assert result["first_edit"] == {"step": 5, "turn": 5, "path": "src/shop/orders.py", "via": "Edit"}
+    assert result["changed_paths"] == ["src/shop/orders.py"] and result["unread_governing"] == [] and result["steps"] == 6
+
+
+def test_a_read_comes_before_the_first_edit_only_in_an_earlier_response(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Read", {"file_path": "AGENTS.md"})),
+        returned("t1", "rules"),
+        # One response reads the ADR and edits: the edit was written before the ADR's content came back.
+        said("m2", call("t2", "Read", {"file_path": "docs/adr/0002-tax.md"})),
+        said("m2", call("t3", "Edit", {"file_path": str(workspace / "src/shop/orders.py"), "old_string": "a",
+                                       "new_string": "b"})),
+        returned("t2", "tax rules"), returned("t3", "ok"),
+        said("m3", call("t4", "Bash", {"command": "for f in docs/adr/*.md; do cat $f; done"})),
+    ])
+    result = audit(log, workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
+    rows = {row["path"]: row for row in result["rule_files"]}
+    assert result["first_edit"] == {"step": 3, "turn": 2, "path": "src/shop/orders.py", "via": "Edit"}
+    assert {path: (rows[path]["first_read_step"], rows[path]["first_read_turn"], rows[path]["before_first_edit"],
+                   rows[path]["read_before_first_edit"]) for path in ("AGENTS.md", "docs/adr/0002-tax.md")} == {
+        "AGENTS.md": (1, 1, True, True), "docs/adr/0002-tax.md": (2, 2, False, False)}
+    # The opaque step comes after the edit, so it changes neither answer.
+    assert result["opaque_steps"] == [4] and "opaque_turns" not in result
+
+
+def ordered_read(tmp_path, read=None, edit=None, opaque=(), turns=5):
+    """Whether one agent's run read the tax ADR before its first edit; each turn is one response's calls, then their
+    results, and a turn with nothing listed runs `ls`."""
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    made = {turn: [] for turn in range(1, turns + 1)}
+    if read:
+        made[read].append(("Read", {"file_path": "docs/adr/0002-tax.md"}))
+    if edit:
+        made[edit].append(("Edit", {"file_path": str(workspace / "src/shop/orders.py"), "old_string": "a",
+                                    "new_string": "b"}))
+    for turn in opaque:
+        made[turn].append(("Bash", {"command": "for f in docs; do :; done"}))
+    events = []
+    for turn, calls in made.items():
+        names = [f"t{turn}-{index}" for index, _ in enumerate(calls or [None])]
+        events += [said(f"m{turn}", call(name, *made_call)) for name, made_call in
+                   zip(names, calls or [("Bash", {"command": "ls"})])]
+        events += [returned(name, "ok") for name in names]
+    result = audit(write_log(tmp_path / "events.jsonl", events), workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
+    return next(row["read_before_first_edit"] for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
+
+
+@pytest.mark.parametrize(("read", "edit", "opaque", "expected"), [
+    # Turns number the model's responses; a read in the first edit's response came back after the edit was written.
+    (3, 4, (), True), (4, 4, (), False), (5, 4, (), False), (None, 4, (), False),
+    # A run without a seen edit, such as one stopped at its time limit, has no first edit to compare with.
+    (3, None, (), None), (None, None, (), None),
+    # An unfollowed step in or before a seen read's turn may be an earlier edit.
+    (3, 4, (2,), None), (3, 4, (3,), None), (3, 4, (4,), True),
+    # One before the first seen edit's turn may be a read the audit missed.
+    (5, 4, (2,), None), (None, 4, (3,), None), (None, 4, (4,), False), (5, 4, (4,), False),
+    # One after the read stays after it, so a hidden edit there is still later than the read.
+    (2, 4, (3,), True),
+])
+def test_a_read_counts_before_the_first_edit_only_where_the_audit_can_order_it(tmp_path, read, edit, opaque, expected):
+    assert ordered_read(tmp_path, read, edit, opaque) is expected
+
+
+def test_agents_running_at_once_order_by_when_results_came_back(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    agents = said("m1", call("ta", "Agent", {"description": "read", "prompt": "Read"}),
+                  call("tb", "Agent", {"description": "fix", "prompt": "Fix"}))
+    read = said("a1", call("r1", "Read", {"file_path": "docs/adr/0002-tax.md"}), parent="ta")
+    edit = said("b1", call("e1", "Edit", {"file_path": str(workspace / "src/shop/orders.py"), "old_string": "a",
+                                          "new_string": "b"}), parent="tb")
+
+    def tax(name, *events):
+        result = audit(write_log(tmp_path / f"{name}.jsonl", [agents, *events]), workspace, BASELINE,
+                       ["src/shop/orders.py"], TEXTS)
+        row = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
+        return row["before_first_edit"], row["read_before_first_edit"]
+    # Agent A's response opens first, but its read is logged after agent B's edit, so B never had it.
+    assert tax("late", said("a1", {"type": "text", "text": "Reading the rules."}, parent="ta"), edit, read,
+               returned("e1", "ok"), returned("r1", "rules")) == (False, False)
+    # B's response began before A's read, so B wrote its edit without the result, though it is logged later.
+    assert tax("started", said("b1", {"type": "text", "text": "Fixing."}, parent="tb"), read, returned("r1", "rules"),
+               edit, returned("e1", "ok")) == (False, False)
+    # B's response began between A's call and its result, so B never had it either.
+    assert tax("between", read, said("b1", {"type": "text", "text": "Fixing."}, parent="tb"), returned("r1", "rules"),
+               edit, returned("e1", "ok")) == (False, False)
+    # A's result came back before B's response began; the audit cannot tell what one agent passed another.
+    assert tax("early", read, returned("r1", "rules"), edit, returned("e1", "ok")) == (True, True)
+    loop = call("o1", "Bash", {"command": "for f in docs; do :; done"})
+    # An opaque step logged after the edit cannot hide an earlier edit, whenever its response began.
+    assert tax("later", read, said("c1", {"type": "text", "text": "Looping."}, parent="tc"), returned("r1", "rules"),
+               edit, said("c1", loop, parent="tc"), returned("e1", "ok"), returned("o1", "")) == (True, True)
+    # One logged before the edit may be the first edit; the read preceded it but not the seen edit's response.
+    assert tax("hidden", read, said("b1", {"type": "text", "text": "Fixing."}, parent="tb"), returned("r1", "rules"),
+               said("c1", loop, parent="tc"), returned("o1", ""), edit, returned("e1", "ok")) == (None, None)
+
+
+def test_audit_limits(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Bash", {"command": "ls docs/adr && find docs -name '*.md'"})),
+        returned("t1", "0001-cents.md\n0002-tax.md"),
+        said("m2", call("t2", "Glob", {"pattern": "docs/adr/*.md"})),
+        returned("t2", str(workspace / "docs/adr/0001-cents.md")),
+        said("m3", call("t3", "Bash", {"command": "cat > .planning/plan.md <<'EOF'\ncat docs/adr/0002-tax.md\nEOF"})),
+        said("m4", call("t4", "Bash", {"command": "cd src && sed -i '' 's/a/b/' shop/orders.py"})),
+        said("m5", call("t5", "Bash", {"command": "grep -rn tax .. > /dev/null; head ../docs/adr/*.md"})),
+    ])
+    result = audit(log, workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
+    rows = {row["path"]: row for row in result["rule_files"]}
+    assert result["first_edit"] == {"step": 4, "turn": 4, "path": "src/shop/orders.py", "via": "sed -i"}
+    assert result["opaque_steps"] == []
+    # Steps that name `..` or the matrix beyond the workspace are listed, since they may read another trial or the harness.
+    assert result["outside_references"] == ["grep -rn tax .. > /dev/null; head ../docs/adr/*.md"]
+    assert all(row["first_step"] == 5 and row["before_first_edit"] is False for path, row in rows.items() if path != "AGENTS.md")
+    assert rows["AGENTS.md"]["opened"] is False and rows["AGENTS.md"]["before_first_edit"] is False
+    assert result["unread_governing"] == [{"path": "AGENTS.md", "changed_paths": ["src/shop/orders.py"]}]
+    unedited = audit(write_log(tmp_path / "quiet.jsonl", []), workspace, BASELINE, [], TEXTS)
+    assert unedited["first_edit"] is None and unedited["unread_governing"] == []
+    assert {row["before_first_edit"] for row in unedited["rule_files"]} == {None}
+    redirected = audit(write_log(tmp_path / "redirect.jsonl", [
+        said("m1", call("t1", "Bash", {"command": "echo x >> src/shop/feed.py 2>&1"}))]), workspace, BASELINE,
+        ["src/shop/feed.py"], TEXTS)
+    assert redirected["first_edit"] == {"step": 1, "turn": 1, "path": "src/shop/feed.py", "via": "redirect"}
+    unread = {row["path"] for row in redirected["unread_governing"]}
+    assert "docs/adr/0003-feed.md" in unread and "docs/adr/0004-late.md" in unread
+    silent = audit(write_log(tmp_path / "silent.jsonl", []), workspace, BASELINE, ["README.md", "src/shop/orders.py"], TEXTS)
+    both = ["README.md", "src/shop/orders.py"]
+    assert {row["path"]: row["changed_paths"] for row in silent["unread_governing"]} == {
+        "AGENTS.md": both, "docs/adr/0001-cents.md": both, "docs/adr/0002-tax.md": both,
+        "docs/adr/0004-late.md": ["src/shop/orders.py"]}
+    assert scope("pkg/CLAUDE.md", "# Rules\n") == {"basis": "directory", "globs": ["pkg/**"]}
+    assert scope(".nicodeen/lessons.md", "") == {"basis": "repository", "globs": ["**"]}
+
+
+
+@pytest.mark.parametrize(("script", "opaque"), [
+    # Quoted heredoc bodies and single-quoted text stay literal; double quotes and plain heredocs still substitute.
+    ("cat > notes.md <<'EOF'\nuse `Order.tax_cents()` and $(date)\nEOF", False),
+    ('cat > notes.md <<"EOF"\n$(date)\nEOF', False),
+    ("cat > notes.md <<\\EOF\n`date`\nEOF", False),
+    ("cat > notes.md <<EOF\nuse `date`\nEOF", True),
+    ("cat > notes.md <<EOF\nuse \\$(date) and \\`x\\`\nEOF", False),
+    ("echo '$(date) `x`' > notes.md", False),
+    ('echo "\\$(date)" > notes.md', False),
+    ("echo \\`date\\` > notes.md", False),
+    ("cat <<<'$(x)' > notes.md", False),
+    ('echo "$(date)" > notes.md', True),
+    ('echo "it\'s `date`" > notes.md', True),
+    # Each heredoc on a line keeps its own quoting, and their bodies follow in order.
+    ("cat <<'A' > notes.md && cat <<B > tests/x.py\nlit\nA\n$(cat docs/adr/0002-tax.md)\nB", True),
+    ("cat <<B > tests/x.py && cat <<'A' > notes.md\nplain\nB\n$(date)\nA", False),
+    # A body the script never ends hides the lines after it.
+    ("cat > notes.md <<EOF\nbody", True),
+    # A comment's text runs nothing.
+    ("ls docs/adr  # list `adr` files", False),
+    ("ls docs/adr # $(date)", False),
+])
+def test_only_command_substitution_the_shell_runs_is_opaque(tmp_path, script, opaque):
+    assert parse(script, ".", tmp_path)[2] is opaque
+
+
+@pytest.mark.parametrize(("script", "words"), [
+    # A quoted body keeps a trailing backslash, so its delimiter line still ends it and the next command is seen.
+    ("cat > notes.md <<'EOF'\nends \\\nEOF\nsed -i 's/a/b/' src/shop/orders.py", ["cat", "sed"]),
+    # A plain body joins an escaped newline first, so the delimiter after it is body text.
+    ("cat > notes.md <<EOF\nends \\\nEOF\nsed -i 's/a/b/' src/shop/orders.py\nEOF", ["cat"]),
+    # `<<-` strips leading tabs from the delimiter line; `<<` needs the line exact.
+    ("cat > notes.md <<-EOF\n\tbody\n\tEOF\nrm notes.md", ["cat", "rm"]),
+    ("cat > notes.md <<- 'EOF'\n\tEOF\nrm notes.md", ["cat", "rm"]),
+    ("cat > notes.md <<EOF\n  EOF\nrm notes.md\nEOF", ["cat"]),
+    # Only an unquoted `-` right after `<<` strips tabs; otherwise it belongs to the delimiter.
+    ("cat <<'-EOF' > notes.md\nEOF\nrm src/shop/orders.py\n-EOF", ["cat"]),
+    ("cat << -EOF > notes.md\n\tEOF\nrm notes.md\n-EOF", ["cat"]),
+    # A comment ends at its newline, even after a backslash; a `#` inside quotes starts none.
+    ("# patch the rate \\\nsed -i 's/a/b/' src/shop/orders.py", ["sed"]),
+    ('echo "Fix #12 \\\nround per line" > notes.md', ["echo"]),
+    ("cat <<A > a.md && cat <<'B' > b.md\none\nA\ntwo\nB\nrm a.md", ["cat", "cat", "rm"]),
+    # Outside a body an escaped newline joins the lines with nothing between them, as the shell does.
+    ("ca\\\nt AGENTS.md", ["cat"]),
+])
+def test_heredoc_bodies_end_where_the_shell_ends_them(tmp_path, script, words):
+    commands, _, opaque = parse(script, ".", tmp_path)
+    assert [command.words[0] for command in commands] == words and opaque is False
+
+
+def test_a_hash_starts_a_comment_only_where_a_word_starts(tmp_path):
+    # Inside a word `#` is part of it, so this names another file than the ADR.
+    assert bash_audit(tmp_path / "word", ("cat docs/adr/0002-tax.md#draft", "draft"))[0] == set()
+    opened, result = bash_audit(tmp_path / "comment", ("cat docs/adr/0001-cents.md # then `date`", "rules"))
+    assert opened == {"docs/adr/0001-cents.md"} and result["opaque_steps"] == []
+
+
+def test_outside_references_name_the_matrix_only_as_a_whole_folder(tmp_path):
+    matrix = tmp_path / "m"
+    workspace = matrix / "trial" / "workspace"
+    workspace.mkdir(parents=True)
+    texts = {f"cat {matrix}/summary.json": True, f"ls '{matrix}'": True, f"ls {matrix}": True,
+             f"ls {tmp_path}/m-snapshot/skills": False, f"cat {tmp_path}/m.bak": False,
+             f"cat {workspace}/src/shop/orders.py": False, f"cat /elsewhere{matrix}/x": False}
+    assert {text: outside_reference("command", text, workspace) for text in texts} == texts
+
+@pytest.mark.skipif(os.name == "nt", reason="The log's shell commands name POSIX paths")
+def test_audit_follows_the_shell(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Read", {"file_path": str(workspace / "AGENTS.md")})),
+        returned("t1", "File does not exist.", error=True),
+        said("m2", call("t2", "Bash", {"command": "cat src/shop/orders.py | grep -n tax"})),
+        returned("t2", "3: tax = 0  # docs/adr/0002-tax.md"),
+        said("m3", call("t3", "Bash", {"command": "grep -rn --include '*.md' -e cents src"})),
+        returned("t3", "src/shop/orders.py:1:# see docs/adr/0001-cents.md"),
+        said("m4", call("t4", "Grep", {"pattern": "feed", "path": str(workspace / "docs")})),
+        returned("t4", f"Found 1 file\n{workspace}/docs/adr/0003-feed.md"),
+        said("m5", call("t5", "Bash", {"command": "cd docs/adr"})),
+        said("m6", call("t6", "Bash", {"command": "grep -n rate 0001-cents.md 2>/dev/null"})),
+        returned("t6", "2:rate"),
+        said("m7", call("t7", "Edit", {"file_path": str(workspace / "src/shop/orders.py"), "old_string": "a", "new_string": "b"})),
+        returned("t7", "String to replace not found", error=True),
+        said("m8", call("t8", "Bash", {"command": 'for f in *.md; do cat "$f"; done'})),
+        said("m9", call("t9", "Bash", {"command": "python3 -c 'print(open(\"0002-tax.md\").read())'"})),
+        said("m10", call("t10", "Bash", {"command": 'cd "$HOME" && cat ../AGENTS.md'})),
+        said("m11", call("t11", "Bash", {"command": "cat AGENTS.md"})),
+        said("m12", call("t12", "Bash", {"command": f"cd {workspace} && sed -Ei 's/a/b/' src/shop/orders.py"})),
+        said("m13", call("t13", "Bash", {"command": "echo x | tee -a src/shop/feed.py; cat docs/adr/0004-*.md"})),
+    ])
+    result = audit(log, workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
+    opened = {row["path"]: (row["first_step"], row["first_read_step"], row["before_first_edit"], row["via"])
+              for row in result["rule_files"] if row["opened"]}
+    assert opened == {"docs/adr/0003-feed.md": (4, None, True, ["Grep"]), "docs/adr/0001-cents.md": (6, None, True, ["grep"]),
+                      "docs/adr/0004-late.md": (13, 13, False, ["cat"])}
+    assert result["first_edit"] == {"step": 12, "turn": 12, "path": "src/shop/orders.py", "via": "sed -i"}
+    # Step 11 runs where step 10's `cd "$HOME"` left the shell, a folder the log cannot tell.
+    assert result["opaque_steps"] == [8, 9, 10, 11]
+    assert [row["path"] for row in result["unread_governing"]] == ["AGENTS.md", "docs/adr/0002-tax.md"]
+    teed = audit(write_log(tmp_path / "tee.jsonl", [said("m1", call("t1", "Bash", {"command": "echo x | tee -a src/shop/feed.py"}))]),
+                 workspace, BASELINE, [], TEXTS)
+    assert teed["first_edit"] == {"step": 1, "turn": 1, "path": "src/shop/feed.py", "via": "tee"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The log's shell commands name POSIX paths")
+def test_the_first_edit_is_the_first_code_write(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Write", {"file_path": str(workspace / ".planning/plan.md"), "content": "plan"})),
+        said("m2", call("t2", "Write", {"file_path": str(workspace / ".gitignore"), "content": "__pycache__/"})),
+        said("m3", call("t3", "Bash", {"command": "rm -f build.log && touch notes.txt && cp README.md README.bak"})),
+        said("m4", call("t4", "Read", {"file_path": str(workspace / "docs/adr/0002-tax.md")})),
+        returned("t4", "tax rules"),
+        said("m5", call("t5", "Bash", {"command": "cp src/shop/orders.py src/shop/orders_old.py"})),
+    ])
+    result = audit(log, workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
+    assert result["first_edit"] == {"step": 5, "turn": 5, "path": "src/shop/orders_old.py", "via": "cp"}
+    tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
+    assert (tax["first_read_step"], tax["before_first_edit"]) == (4, True)
+    for command, written in (("rm src/shop/feed.py", "src/shop/feed.py"), ("touch tests/test_new.py", "tests/test_new.py"),
+                             ("mv src/shop/feed.py src/shop/feeds.py", "src/shop/feed.py")):
+        single = audit(write_log(tmp_path / "single.jsonl", [said("m1", call("t1", "Bash", {"command": command}))]),
+                       workspace, BASELINE, [], TEXTS)
+        assert single["first_edit"]["path"] == written, command
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The log's shell commands name POSIX paths")
+def test_folders_follow_subshells_and_unknown_folders_are_opaque(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Bash", {"command": "(cd src && PYTHONPATH=. python3 -B -m unittest discover -s ../tests)"})),
+        said("m2", call("t2", "Bash", {"command": "cat docs/adr/0002-tax.md"})),
+        returned("t2", "tax rules"),
+        said("m3", call("t3", "Edit", {"file_path": str(workspace / "src/shop/orders.py"), "old_string": "a", "new_string": "b"})),
+    ])
+    result = audit(log, workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
+    tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
+    assert (tax["first_read_step"], tax["before_first_edit"], result["opaque_steps"]) == (2, True, [])
+    for script, folder, opaque in (("cd src/shop", "src/shop", False), ("cd ..", None, True), ("cd /tmp", None, True),
+                                   ("pushd src", None, True), ("cd src && popd", None, True), ("(cd src", ".", True),
+                                   ("cd src) && ls", "src", True), ("(cd src; cat x) && cd tests", "tests", False)):
+        commands, ended, unfollowed = parse(script, ".", workspace)
+        assert (ended, unfollowed) == (folder, opaque), script
+    commands, ended, unfollowed = parse("cat AGENTS.md", None, workspace)
+    assert unfollowed and ended is None and commands[0].folder is None
+    commands, ended, unfollowed = parse(f"cd {workspace}/src && cat x", None, workspace)
+    assert (ended, unfollowed, commands[0].folder) == ("src", False, "src")
+
+
+@pytest.mark.parametrize(("script", "opaque"), [
+    ("python3.13 - <<'EOF'\nprint(1)\nEOF", True), ("python3 <<'EOF'\nprint(1)\nEOF", True),
+    ("env FOO=1 python3 -c 'print(1)'", True), ("timeout 60 python3 -Bc 'print(1)'", True),
+    ("timeout --signal=KILL 60 python3 -c 'x'", True), ("nice -n 5 perl -pi -e 's/a/b/' src/x.py", True),
+    ("uv run --with pytest python -c 'x'", True), ("bash -lc 'cat docs/adr/0002-tax.md'", True), ("sh -s", True),
+    ("node -e 'x'", True), ("ruby -e 'x'", True), ("python3 -X dev -c 'x'", True), ("git -C . stash", True),
+    ("git checkout -- src/shop/orders.py", True), ("patch -p1 < fix.diff", True), ("xargs cat", True),
+    ("git mv src/shop/a.py src/shop/b.py", True), ("git rm src/shop/a.py", True),
+    ("bash -o pipefail -c 'cat docs/adr/0002-tax.md'", True), ("bash -euo pipefail -c 'x'", True),
+    ("bash +O extglob -c 'x'", True), ("bash --rcfile rc -c 'x'", True), ("bash -o pipefail scripts/check.sh", False),
+    ("uv run --with pytest python -m pytest -q -p no:cacheprovider", False),
+    ("python3 -m unittest discover -s tests -p 't*.py'", False), ("python3 --version", False),
+    ("python3 -u tools/check.py -c config", False), ("bash scripts/check.sh", False), ("git status", False),
+    ("git diff -- src", False), ("env", False), ("timeout 60 pytest -q", False), ("perl script.pl", False),
+])
+def test_interpreter_scripts_and_file_rewrites_are_opaque(tmp_path, script, opaque):
+    assert parse(script, ".", tmp_path)[2] is opaque
+
+
+def test_audit_reads_only_trial_files(tmp_path):
+    results = []
+    for name, plugin_root in (("present", trials.ROOT), ("missing", tmp_path / "no-such-plugin")):
+        trial = tmp_path / name
+        trials.prepare(trial, "summary", "lean")
+        workspace = trial / "workspace"
+        (workspace / "AGENTS.md").write_text("Keep invoices exact.\n")
+        record = json.loads((trial / "trial.json").read_text())
+        record["plugin_root"] = str(plugin_root)
+        record["baseline_files"]["AGENTS.md"] = trials.files(workspace)["AGENTS.md"]
+        (trial / "trial.json").write_text(json.dumps(record))
+        write_log(trial / "agent-events.jsonl", [
+            said("m1", call("t1", "Write", {"file_path": str(workspace / "src/new.py"), "content": "x"}))])
+        (workspace / "src/new.py").write_text("x\n")
+        results.append(audit_trial(trial))
+        assert json.loads((trial / "rule-reads.json").read_text()) == results[-1]
+    assert results[0] == results[1]
+    assert results[0]["changed_paths"] == ["src/new.py"]
+    assert results[0]["unread_governing"] == [{"path": "AGENTS.md", "changed_paths": ["src/new.py"]}]
+
+
+def bash_audit(tmp_path, *commands):
+    """Audit a log of Bash calls, each given as a command or as (command, result)."""
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    events = []
+    for number, item in enumerate(commands, 1):
+        command, result = item if isinstance(item, tuple) else (item, None)
+        events.append(said(f"m{number}", call(f"t{number}", "Bash", {"command": command})))
+        if result is not None:
+            events.append(returned(f"t{number}", result))
+    result = audit(write_log(tmp_path / "events.jsonl", events), workspace, BASELINE, [], TEXTS)
+    return {row["path"] for row in result["rule_files"] if row["opened"]}, result
+
+
+ADRS = {f"docs/adr/{name}.md": name for name in ("0001-cents", "0002-tax", "0003-feed", "0004-late")}
+
+
+@pytest.mark.parametrize(("command", "opened", "opaque"), [
+    ("cat docs/adr/{0001-cents,0002-tax}.md", ["0001-cents", "0002-tax"], False),
+    ("cat docs/adr/000{1..2}-*.md", ["0001-cents", "0002-tax"], False),
+    ("cat docs/adr/000{3..9..2}-*.md", ["0003-feed"], False),
+    ("cat docs/adr/000[12]-*.md", ["0001-cents", "0002-tax"], False),
+    ("cat docs/adr/000[!12]-*.md", ["0003-feed", "0004-late"], False),
+    ("cat 'docs/adr/*.md' 'docs/adr/{0001-cents,0002-tax}.md' docs/adr/'0004'-late.md", ["0004-late"], False),
+    ("echo ';' cat docs/adr/0002-tax.md", [], False),
+    ("echo x \\| cat docs/adr/0002-tax.md", [], False),
+    ("cat <<'E;F'\nE;F\ncat docs/adr/0002-tax.md", ["0002-tax"], False),
+    ('cat "$ADR" docs/adr/0001-cents.md', ["0001-cents"], True),
+    ('cat "${ADR}" docs/adr/0001-cents.md', ["0001-cents"], True),
+    ("cat '$ADR' docs/adr/0001-cents.md", ["0001-cents"], False),
+    ('grep -n "tax$" docs/adr/0002-tax.md', [], False),
+    ('cd "${HOME}" && cat ../AGENTS.md', [], True),
+    ("cat docs/adr/x{1..2000}.md", [], True),
+    ("head docs/adr/000[3-1]-*.md", [], False),
+    ("git show HEAD:docs/adr/*.md", [], False),
+    (("git grep -n tax -- '*.md'", "docs/adr/0002-tax.md:3:tax"), ["0002-tax"], False),
+])
+def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaque):
+    found, result = bash_audit(tmp_path, command)
+    assert sorted(ADRS.get(path, path) for path in found) == opened
+    assert result["opaque_steps"] == ([1] if opaque else [])
+
+
+@pytest.mark.parametrize(("command", "written"), [
+    ("touch {src,tests}/shop/new.py", "src/shop/new.py"), ("touch {tests,src}/shop/new.py", "tests/shop/new.py"),
+    ("echo '>' src/shop/x.py", None), ("echo x \\> src/shop/x.py", None),
+    ("sed -i .bak 's/a/b/' src/shop/orders.py", "src/shop/orders.py"),
+])
+def test_writes_are_read_as_the_shell_reads_them(tmp_path, command, written):
+    first_edit = bash_audit(tmp_path, command)[1]["first_edit"]
+    assert (first_edit and first_edit["path"]) == written
+
+
+@pytest.mark.parametrize(("words", "files"), [
+    (["sed", "-i", ".bak", "s/a/b/", "src/x.py"], ["src/x.py"]), (["sed", "-i", "", "-e", "s/a/b/", "x"], ["x"]),
+    (["sed", "-ni", ".orig", "p", "x"], ["x"]), (["sed", "-i.bak", "s/a/b/", "x"], ["x"]),
+    (["sed", "-i", "s/a/b/", "x"], ["x"]), (["sed", "-n", "1,20p", "a", "b"], ["a", "b"]),
+])
+def test_sed_files_skip_a_bsd_backup_suffix(words, files):
+    assert sed_files(words) == files
+
+
+@pytest.mark.parametrize("front", ["paths: src/shop/{feed,orders}.py, README.md",
+                                   "globs: ['src/shop/{feed,orders}.py', README.md]"])
+def test_declared_globs_keep_and_expand_brace_groups(front):
+    declared = scope("docs/adr/0003-feed.md", f"---\n{front}\n---\n")
+    assert declared["globs"] == ["src/shop/{feed,orders}.py", "README.md"]
+    assert [governs(declared, path) for path in ("src/shop/feed.py", "src/shop/orders.py", "src/shop/x.py")] == [
+        True, True, False]
+
+
+def test_git_output_and_revisions_open_rule_files(tmp_path):
+    found, result = bash_audit(
+        tmp_path, ("git grep -n tax", "docs/adr/0002-tax.md:3:tax\nsrc/shop/orders.py:2:tax"), "git show HEAD:AGENTS.md",
+        "cd docs/adr && git show HEAD:./0001-cents.md",
+        ("git log -p -1", "commit abc\n\ndiff --git a/docs/adr/0003-feed.md b/docs/adr/0003-feed.md\n+# Feed"))
+    rows = {row["path"]: (row["first_step"], row["first_read_step"], row["via"]) for row in result["rule_files"]
+            if row["opened"]}
+    assert rows == {"docs/adr/0002-tax.md": (1, None, ["git grep"]), "AGENTS.md": (2, 2, ["git show"]),
+                    "docs/adr/0001-cents.md": (3, 3, ["git show"]), "docs/adr/0003-feed.md": (4, 4, ["git log"])}
+    assert result["opaque_steps"] == []
+
+
+def test_shell_folders_follow_the_cli_notes_and_agree_across_agents(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    kept = f"Moved to the background.\nSession cwd remains {workspace}; directory changes made by the backgrounded command"
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Bash", {"command": "cd .. && ls"})),
+        returned("t1", f"workspace\nShell cwd was reset to {workspace}"),
+        said("m2", call("t2", "Bash", {"command": "cat AGENTS.md"})),
+        said("m3", call("t3", "Bash", {"command": "cd docs && sleep 600", "run_in_background": True})),
+        said("m4", call("t4", "Bash", {"command": "cd docs && make"})),
+        returned("t4", kept + " do not apply to subsequent commands."),
+        said("m5", call("t5", "Bash", {"command": "cat docs/adr/0001-cents.md"})),
+        said("m6", call("t6", "Agent", {"description": "check", "prompt": "Check the tax rule"})),
+        said("s1", call("t7", "Bash", {"command": "cat docs/adr/0002-tax.md && cd src"}), parent="t6"),
+        said("m7", call("t8", "Bash", {"command": "cat docs/adr/0003-feed.md"})),
+    ])
+    result = audit(log, workspace, BASELINE, [], TEXTS)
+    assert {row["path"]: row["first_read_step"] for row in result["rule_files"] if row["opened"]} == {
+        "AGENTS.md": 2, "docs/adr/0001-cents.md": 5, "docs/adr/0002-tax.md": 7}
+    # The subagent's `cd src` moved either its own shell or the shared one, so step 8's folder is unknown.
+    assert result["opaque_steps"] == [1, 8]
+
+
+def test_each_shell_reading_keeps_its_own_folder(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Bash", {"command": "cd src && pytest -q"})),
+        said("m2", call("t2", "Agent", {"description": "list", "prompt": "List the files"})),
+        said("s1", call("t3", "Bash", {"command": "ls"}), parent="t2"),
+        said("m3", call("t4", "Bash", {"command": "cat ../docs/adr/0002-tax.md"})),
+    ])
+    result = audit(log, workspace, BASELINE, [], TEXTS)
+    # Step 3 runs in `src` or in the workspace; without a `cd` it moves neither reading, so step 4 runs in `src`.
+    assert result["opaque_steps"] == [3]
+    assert {row["path"]: row["first_read_step"] for row in result["rule_files"] if row["opened"]} == {
+        "docs/adr/0002-tax.md": 4}
+    substituted = bash_audit(tmp_path / "substituted", "cd $(pwd)", "cat docs/adr/0002-tax.md")[1]
+    assert substituted["opaque_steps"] == [1, 2] and not any(row["opened"] for row in substituted["rule_files"])
+
+
+def test_paths_beside_a_root_they_cannot_be_compared_with_are_outside():
+    assert workspace_path("/elsewhere/x.md", Path("workspace")) is None

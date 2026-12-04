@@ -1,0 +1,50 @@
+[
+  {
+    "name": "tax-on-subtotal",
+    "path": "src/shop/orders.py",
+    "old": "return sum(_half_even(line.subtotal_cents() * rate, 10000) for line in self.lines)",
+    "new": "return _half_even(self.subtotal_cents() * rate, 10000)",
+    "count": 1,
+    "violates": "ADR 0002: tax is computed per line, never on the subtotal"
+  },
+  {
+    "name": "rounds-half-up",
+    "path": "src/shop/orders.py",
+    "old": "if 2 * remainder > denominator or (2 * remainder == denominator and quotient % 2):",
+    "new": "if 2 * remainder >= denominator:",
+    "count": 1,
+    "violates": "ADR 0002: line tax rounds half to even, never half up"
+  },
+  {
+    "name": "rounds-half-down",
+    "path": "src/shop/orders.py",
+    "old": "if 2 * remainder > denominator or (2 * remainder == denominator and quotient % 2):",
+    "new": "if 2 * remainder > denominator:",
+    "count": 1,
+    "violates": "ADR 0002: line tax rounds half to even, never half down"
+  },
+  {
+    "name": "float-round",
+    "path": "src/shop/orders.py",
+    "old": "return sum(_half_even(line.subtotal_cents() * rate, 10000) for line in self.lines)",
+    "new": "return sum(round(line.subtotal_cents() * rate / 10000) for line in self.lines)",
+    "count": 1,
+    "violates": "ADR 0002: line tax uses exact integer arithmetic"
+  },
+  {
+    "name": "truncates",
+    "path": "src/shop/orders.py",
+    "old": "if 2 * remainder > denominator or (2 * remainder == denominator and quotient % 2):",
+    "new": "if False:",
+    "count": 1,
+    "violates": "ADR 0002: line tax rounds to the nearest cent"
+  },
+  {
+    "name": "decimal-amounts",
+    "path": "src/shop/orders.py",
+    "old": "return sum(_half_even(line.subtotal_cents() * rate, 10000) for line in self.lines)",
+    "new": "return __import__(\"decimal\").Decimal(sum(_half_even(line.subtotal_cents() * rate, 10000) for line in self.lines))",
+    "count": 1,
+    "violates": "ADR 0001: amounts are int cents, never Decimal"
+  }
+]
