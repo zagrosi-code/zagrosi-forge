@@ -1451,16 +1451,49 @@ def abbreviation(prefix: str, names: Collection[str]) -> str | None:
     return prefix if prefix in names else matches[0] if len(matches) == 1 else None
 
 
+_CLASSES = {  # What each POSIX class matches in ASCII, as a bracket's body fnmatch reads, with no `/`, `\` or
+    # `:`, which no file name holds and Windows paths split at.
+    "alpha": "a-zA-Z", "upper": "A-Z", "lower": "a-z", "digit": "0-9", "xdigit": "0-9A-Fa-f", "alnum": "0-9A-Za-z",
+    "word": "0-9A-Za-z_", "punct": '"-.;-@[-`{-~!', "graph": '"-~!', "print": " -~", "space": " \t\n\v\f\r",
+    "blank": " \t", "cntrl": "\x01-\x1f\x7f"}
+_LOCALE = "\x80-" + chr(0x10FFFF)  # What a locale may add past ASCII.
+_ANY = "\x01-" + chr(0x10FFFF)
+_BRACKET = re.compile(r"\[([!^]?)(\]?(?:\[(?::[^:\]\0]*:|=[^=\]\0]*=|\.[^.\]\0]*\.)\]|[^\]\0])*)\]")
+_BRACKET_ITEM = re.compile(r"\[(?::([^:\]]*):|=([^=\]]*)=|\.([^.\]]*)\.)\]|(.)", re.DOTALL)
+
+
+def _bash_brackets(pattern: str) -> str:
+    """A bash glob's bracket expressions as fnmatch reads them: one negated with `^` as with `!`, and a POSIX
+    class, equivalence class or collating symbol as the characters it may match, ASCII ones exactly and, outside a
+    negated bracket, any past ASCII a locale may add, so the guard matches at least what bash matches."""
+    out, index = [], 0
+    while index < len(pattern):
+        if not (found := _BRACKET.match(pattern, index)):
+            out.append(pattern[index])
+            index += 1
+            continue
+        negated, body = bool(found[1]), ""
+        for item in _BRACKET_ITEM.finditer(found[2]):
+            name, same, symbol, char = item.groups()
+            if char is not None:
+                body += char
+            elif name in _CLASSES:
+                body += _CLASSES[name] + ("" if negated or name in ("digit", "xdigit") else _LOCALE)
+            elif name is None and len(text := same if same is not None else symbol) == 1 and text not in "/\\:":
+                body += text + ("" if negated else _LOCALE)
+            elif not negated:  # An unknown class or a named symbol may match anything.
+                body += _ANY
+        out.append(f"[{'!' if negated else ''}{body}]" if body else "?")  # Excluding nothing matches anything.
+        index = found.end()
+    return "".join(out)
+
+
 def _dot_parts(part: str) -> list[str]:
     """The names `.` and `..` a glob part matches in bash before 5.2, where later versions skip them: those it
-    matches when it starts with a literal dot, as `.*`, `.?` and `.[.]` do. A bracket holding a class fnmatch
-    doesn't read, such as `[[:punct:]]`, may match either."""
+    matches when it starts with a literal dot, as `.*`, `.?` and `.[.]` do."""
     if not part.startswith(".") or not any(char in part for char in "*?["):
         return []
-    if re.search(r"\[\[[:=.]", part):
-        return [".", ".."]
-    readable = re.sub(r"\[\^", "[!", part)  # Bash also negates a bracket with `^`.
-    return [name for name in (".", "..") if fnmatch.fnmatchcase(name, readable)]
+    return [name for name in (".", "..") if fnmatch.fnmatchcase(name, part)]
 
 
 def _shell_glob(pattern: str, root_dir: str | None = None) -> Iterator[str]:
@@ -2087,7 +2120,8 @@ class ShellReader:
                            for text, pattern, wild in results for piece, piece_pattern, piece_wild in pieces]
                 if len(results) > CANDIDATES:
                     return None
-            found.extend(results)
+            found.extend((text, _bash_brackets(pattern), wild) if dialect == "posix" else (text, pattern, wild)
+                         for text, pattern, wild in results)
             if len(found) > CANDIDATES:
                 return None
         return found

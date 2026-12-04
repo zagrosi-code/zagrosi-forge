@@ -638,7 +638,10 @@ def test_delete_rule_denies_ansi_c_quotes_bash_and_zsh_read_differently(guard, t
 
 def test_delete_rule_passes_ansi_c_quotes_bash_and_zsh_read_alike(guard, tree):
     for command in (r"rm -rf $'build\tdir' $'a\\b' $'\'' $'\"\?\e\E'", r"rm -rf $'\x62uild'"):
-        assert guard.decide(bash(command, tree), tree) is None, command
+        assert guard.decide(bash(command, tree), tree, host="claude") is None, command
+    if os.name == "nt":  # Codex there also reads the call as PowerShell, where `$'\''` is `$` and quotes it can't know.
+        command = r"rm -rf $'build\tdir' $'a\\b' $'\'' $'\"\?\e\E'"
+        assert "delete-outside-project" in rules_of(denied(guard, tree, bash(command, tree), host="codex"))
 
 
 @pytest.mark.parametrize("shell", ["sh", "dash", "ash"])
@@ -656,9 +659,12 @@ def test_delete_rule_denies_ansi_c_quotes_in_scripts_a_sh_runs(guard, tree, shel
 
 def test_delete_rule_passes_ansi_c_quotes_shells_that_read_them_run(guard, tree):
     for shell in ("bash", "zsh", "ksh"):
-        assert guard.decide(bash(f"{shell} <<'EOF'\necho $'a\\' ; rm -rf ~ #'\nEOF", tree), tree) is None, shell
+        command = f"{shell} <<'EOF'\necho $'a\\' ; rm -rf ~ #'\nEOF"
+        assert guard.decide(bash(command, tree), tree, host="claude") is None, shell
+        if os.name == "nt":  # PowerShell, Codex's other reading there, runs the here-document's lines itself.
+            assert "delete-outside-project" in rules_of(denied(guard, tree, bash(command, tree), host="codex")), shell
     for script in ("""echo "$'a'" """, "echo $a 'b'"):
-        assert guard.decide(bash(f"sh <<'EOF'\n{script}\nEOF", tree), tree) is None, script
+        assert guard.decide(bash(f"sh <<'EOF'\n{script}\nEOF", tree), tree, host="claude") is None, script
 
 
 def test_delete_rule_denies_powershell_escapes_its_versions_read_differently(guard, tree):
@@ -710,6 +716,33 @@ def test_delete_rule_reads_dot_globs_old_bash_expands(guard, tree, command):
     """Bash before 5.2 matches `.` and `..` for a glob part that starts with a literal dot, as `.*` and `.?` do."""
     (tree.parent / "victim").mkdir()
     assert rules_of(denied(guard, tree, bash(command, tree))) == ["delete-outside-project"], command
+
+
+@pytest.mark.parametrize("glob", [".[[:alpha:]]nv", ".[^x]nv", ".[[=e=]]nv", ".[[.e.]]nv", ".[[:lower:][:digit:]]nv",
+                                  ".[![:digit:]]nv", ".[[:foo:]]nv"])
+def test_rules_read_bash_brackets_fnmatch_does_not(guard, tree, glob):
+    """Bash negates a bracket with `^` and reads POSIX classes, equivalence classes and collating symbols in it,
+    which fnmatch reads as plain characters."""
+    (tree / ".env").write_text("x")
+    assert rules_of(denied(guard, tree, bash(f"cat {glob}", tree), host="claude")) == ["secret-read"], glob
+    (tree / ".claude").mkdir(exist_ok=True)
+    (tree / ".claude/settings.json").write_text("{}")
+    command = f"echo x > .claude/s{glob[1:-2]}ttings.json"
+    assert "guard-tamper" in rules_of(denied(guard, tree, bash(command, tree), host="claude")), command
+
+
+def test_rules_pass_bash_brackets_that_match_nothing_guarded(guard, tree):
+    (tree / ".env").write_text("x")
+    for command in ("cat .[![:alpha:]]nv", "cat .[[:digit:]]nv", "cat .[^e]nv", "rm -rf [[:alpha:]]uild"):
+        assert guard.decide(bash(command, tree), tree, host="claude") is None, command
+
+
+def test_bash_brackets_survive_windows_paths(forge):
+    """A class read as characters holds no `/`, `\\` or `:`, where a Windows path splits."""
+    shell = forge.guard_shell
+    for glob in (".[[:punct:]]", ".[[:graph:]]", "[[:print:]]", "[[:alpha:][:space:]]", "[![:cntrl:]]"):
+        read = shell._bash_brackets(glob)
+        assert shell._windows_path("C:\\w\\" + read + "\\v") == "C:\\w\\" + read + "\\v", glob
 
 
 def test_delete_rule_passes_dot_globs_that_match_neither_dot_name(guard, tree):

@@ -343,7 +343,9 @@ The guard is best effort. It never gives full protection:
   code point, and one that makes a NUL.
 - A glob matches what bash before 5.2, such as macOS's bash 3.2, matches too: a part that starts
   with a dot, such as `.?`, `.*` or `.[.]`, also matches `.` and `..`, so `rm -rf .?/x` counts as
-  deleting `../x`. A glob with more such parts than the guard reads denies the call.
+  deleting `../x`. A glob with more such parts than the guard reads denies the call. Brackets read
+  as bash reads them: `[^…]` negates, and a class such as `[[:alpha:]]`, `[[=e=]]` or `[[.e.]]`
+  matches at least what it matches in any locale.
 - In cmd and PowerShell a bare command name can run a batch file or script found on `PATH`, which
   can change the folder. The guard reads only names ending in `.bat`, `.cmd` or `.ps1`, and cmd
   `call`, that way.
