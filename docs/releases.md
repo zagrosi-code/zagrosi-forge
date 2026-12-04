@@ -1,13 +1,13 @@
 # Releases
 
-## 0.8.7 — statement mutants, hand-written wrong versions and seal totals
+## 0.8.8 — statement mutants, hand-written wrong versions and seal totals
 
 - The built-in mutation gate adds statement mutants after its other operators: it drops a call whose result goes unused, deletes an assignment, `del`, `raise`, `break`, `await` or `yield`, empties a `for` loop's iterable, and swaps two adjacent statements, neither binding a name the other uses, when one may fail and the other records lasting state, such as journaling a delivery before sending it. Logging calls, `return`, `continue`, `assert`, imports and docstrings get none. Statement mutants fill only the slots the other operators leave within the 100-mutant cap, so every earlier mutant keeps its id.
 - Built-in receipts list `lines`, per changed file the ranges where every candidate mutant ran, and the final gate regenerates them. The review map proves a covered line there with no mutant as "executed; nothing to mutate", and a statement mutant, which drops or moves a whole statement, proves only its first line.
-- Builders can save hand-written wrong versions as unified diffs in `implementation/verification/wrong-versions/`. The gate runs up to 20 after the built-in mutants, within the 100, as `H001` onward with origin `hand-written`, and counts them like built-in mutants, except that they never lift built-in mutants that fail the threshold on their own and never turn an untested change scored. Invalid diffs are refused as `mutation-wrong-version-invalid`, and the final gate reads the folder again. The review map notes them in its reasons, survivors and sources line.
+- Builders can save hand-written wrong versions as unified diffs in `implementation/verification/wrong-versions/`. The gate runs up to 20 after the built-in mutants as `H001` onward with origin `hand-written`. They take slots of the 100 before statement mutants, never from the other operators, so the gate refuses more than those leave room for. It counts them like built-in mutants, except that they never lift built-in mutants that fail the threshold on their own and never turn an untested change scored. Invalid diffs are refused as `mutation-wrong-version-invalid`, and the final gate reads the folder again. The review map notes them in its reasons, survivors and sources line, and shows a surviving one's unchanged lines as context.
 - `sealed-tests seal` prints `tests`, the number of marked tests, and `tests_per_requirement`, where a test naming two requirements counts for each, instead of `counts`. The plan record keeps `counts`.
 
-No model trials were run for this release.
+Built-in mutation receipts saved by an earlier release lack `lines` and statement mutants, so the final gate refuses them as `mutation-record-invalid`; run `mutation-gate` again. No model trials were run for this release.
 
 ## 0.8.6 — token and time lines per stage
 

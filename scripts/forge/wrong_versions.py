@@ -20,7 +20,7 @@ FOLDER = "wrong-versions"
 SUFFIX = ".diff"
 LIMIT = 20
 MAX_BYTES = 1 << 20
-HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+HUNK = re.compile(r"@@ -(\d{1,9})(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@")
 FILE_CHANGES = ("new file mode", "deleted file mode", "rename from", "rename to", "copy from", "copy to",
                 "Binary files", "GIT binary patch")
 WHOLE_FILE = "creates, deletes, renames or copies a file, or changes a binary one"
@@ -178,15 +178,29 @@ def span(text: str, mutated: str) -> tuple[int, int, str, str]:
     return start, end, "\n".join(old[start - 1:end]), "\n".join(new[start - 1:len(new) - len(old) + end])
 
 
+def _opcodes(original: str, mutated: str) -> tuple[list[str], list[str], list[tuple[str, int, int, int, int]]]:
+    before, after = original.split("\n"), mutated.split("\n") if mutated else []
+    return before, after, SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+
+
 def touched(original: str, mutated: str) -> list[int]:
     """Indexes of the original lines an edit replaces or removes, and of the line before each insertion (the first
     line for one at the top): the lines it changes, without unchanged lines between its edits."""
-    before, after = original.split("\n"), mutated.split("\n") if mutated else []
     lines: set[int] = set()
-    for tag, start, end, _, _ in SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+    for tag, start, end, _, _ in _opcodes(original, mutated)[2]:
         if tag != "equal":
             lines.update(range(start, end) if end > start else [max(start - 1, 0)])
     return sorted(lines)
+
+
+def rows(original: str, mutated: str) -> list[str]:
+    """The edit as diff rows: removed and added lines, with unchanged lines between edits as context."""
+    before, after, opcodes = _opcodes(original, mutated)
+    found: list[str] = []
+    for tag, start, end, first, last in opcodes:
+        found += [f" {line}" for line in before[start:end]] if tag == "equal" else [
+            *(f"-{line}" for line in before[start:end]), *(f"+{line}" for line in after[first:last])]
+    return found
 
 
 def load(planning: Path, target: Path, changed: dict[str, set[int]]) -> list[dict]:

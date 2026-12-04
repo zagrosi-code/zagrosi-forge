@@ -361,12 +361,18 @@ class _Selection:
     lines: dict[str, list[list[int]]]
 
 
-def _selection(root: Path, changed: dict[str, set[int]], slots: int) -> _Selection:
-    """The built-in mutants a run builds for the change under root. Existing-operator mutants are sampled as they
-    were before statement operators, which fill only the slots left, so every earlier mutant keeps its id."""
+def _selection(root: Path, changed: dict[str, set[int]], reserved: int = 0) -> _Selection:
+    """The built-in mutants a run builds for the change under root beside `reserved` wrong versions. Existing-operator
+    mutants are sampled as they were before statement operators and wrong versions; the wrong versions, then statement
+    mutants, take only the slots left, so every earlier mutant keeps its id."""
     existing, statements, unmutated, parsed = _candidates(root, changed)
-    chosen = _sample(existing, slots)
-    chosen += _sample(statements, slots - len(chosen))
+    chosen = _sample(existing, MAX_MUTANTS)
+    if reserved > (left := MAX_MUTANTS - len(chosen)):
+        raise SealError("mutation-wrong-version-invalid", f"The change's built-in mutants take {len(chosen)} of the "
+                        f"{MAX_MUTANTS} slots a run holds, leaving {left} for the {reserved} wrong versions saved; "
+                        f"remove {reserved - left} from implementation/verification/{wrong_versions.FOLDER}/.",
+                        entry=wrong_versions.FOLDER)
+    chosen = chosen + _sample(statements, left - reserved)  # A new list: _sample may return existing itself.
     paths, lines = _considered(changed, existing + statements, chosen, parsed)
     return _Selection(chosen, len(existing) + len(statements), unmutated, paths, lines)
 
@@ -388,7 +394,7 @@ def _hand_written(index: int, version: dict) -> dict:
 
 def _builtin(copy: Path, env: dict[str, str], argv: list[str], changed: dict[str, set[int]],
              timeout: float, estimate: bool, wrong: list[dict]) -> dict:
-    selection = _selection(copy, changed, MAX_MUTANTS - len(wrong))  # Wrong versions take their slots first.
+    selection = _selection(copy, changed, len(wrong))  # Wrong versions take their slots before statement mutants.
     chosen = selection.chosen
     baseline = _run(argv, copy, env, timeout)
     if not _passed(baseline):
@@ -748,22 +754,28 @@ def _bound(receipt: dict, changed: dict[str, set[int]], target: Path, planning: 
         try:
             wrong = [(_hand_written(index, version), version["compiles"])
                      for index, version in enumerate(wrong_versions.load(planning, target, changed), 1)]
+            selection = _selection(target, changed, len(wrong))
         except SealError as exc:
             raise SealError("mutation-record-invalid", f"The mutation record cannot match its wrong versions: {exc}",
                             **exc.details) from None
-        selection = _selection(target, changed, MAX_MUTANTS - len(wrong))
-        built, hand = records[:len(selection.chosen)], records[len(selection.chosen):]
-        problem = ("its mutants are not the ones the change gives"
-                   if [_identity(name, mutant) for name, mutant in selection.chosen]
-                   != [_identity(item["path"], item) for item in built] else
-                   "its hand-written mutants are not the wrong versions saved now"
-                   if len(hand) != len(wrong) or any(
-                       {key: item.get(key) for key in row} != row or (item.get("status") == "error") == compiles
-                       for item, (row, compiles) in zip(hand, wrong, strict=True)) else
-                   "its unmutated files differ" if receipt["unmutated"] != selection.unmutated else
-                   "the files it marks mutated in full differ" if receipt.get("paths") != selection.paths else
-                   "the lines it marks as having every mutant run differ" if receipt.get("lines") != selection.lines
-                   else None)
+        hand = [item for item in records if item.get("origin") == HAND_WRITTEN]
+        built = records[:len(records) - len(hand)]
+        # Wrong versions also set the statement mutants' slots, so a changed folder is named before the mutants.
+        if records[len(built):] != hand or len(hand) != len(wrong) or any(
+                {key: item.get(key) for key in row} != row or (item["status"] == "error") == compiles
+                for item, (row, compiles) in zip(hand, wrong, strict=True)):
+            problem = "its hand-written mutants are not the wrong versions saved now"
+        elif [_identity(name, mutant) for name, mutant in selection.chosen] != [
+                _identity(item["path"], item) for item in built]:
+            problem = "its mutants are not the ones the change gives"
+        elif receipt["unmutated"] != selection.unmutated:
+            problem = "its unmutated files differ"
+        elif receipt.get("paths") != selection.paths:
+            problem = "the files it marks mutated in full differ"
+        elif receipt.get("lines") != selection.lines:
+            problem = "the lines it marks as having every mutant run differ"
+        else:
+            problem = None
     else:
         problem = ("a tool report cannot stand in for the saved wrong versions" if wrong_versions.saved(planning) else
                    "a tool report claims files or lines without a mutant" if receipt.get("paths") != [] or "lines" in receipt

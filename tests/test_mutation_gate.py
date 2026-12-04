@@ -338,12 +338,12 @@ def test_statement_operators_spare_logger_calls_lambda_bodies_and_dependent_pair
                   "    return inner\n") == [(7, 7, "statement"), (8, 8, "statement")]
 
 
-def test_statement_mutants_fill_only_the_slots_left_across_tiers(forge, tmp_path):
+def test_statement_mutants_fill_only_the_slots_left_across_tiers(forge, tmp_path, monkeypatch):
     def select(existing, statements):
         (tmp_path / "many.py").write_text("".join(f"assert {index}\n" for index in range(existing)) + "f()\n" * statements)
         changed = {"many.py": set(range(1, existing + statements + 1))}
         first, second, _, _ = forge.mutation._candidates(tmp_path, changed)
-        return first, second, forge.mutation._selection(tmp_path, changed, forge.mutation.MAX_MUTANTS)
+        return first, second, forge.mutation._selection(tmp_path, changed)
 
     first, second, selection = select(120, 30)
     assert [item["operator"] for _, item in first] == ["constant"] * 120 and len(second) == 30
@@ -351,12 +351,15 @@ def test_statement_mutants_fill_only_the_slots_left_across_tiers(forge, tmp_path
     assert selection.available == 150 and selection.paths == []
     first, second, selection = select(60, 70)
     assert selection.chosen == first + [second[index * 70 // 40] for index in range(40)]
+    assert selection.available == 130  # Every candidate counts once, chosen or not.
     (tmp_path / "many.py").write_text("assert 1\nassert 2\nassert 3\nassert 4\npass\n")
     changed = {"many.py": {1, 2, 3, 4, 5}}
-    selection = forge.mutation._selection(tmp_path, changed, 3)  # The cap leaves line 4's mutant out.
+    with monkeypatch.context() as patched:
+        patched.setattr(forge.mutation, "MAX_MUTANTS", 3)
+        selection = forge.mutation._selection(tmp_path, changed)  # The cap leaves line 4's mutant out.
     assert [item["line"] for _, item in selection.chosen] == [1, 2, 3]
     assert selection.paths == [] and selection.lines == {"many.py": [[1, 3], [5, 5]]}
-    selection = forge.mutation._selection(tmp_path, changed, forge.mutation.MAX_MUTANTS)
+    selection = forge.mutation._selection(tmp_path, changed)
     assert selection.paths == ["many.py"] and selection.lines == {"many.py": [[1, 5]]}
     (tmp_path / "a.py").write_text("x = 1\n")
     (tmp_path / "b.py").write_text("y = 2\n")
@@ -898,6 +901,45 @@ def test_final_gate_rederives_hand_written_mutants(forge, capsys, project):
     assert mutation_gate_error(forge, capsys, project, tool) is None  # Without wrong versions it stands.
 
 
+CROWDED = (  # With labels.py's, 97 existing-operator mutants; raising a key repeats the next, so 95 never compile.
+    "def process(record, record_event):\n" + "    record_event()\n" * 5 + "    match record:\n        case {\n"
+    + "".join(f"            {value}: _,\n" for value in range(1, 97)) + "        }:\n            pass\n"
+)
+CALLS = (
+    "import unittest\n"
+    "from src.labels import normalize\n"
+    "from src.pricing import process\n\n\n"
+    "class Calls(unittest.TestCase):\n"
+    "    def test_calls(self):\n"
+    "        seen = []\n"
+    "        process({}, lambda: seen.append(1))\n"
+    "        self.assertEqual((len(seen), normalize(' a ')), (5, 'a'))\n"
+)
+
+
+def test_wrong_versions_take_only_the_slots_the_existing_sample_leaves(forge, capsys, project):
+    build(forge, capsys, project, CALLS, pricing=CROWDED)
+    folder = write_wrong_versions(project, {f"w{index}.diff": wrong_version(
+        "src/pricing.py", 2, "    record_event()", f"    record_event({index})") for index in range(4)})
+    status, result = gate(forge, capsys, project, "--estimate")  # The 97 keep their ids, so four cannot fit.
+    assert status == 1 and result["error_code"] == "mutation-wrong-version-invalid", result
+    assert result["entry"] == "wrong-versions" and "take 97 of the 100 slots" in result["error"], result
+    (folder / "w3.diff").unlink()
+    status, estimate = gate(forge, capsys, project, "--estimate")
+    assert status == 0 and (estimate["mutants"], estimate["wrong_versions"]) == (97, 3), estimate
+    assert estimate["projected_seconds"] == round(estimate["baseline_seconds"] * 105, 1)  # 100 runs and 5 more.
+    (folder / "w2.diff").unlink()
+    status, result = gate(forge, capsys, project)
+    assert status == 0, result
+    rows = receipt(project)["mutants"]
+    assert [(row["id"], row["line"], row["operator"]) for row in rows[-3:]] == [
+        ("M098", 2, "call"), ("H001", 2, "hand-written"), ("H002", 2, "hand-written")]
+    (folder / "w1.diff").unlink()  # Statement mutants regain a slot, but the folder is what changed.
+    payload = final_gates(forge, capsys, project)["mutation-score"]["payload"]
+    assert payload["error_code"] == "mutation-record-invalid", payload
+    assert "its hand-written mutants are not the wrong versions saved now" in payload["error"], payload
+
+
 def test_review_map_shows_hand_written_origin(forge, tmp_path):
     rows = [
         {"id": "M001", "path": "src/app.py", "line": 2, "original": "    return x + 1", "mutated": "    return x - 1",
@@ -933,20 +975,32 @@ def test_hand_written_rows_prove_only_the_lines_they_change(forge):
     files = [{"path": "src/app.py", "kind": "modified", "old_path": None, "added": [1, 2, 3], "removed": 0, "binary": False}]
     coverage = {"src/app.py": {"executed": {1, 2, 3}, "missing": set(), "contexts": {}}}
 
-    def ranges(status):
+    def mapped(status, *others):
+        outcome = {"killed": "detected", "survived": "undetected"}.get(status, "ignored")
         row = {"id": "H001", "path": "src/app.py", "line": 1, "end_line": 3, "operator": "hand-written",
                "original": "\n".join(text), "mutated": "a = 9\nb = 2\nc = 9", "description": "ends", "status": status,
-               "origin": "hand-written", "outcome": "detected" if status == "killed" else "undetected", "suite": None,
-               "killed_by": []}
-        mutations = {"tool": "forge-builtin", "paths": set(), "lines": {}, "snapshot_digest": None, "mutants": [row]}
-        mapped = forge.review_map.build("a" * 40, files, {"src/app.py": text}.get, coverage, mutations,
-                                        coverage_source="integration", current_digest=None)
-        return [(item["start"], item["end"], item["status"], item["reason"]) for item in mapped["files"][0]["ranges"]]
+               "origin": "hand-written", "outcome": outcome, "suite": None, "killed_by": []}
+        mutations = {"tool": "forge-builtin", "paths": set(), "lines": {}, "snapshot_digest": None,
+                     "mutants": [row, *others]}
+        return forge.review_map.build("a" * 40, files, {"src/app.py": text}.get, coverage, mutations,
+                                      coverage_source="integration", current_digest=None)
+
+    def ranges(status, *others):
+        return [(item["start"], item["end"], item["status"], item["reason"])
+                for item in mapped(status, *others)["files"][0]["ranges"]]
 
     assert ranges("killed") == [(1, 1, "proven", "1 mutant detected (1 hand-written)"),
                                 (2, 2, "weak", "executed; no mutant at these lines"),
                                 (3, 3, "proven", "1 mutant detected (1 hand-written)")]
     assert ranges("survived") == [(1, 3, "weak", "1 surviving mutant")]  # One weak range, as before.
+    middle = {"id": "M001", "path": "src/app.py", "line": 2, "end_line": 2, "operator": "constant", "original": "b = 2",
+              "mutated": "b = 3", "description": "2 -> 3", "status": "killed", "outcome": "detected", "suite": None,
+              "killed_by": []}
+    tainted = "executed; mutants here are stale, errored or skipped"
+    assert ranges("error", middle) == [(1, 1, "weak", tainted), (2, 2, "proven", "1 mutant detected"),
+                                       (3, 3, "weak", tainted)]  # It never compiled, so it says nothing of line 2.
+    markdown = forge.review_map.render_markdown(mapped("survived"))
+    assert "+++ mutant H001 (hand-written)\n-a = 1\n+a = 9\n b = 2\n-c = 3\n+c = 9\n" in markdown, markdown
 
 
 def test_wrong_versions_in_other_languages_get_a_comment_control(forge, capsys, project):
@@ -969,6 +1023,14 @@ def test_wrong_versions_in_other_languages_get_a_comment_control(forge, capsys, 
     status, result = gate(forge, capsys, project)
     assert status == 1 and result["error_code"] == "mutation-untested" and result["hand_written"] == {"survived": 1}, result
     assert receipt(project)["controls"]["marked"] == ["src/widget.js"]
+    (project.target / "src/pricing.py").write_text(PRICING)
+    (project.target / "tests/test_unit.py").write_text(STRONG)
+    write_wrong_versions(project, {"zero.diff": wrong_version("src/pricing.py", 3, "        return total - 10",
+                                                              "        return 0")})
+    status, result = gate(forge, capsys, project)
+    assert status == 0 and result["hand_written"] == {"killed": 1, "survived": 1}, result
+    assert receipt(project)["controls"] == {"baseline_seconds": receipt(project)["controls"]["baseline_seconds"],
+                                            "negative": "passed", "positive": "failed", "marked": ["src/widget.js"]}
 
 
 def test_wrong_versions_load_checks_each_entry(forge, tmp_path):
@@ -1031,7 +1093,8 @@ def test_wrong_version_diffs_apply_like_patch(forge):
     assert wrong.apply("top", "a\r\nb\r\n", top[2]) == "z = 0\r\na\r\nb\r\n"
     assert wrong.span("a\nb\n", "z = 0\na\nb\n") == (1, 1, "a", "z = 0\na")
     for bad in ("@@ -1 +1 @@\n-a\n+b\n", "--- a/x.py\n@@ -1 +1 @@\n-a\n+b\n", "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n",
-                "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n+c\n", "--- a/x.py\n+++ b/x.py\n@@ one @@\n"):
+                "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n+c\n", "--- a/x.py\n+++ b/x.py\n@@ one @@\n",
+                f"--- a/x.py\n+++ b/x.py\n@@ -{'9' * 5000} +1 @@\n-a\n+b\n"):
         with pytest.raises(forge.sealed.SealError, match="does not parse"):
             wrong.parse("bad", bad)
     assert wrong.parse("twice", diff.replace("\r\n", "\r\r\n")) == (old, new, hunks)  # Saved through CRLF twice.

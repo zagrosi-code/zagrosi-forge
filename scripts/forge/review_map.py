@@ -261,21 +261,22 @@ def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], changed:
         if lines is None:
             continue
         span = [(path, number) for number in range(mutant["line"], min(mutant["end_line"], len(lines)) + 1)]
-        on_change = any(number in changed[path] for _, number in span)
         # Line endings may differ between the tool and Git; a carriage return inside a line is content.
         original = "\n".join(line.removesuffix("\r") for line in mutant["original"].split("\n"))
         if (stale or mutant["end_line"] > len(lines)
                 or "\n".join(lines[mutant["line"] - 1:mutant["end_line"]]) != original):
-            stats["stale"] += on_change
+            stats["stale"] += any(number in changed[path] for _, number in span)
             edited.add(path)  # this file changed after the mutation run
             tainted.update(span)
-        elif mutant["outcome"] == "ignored":
-            stats["ignored"] += on_change
+            continue
+        if mutant.get("origin") == proof_inputs.HAND_WRITTEN and mutant["mutated"] is not None:
+            # A wrong version spans the lines between its edits too, but changes only some of them.
+            span = [(path, mutant["line"] + index) for index in wrong_versions.touched(original, mutant["mutated"])]
+        if mutant["outcome"] == "ignored":
+            stats["ignored"] += any(number in changed[path] for _, number in span)
             tainted.update(span)
-        else:  # A wrong version spans the lines between its edits too, but changes only some of them.
-            hand = mutant.get("origin") == proof_inputs.HAND_WRITTEN and mutant["mutated"] is not None
-            for key in ([(path, mutant["line"] + index) for index in wrong_versions.touched(original, mutant["mutated"])]
-                        if hand else span):
+        else:
+            for key in span:
                 by_line.setdefault(key, []).append(mutant)
     spans = mutations.get("lines") or {}
     listed = {item["path"] for item in mutations["mutants"]}
@@ -473,10 +474,12 @@ def _diff(path: str, survivor: dict) -> list[str]:
     if survivor["mutated"] is None:  # the tool described the edit without giving its text
         what = " ".join((survivor["description"] or survivor["operator"] or "unnamed edit").split())
         return [f"Mutant {_shown(survivor['id'])} at {_code(where)}: {_shown(what)}."]
-    origin = f" ({proof_inputs.HAND_WRITTEN})" if survivor.get("origin") == proof_inputs.HAND_WRITTEN else ""
-    body = [f"--- {_shown(where)}", f"+++ mutant {_shown(survivor['id'])}{origin}",
-            *(f"-{line}" for line in survivor["original"].split("\n")),
-            *(f"+{line}" for line in survivor["mutated"].split("\n") if survivor["mutated"])]
+    hand = survivor.get("origin") == proof_inputs.HAND_WRITTEN
+    origin = f" ({proof_inputs.HAND_WRITTEN})" if hand else ""
+    edits = (wrong_versions.rows(survivor["original"], survivor["mutated"]) if hand else
+             [*(f"-{line}" for line in survivor["original"].split("\n")),
+              *(f"+{line}" for line in survivor["mutated"].split("\n") if survivor["mutated"])])
+    body = [f"--- {_shown(where)}", f"+++ mutant {_shown(survivor['id'])}{origin}", *edits]
     fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", "\n".join(body))), default=0))
     return [f"{fence}diff", *body, fence]
 

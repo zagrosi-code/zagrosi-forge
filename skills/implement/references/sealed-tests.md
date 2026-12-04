@@ -89,13 +89,15 @@ and the mutation gate, in that order; the review is not repeated.
    non-test file that edits lines the change touches, at
    `{planning_dir}/implementation/verification/wrong-versions/NAME.diff`; keep
    nothing else in that folder. Up to 20 run in name order after the built-in
-   mutants, within the 100, as `H001` onward with origin `hand-written`;
-   survivors name their origin. A file other than Python gets a comment line in
-   the no-op control, so tests that read its bytes are caught. Wrong versions
-   count like built-in mutants, but never lift built-in mutants that fail the
-   threshold on their own, and a change with unmutated files stays `untested`
-   until a built-in mutant scores. The final gate reads the folder again, so
-   rerun the gate after editing it; `--report` runs refuse wrong versions.
+   mutants as `H001` onward, with origin `hand-written`; survivors name their
+   origin. They take slots of the 100 before statement mutants, never from the
+   other operators, so the gate refuses more than those leave room for. A file
+   other than Python gets a comment line in the no-op control, so tests that
+   read its bytes are caught. Wrong versions count like built-in mutants, but
+   never lift built-in mutants that fail the threshold on their own, and a
+   change with unmutated files stays `untested` until a built-in mutant scores.
+   The final gate reads the folder again, so rerun the gate after editing it;
+   `--report` runs refuse wrong versions.
    For other languages, or after `mutation-untested`, pass the project's tool and
    its report, for example
    `--report reports/mutation/mutation.json -- npx stryker run --reporters json --mutate={changed_ranges}`
