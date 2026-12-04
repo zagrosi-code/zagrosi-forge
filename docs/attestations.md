@@ -19,7 +19,9 @@ attests. Other files in those folders stay source. The predicate, whose id keeps
   `reason` and a refactor's `coverage`), `pre_gate` (true for a record saved before the red-run
   gate, with neither red run nor waiver), review verdict (`pass`, `fixed`, or `deferred` to the
   Finish review on a `lean` plan with several sections), recorded notes (deviations), compatibility
-  mode and journeys;
+  mode, each compatibility re-anchor (`reanchors`: its reason, time, base commit, the source and
+  check paths it added and dropped and any other declaration field it changed, while the receipt
+  it superseded joins the digested records) and journeys;
 - the integration run and the Finish whole-change rulings with the reviewer's model;
 - the SHA-256 of every planning file and receipt it was lifted from.
 
@@ -219,8 +221,9 @@ on GitHub-hosted runners.
 
 A certificate turns a verified statement into one HTML page a client can read: what was delivered
 (the Git tree, plan, nicodeen version and dates), each requirement with the work items (sections)
-covering it, each work item's failing run before the change (or, first, the waiver recorded
-instead, or a pre-gate label), passing run after it and late red runs, the integration run, the
+covering it, each work item's compatibility re-anchors with their reasons and changed paths, its
+failing run before the change (or, first, the waiver recorded instead, or a pre-gate label), passing
+run after it and late red runs, the integration run, the
 Finish rulings with the reviewer's model, the records' SHA-256, and what the certificate does not
 prove. A panel gives the statement's SHA-256 and the commands that
 recheck it. The page embeds the statement as inert JSON, so the one file is both the report and

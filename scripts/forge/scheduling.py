@@ -170,7 +170,7 @@ _RESTORE = "restore whichever file was replaced or edited, since nicodeen cannot
 _NEEDS_REASON = "give --reason: one printable line naming the review finding or ruling that changed it."
 
 
-class _Refusal(ValueError):
+class Refusal(ValueError):
     """A refusal with the error code it reports."""
 
     def __init__(self, code: str, message: str):
@@ -179,21 +179,23 @@ class _Refusal(ValueError):
 
 
 class _Outcome(NamedTuple):
-    """What an amendment run saves: events progress lost, saved again where they happened; the run's own event; the
-    pair to write once they are saved; and a note when the run also binds or restores earlier steps."""
+    """What an amendment run saves: events progress lost of re-anchors and amendments, saved again where they
+    happened; the run's own event; the pair to write once they are saved; and a note when the run also binds or
+    restores earlier steps."""
 
+    reanchors: list[dict[str, Any]]
     restored: list[dict[str, Any]]
     saved: list[dict[str, Any]]
     pair: dict | None
     note: str | None
 
 
-def _unchanged(section: str, since: str) -> _Refusal:
-    return _Refusal("amendment-unneeded", f"The contract of {section} is unchanged since {since}; edit the contract first.")
+def _unchanged(section: str, since: str) -> Refusal:
+    return Refusal("amendment-unneeded", f"The contract of {section} is unchanged since {since}; edit the contract first.")
 
 
-def _unexplained(section: str, since: str) -> _Refusal:
-    return _Refusal("amendment-refused", f"The contract of {section} changed since {since}; {_NEEDS_REASON}")
+def _unexplained(section: str, since: str) -> Refusal:
+    return Refusal("amendment-refused", f"The contract of {section} changed since {since}; {_NEEDS_REASON}")
 
 
 def _amendment(planning_dir: Path, section: str, reason: str | None) -> dict[str, Any]:
@@ -202,7 +204,7 @@ def _amendment(planning_dir: Path, section: str, reason: str | None) -> dict[str
     other, and a section with a pair meets every refusal here first, so a run never waits for a capture's lock only
     to be refused; it checks again under the lock. A rerun that only binds or restores a step an earlier run saved
     needs no finding."""
-    from . import compatibility, flights
+    from . import compatibility
 
     reason = (reason or "").strip() or None
     if reason is not None and not compatibility.is_finding(reason):  # A pair keeps its findings for good.
@@ -211,35 +213,40 @@ def _amendment(planning_dir: Path, section: str, reason: str | None) -> dict[str
     _state.plan_section(planning_dir, section)
     events = compatibility.progress_events(planning_dir)  # Unreadable progress fails here, naming the file.
     target = _mutable_inputs.target_directory(planning_dir)
-    admitted = compatibility.contract_digest(planning_dir, section)
-    admission = flights.plan_admission_report(planning_dir, profile=_actions.implementation_profile(planning_dir),
-                                              target_dir=target)
-    if not admission["success"]:
-        gates = ", ".join(admission.get("blocking_gates") or ["plan postflight"])
-        raise ValueError(f"The amended plan fails admission ({gates}); repair the contract, then record the amendment.")
-    snapshot = _state.contract_snapshot(planning_dir, section)
-    if compatibility.contract_digest(planning_dir, section) != admitted:
-        raise ValueError(f"The contract of {section} changed while admission checked it; rerun this command.")
+    admitted, snapshot = admitted_contract(planning_dir, section, target, "record the amendment")
     if (pair := compatibility.amendable(planning_dir, target, section)) is not None:
         _amendment_record(section, events, {"reason": reason}, pair)
     return {"reason": reason, "admitted": admitted, "snapshot": snapshot}
 
 
+def admitted_contract(planning_dir: Path, section: str, target: Path, then: str) -> tuple[str, dict]:
+    """The section's contract digest and snapshot, once the plan holding the changed contract passes admission like
+    any other plan; a contract edited while admission checks it is refused. `then` names what the caller records."""
+    from . import compatibility, flights
+
+    admitted = compatibility.contract_digest(planning_dir, section)
+    admission = flights.plan_admission_report(planning_dir, profile=_actions.implementation_profile(planning_dir),
+                                              target_dir=target)
+    if not admission["success"]:
+        gates = ", ".join(admission.get("blocking_gates") or ["plan postflight"])
+        raise ValueError(f"The amended plan fails admission ({gates}); repair the contract, then {then}.")
+    snapshot = _state.contract_snapshot(planning_dir, section)
+    if compatibility.contract_digest(planning_dir, section) != admitted:
+        raise ValueError(f"The contract of {section} changed while admission checked it; rerun this command.")
+    return admitted, snapshot
+
+
 def _amendment_record(section: str, events: list, event: dict[str, Any], pair) -> _Outcome:
     """What a run saves, from progress as read: under its lock, or before any lock to meet refusals early.
 
-    Progress leads the pair: a run saves its event before it binds the pair, so steps only progress holds come from a
-    run stopped between the two writes, and this run binds them. Steps only the pair holds mean progress lost their
-    events; the pair keeps every finding and time, so they are saved again from it, each named in the note. Without a
-    pair, a change counts once, against the contract the section's last amendment or else its first progress event
-    saw. Only a new change needs this run's --reason."""
-    from . import compatibility
-
+    This run binds the steps a stopped run left unbound and saves again, each named in the note, the events progress
+    lost of re-anchors and amendments (see `lost_reanchors` and `progress_steps`). Without a pair, a change counts once, against the contract the section's last
+    amendment or else its first progress event saw. Only a new change needs this run's --reason."""
     if pair is None:
         mine = [item for item in events if isinstance(item, dict) and item.get("section") == section]
         if not mine:
-            raise _Refusal("amendment-unneeded", f"{section} has no progress yet, and its first event sees the contract "
-                           "as it stands, so it needs no amendment.")
+            raise Refusal("amendment-unneeded", f"{section} has no progress yet, and its first event sees the contract "
+                          "as it stands, so it needs no amendment.")
         amended = [item for item in mine if item.get("stage") == "amended"]
         seen = (amended[-1] if amended else mine[0]).get("snapshot")
         since = "its last amendment" if amended else "its first progress event"
@@ -247,29 +254,13 @@ def _amendment_record(section: str, events: list, event: dict[str, Any], pair) -
             raise _unchanged(section, since)
         if not event.get("reason"):
             raise _unexplained(section, since)
-        return _Outcome([], [event], None, None)
-    recorded = compatibility.step_events(section, events)
-    for number, (item, entry) in enumerate(zip(recorded, pair.amendments), 1):
-        if (item["compatibility"].get("from"), item["compatibility"].get("to")) != (entry["from"], entry["to"]):
-            raise _Refusal("amendment-conflict", f"Progress and the compatibility pair of {section} disagree on its "
-                           f"amendment {number}; {_RESTORE}")
-    lost = pair.amendments[len(recorded):]
-    restored = [{"timestamp": entry["amended_at"], "section": section, "stage": "amended", "command": None,
-                 "result": None, "notes": "Saved again from the compatibility pair, which kept this amendment after "
-                 "progress lost its event.", "reason": entry["finding"],
-                 "compatibility": {key: entry[key] for key in _STEP}} for entry in lost]
-    steps = [{"from": item["compatibility"].get("from"), "to": item["compatibility"].get("to"),
-              "finding": item.get("reason"), "amended_at": item["compatibility"].get("amended_at")}
-             for item in recorded[len(pair.amendments):]]
-    try:  # Whether or not this run brings a change, the steps it binds must continue the chain.
-        reached = pair.reach(steps)
-    except ValueError as exc:
-        raise _Refusal("amendment-conflict", f"The amendments of {section} that only progress holds do not continue its "
-                       f"compatibility pair's chain ({exc}); {_RESTORE}") from exc
-    notes = [f'Progress lacked amendment {number} ("{entry["finding"]}", {entry["amended_at"]}), which its '
-             "compatibility pair keeps; this run saved it again." for number, entry in enumerate(lost, len(recorded) + 1)]
+        return _Outcome([], [], [event], None, None)
+    found, reanchors = progress_steps(section, events, pair), lost_reanchors(section, events, pair.pair)
+    steps, reached = found.unbound, found.reached
+    notes = restored_notes(reanchors, found)
     notes += ["This run bound the amendment a stopped run saved; its event keeps its own finding."] if steps else []
-    since = "its last amendment" if steps or pair.amendments else "activation bound it"
+    since = ("its last amendment" if steps or pair.amendments else
+             "its re-anchor bound it" if pair.reanchored else "activation bound it")
     saved = []
     if reached != pair.contract:
         if not event.get("reason"):
@@ -281,15 +272,85 @@ def _amendment_record(section: str, events: list, event: dict[str, Any], pair) -
             notes.append("The contract has not changed since, so this run's --reason was not recorded.")
     else:
         raise _unchanged(section, since)
-    return _Outcome(restored, saved, pair.extended(steps) if steps else None, " ".join(notes) or None)
+    return _Outcome(reanchors, found.restored, saved, pair.extended(steps) if steps else None, " ".join(notes) or None)
 
 
-def _restore(events: list, section: str, restored: list[dict[str, Any]]) -> None:
-    """Put events saved again from the pair back where they happened: after the section's saved steps, in chain
-    order, each before the first event saved after its step, so the section's latest event stays its latest."""
+class ProgressSteps(NamedTuple):
+    """Progress checked against a pair's whole chain, amendments its re-anchors superseded included: how many steps
+    progress saved, events for the amendments the pair keeps that progress lost, to save again where they happened,
+    the steps only progress holds, which a stopped run saved, as amendments to bind, and the contract digest the chain
+    reaches with them."""
+
+    count: int
+    restored: list[dict[str, Any]]
+    unbound: list[dict[str, Any]]
+    reached: str
+
+
+def progress_steps(section: str, events: list, pair) -> ProgressSteps:
+    """Progress leads the pair: a run saves its event before it binds the pair, so steps only progress holds come from
+    a run stopped between the two writes. Steps only the pair holds mean progress lost their events; the pair keeps
+    every finding and time. Unbound steps must continue the chain; any disagreement is refused, since nicodeen cannot
+    tell which file is right."""
     from . import compatibility
 
-    at = max((index + 1 for index, item in enumerate(events) if compatibility.is_step(item, section)), default=0)
+    chain = [*pair.superseded_steps, *pair.amendments]
+    recorded = compatibility.step_events(section, events)
+    for number, (item, entry) in enumerate(zip(recorded, chain), 1):
+        if (item["compatibility"].get("from"), item["compatibility"].get("to")) != (entry["from"], entry["to"]):
+            raise Refusal("amendment-conflict", f"Progress and the compatibility pair of {section} disagree on its "
+                          f"amendment {number}; {_RESTORE}")
+    restored = [{"timestamp": entry["amended_at"], "section": section, "stage": "amended", "command": None,
+                 "result": None, "notes": "Saved again from the compatibility pair, which kept this amendment after "
+                 "progress lost its event.", "reason": entry["finding"],
+                 "compatibility": {key: entry[key] for key in _STEP}} for entry in chain[len(recorded):]]
+    unbound = [{"from": item["compatibility"].get("from"), "to": item["compatibility"].get("to"),
+                "finding": item.get("reason"), "amended_at": item["compatibility"].get("amended_at")}
+               for item in recorded[len(chain):]]
+    try:
+        reached = pair.reach(unbound)
+    except ValueError as exc:
+        raise Refusal("amendment-conflict", f"The amendments of {section} that only progress holds do not continue its "
+                      f"compatibility pair's chain ({exc}); {_RESTORE}") from exc
+    return ProgressSteps(len(recorded), restored, unbound, reached)
+
+
+def lost_reanchors(section: str, events: list, pair: dict) -> list[dict[str, Any]]:
+    """Events for the re-anchors `pair` keeps that progress lacks, each with the finding and time the pair keeps."""
+    saved = {event["compatibility"].get("superseded") for event in events
+             if isinstance(event, dict) and event.get("section") == section and event.get("stage") == "reanchored"
+             and isinstance(event.get("compatibility"), dict)}
+    return [{"timestamp": entry["reanchored_at"], "section": section, "stage": "reanchored", "command": None,
+             "result": None, "notes": "Saved again from the compatibility pair, which kept this re-anchor after "
+             "progress lost its event.", "reason": entry["reason"],
+             "compatibility": {"superseded": entry["superseded"]}}
+            for entry in pair.get("reanchors", []) if entry["superseded"] not in saved]
+
+
+def restored_notes(reanchors: list[dict[str, Any]], found: ProgressSteps) -> list[str]:
+    """A note naming each event a run saves again from the pair: re-anchors, then amendments by their number."""
+    return [*(f'Progress lacked the re-anchor of {item["timestamp"]} ("{item["reason"]}"), which its compatibility '
+              "pair keeps; this run saved it again." for item in reanchors),
+            *(f'Progress lacked amendment {number} ("{item["reason"]}", {item["timestamp"]}), which its '
+              "compatibility pair keeps; this run saved it again."
+              for number, item in enumerate(found.restored, found.count + 1))]
+
+
+def restore(events: list, section: str, restored: list[dict[str, Any]], reanchors: list[dict[str, Any]]) -> None:
+    """Put events saved again from the pair back where they happened: re-anchors by their time; amendments after the
+    section's saved steps, in chain order, each before the first event saved after its step, so the section's latest
+    event stays its latest."""
+    from . import compatibility
+
+    _place(events, 0, reanchors)
+    _place(events, max((index + 1 for index, item in enumerate(events) if compatibility.is_step(item, section)),
+                       default=0), restored)
+
+
+def _place(events: list, at: int, restored: list[dict[str, Any]]) -> None:
+    """Insert events saved again where they happened, from index `at` on, each before the first event saved after it."""
+    from . import compatibility
+
     for item in restored:
         moment = compatibility.instant(item["timestamp"])
         while at < len(events) and not _after(events[at], moment):
@@ -305,7 +366,7 @@ def _after(item, moment) -> bool:
     return when is not None and when > moment
 
 
-def _refused(planning_dir: Path, default: str, exc: Exception) -> int:
+def refused(planning_dir: Path, default: str, exc: Exception) -> int:
     """A refusal under the error's own code, such as origin-missing, which every command gives; else the stage's."""
     from . import state_first
 
@@ -324,7 +385,7 @@ def _save_amendment(planning_dir: Path, path: Path, event: dict[str, Any], defau
     def record(state: dict[str, Any]) -> None:
         events = checked(state)
         found["outcome"] = outcome = _amendment_record(section, events, event, pair)
-        _restore(events, section, outcome.restored)
+        restore(events, section, outcome.restored, outcome.reanchors)
         events.extend(outcome.saved)
 
     try:
@@ -338,7 +399,7 @@ def _save_amendment(planning_dir: Path, path: Path, event: dict[str, Any], defau
                     return state_first.failure(planning_dir, "amendment-unbound", f"Progress saved the amendment of "
                                                f"{section}, but its compatibility pair was not written ({exc}); rerun "
                                                "this command to bind it.")
-    except _Refusal as exc:
+    except Refusal as exc:
         return state_first.failure(planning_dir, exc.code, str(exc))
     except compatibility.NothingToAmend as exc:
         return state_first.failure(planning_dir, "amendment-unneeded", str(exc))
@@ -347,16 +408,22 @@ def _save_amendment(planning_dir: Path, path: Path, event: dict[str, Any], defau
                                    "keeps the verification lock until its checks finish); nothing was recorded, so rerun "
                                    "this command once it is free.")
     except ValueError as exc:
-        return _refused(planning_dir, "amendment-refused", exc)
+        return refused(planning_dir, "amendment-refused", exc)
     except OSError as exc:
         return state_first.failure(planning_dir, "amendment-unsaved", f"Nothing was recorded ({exc}); rerun this "
                                    "command once that file can be read and written.")
-    amended = [item for item in state["events"]
-               if isinstance(item, dict) and item.get("section") == section and item.get("stage") == "amended"]
-    result = {"success": True, "planning_dir": str(planning_dir), "state_path": str(path), "event": amended[-1],
+    outcome = found["outcome"]
+    result = {"success": True, "planning_dir": str(planning_dir), "state_path": str(path),
               "event_count": len(state["events"])}
-    if found["outcome"].note:
-        result["note"] = found["outcome"].note
+    # The step this run saved or bound; a run that only saves events again lists those, as its section may have no
+    # amendment yet.
+    if outcome.saved or outcome.pair is not None:
+        result["event"] = [item for item in state["events"] if isinstance(item, dict) and item.get("section") == section
+                           and item.get("stage") == "amended"][-1]
+    if restored := [*outcome.reanchors, *outcome.restored]:
+        result["restored"] = restored
+    if outcome.note:
+        result["note"] = outcome.note
     return _output.print_json(result)
 
 
@@ -403,10 +470,10 @@ def implement_progress(args: argparse.Namespace) -> int:
                                        **_output.error_fields(exc)}, 1)
     try:
         amendment = _amendment(planning_dir, args.section, getattr(args, "reason", None)) if amended else {}
-    except _Refusal as exc:
+    except Refusal as exc:
         return state_first.failure(planning_dir, exc.code, str(exc))
     except (OSError, ValueError) as exc:
-        return _refused(planning_dir, "amendment-refused", exc)
+        return refused(planning_dir, "amendment-refused", exc)
     state_dir.mkdir(parents=True, exist_ok=True)
     event = {
         "timestamp": _storage.now_iso(),
@@ -423,7 +490,7 @@ def implement_progress(args: argparse.Namespace) -> int:
                                                  receipt=getattr(args, "receipt", None),
                                                  requirement=getattr(args, "requirement", None)))
         except (OSError, ValueError) as exc:
-            return _refused(planning_dir, "outcome-evidence", exc)
+            return refused(planning_dir, "outcome-evidence", exc)
     try:
         event["snapshot"] = amendment["snapshot"] if amended else _state.contract_snapshot(planning_dir, args.section)
     except (OSError, ValueError) as exc:
@@ -437,14 +504,14 @@ def implement_progress(args: argparse.Namespace) -> int:
         _state.validate_implementation_progress(state, path)
         # Checks that read progress run again under its lock, so no concurrent event lands between check and write.
         if args.stage != "started" and (error := _state.reopen_error(planning_dir, args.section)):
-            raise _Refusal("section-unproven", error)
+            raise Refusal("section-unproven", error)
         return state.setdefault("events", [])
 
     if amended:
         return _save_amendment(planning_dir, path, event, default_state, checked, amendment["admitted"])
     try:
         state = _storage.update_json_locked(path, default_state, lambda state: checked(state).append(event))
-    except _Refusal as exc:
+    except Refusal as exc:
         return state_first.failure(planning_dir, exc.code, str(exc))
     except (OSError, ValueError) as exc:
         return _output.print_json({"success": False, "planning_dir": str(planning_dir), "state_path": str(path), "error": str(exc)}, 1)

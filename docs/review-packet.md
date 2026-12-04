@@ -40,8 +40,11 @@ The packet has five parts:
   recorded, whose record no longer holds, that waive their red run (with the kind and reason, taken
   on the builder's word; a garbled field shows as unreadable), or with no captured failing run
   before their passing run (a capture that exited 0, 125, 126, 127 or 130 shows no check failing),
-  noting those recorded before red runs were required; each contract amendment with its finding,
-  since an amendment can loosen a contract after the code exists; runtime exhibits to view, missing
+  noting those recorded before red runs were required; each compatibility re-anchor with its finding
+  and the paths it added and dropped, since it changes what the checks protect after work started
+  and binds the contract as it then stood;
+  each contract amendment with its finding, since an amendment can loosen a contract after the code
+  exists; runtime exhibits to view, missing
   or changed; and the whole-change rulings recorded at Finish, cut at 600 characters.
 - **Machines verified**, from captured runs and records that still hold: the integration run and its
   source digest, sections passing on a captured run, sections with a captured failing run first,

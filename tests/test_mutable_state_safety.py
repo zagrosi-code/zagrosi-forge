@@ -229,6 +229,8 @@ LOCK_SITES = {
     ("installation.py", "install_codex"): set(),
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
+    ("reanchor.py", "_reanchor"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
+    ("reanchor.py", "_restore"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("review_findings.py", "_state_lock"): {".mutable-state.lock", "code_review/**/*.findings.json.lock"},
     ("scheduling.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("scheduling.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},

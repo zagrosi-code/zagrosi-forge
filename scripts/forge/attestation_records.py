@@ -10,7 +10,8 @@ from pathlib import Path
 import re
 import stat
 
-from . import artifacts, json_schema, markdown, models, mutable_inputs, planning_contract, sections, state, state_first
+from . import (artifacts, compatibility, json_schema, markdown, models, mutable_inputs, planning_contract, sections,
+               state, state_first)
 from . import storage
 from .actions import NOT_REVIEWED, WHOLE_CHANGE_RULINGS
 from .red_runs import precedes, red_problem
@@ -22,7 +23,7 @@ PREDICATE_V1 = f"{BUILDER_ID}/attestations/evidence/v1"
 # Each version's schema file and digest: the runtime verifies only Python sources, so these bind the schema bytes.
 SCHEMAS = {
     PREDICATE_V1: ("forge-evidence-v1.schema.json", "1f099314745064fe7d67c812f546bd4614e298b6028256ebeb30a9febb842592"),
-    PREDICATE_TYPE: ("forge-evidence-v2.schema.json", "9142568513f7d4fc125049be1dfcbccd82e8d5f7d6d0ed4c1662f4cf0e9e6505"),
+    PREDICATE_TYPE: ("forge-evidence-v2.schema.json", "533c4000b5e59217e3a8fd11632e5c5d57327b66721fc0fd9742b74f0deb2b17"),
 }
 # Forge's records are small; anything larger, or not a regular file, is refused unread.
 RECORD_LIMIT = 16 * 1024 * 1024
@@ -238,6 +239,41 @@ def _compatibility(evidence) -> str | None:
     return "not_required" if evidence.get("mode") == "not_required" else "required"
 
 
+# What a re-anchor changed in a declaration, in the order the certificate and the packet name it.
+REANCHOR_CHANGES = (("source_added", "protected source added"), ("source_dropped", "protected source dropped"),
+                    ("checks_added", "checks added"), ("checks_dropped", "checks dropped"),
+                    ("other_changes", "also changed"))
+
+
+def _reanchors(records: Records, planning: Path, name: str, evidence) -> dict:
+    """The re-anchors a section's recorded pair keeps, each with its reason and what it changed in the declaration.
+    The receipt each one superseded stays in history under its SHA-256, so the statement digests it there."""
+    if not isinstance(evidence, dict) or evidence.get("mode") == "not_required":
+        return {}
+    try:
+        changes = compatibility.reanchor_changes(evidence)
+    except ValueError as exc:
+        raise EvidenceError("invalid-record", f"{name} compatibility: {exc}") from exc
+    folder = compatibility.history_folder(planning, name)
+    for number, entry in enumerate(evidence.get("reanchors", []), 1):
+        path = folder / f"{entry['superseded']}.json"
+        data = records.read(path)
+        if hashlib.sha256(data).hexdigest() != entry["superseded"]:
+            raise EvidenceError("invalid-record", f"{name} compatibility: the receipt that re-anchor {number} "
+                                f"superseded changed at {path}; restore it, since the pair cannot show its origin "
+                                "without it.")
+        records.keep(path, data)
+    return {"reanchors": changes} if changes else {}
+
+
+def reanchor_summary(item: dict, code) -> str:
+    """What a re-anchor changed, each path and commit set by `code`: the certificate's and the packet's wording."""
+    parts = [f"{label}: {', '.join(map(code, item[field]))}" for field, label in REANCHOR_CHANGES if item[field]]
+    if item["base"] is not None:
+        parts.append(f"new source hashed from commit {code(item['base'])}")
+    return "; ".join(parts) or "no declared path changed"
+
+
 def collect(planning: Path, target: Path) -> dict:
     """Lift the recollectable predicate fields; completion and freshness are the caller's checks."""
     from .verification import receipt_path
@@ -290,6 +326,7 @@ def collect(planning: Path, target: Path) -> dict:
             # Records saved before the red-run gate carry neither a red run nor a waiver.
             "pre_gate": record.get("red_run") is None and waiver is None,
             **({"waiver": waiver} if waiver is not None else {}),
+            **_reanchors(records, planning, name, record.get("compatibility")),
         }
     return {"plan": {"depth": depth, "requirements": sorted(requirements), "sections": names},
             "sections": entries, "integration": integration, "finish_review": _rulings(events),
