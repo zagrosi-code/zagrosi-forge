@@ -40,6 +40,11 @@ PATHSPEC_ENV = {"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHS
 RECAPTURE = "capture integration with implement-verify without --section, commit changed records, then build again."
 
 
+def statement_name(planning_path: str) -> str:
+    """Where attest-build commits a plan's statement, relative to the target."""
+    return f"{EVIDENCE}/{planning_path}.intoto.json"
+
+
 def _run_git(target: Path, *args: str, data: bytes | None = None, literal: bool = True) -> subprocess.CompletedProcess:
     """Git in `target` only: no inherited repository, pathspec setting, prompt, lazy fetch, replacement, lock refresh
     or glob. Pass `literal=False` for commands that take paths, not pathspecs, and refuse any pathspec setting."""
@@ -221,7 +226,7 @@ def build(args) -> int:
         planning_path = planning.resolve().relative_to(target).as_posix()
         if not STATEMENT_NAME.fullmatch(planning_path):
             return _refuse("invalid-evidence-path", f"{NAME_RULE}; rename the planning folder: {planning_path}")
-        destination = target / EVIDENCE / f"{planning_path}.intoto.json"
+        destination = target / statement_name(planning_path)
         if any(is_link(path) for path in (destination, *destination.parents) if path.is_relative_to(target)):
             return _refuse("invalid-evidence-path", f"Write statements to real folders, never through links: {destination}")
         if _ignored(target, evidence_path := destination.relative_to(target).as_posix()):

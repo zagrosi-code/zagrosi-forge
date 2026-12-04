@@ -64,9 +64,21 @@ Findings first, most severe first:
 
 1. `critical|high|medium|low` `path:line`: the input, call sequence or maintenance
    change and its concrete consequence.
+   - Quote: `the cited line, copied exactly`
+   - Receipt: a saved run under the plan's `implementation/verification/` that shows it; leave the bullet out when none does.
    - Evidence: the code and callers that make it happen.
    - Distinguishing check: the test, measurement or caller comparison that
      demonstrates the issue and verifies the fix.
+
+Give every finding a `path:line` or `path:start-end` location in the code under
+review, never the plan's own files, and at least one `Quote:` or `Receipt:`. A
+quote is a line copied exactly from the cited file as it now reads, without
+diff markers, at least eight characters besides spaces, in backticks; give more
+lines as more `Quote:` bullets, or as a fenced block right after `- Quote:`. For
+removed code, cite and quote the nearest line that remains.
+The writer checks each finding against the files before acting on it: one
+without a location and evidence, or whose quote the file lacks, is marked
+unsupported and is never fixed unless a fresh check confirms it.
 
 Then:
 

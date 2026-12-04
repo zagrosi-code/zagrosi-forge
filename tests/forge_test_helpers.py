@@ -117,6 +117,18 @@ def git_out(root: Path, *args: str, stdin: str | None = None) -> str:
     return result.stdout.decode().strip()
 
 
+def broken_links(doc: Path) -> list[str]:
+    """Relative Markdown links in `doc` whose file, or heading for an anchor, does not exist."""
+    broken = []
+    for link, anchor in re.findall(r"\]\((?![a-z]+:)([^)#\s]+\.md)(?:#([^)\s]+))?\)", doc.read_text(encoding="utf-8")):
+        linked = (doc.parent / link).resolve()
+        headings = re.findall(r"^#+ (.+)$", linked.read_text(encoding="utf-8"), re.M) if linked.is_file() else None
+        if headings is None or anchor and anchor not in {re.sub(r"[^a-z0-9 -]", "", head.lower()).replace(" ", "-")
+                                                         for head in headings}:
+            broken.append(f"{link}#{anchor}" if anchor else link)
+    return broken
+
+
 def home_env(home: Path, codex_home: Path | None = None) -> dict[str, str]:
     # Windows reads the home directory from USERPROFILE, not HOME.
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}

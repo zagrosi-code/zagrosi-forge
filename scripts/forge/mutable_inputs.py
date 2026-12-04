@@ -356,6 +356,17 @@ def plan_files(planning_dir: Path, names: list[str]) -> set[Path]:
     return records
 
 
+def plan_scope(planning_dir: Path, target_dir: Path) -> set[Path]:
+    """What holds the plan rather than code: its whole folder, or only its files when the plan sits at the target
+    root, whose folder holds the code too. A directory in the set covers everything inside it."""
+    return plan_files(planning_dir, []) if planning_dir == target_dir else {planning_dir}
+
+
+def covered(path: Path, paths: set[Path]) -> bool:
+    """Whether `path` is one of `paths` or inside one of them."""
+    return any(path == item or path.is_relative_to(item) for item in paths)
+
+
 def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | None = None) -> dict:
     """Bind verification to source files and link identities, without traversing linked directories."""
     prepared = prepared_contract(planning_dir, target_dir)
@@ -398,8 +409,7 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     # Receipt/report writes may create these containers; ordinary children remain inputs.
     containers = {planning_dir / "implementation", *(planning_dir / state for state in policy.STATE_DIRS)}
     observed = [path.relative_to(target_dir).as_posix() for path in paths
-                if path not in containers and not any(
-                    path == excluded_path or path.is_relative_to(excluded_path) for excluded_path in excluded)]
+                if path not in containers and not covered(path, excluded)]
     observed = [name for name in observed if not is_statement(name)]
     identities = source_identities(target_dir, paths, observed)
     return {"version": 1, "planning_dir": str(planning_dir), "target_dir": str(target_dir),

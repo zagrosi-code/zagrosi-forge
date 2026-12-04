@@ -473,6 +473,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py journey-status --planning-dir planning/import --section section-01-import"],
     },
     {
+        "name": "review-packet", "phase": "implement",
+        "summary": "Write the review packet.",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py review-packet --planning-dir planning/import --target-dir ."],
+    },
+    {
         "name": "build-report", "phase": "utility",
         "summary": "Measure build effort.",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py build-report --help"],

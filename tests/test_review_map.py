@@ -12,7 +12,7 @@ import tracemalloc
 
 import pytest
 
-from forge_test_helpers import ROOT, declare_test_command
+from forge_test_helpers import ROOT, broken_links, declare_test_command
 from runtime_support import load_runtime
 from test_compact_plan import make_plan
 from test_proof_inputs import git, write
@@ -821,12 +821,7 @@ def test_review_map_docs_link_and_parse(forge):
     finish = (docs / "finish-review.md").read_text()
     assert finish.index("\n## Rulings\n") < finish.index("\n## Review map\n") and "[review map](review-map.md)" in finish
     for doc in (docs / "review-map.md", docs / "finish-review.md", ROOT / "skills/plan/references/section-format.md"):
-        for link, anchor in re.findall(r"\]\(([^)#\s]+\.md)(?:#([^)\s]+))?\)", doc.read_text()):
-            linked = (doc.parent / link).resolve()
-            assert linked.is_file(), (doc.name, link)
-            headings = re.findall(r"^#+ (.+)$", linked.read_text(), re.M)
-            assert not anchor or anchor in {re.sub(r"[^a-z0-9 -]", "", head.lower()).replace(" ", "-")
-                                            for head in headings}, (doc.name, link, anchor)
+        assert broken_links(doc) == [], doc.name
     parser = forge.cli.build_parser()
     text = (docs / "review-map.md").read_text()
     declared = re.search(r"^\s*test_command: (.+)$", text, re.M).group(1)

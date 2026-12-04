@@ -607,6 +607,36 @@ def format_pretty(payload: dict[str, Any]) -> str:
         lines = format_direct(payload)
     elif any(key in payload for key in ("preflight", "postflight", "resume_label", "next_section")):
         lines = format_setup(payload)
+    elif "fix_loop" in payload:  # review-findings check and confirm
+        lines = [f"{_policy.PRODUCT} REVIEW FINDINGS", f"Status: {plain_status(payload.get('success'))}",
+                 f"Fix loop: {', '.join(payload['fix_loop']) or 'none'}"]
+        lines += [f"{status.capitalize()}: {', '.join(payload[status])}" for status in ("supported", "confirmed")
+                  if isinstance(payload.get(status), list) and payload[status]]
+        lines += [f"Unsupported {item['id']}: {', '.join(item['reasons'])}: {item['summary']}"
+                  for item in payload.get("unsupported") or []]
+        if payload.get("finding"):
+            lines.append(f"Finding {payload['finding']}: {payload.get('status')} after a check that "
+                         f"{payload.get('outcome')} with exit code {payload.get('exit_code')}")
+            lines += ["Check output:", *(f"  {line}" for line in payload["output_tail"])] if payload.get("output_tail") else []
+        if payload.get("unread_items"):
+            lines.append(str(payload["unread_items"]))
+        if payload.get("record_path"):
+            lines.append(f"Record path: {payload['record_path']}")
+    elif isinstance(payload.get("exhibit"), dict):  # usertest-exhibit
+        item = payload["exhibit"]
+        lines = [f"{_policy.PRODUCT} RUNTIME EXHIBIT", f"Status: {plain_status(payload.get('success'))}",
+                 (f"Exhibit {item.get('id')}: {item.get('name')} ({item.get('kind')}) for "
+                  f"{', '.join(item.get('requirements') or [])} at commit {str(item.get('commit'))[:12]}"),
+                 f"Record path: {payload.get('record_path')}", str(payload.get("note", ""))]
+    elif "packet_path" in payload:  # review-packet
+        lines = [f"{_policy.PRODUCT} REVIEW PACKET", f"Status: {plain_status(payload.get('success'))}",
+                 f"Packet: {payload['packet_path']}"]
+        if payload.get("exhibits_not_here"):
+            lines.append(f"Exhibits not here: {', '.join(payload['exhibits_not_here'])}")
+        if isinstance(bundle := payload.get("bundle"), dict):
+            count = len(bundle.get("exhibits") or [])
+            lines += [f"Bundle: {bundle.get('path')} ({count} exhibit{'' if count == 1 else 's'})",
+                      f"Unscanned: {', '.join(bundle.get('unscanned') or []) or 'none'}", str(bundle.get("note", ""))]
     elif "next_action" in payload:
         lines = [
             f"{_policy.PRODUCT} STATUS",
