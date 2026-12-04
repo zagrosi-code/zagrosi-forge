@@ -46,7 +46,11 @@ def test_status_lists_key_presence_offline(forge, monkeypatch, capsys):
     raw = capsys.readouterr().out
     assert "private-token" not in raw
     status = json.loads(raw)
-    assert [row["provider"] for row in status["providers"]] == ["codex", "claude", "gemini"]
+    native = status["providers"]
+    assert [row["provider"] for row in native] == ["codex", "claude", "gemini", "antigravity"]
+    antigravity = native[-1]
+    assert antigravity["login_argv"] == ["agy"]
+    assert antigravity["authentication"] == "unchecked"
     reviewers = {row["provider"]: row for row in status["api_reviewers"]}
     assert reviewers["qwen"]["endpoint_env"] == "DASHSCOPE_BASE_URL"
     assert reviewers["qwen"]["endpoint_configured"] is False
