@@ -506,8 +506,9 @@ though not inside a function. Two measures read a finished Claude trial:
   cannot follow may have opened any rule file it names, within quotes and
   substitutions too, by a path, a glob or a folder holding it: an absolute name
   where it lands in the workspace, any other, such as one after a variable,
-  wherever it fits there. A turn is
-  one model response; a step counts before the first edit only when its result
+  wherever it fits there. A name too vague to place, such as `.`, `*` or the
+  workspace folder, counts for none, though the step may have read them all. A
+  turn is one model response; a step counts before the first edit only when its result
   is logged before the response holding that edit began, since a response is
   written before the results of its own calls come back and agents that run at
   the same time interleave in the log. A search that only lists or matches a
@@ -522,7 +523,9 @@ though not inside a function. Two measures read a finished Claude trial:
   `exit` or `exec` may have ended it first; a write anywhere else may have
   failed, so it makes the step opaque. The CLI logs a grep without matches, a
   diff that found differences and a find that could not read a folder as no
-  error but notes the nonzero status, which the audit counts as nonzero. An
+  error but notes the nonzero status, which the audit counts as nonzero; the
+  log seldom holds that note for a subagent's call, where such a status reads
+  as zero. An
   `exit` with a nonzero status, or with none right after `||`, never ran in a
   shell or subshell that ended with status zero, and `exec` with a command runs
   that command. A call without a logged result, and a
@@ -530,7 +533,8 @@ though not inside a function. Two measures read a finished Claude trial:
   reads never count and its writes are possible edits. A command after `&&` or
   `||` behind one whose status the audit cannot tell, in an `if` or a loop, in a
   list sent to the background with `&`, after `exit` or `exec`, or after
-  `set -e` in a failed call may not have run, so a read there never counts and
+  `set -e` in a call or subshell that did not surely end with status zero may
+  not have run, so a read there never counts and
   leaves an answer it could change unknown. Shell words are read after quoting,
   brace expansion and `*`, `?` and `[...]` globs; quoted text may span lines,
   and command, arithmetic and process substitution and an array's values stand

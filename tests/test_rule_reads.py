@@ -465,6 +465,9 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"test -f {TAX} || cat {TAX}", "", False)], (None, None, [], 2, False)),
     ([(f"if true; then cat {TAX}; fi", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"set -e; python -m pytest -q; cat {TAX}", "1 failed", True)], (None, None, [], 2, False)),
+    # A subshell's `set -e` may stop it though the call ended with status zero: its own status is what counts.
+    ([(f"(set -e; false; cat {TAX}); true", "", False)], (None, None, [], 2, False)),
+    ([(f"printf x | {{ set -e; false; cat {TAX}; }}; true", "", False)], (None, None, [], 2, False)),
     ([(f"test -f x || exit 0; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"if true; then exit; fi; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"test -f x || exit 1; cat {TAX}", "", True)], (None, None, [], 2, False)),
@@ -593,6 +596,26 @@ def test_unsure_steps_list_each_step_once_and_never_a_sure_one(tmp_path):
         returned("t2", "3\ntax rules")])
     tax = next(row for row in audit(log, workspace, BASELINE, [], TEXTS)["rule_files"] if row["path"] == TAX)
     assert (tax["opened"], tax["unsure_open_steps"], tax["unsure_read_steps"]) == (True, [1], [1, 2])
+
+
+@pytest.mark.parametrize(("calls", "maybe"), [
+    # A glob in one part may match a rule file in any folder, not only a folder.
+    (["find . -maxdepth 1 -name 'AGENTS*' -exec cat {} +"], RULES[:1]),
+    (["cd docs/adr", 'for f in 000*; do cat "$f"; done'], RULES[1:]),
+    # A glob no rule file matches names none.
+    (["find . -name '*.py' -exec cat {} +"], []),
+    # Nor does a name too vague to place: `.`, `*` or the workspace folder, though the step may have read them all.
+    (["find . -type f -exec cat {} +"], []),
+    (["find ROOT -type f -exec cat {} +"], []),
+])
+def test_an_opaque_step_may_open_the_rule_files_its_globs_match(tmp_path, calls, maybe):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    events = []
+    for number, command in enumerate(calls, 1):
+        events += [said(f"m{number}", call(f"t{number}", "Bash", {"command": command.replace("ROOT", str(workspace))})),
+                   returned(f"t{number}", "text")]
+    rows = audit(write_log(tmp_path / "events.jsonl", events), workspace, BASELINE, [], TEXTS)["rule_files"]
+    assert {row["path"]: row["opened"] for row in rows} == {path: None if path in maybe else False for path in RULES}
 
 
 @pytest.mark.parametrize("script", [

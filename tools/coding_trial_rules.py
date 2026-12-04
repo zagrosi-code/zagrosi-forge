@@ -11,40 +11,42 @@ wrote nothing and a failed read tool read nothing. `exec` with a command runs th
 only what ran and succeeded: with status zero, its last pipeline unless `||` joined it, and each before it that `&&`
 joined, unless `exit` or `exec` may have ended the call first. The CLI logs a grep without matches, a diff that found
 differences and a find that could not read a folder as no error but notes the nonzero status, which counts as nonzero
-here. An `exit` with a nonzero status, or with none right after `||`, never ran in a shell or subshell that ended with
-status zero. A call without a logged result, and a Bash call sent to the background or moved there by the CLI, shows
-nothing: its reads are unconfirmed and its writes possible. A shell write the status does not show succeeded may have failed, so it makes the step opaque, and the first
-edit is the first write under `src/` or `tests/` the log shows happened. A command after `&&` or `||` behind one whose
-status the audit cannot tell, in an `if` or a loop, in a list sent to the background with `&`, after `exit` or `exec`,
-or after `set -e` in a failed call may not have run, so a read there is one the audit cannot confirm. Words are read as
-the shell reads them, after quoting, brace expansion and `*`, `?` and `[...]` globs; quoted text may span lines, and
-command, arithmetic and process substitution and an array's values stand for values the log does not hold. The CLI
-keeps the folder a Bash call's shell ends in for the next call only when the call ended with status zero and no `exit`
-or `exec` ended the shell first, and unless it notes that it reset the folder or ran the command in the background;
-otherwise the next call starts where this one did. A `cd` in a subshell or in a list sent to the background ends with
-it. Of a pipeline's several stages, bash runs each in a subshell and zsh the last in the shell itself, and the log
-does not say which shell ran the call, so a `cd`, `exit`, `exec` or `set` in the last stage may change the shell. The log does not say
-whether a subagent's shell is the main one, so a folder counts only where both readings agree. After a `cd` the log
-does not resolve, one that leaves the workspace or enters a folder the workspace does not hold, one the call may have
-skipped, `pushd`, `popd`, `eval`, `source` or `.`, or a script the audit cannot follow to its end that holds a word
-that may move the shell, the folder is unknown until a `cd` to a known workspace folder. Steps the audit cannot follow
-are listed as opaque, since each may hide a read or a write: loops, `xargs`, `eval`, `patch`, `find -exec`, Git
-commands that may rewrite files, command and process substitution, interpreter scripts given inline or on standard
-input, `pushd`, `popd`, `source` and `.`, files named through a variable, brace expansions too large to follow,
-commands run in an unknown folder, lines that do not parse and syntax the audit does not follow, such as `case` or a
-function. Wrappers such as `env`, `timeout` and `uv run` are looked through. A step the audit cannot follow may have
-opened any rule file it names, within quotes and substitutions too, by a path, a glob or a folder holding it: an
-absolute name where it lands in the workspace, any other, such as one after a variable, wherever it fits there. A rule
-file's `first_read_step` counts only reads that showed its content, never search output; its `opened` is None when only
-steps the audit cannot confirm may have opened it, as `unsure_open_steps` lists, and `unsure_read_steps` lists the
-other steps that may have shown its content, which a step whose result the log does not hold never did. A step comes before
-another only when the log holds its result before the first event of the model response holding the other: a response
-was written before the results of its own calls came back, and agents that run at the same time interleave in the log.
-An opaque step logged before the first seen edit may be an earlier edit, so a read counts only when it comes before
-that edit and each such step. When no read does, a read the audit cannot confirm or an opaque step that comes before
-one of them may be the read the audit missed. Either leaves the answer unknown. Rule files governing a changed path
-that no step opened or may have opened are listed as unread. Steps that name `..` or the matrix beyond the workspace
-are listed as outside references.
+here; the log seldom holds that note for a subagent's call, where such a status reads as zero. An `exit` with a nonzero
+status, or with none right after `||`, never ran in a shell or subshell that ended with status zero. A call without a
+logged result, and a Bash call sent to the background or moved there by the CLI, shows nothing: its reads are
+unconfirmed and its writes possible. A shell write the status does not show succeeded may have failed, so it makes the
+step opaque, and the first edit is the first write under `src/` or `tests/` the log shows happened. A command after `&&`
+or `||` behind one whose status the audit cannot tell, in an `if` or a loop, in a list sent to the background with `&`,
+after `exit` or `exec`, or after `set -e` in a call or subshell that did not surely end with status zero may not have
+run, so a read there is one the audit cannot confirm. Words are read as the shell reads them, after quoting, brace
+expansion and `*`, `?` and `[...]` globs; quoted text may span lines, and command, arithmetic and process substitution
+and an array's values stand for values the log does not hold. The CLI keeps the folder a Bash call's shell ends in for
+the next call only when the call ended with status zero and no `exit` or `exec` ended the shell first, and unless it
+notes that it reset the folder or ran the command in the background; otherwise the next call starts where this one did.
+A `cd` in a subshell or in a list sent to the background ends with it. Of a pipeline's several stages, bash runs each in
+a subshell and zsh the last in the shell itself, and the log does not say which shell ran the call, so a `cd`, `exit`,
+`exec` or `set` in the last stage may change the shell. The log does not say whether a subagent's shell is the main one,
+so a folder counts only where both readings agree. After a `cd` the log does not resolve, one that leaves the workspace
+or enters a folder the workspace does not hold, one the call may have skipped, `pushd`, `popd`, `eval`, `source` or `.`,
+or a script the audit cannot follow to its end that holds a word that may move the shell, the folder is unknown until a
+`cd` to a known workspace folder. Steps the audit cannot follow are listed as opaque, since each may hide a read or a
+write: loops, `xargs`, `eval`, `patch`, `find -exec`, Git commands that may rewrite files, command and process
+substitution, interpreter scripts given inline or on standard input, `pushd`, `popd`, `source` and `.`, files named
+through a variable, brace expansions too large to follow, commands run in an unknown folder, lines that do not parse and
+syntax the audit does not follow, such as `case` or a function. Wrappers such as `env`, `timeout` and `uv run` are
+looked through. A step the audit cannot follow may have opened any rule file it names, within quotes and substitutions
+too, by a path, a glob or a folder holding it: an absolute name where it lands in the workspace, any other, such as one
+after a variable, wherever it fits there. A name too vague to place, such as `.`, `*` or the workspace folder, counts
+for none, though the step may have read them all. A rule file's `first_read_step` counts only reads that showed its
+content, never search output; its `opened` is None when only steps the audit cannot confirm may have opened it, as
+`unsure_open_steps` lists, and `unsure_read_steps` lists the other steps that may have shown its content, which a step
+whose result the log does not hold never did. A step comes before another only when the log holds its result before the
+first event of the model response holding the other: a response was written before the results of its own calls came
+back, and agents that run at the same time interleave in the log. An opaque step logged before the first seen edit may
+be an earlier edit, so a read counts only when it comes before that edit and each such step. When no read does, a read
+the audit cannot confirm or an opaque step that comes before one of them may be the read the audit missed. Either leaves
+the answer unknown. Rule files governing a changed path that no step opened or may have opened are listed as unread.
+Steps that name `..` or the matrix beyond the workspace are listed as outside references.
 """
 from __future__ import annotations
 
@@ -696,15 +698,14 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
 
 
 class Shell:
-    """A Bash call's shell as the audit follows it: its folder (None when unknown), whether the call ended with status
-    zero, whether `set -e`, `exit` or `exec` may have stopped it, whether its commands run apart from what the log
-    shows (in the background, or in a call whose status proves nothing), whether part of it is opaque, and the commands
-    it ran. While a subshell is followed, `ended_zero` says whether that subshell surely ended with status zero, and
-    `reaches` whether the shell's standard output still reaches the agent, which `exec` with only redirections may
-    change (None when unknown)."""
+    """A Bash call's shell as the audit follows it: its folder (None when unknown), whether it surely ended with status
+    zero (`ended_zero`; while a subshell is followed, whether that subshell did), whether `set -e`, `exit` or `exec`
+    may have stopped it, whether its commands run apart from what the log shows (in the background, or in a call whose
+    status proves nothing), whether part of it is opaque, and the commands it ran. `reaches` says whether the shell's
+    standard output still reaches the agent, which `exec` with only redirections may change (None when unknown)."""
 
     def __init__(self, folder: str | None, workspace: Path, succeeded: bool, apart: bool = False):
-        self.folder, self.workspace, self.succeeded, self.apart = folder, workspace, succeeded, apart
+        self.folder, self.workspace, self.apart = folder, workspace, apart
         self.errexit = self.stopped = self.opaque = False
         self.ended_zero, self.reaches = succeeded, True
         self.commands: list[Command] = []
@@ -909,7 +910,7 @@ def follow_list(shell: Shell, pipes: list[Pipeline], context: bool | None, succe
             ran = True
         else:
             ran = runs(pipe.op, status, context)
-            if shell.stopped or shell.errexit and not shell.succeeded:
+            if shell.stopped or shell.errexit and not shell.ended_zero:
                 ran = both(ran, None)
         if ran is not False:
             own = follow_pipeline(shell, pipe, ran, tail, visible)
@@ -929,7 +930,7 @@ def parse(script: str, folder: str | None, workspace: Path,
     pipes, followed = structure(tokens)
     followed = followed and read
     shell = Shell(folder, workspace, bool(succeeded) and followed, succeeded is None)
-    follow_list(shell, pipes, True, shell.succeeded, None if shell.apart else True)
+    follow_list(shell, pipes, True, shell.ended_zero, None if shell.apart else True)
     if followed:
         moved = shell.folder if not shell.stopped or shell.folder == folder else None
     else:
@@ -958,8 +959,9 @@ def named(script: str, workspace: Path, rules: list[str]) -> set[str]:
     """Rule files a script names anywhere, within quotes and substitutions too: by a path to one, a glob matching one or
     a folder holding one. An absolute name counts where it lands in the workspace; any other, including one cut from a
     variable or a substitution as in `"$ROOT"/docs`, may start in any folder, so it counts wherever it fits in the
-    workspace. A name without a letter or digit is too vague to count, and one with neither a `/` nor `.md` counts
-    only as a folder."""
+    workspace. A name too vague to place, without a letter or digit as `.` and `*` are, or the workspace folder
+    itself, counts for none, though the step may have read every rule file; one with no `/`, no `.md` and no glob
+    counts only as a folder."""
     found = set()
     for token in NAME.findall(script):
         for word in {token, *token.split(":")}:
@@ -973,7 +975,7 @@ def named(script: str, workspace: Path, rules: list[str]) -> set[str]:
                     globs = [] if relative == "." else [relative, f"{relative}/**"]
                 else:
                     rest = LEADING.sub("", path.lstrip("/")).rstrip("/")
-                    file = "/" in rest or ".md" in rest
+                    file = "/" in rest or ".md" in rest or GLOB_TOKEN.search(rest) is not None
                     globs = [f"**/{rest}", f"**/{rest}/**"] if file else [f"**/{rest}/**"]
                     globs = globs if re.search(r"[A-Za-z0-9]", rest) else []
                 patterns = [glob_pattern(glob) for glob in globs]
@@ -1171,7 +1173,8 @@ def audit(events_path: Path, workspace: Path, baseline_paths, changed_paths, tex
                 shell_folder(step, folder, end if folder == start else parse(script, folder, workspace, succeeded)[1],
                              workspace)
                 for folder in readings)
-        written = [(path, via, sure) for path, via, sure in edits(step, parsed, workspace) if code_edit(path, workspace)]
+        written = [(path, via, sure) for path, via, sure in edits(step, parsed, workspace)
+                   if code_edit(path, workspace)]
         seen = [(path, via) for path, via, sure in written if sure]
         # A shell write the call's status does not show succeeded is a possible edit, never a seen one.
         if unfollowed or len(seen) < len(written):
