@@ -168,20 +168,29 @@ def test_an_old_git_is_named(forge, tmp_path, capsys, monkeypatch):
     base = history_repository(target)["base"]
     assert setup(forge, capsys, planning, target)[0] == 0
     assert verify(forge, capsys, planning, target, "baseline")[0] == 0
-    declare(planning, {**declared(planning), "source_paths": ["src/labels.py", "src/extra.py"]})
+    original, asked = declared(planning), []
     real = subprocess.run
 
     def old_git(args, *rest, **kwargs):
         if isinstance(args, list) and (option := next((arg for arg in args if arg.startswith("--attr-source=")), None)):
+            asked.append(args)
             # Git before 2.41 names an option it does not know, prints its usage and exits 129.
             return subprocess.CompletedProcess(args, 129, b"", f"unknown option: {option}\nusage: git\n".encode())
         return real(args, *rest, **kwargs)
 
     with monkeypatch.context() as patched:
         patched.setattr(subprocess, "run", old_git)
+        declare(planning, {**original, "source_paths": ["src/labels.py", "src/extra.py"]})
         code, payload = reanchor(forge, capsys, planning, "--base", base)
-    assert (code, payload.get("error_code")) == (1, "reanchor-refused"), payload
-    assert "Git 2.41" in payload["error"], payload
+        assert (code, payload.get("error_code")) == (1, "reanchor-refused"), payload
+        assert payload["error"] == ("--base needs Git 2.41 or later, whose --attr-source reads attributes from the base "
+                                    "commit; this Git does not know the option."), payload
+        # Only --base reads attributes from a commit, so a re-anchor that keeps its source paths never needs it.
+        declare(planning, original)
+        add_check(planning, target)
+        code, payload = reanchor(forge, capsys, planning)
+    assert code == 0, payload
+    assert len(asked) == 1, asked
 
 
 def test_git_names_the_command_and_takes_the_callers_variables(forge, tmp_path):
