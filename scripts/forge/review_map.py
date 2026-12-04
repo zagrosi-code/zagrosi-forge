@@ -22,7 +22,7 @@ from . import (command_args, mutable_inputs, output, proof_inputs, sections, sto
                wrong_versions)
 from .markdown import is_test_path
 from .mutants import BUILTIN, STATEMENT_OPERATORS
-from .policy import ENV_PREFIXES
+from .policy import ENV_PREFIXES, PLAN_OUTPUTS, STATE_DIRS
 
 STATUSES = ("proven", "weak", "unproven")
 RECORDS = ("implementation", "code_review")
@@ -87,8 +87,7 @@ SQL_DDL_RE = re.compile(r"\b(?:alter|create|drop)\s+(?:table|index|column)\b|\ba
                         r"|\brename\s+(?:column|table)\b", re.I)
 
 
-def _plural(count: int, word: str) -> str:
-    return f"{count} {word}{'' if count == 1 else 's'}"
+_plural = output.plural  # review_packet and review_findings import it under this name
 
 
 def _span(start: int, end: int) -> str:
@@ -527,7 +526,7 @@ def render_markdown(result: dict) -> str:
     out = ["# Proof-weighted review map", ""]
     if summary["measured"]:
         out.append(f"**Proof score: {summary['score']}%** · {summary['proven']} proven · {summary['weak']} weak · "
-                   f"{summary['unproven']} unproven of {summary['measured']} changed code lines.")
+                   f"{summary['unproven']} unproven of {_plural(summary['measured'], 'changed code line')}.")
         need = summary["weak"] + summary["unproven"]
         out.append(f"Review the {_plural(need, 'weak or unproven line')} first: green tests run proven lines and "
                    "detect every mutant there." if need else "Every changed code line is proven.")
@@ -579,7 +578,7 @@ def pr_snippet(result: dict) -> str:
     if not summary["measured"]:
         return "**Proof map:** no changed code lines to prove.\n"
     lines = [f"**Proof map:** {summary['score']}% proven · {summary['proven']} proven · {summary['weak']} weak · "
-             f"{summary['unproven']} unproven of {summary['measured']} changed code lines · "
+             f"{summary['unproven']} unproven of {_plural(summary['measured'], 'changed code line')} · "
              f"{_plural(summary['survivors'], 'surviving mutant')}. Coverage: {result['coverage']['source']}."]
     if result["hotspots"]:
         lines.append("Look here first:")
@@ -733,6 +732,19 @@ def _save(planning: Path, result: dict) -> dict:
     return {f"{key}_path": str(path) for key, path in paths.items()}
 
 
+def _plan_records(planning: Path, target: Path) -> list[str]:
+    """Target-relative paths the map leaves out: a plan folder inside the target whole and, for a plan at the target
+    root, only what nicodeen writes there: its records, generated plan outputs and prompt folders. Root plan
+    documents such as `decisions.md` may be user files, so they stay listed."""
+    if planning != target:
+        return [planning.relative_to(target).as_posix()] if planning.is_relative_to(target) else []
+    names = sections.check_section_progress(planning).get("sections", [])
+    written = {*mutable_inputs.written_records(planning, names),
+               *(planning / state / name for state in STATE_DIRS for name in PLAN_OUTPUTS),
+               *(planning / name for name in ("sections/.prompts", ".prompts/agents", "reviews/.prompts"))}
+    return sorted(path.relative_to(target).as_posix() for path in written)
+
+
 def run(args) -> int:
     """review-map: classify the change against the current passing integration receipt and save the records."""
     from . import state_first, team_workflow
@@ -757,8 +769,7 @@ def run(args) -> int:
                 reason = "none found; capture integration first" if current["outcome"] == "missing" else current["error"]
                 raise ValueError(f"Review map needs a current passing integration receipt: {reason}")
             binding, receipt = _receipt(Path(current["receipt_path"]))
-            excluded = [planning.relative_to(target).as_posix()] if planning.is_relative_to(target) else []
-            base, files = proof_inputs.changed_files(target, args.base, exclude=excluded)
+            base, files = proof_inputs.changed_files(target, args.base, exclude=_plan_records(planning, target))
             mutations, mutation_source = _mutation_results(planning, args.mutations)
             if command:
                 allowance = verification_allowance.Allowance(planning, target, args.allowance_seconds)

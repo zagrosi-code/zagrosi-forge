@@ -454,6 +454,13 @@ def is_test_command(command: str) -> bool:
 
 
 VERIFICATION_LABELS = {"case", "expected", "command", "verification_mode", "inspection", "test_rationale"}
+LABEL_ALIASES = {"test_case": "case", "behavior": "case", "test_command": "command"}
+CASE_HELP = ("Each `Case:`, `Test case:` or `Behavior:` line starts a case, which needs its own `Expected:` and "
+             "`Command:` lines; another case's lines do not count, but a `Command:` line before the first case, or a "
+             "test command in backticks on an unlabeled line or in a fence tagged with its shell, such as `bash`, "
+             "covers every case. For example, on three lines: "
+             "`Behavior: test_trim_edges trims edges.` / `Expected: 'Ada'.` / "
+             "`Command: uv run pytest tests/test_labels.py`.")
 INSPECTION_SCOPE_RE = re.compile(r"\b(?:docs?|documentation|cosmetic|formatting)[ -]only\b", re.IGNORECASE)
 
 
@@ -462,41 +469,75 @@ def _case_name(raw: str) -> str:
     return f"`{named.group(1) if named else ' '.join(raw.split()[:6])}`"
 
 
+def _label_name(label: str) -> str:
+    return re.sub(r"\s+", "_", label.lower())
+
+
+def _repeat_gap(record: dict, key: str, label: str, heading: str) -> str:
+    """A field given a second, different value: name both labels and, for a case, the case, the label that started
+    it and where the repeat sits."""
+    earlier, in_case = record["labels"][key], "name" in record
+    if _label_name(earlier) == _label_name(label):
+        opening = f"`{label}:` appears twice" + (" in one case" if in_case else "") + " with different values"
+    else:
+        alias = label if _label_name(label) in LABEL_ALIASES else earlier
+        opening = (f"`{alias}:` counts as `{LABEL_ALIASES[_label_name(alias)].capitalize()}:`, so `{earlier}:` and "
+                   f"`{label}:` give {'one case' if in_case else 'the text'} two different values")
+    if not in_case:
+        return f"{opening}; keep one."
+    started = f"started by its `{record['label']}:` line"
+    if record["repeated"]:
+        return (f"{opening}. A `{record['repeated']}:` line with the same text as case {record['name']} continues that "
+                "case instead of starting another; give each case its own text.")
+    if heading == record["heading"]:
+        return (f"{opening}. Both belong to case {record['name']}, {started}: start the next case with its own `Case:` "
+                "or `Behavior:` line, or keep one value.")
+    return (f"{opening}. The later `{label}:` under `{heading}` still belongs to case {record['name']}, {started}"
+            + (f" under `{record['heading']}`" if record["heading"] else "") + ": `Expected:` and `Command:` lines "
+            f"count for the case above them, even under a later heading. If `{heading}` starts a case, give it its own "
+            "`Case:` or `Behavior:` line; otherwise keep one value, or reword that line without its label.")
+
+
 def verification_gaps(text: str) -> list[str]:
     """Explain what keeps visible text from a regression or inspection contract; empty when it has one."""
     blocks, plain_lines = split_markdown_fences_with_closure(visible_markdown(text))
     if any(not closed for _, _, closed in blocks):
         return ["Close every Markdown code fence."]
-    fields: dict[str, str] = {}
-    cases: list[dict[str, str]] = []
+    outside: dict = {"values": {}, "labels": {}}  # Lines outside any case; records keep each value's label.
+    cases: list[dict] = []
     body = []
     unread = []
-    aliases = {"test_case": "case", "behavior": "case", "test_command": "command"}
+    heading = ""
     for line in plain_lines:
         line = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", line).replace("**", "")
+        if re.match(r"#{1,6}\s", line):
+            heading = line.strip()
         match = re.fullmatch(r"\s*([\w ]+):[ \t]*(.*)", line)
         if not match:
             body.append(line)
             continue
         label, raw = match.group(1).strip(), match.group(2)
-        key = re.sub(r"\s+", "_", label.lower())
-        key = aliases.get(key, key)
+        key = LABEL_ALIASES.get(_label_name(label), _label_name(label))
         if key not in VERIFICATION_LABELS:
             if key.startswith("expected"):
                 unread.append(label)
             body.append(line)
             continue
         value = raw.strip().strip("`* ")
-        if key == "case" and (not cases or cases[-1].get("case") != value):
-            cases.append({"name": _case_name(raw)})
-        record = cases[-1] if cases and key in {"case", "expected", "command"} else fields
+        if key == "case":
+            if cases and cases[-1]["values"].get("case") == value:
+                cases[-1]["repeated"] = label  # The same text continues the case above.
+            else:
+                cases.append({"name": _case_name(raw), "label": label, "heading": heading, "repeated": None,
+                              "values": {}, "labels": {}})
+        record = cases[-1] if cases and key in {"case", "expected", "command"} else outside
         if value.lower().rstrip(".") in PLACEHOLDERS:
             return [f"`{label}:` has no actual value."]
-        if key in record and record[key] != value:
-            return [f"`{label}:` appears twice with different values; keep one." if record is fields else
-                    f"`{label}:` appears twice in one case with different values; start each case with its own "
-                    "`Case:` or `Behavior:` line."]
-        record[key] = value
+        if key in record["values"] and record["values"][key] != value:
+            return [_repeat_gap(record, key, label, heading)]
+        record["values"][key] = value
+        record["labels"].setdefault(key, label)
+    fields = outside["values"]
     mode = fields.get("verification_mode", "")
     if mode.lower() == "inspection":
         gaps = []
@@ -516,13 +557,20 @@ def verification_gaps(text: str) -> list[str]:
     commands = re.findall(r"`([^`\n]+)`", plain) + code.splitlines() + re.findall(r"(?im)^\s*run\s+(.+)$", plain)
     command = fields.get("command") or any(is_test_command(item) for item in commands)
     if cases:
-        unread_hint = f" (`{unread[0]}:` is not read; use `Expected:`)" if unread else ""
+        hints = [f"`{unread[0]}:` is not read; use `Expected:`"] if unread else []
+        if fields.get("expected"):
+            hints.append("an `Expected:` above the first case counts only in inspection mode")
+        hint = f" ({'; '.join(hints)})" if hints else ""
         gaps = []
         for case in cases:
-            if not case.get("expected"):
-                gaps.append(f"Case {case['name']} has no `Expected:` line{unread_hint}.")
-            if not (case.get("command") or command):
-                gaps.append(f"Case {case['name']} has no `Command:` line, and the text names no test command.")
+            started = f"; its `{case['label']}:` line starts that case."
+            if not case["values"].get("expected"):
+                gaps.append(f"Case {case['name']} has no `Expected:` line{hint}{started}")
+            if not (case["values"].get("command") or command):
+                gaps.append(f"Case {case['name']} has no `Command:` line of its own, and no command covers every "
+                            f"case{started}")
+        if gaps:
+            gaps[0] += " " + CASE_HELP
         return gaps
     case = re.search(
         r"\b(?:test_[A-Za-z0-9_]+|Test[A-Z][A-Za-z0-9_]*)\b(?![.:])|"
@@ -535,7 +583,8 @@ def verification_gaps(text: str) -> list[str]:
     if not case:
         gaps.append("Name a test case: a `Case:` or `Behavior:` line, or a `test_*` name.")
     if not command:
-        gaps.append("Give the test command on a `Command:` line or in backticks.")
+        gaps.append("Give the test command on a `Command:` line, in backticks on a line with no label, or in a fence "
+                    "tagged with its shell.")
     return gaps
 
 

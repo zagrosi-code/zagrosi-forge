@@ -444,13 +444,17 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--implementation-root", help="External detached implementation root created by implement-setup.")
     p.add_argument("--section", required=True)
     p.add_argument("--stage", choices=["started", "red", "green", "refactor", "review", "verified", "recorded", "baseline", "done",
-                                       "blocked", "disputed"],
+                                       "blocked", "disputed", "amended"],
                    required=True, help="baseline and done apply to state-first plans. blocked and disputed end an ordinary "
-                                       "section unproven: they need --reason and --receipt, --requirement or both.")
+                                       "section unproven: they need --reason and --receipt, --requirement or both. amended "
+                                       "records a contract change made after review or a ruling: it needs --reason, "
+                                       "unless a rerun only binds the step an earlier run saved.")
     p.add_argument("--command")
     p.add_argument("--result")
     p.add_argument("--notes")
-    p.add_argument("--reason", help="Blocked or disputed: one line saying why the section cannot be done as written.")
+    p.add_argument("--reason", help="Blocked or disputed: one line, not a placeholder, saying why the section cannot "
+                                    "be done as written. "
+                                    "Amended: the review finding or ruling that changed the contract.")
     p.add_argument("--receipt", help="Blocked or disputed: this section's current implement-verify receipt, failed or "
                                      "timed out against current inputs.")
     p.add_argument("--requirement", help="Blocked or disputed: a REQ-* this section names that it cannot meet as written.")

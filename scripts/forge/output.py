@@ -16,6 +16,11 @@ def plain_status(success: Any) -> str:
     return "PASS" if bool(success) else "FAIL"
 
 
+def plural(count: int, noun: str) -> str:
+    """The count with its noun: "1 file", "2 files"."""
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
 def pretty_command(command: str | list[str]) -> str:
     if isinstance(command, str):
         return command
@@ -778,7 +783,7 @@ _AGENT_ECHOES = frozenset({
     "record_options", "resume_step", "section_progress", "sections_dir", "seconds", "source", "stage", "state_dir",
     "state_path", "stderr_bytes", "stderr_truncated", "stdout_bytes", "stdout_truncated", "target_dir"})
 _PATH_KEYS = frozenset({"files_found", "integration_receipt_path", "planning_dir", "receipt_path", "reviews"})
-_NEXT_COMMANDS = ("retry_context", "activate", "verify_baseline", "verify_candidate", "verify_section",
+_NEXT_COMMANDS = ("retry_context", "activate", "amend", "verify_baseline", "verify_candidate", "verify_section",
                   "verify_integration", "verify_plan", "postflight")
 _WORKFLOW_COMMANDS = frozenset({*_NEXT_COMMANDS, "record", "implement_after_pass"})
 _FLIGHTS = ("preflight", "postflight", "admission")
