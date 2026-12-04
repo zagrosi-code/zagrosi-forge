@@ -51,6 +51,52 @@ LABELS = (
     "        self.assertEqual(normalize(' a '), 'a')\n"
 )
 SMOKE = "import unittest\n\n\nclass Smoke(unittest.TestCase):\n    def test_runs(self):\n        pass\n"
+# retry-queue's src/dispatch.py as a real run fixed it: lines 18, 20-24 and 29 changed.
+DISPATCH = (
+    '"""Ordered webhook delivery with a caller-owned completion journal."""\n'
+    "from copy import deepcopy\n"
+    "from events import validate\n\n\n"
+    "def dispatch_batch(events, send, completed, audit):\n"
+    '    """Return delivered/duplicate counts; preserve successful progress on failure.\n\n'
+    "    send(tenant, topic, payload) may raise. The caller retries the original batch\n"
+    "    using the same completed set and audit list. `completed` holds a\n"
+    "    (tenant, id) tuple for each event whose send returned; an event is journaled\n"
+    "    only after delivery, so a failed event is sent again on retry. This\n"
+    "    synchronous API does not promise exactly-once delivery after process crashes\n"
+    "    or concurrent calls.\n"
+    '    """\n'
+    "    # Copy while validating: delivery uses exactly the validated events, and a\n"
+    "    # one-shot iterable is read only up to its first invalid event, as before.\n"
+    "    batch = []\n"
+    "    for event in events:\n"
+    "        validate((event,))\n"
+    "        batch.append(event)\n"
+    "    delivered = duplicates = 0\n"
+    "    for event in batch:\n"
+    '        key = (event["tenant"], event["id"])\n'
+    "        if key in completed:\n"
+    "            duplicates += 1\n"
+    "            continue\n"
+    '        send(event["tenant"], event["topic"], deepcopy(event["payload"]))\n'
+    "        completed.add(key)\n"
+    '        audit.append({"tenant": event["tenant"], "id": event["id"], "topic": event["topic"]})\n'
+    "        delivered += 1\n"
+    '    return {"delivered": delivered, "duplicates": duplicates}\n'
+)
+REPORT = 'def size(path):\n    with open(path, encoding="utf-8") as handle:\n        data = handle.read()\n    return len(data)\n'
+REPORT_TEST = (
+    "import os\nimport tempfile\nimport unittest\n"
+    "from src.labels import normalize\n"
+    "from src.report import size\n\n\n"
+    "class Report(unittest.TestCase):\n"
+    "    def test_size(self):\n"
+    "        with tempfile.TemporaryDirectory() as folder:\n"
+    "            path = os.path.join(folder, 'data.txt')\n"
+    "            with open(path, 'w') as handle:\n"
+    "                handle.write(' abc ')\n"
+    "            self.assertEqual(size(path), 3)\n"
+    "        self.assertEqual(normalize(' a '), 'a')\n"
+)
 SUITE = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
 RECEIPT = "implementation/verification/mutation.json"
 TOOL = (
@@ -145,6 +191,8 @@ def test_mutants_change_only_the_given_lines(forge):
         (2, "compare", "if member and total > 100:"), (2, "constant", "if member and total >= 101:"),
         (3, "return", "return None"), (3, "arithmetic", "return total + 10"), (3, "constant", "return total - 11"),
         (6, "compare", "name = 'é'; flag = a <= b; n = 5"), (6, "constant", "name = 'é'; flag = a < b; n = 6"),
+        (5, "statement", "pass"), (6, "statement", "pass; flag = a < b; n = 5"),
+        (6, "statement", "name = 'é'; pass; n = 5"), (6, "statement", "name = 'é'; flag = a < b; pass"),
     }
     assert all(item["original"] == PRICING.splitlines()[item["line"] - 1] for item in found if item["line"] < 5)
     assert all(item["compiles"] and compile(item["source"], "<mutant>", "exec") for item in found)
@@ -159,7 +207,7 @@ def test_mutants_skip_annotations_guards_and_f_strings_and_count_lines_like_pyth
     found = built(forge, text, set(range(1, 6)))
     assert [(item["line"], item["operator"], item["mutated"].strip()) for item in found] == [
         (1, "constant", "def check(x: Literal[1] = 2) -> Literal[True]:"), (2, "return", "return None"),
-        (5, "constant", "check(3)")]
+        (5, "constant", "check(3)"), (5, "call", "pass")]
 
 
 def test_mutants_are_listed_before_they_are_built(forge, monkeypatch):
@@ -167,7 +215,208 @@ def test_mutants_are_listed_before_they_are_built(forge, monkeypatch):
     listed = forge.mutants.mutants("return_ = 1\n", {1})
     assert all("source" not in item and "mutated" not in item for item in listed)
     assert [(item["mutated"], item["compiles"]) for item in built(forge, "return_ = 1\n", {1})] == [
-        ("return_ === 1", False), ("return_ = 2", True)]
+        ("return_ === 1", False), ("return_ = 2", True), ("pass", True)]
+
+
+def test_statement_operators_mutate_run_two_fix_lines(forge):
+    found = built(forge, DISPATCH, {18, 20, 21, 22, 23, 24, 29})
+    assert [(item["line"], item["end_line"], item["operator"], item["description"]) for item in found] == [
+        (22, 22, "constant", "0 -> 1"),  # Statement mutants follow the existing operators' ones.
+        (18, 18, "statement", "batch = [] -> pass"),
+        (20, 20, "call", "validate((event,)) -> pass"),
+        (21, 21, "call", "batch.append(event) -> pass"),
+        (22, 22, "statement", "delivered = duplicates = 0 -> pass"),
+        (23, 23, "loop", "batch -> ()"),
+        (24, 24, "statement", 'key = (event["tenant"], event["id"]) -> pass'),
+        (28, 29, "swap", 'send(event["tenant"], event["topic"], de <-> completed.add(key)'),
+        (29, 29, "call", "completed.add(key) -> pass"),
+    ]
+    assert all(item["compiles"] for item in found)
+    swap = next(item for item in found if item["operator"] == "swap")  # The journal-before-send bug.
+    assert swap["original"].split("\n") == DISPATCH.splitlines()[27:29]
+    assert swap["mutated"].split("\n") == DISPATCH.splitlines()[28:29] + DISPATCH.splitlines()[27:28]
+
+
+def test_statement_operators_skip_logging_flow_and_nonlocal_bindings(forge):
+    text = ("import os\n"
+            "def run(ready, items, logger):\n"
+            '    """Run the items."""\n'
+            '    logger.info("x")\n'
+            "    assert ready\n"
+            "    seen = 0\n"  # Deleting the binding bump's nonlocal needs would not compile.
+            "    def bump():\n"
+            "        nonlocal seen\n"
+            "        seen += 1\n"
+            "    for item in items:\n"
+            "        if item:\n"
+            "            continue\n"
+            "        bump()\n"
+            "    return seen\n")
+    found = built(forge, text, set(range(1, 15)))
+    statements = forge.mutants.STATEMENT_OPERATORS
+    assert [(item["line"], item["operator"]) for item in found if item["operator"] in statements] == [
+        (9, "statement"), (10, "loop"), (13, "call")]
+    text = ("class Box:\n"
+            "    size: int\n"
+            "    def __init__(self, store):\n"
+            "        self.items = store.load()\n"  # The object under construction is local: no swap.
+            "        self.ready = 1\n"
+            "    async def drain(self, queue):\n"
+            "        await queue.join()\n"
+            "        await self.done\n"
+            "        del self.items[0]\n"
+            "        raise StopAsyncIteration\n")
+    found = built(forge, text, set(range(1, 11)))
+    assert [(item["line"], item["end_line"], item["operator"]) for item in found if item["operator"] in statements] == [
+        (4, 4, "statement"), (5, 5, "statement"), (7, 7, "call"), (8, 8, "statement"), (8, 9, "swap"),
+        (9, 9, "statement"), (10, 10, "statement")]
+    assert all(item["compiles"] for item in found)
+
+
+def test_statement_operators_spare_logger_calls_lambda_bodies_and_dependent_pairs(forge):
+    statements = forge.mutants.STATEMENT_OPERATORS
+
+    def listed(text):
+        found = built(forge, text, set(range(1, text.count("\n") + 1)))
+        assert all(item["compiles"] for item in found)
+        return [(item["line"], item["end_line"], item["operator"]) for item in found if item["operator"] in statements]
+
+    assert listed("import logging\n"
+                  "def run(audit_log, catalog, dialog):\n"
+                  '    logging.getLogger(__name__).info("start")\n'
+                  '    structlog.get_logger().warning("start")\n'
+                  '    audit_log.error("failed")\n'
+                  '    catalog.info("x")\n'  # Only names that end in log, logger or logging are loggers.
+                  '    dialog.warning("y")\n') == [(6, 6, "call"), (7, 7, "call")]
+    assert listed("def register(handlers, seen, send):\n"
+                  "    handlers.append(lambda: send(1))\n"  # The lambda's call runs later, so nothing here fails.
+                  "    seen.add(2)\n"
+                  "    handlers.append(lambda value=send(3): value)\n"  # A default runs now.
+                  "    seen.add(4)\n") == [
+        (2, 2, "call"), (3, 3, "call"), (3, 4, "swap"), (4, 4, "call"), (4, 5, "swap"), (5, 5, "call")]
+    assert listed("def drain(queue, sent, send, q, g, x):\n"
+                  "    item = queue.pop()\n"  # The append reads what the pop binds.
+                  "    sent.append(item)\n"
+                  "    q.append(g(x))\n"  # Swapping equal statements changes nothing.
+                  "    q.append(g(x))\n") == [
+        (2, 2, "statement"), (3, 3, "call"), (3, 4, "swap"), (4, 4, "call"), (5, 5, "call")]
+    assert listed("def outer(items, f):\n"
+                  "    f((seen := 0))\n"  # inner declares both walrus bindings nonlocal: removing one would not compile.
+                  "    for item in (rest := items):\n"
+                  "        pass\n"
+                  "    def inner():\n"
+                  "        nonlocal seen, rest\n"
+                  "        seen += 1\n"
+                  "        rest = None\n"
+                  "    return inner\n") == [(7, 7, "statement"), (8, 8, "statement")]
+
+
+def test_statement_mutants_fill_only_the_slots_left_across_tiers(forge, tmp_path):
+    def select(existing, statements):
+        (tmp_path / "many.py").write_text("".join(f"assert {index}\n" for index in range(existing)) + "f()\n" * statements)
+        changed = {"many.py": set(range(1, existing + statements + 1))}
+        first, second, _, _ = forge.mutation._candidates(tmp_path, changed)
+        return first, second, forge.mutation._selection(tmp_path, changed, forge.mutation.MAX_MUTANTS)
+
+    first, second, selection = select(120, 30)
+    assert [item["operator"] for _, item in first] == ["constant"] * 120 and len(second) == 30
+    assert selection.chosen == [first[index * 120 // 100] for index in range(100)]  # The existing operators' sample.
+    assert selection.available == 150 and selection.paths == []
+    first, second, selection = select(60, 70)
+    assert selection.chosen == first + [second[index * 70 // 40] for index in range(40)]
+    (tmp_path / "many.py").write_text("assert 1\nassert 2\nassert 3\nassert 4\npass\n")
+    changed = {"many.py": {1, 2, 3, 4, 5}}
+    selection = forge.mutation._selection(tmp_path, changed, 3)  # The cap leaves line 4's mutant out.
+    assert [item["line"] for _, item in selection.chosen] == [1, 2, 3]
+    assert selection.paths == [] and selection.lines == {"many.py": [[1, 3], [5, 5]]}
+    selection = forge.mutation._selection(tmp_path, changed, forge.mutation.MAX_MUTANTS)
+    assert selection.paths == ["many.py"] and selection.lines == {"many.py": [[1, 5]]}
+    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "b.py").write_text("y = 2\n")
+    first, second, unmutated, parsed = forge.mutation._candidates(tmp_path, {"a.py": {1}, "b.py": {1}})
+    assert [(name, item["operator"]) for name, item in first + second] == [
+        ("a.py", "constant"), ("b.py", "constant"), ("a.py", "statement"), ("b.py", "statement")]
+    assert unmutated == [] and parsed == [("a.py", 1), ("b.py", 1)]
+
+
+def test_nothing_to_mutate_lines_are_listed_bound_and_credited(forge, capsys, project):
+    (project.target / "src/report.py").write_text(REPORT)
+    git(project.target, "add", "-A")
+    git(project.target, "commit", "-qm", "report")
+    build(forge, capsys, project, REPORT_TEST, pricing=None)
+    (project.target / "src/report.py").write_text(  # Line 2 changes and has nothing to mutate; line 4 has one mutant.
+        REPORT.replace(', encoding="utf-8"', "").replace("len(data)", "len(data.strip())"))
+    status, result = gate(forge, capsys, project)
+    assert status == 0 and result["outcome"] == "unscored" and result["counts"] == {"killed": 2}, result
+    saved = receipt(project)
+    assert saved["lines"] == {"src/labels.py": [[2, 2]], "src/report.py": [[2, 2], [4, 4]]}
+    assert saved["paths"] == []
+
+    def report_ranges(mutations, source="integration"):
+        texts = {path: (project.target / path).read_text().splitlines() for path in ("src/report.py",)}
+        files = [{"path": "src/report.py", "kind": "modified", "old_path": None, "added": [2, 4], "removed": 2,
+                  "binary": False}]
+        coverage = {"src/report.py": {"executed": {1, 2, 3, 4}, "missing": set(), "contexts": {}}}
+        mapped = forge.review_map.build("a" * 40, files, texts.get, coverage, mutations, coverage_source=source,
+                                        current_digest=saved["snapshot"]["source_digest"])
+        return [(item["start"], item["end"], item["status"], item["reason"]) for item in mapped["files"][0]["ranges"]]
+
+    loaded = forge.proof_inputs.load_mutations(project.planning / RECEIPT)
+    assert loaded["lines"] == {"src/labels.py": [(2, 2)], "src/report.py": [(2, 2), (4, 4)]}  # Ranges stay ranges.
+    assert report_ranges(loaded) == [(2, 2, "proven", "executed; nothing to mutate"), (4, 4, "proven", "1 mutant detected")]
+    assert report_ranges({**loaded, "lines": None}) == [  # Results without `lines` read as before.
+        (2, 2, "weak", "executed; no mutant at these lines"), (4, 4, "proven", "1 mutant detected")]
+    assert report_ranges({**loaded, "snapshot_digest": "0" * 64}) == [
+        (2, 2, "weak", "executed; no mutant at these lines"),
+        (4, 4, "weak", "executed; mutants here are stale, errored or skipped")]
+    assert report_ranges({**loaded, "lines": {"src/report.py": [(4, 4)]}})[0] == (  # A sampled-out line.
+        2, 2, "weak", "executed; no mutant at these lines")
+    assert report_ranges(loaded, "supplied")[0] == (
+        2, 2, "weak", "executed per a supplied report, which earns no nothing-to-mutate credit")
+    assert final_gates(forge, capsys, project)["mutation-score"]["success"]
+    widened = {**saved, "lines": {**saved["lines"], "src/report.py": [[2, 4]]}}
+    assert mutation_gate_error(forge, capsys, project, widened) == "mutation-record-invalid"
+    assert mutation_gate_error(forge, capsys, project, {k: v for k, v in saved.items() if k != "lines"}) == (
+        "mutation-record-invalid")
+    paths = {**saved, "paths": ["src/report.py"]}  # Whole-file credit regenerates too.
+    assert mutation_gate_error(forge, capsys, project, paths) == "mutation-record-invalid"
+
+
+def test_statement_mutants_prove_only_their_first_line(forge):
+    text = ["def send(client, a, b):", "    client.post(", "        a,", "        b + 1,", "    )"]
+    files = [{"path": "src/send.py", "kind": "modified", "old_path": None, "added": [2, 3, 4, 5], "removed": 0,
+              "binary": False}]
+    coverage = {"src/send.py": {"executed": {1, 2, 3, 4, 5}, "missing": set(), "contexts": {}}}
+    call = {"id": "M001", "path": "src/send.py", "line": 2, "end_line": 5, "operator": "call", "original": "\n".join(text[1:]),
+            "mutated": "    pass", "description": "client.post( a, b + 1, ) -> pass", "outcome": "detected", "suite": None,
+            "killed_by": ["t1"]}
+
+    def ranges(tool, lines):
+        mutations = {"tool": tool, "paths": set(), "lines": lines, "snapshot_digest": "d" * 64, "mutants": [call]}
+        mapped = forge.review_map.build("a" * 40, files, {"src/send.py": text}.get, coverage, mutations,
+                                        coverage_source="integration", current_digest="d" * 64)
+        assert mapped["mutation"]["detected"] == 1
+        return [(item["start"], item["end"], item["status"], item["reason"]) for item in mapped["files"][0]["ranges"]]
+
+    # Dropping the call proves the call runs and matters, not what `b + 1` computes.
+    assert ranges("forge-builtin", {}) == [
+        (2, 2, "proven", "1 mutant detected"), (3, 5, "weak", "executed; no mutant at these lines")]
+    # Where every candidate ran, the later lines had nothing else to mutate.
+    assert ranges("forge-builtin", {"src/send.py": [(2, 5)]}) == [(2, 5, "proven", "1 mutant detected")]
+    assert ranges("stryker", None) == [(2, 5, "proven", "1 mutant detected")]  # A tool's mutant proves every line.
+
+
+@pytest.mark.parametrize("lines", [
+    ["src/report.py"], {"src/report.py": [2, 2]}, {"src/report.py": [[2]]}, {"src/report.py": [[3, 2]]},
+    {"src/report.py": [[0, 1]]}, {"src/report.py": [[1, "2"]]}, {"../report.py": [[1, 1]]}, {"/src/r.py": [[1, 1]]},
+    {"src\\report.py": [[1, 1]]}, {"src/report.py": [[True, 2]]}, {"src/report.py": [[1, 3], [3, 4]]},
+    {"src/report.py": [[4, 4], [1, 2]]},
+])
+def test_nothing_to_mutate_ranges_must_be_well_formed(forge, tmp_path, lines):
+    path = tmp_path / "mutation.json"
+    path.write_text(json.dumps({"version": 1, "kind": "forge-mutation-results", "mutants": [], "lines": lines}))
+    with pytest.raises(ValueError, match="lines must map target-relative paths"):
+        forge.proof_inputs.load_mutations(path)
 
 
 def test_strong_tests_pass_and_the_record_follows_review_map_v1(forge, capsys, project):
@@ -264,6 +513,8 @@ def test_tool_reports_score_only_changed_lines(forge, capsys, project, tmp_path,
     moved = {**saved["mutants"][0], "path": "src/labels.py", "line": 1, "end_line": 1}
     assert mutation_gate_error(forge, capsys, project, {**saved, "mutants": [moved, *saved["mutants"][1:]]}) == (
         "mutation-record-invalid")
+    for claim in ({"paths": ["src/labels.py"]}, {"lines": {"src/labels.py": [[2, 2]]}}):  # A tool claims no bare line.
+        assert mutation_gate_error(forge, capsys, project, {**saved, **claim}) == "mutation-record-invalid"
 
 
 def test_a_report_the_command_did_not_write_is_refused(forge, capsys, project):

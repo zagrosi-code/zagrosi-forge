@@ -17,18 +17,18 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 
 from . import gates, markdown, mutable_inputs, sealed, storage, verification
 from .child_process import execute
-from .mutants import build, mutants, split_lines
+from .mutants import BUILTIN, STATEMENT_OPERATORS, build, mutants, split_lines
 from .policy import ENV_PREFIXES, PRODUCT
 from .sealed import Archive, SealError
 
 KIND = "forge-mutation-results"
 CONTROL = f"{PRODUCT} mutation control"
-BUILTIN = "forge-builtin"
 MAX_MUTANTS = 100
 MIN_SCORED = 5
 SURVIVOR_LIMIT = 10
@@ -316,9 +316,11 @@ def _altered(copy: Path, names: list[str], change, argv: list[str], env: dict[st
             (copy / name).write_bytes(raw)
 
 
-def _candidates(root: Path, changed: dict[str, set[int]]) -> tuple[list[tuple[str, dict]], list[str], list[tuple[str, int]]]:
-    """Unbuilt mutants for changed lines under root, files Forge cannot mutate, and line counts of parsed files."""
-    candidates, unmutated, parsed = [], [], []
+def _candidates(root: Path, changed: dict[str, set[int]]) -> tuple[list[tuple[str, dict]], list[tuple[str, dict]],
+                                                                   list[str], list[tuple[str, int]]]:
+    """Unbuilt mutants for changed lines under root, every file's existing-operator mutants and then every file's
+    statement mutants; files that cannot be mutated; and line counts of parsed files."""
+    existing, statements, unmutated, parsed = [], [], [], []
     for name, lines in changed.items():
         try:
             if not name.endswith(".py"):
@@ -328,20 +330,54 @@ def _candidates(root: Path, changed: dict[str, set[int]]) -> tuple[list[tuple[st
         except (OSError, SyntaxError, ValueError, RecursionError):
             unmutated.append(name)
             continue
-        candidates.extend((name, mutant) for mutant in found)
+        for mutant in found:
+            (statements if mutant["operator"] in STATEMENT_OPERATORS else existing).append((name, mutant))
         parsed.append((name, len(split_lines(text))))
-    return candidates, unmutated, parsed
+    return existing, statements, unmutated, parsed
+
+
+def _considered(changed: dict[str, set[int]], candidates: list[tuple[str, dict]], chosen: list[tuple[str, dict]],
+                parsed: list[tuple[str, int]]) -> tuple[list[str], dict[str, list[list[int]]]]:
+    """Files mutated in full, and per parsed file the [start, end] ranges of changed lines whose every candidate ran:
+    there a line without a mutant had nothing to mutate."""
+    ran = {(name, mutant["operator"], mutant["edit"]) for name, mutant in chosen}
+    skipped: dict[str, set[int]] = {}
+    for name, mutant in candidates:
+        if (name, mutant["operator"], mutant["edit"]) not in ran:
+            skipped.setdefault(name, set()).update(range(mutant["line"], mutant["end_line"] + 1))
+    full = [name for name, count in parsed if changed[name] == set(range(1, count + 1)) and name not in skipped]
+    lines = {name: [list(span) for span in _ranges(changed[name] - skipped.get(name, set()))] for name, _ in parsed}
+    return full, lines
+
+
+@dataclass(frozen=True)
+class _Selection:
+    chosen: list[tuple[str, dict]]
+    available: int
+    unmutated: list[str]
+    paths: list[str]
+    lines: dict[str, list[list[int]]]
+
+
+def _selection(root: Path, changed: dict[str, set[int]], slots: int) -> _Selection:
+    """The built-in mutants a run builds for the change under root. Existing-operator mutants are sampled as they
+    were before statement operators, which fill only the slots left, so every earlier mutant keeps its id."""
+    existing, statements, unmutated, parsed = _candidates(root, changed)
+    chosen = _sample(existing, slots)
+    chosen += _sample(statements, slots - len(chosen))
+    paths, lines = _considered(changed, existing + statements, chosen, parsed)
+    return _Selection(chosen, len(existing) + len(statements), unmutated, paths, lines)
 
 
 def _builtin(copy: Path, env: dict[str, str], argv: list[str], changed: dict[str, set[int]],
              timeout: float, estimate: bool) -> dict:
-    candidates, unmutated, parsed = _candidates(copy, changed)
-    chosen = _sample(candidates, MAX_MUTANTS)
+    selection = _selection(copy, changed, MAX_MUTANTS)
+    chosen = selection.chosen
     baseline = _run(argv, copy, env, timeout)
     if not _passed(baseline):
         raise SealError("mutation-baseline-failed", f"The tests fail in the copy before any mutation. {COPY_LIMITS} "
                         "Make them pass there first.", **_tails(baseline))
-    summary = {"tool": BUILTIN, "available": len(candidates), "unmutated": unmutated}
+    summary = {"tool": BUILTIN, "available": selection.available, "unmutated": selection.unmutated}
     if estimate:  # A full run adds a second baseline, two controls, the mutants and a final run.
         return {**summary, "mutants": len(chosen), "baseline_seconds": baseline["seconds"],
                 "projected_seconds": round(baseline["seconds"] * (len(chosen) + 5 if chosen else 1), 1)}
@@ -380,10 +416,7 @@ def _builtin(copy: Path, env: dict[str, str], argv: list[str], changed: dict[str
             "status": status, "suite": None, "killed_by": []})
     if records and not _passed(final := _run(argv, copy, env, limit)):
         raise _unstable(final)
-    kept = Counter(name for name, _ in chosen)
-    found = Counter(name for name, _ in candidates)
-    full = [name for name, count in parsed if changed[name] == set(range(1, count + 1)) and kept[name] == found[name]]
-    return {**summary, "controls": controls, "mutants": records, "paths": full}
+    return {**summary, "controls": controls, "mutants": records, "paths": selection.paths, "lines": selection.lines}
 
 
 def _ranges(lines: set[int]) -> list[tuple[int, int]]:
@@ -646,18 +679,27 @@ def _identity(path: str, mutant: dict) -> tuple:
 
 
 def _bound(receipt: dict, changed: dict[str, set[int]], target: Path) -> None:
-    """The record covers the current change: built-in mutants regenerate; tool rows sit on changed lines."""
+    """The record covers the current change: built-in mutants, full files and considered lines regenerate; tool rows
+    sit on changed lines and claim no file or line without a mutant."""
     records = receipt["mutants"]
     if receipt["tool"] == BUILTIN:
-        candidates, unmutated, _ = _candidates(target, changed)
-        expected = [_identity(name, mutant) for name, mutant in _sample(candidates, MAX_MUTANTS)]
-        matches = expected == [_identity(item["path"], item) for item in records] and unmutated == receipt["unmutated"]
+        selection = _selection(target, changed, MAX_MUTANTS)
+        problem = ("its mutants are not the ones the change gives"
+                   if [_identity(name, mutant) for name, mutant in selection.chosen]
+                   != [_identity(item["path"], item) for item in records] else
+                   "its unmutated files differ" if receipt["unmutated"] != selection.unmutated else
+                   "the files it marks mutated in full differ" if receipt.get("paths") != selection.paths else
+                   "the lines it marks as having every mutant run differ" if receipt.get("lines") != selection.lines
+                   else None)
     else:
-        matches = set(receipt["unmutated"]) <= set(changed) and all(
-            item["path"] in changed and changed[item["path"]].intersection(range(item["line"], item["end_line"] + 1))
-            for item in records)
-    if not matches:
-        raise SealError("mutation-record-invalid", "The mutation record's mutants do not match the current change.")
+        problem = ("a tool report claims files or lines without a mutant" if receipt.get("paths") != [] or "lines" in receipt
+                   else "it names unmutated files outside the change" if not set(receipt["unmutated"]) <= set(changed)
+                   else None if all(item["path"] in changed and changed[item["path"]].intersection(
+                       range(item["line"], item["end_line"] + 1)) for item in records)
+                   else "a mutant sits off the changed lines")
+    if problem:
+        raise SealError("mutation-record-invalid", f"The mutation record does not match the current change: {problem}. "
+                        "Run mutation-gate again.")
 
 
 def gate(planning: Path, target_dir=None) -> dict | None:

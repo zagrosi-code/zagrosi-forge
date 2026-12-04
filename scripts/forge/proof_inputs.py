@@ -290,6 +290,26 @@ def load_coverage(paths, target: Path, *, strict: bool = True) -> tuple[dict[str
     return merged, used
 
 
+def _posix_relative(name: str) -> bool:
+    path = PurePosixPath(name)
+    return not (path.is_absolute() or ".." in path.parts or "\\" in name or not path.parts)
+
+
+def _line_ranges(value) -> dict[str, list[tuple[int, int]]] | None:
+    """Per file, the [start, end] ranges of changed lines whose every built-in mutant ran; kept as ranges, so a
+    record cannot make the map expand a huge span."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not all(
+            isinstance(name, str) and _posix_relative(name) and isinstance(spans, list) and all(
+                isinstance(span, list) and len(span) == 2 and all(type(number) is int for number in span)
+                and 1 <= span[0] <= span[1] for span in spans)
+            and all(earlier[1] < later[0] for earlier, later in zip(spans, spans[1:])) for name, spans in value.items()):
+        raise ValueError("Malformed mutation results: lines must map target-relative paths to ordered, disjoint "
+                         "[start, end] line ranges.")
+    return {PurePosixPath(name).as_posix(): [(start, end) for start, end in spans] for name, spans in value.items()}
+
+
 def _mutant(item, index: int) -> dict:
     where = f"Malformed mutation results: mutants[{index}]"
     if not isinstance(item, dict):
@@ -300,9 +320,9 @@ def _mutant(item, index: int) -> dict:
     for key in ("mutated", "description"):  # some tools describe an edit without giving its text
         if not isinstance(item.get(key), (str, type(None))):
             raise ValueError(f"{where}.{key} must be a string or null.")
-    path = PurePosixPath(item["path"])
-    if path.is_absolute() or ".." in path.parts or "\\" in item["path"] or not path.parts:
+    if not _posix_relative(item["path"]):
         raise ValueError(f"{where}.path must be a target-relative POSIX path.")
+    path = PurePosixPath(item["path"])
     line, end_line = item.get("line"), item.get("end_line", item.get("line"))
     if type(line) is not int or type(end_line) is not int or not 1 <= line <= end_line:
         raise ValueError(f"{where}.line and end_line must be integers with 1 <= line <= end_line.")
@@ -353,4 +373,5 @@ def load_mutations(path: Path) -> dict:
         seen.add(mutant["id"])
     return {"tool": data.get("tool") if isinstance(data.get("tool"), str) else None,
             "paths": None if paths is None else {PurePosixPath(item).as_posix() for item in paths},
+            "lines": _line_ranges(data.get("lines")),
             "snapshot_digest": digest, "sha256": hashlib.sha256(raw).hexdigest(), "mutants": mutants}
