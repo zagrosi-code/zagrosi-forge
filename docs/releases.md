@@ -1,6 +1,6 @@
 # Releases
 
-## 0.8.8 — statement mutants, hand-written wrong versions and seal totals
+## 0.8.10 — statement mutants, hand-written wrong versions and seal totals
 
 - The built-in mutation gate adds statement mutants after its other operators: it drops a call whose result goes unused, deletes an assignment, `del`, `raise`, `break`, `await` or `yield`, empties a `for` loop's iterable, and swaps two adjacent statements, neither binding a name the other uses, when one may fail and the other records lasting state, such as journaling a delivery before sending it. Logging calls, `return`, `continue`, `assert`, imports and docstrings get none. Statement mutants fill only the slots the other operators leave within the 100-mutant cap, so every earlier mutant keeps its id.
 - Built-in receipts list `lines`, per changed file the ranges where every candidate mutant ran, and the final gate regenerates them. The review map proves a covered line there with no mutant as "executed; nothing to mutate", and a statement mutant, which drops or moves a whole statement, proves only its first line.
@@ -8,6 +8,17 @@
 - `sealed-tests seal` prints `tests`, the number of marked tests, and `tests_per_requirement`, where a test naming two requirements counts for each, instead of `counts`. The plan record keeps `counts`.
 
 Built-in mutation receipts saved by an earlier release lack `lines` and statement mutants, so the final gate refuses them as `mutation-record-invalid`; run `mutation-gate` again. No model trials were run for this release.
+
+## 0.8.7 — review lists, the record lock, temp paths and unchecked reviews
+
+- `review-findings check` reads a review that opens with `Reviewed:` or `Limits:`, with nothing but emphasis after its colon, over a list, such as the files the reviewer read, as that label's list up to the next blank line: `No findings.` after it is a clean review, and numbered findings after it keep the reviewer's numbers. An item citing `path:line` with a severity tag ends that list: a numbered one is a finding all the same, and a bulleted one is never read as a finding, as before, and a label with text after its colon reads as before. Checking an unchanged report again keeps each confirming run with the finding it confirmed, matched by its summary and place rather than its number, and among findings alike in both, as summaries are cut to 300 characters, by their order: a run never confirms another finding, and when the count of findings alike changes, none of their runs is kept.
+- `review-findings check` takes its findings record's own lock instead of the plan's verification lock, so it runs while a capture, such as a full-suite `implement-verify` in the background, holds that lock. A review citing a receipt still pending while a capture or another plan command holds the plan's verification lock is refused as `capture-running`; a pending receipt cited while no command holds it, such as one whose capture stopped, an archived copy or manual evidence, stays an `invalid-receipt`. `confirm` still runs its check under the verification lock, reads and saves the record under the record's lock, and saves its run only while the record still holds the same finding, by summary, place and order among findings alike, of the unchanged report: otherwise it refuses `changed-report` and shows the run's result without saving it. A record whose finding has no `location` is malformed. On Python 3.11 to 3.13, a cited receipt, a findings record or a saved provider review whose JSON is nested too deep now reads as invalid instead of stopping the command with a traceback. `review-packet` reads each findings record under that lock too, and refuses `plan-busy` when a capture or a check holds a lock past 60 seconds.
+- On Windows, a write of plan state waits up to 2 seconds for a reader to close the file it replaces, such as a check reading a receipt a capture is saving, instead of failing at once.
+- The review packet shows paths that start with the system temp folder as `$TMPDIR`, as it shows the home folder as `~`, also where a check printed them escaped as a Python repr or JSON text does, and pytest's `pytest-of-<account>` folder as `pytest-of-$USER` wherever it is, so the last line a confirming check printed names no account. A temp folder right under the filesystem root, such as `/tmp`, names no account, so its paths stay as written. A command leaves only a leading `~/` bare and quotes `$TMPDIR`, which a shell may expand to nothing.
+- Saved reviews are named `NAME-review.md`, or `NAME-review.json` for a saved `provider-review` result, in `implementation/code_review/`. The packet lists each one, in any letter case, that no findings record covers, such as one check refused, beside the checked ones, and orders records and reviews by name on every system; the line saying no review was checked now appears only when there is neither.
+- A test now swaps an exhibit for another file between the read's `lstat` and `open`, and expects nothing read.
+
+No model trials were run for this release.
 
 ## 0.8.6 — token and time lines per stage
 

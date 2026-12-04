@@ -208,6 +208,21 @@ def test_files_are_read_byte_for_byte_and_never_through_a_link(forge, tmp_path):
     assert forge.exhibits.read_file(tmp_path / "link.png") is None
 
 
+def test_a_file_swapped_before_it_is_opened_is_never_read(forge, tmp_path, monkeypatch):
+    path, other = tmp_path / "shot.png", tmp_path / "other.png"
+    path.write_bytes(PNG)
+    other.write_bytes(b"other" + PNG)
+    real_open = os.open
+
+    def swapped(*args, **kwargs):  # the path names another regular file by the time it is opened
+        os.replace(other, path)
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(forge.exhibits.os, "open", swapped)
+    assert forge.exhibits.read_file(path) is None
+    assert path.read_bytes() == b"other" + PNG and not other.exists()
+
+
 def test_duplicate_exhibits_are_refused(forge, repo):
     path = repo / PLAN / "implementation/code_review/exhibits.json"
     path.parent.mkdir(parents=True, exist_ok=True)

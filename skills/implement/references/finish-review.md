@@ -59,6 +59,9 @@ commits the diff includes. List new untracked files, which the diff omits; the
 reviewer reads them whole. Without Git, give the reviewer the changed files whole.
 Keep every review file, such as a packet or provider output, in that folder:
 receipts ignore it, and a file saved elsewhere in the target stales them.
+Name each saved review `NAME-review.md`, or `NAME-review.json` for a saved
+`provider-review` result, such as `whole-change-review.md`: the review packet
+lists each one with no findings record from `review-findings check`.
 
 Then scan the same change for weakened checks, even when the review is skipped:
 
@@ -111,8 +114,9 @@ quotation marks, apostrophes, `$` and backticks.
    Read its `output_tail`: a check that failed for another reason confirms
    nothing, and the latest check for a finding decides. If check refuses the
    review as `unparsed-report`, or a provider review that did not succeed, rule
-   all its findings disputed as unsupported; after other refusals, save the
-   review where and as the error says and check it again. A flagged loosening the reviewer rejects is a finding.
+   all its findings disputed as unsupported; after `capture-running`, check it
+   again once the capture or other plan command running ends; after other
+   refusals, save the review where and as the error says and check it again. A flagged loosening the reviewer rejects is a finding.
    Ordinary plans save every finding, marked confirmed or disputed with
    evidence, under the last section before fixing anything (with none, go to
    the rulings):
