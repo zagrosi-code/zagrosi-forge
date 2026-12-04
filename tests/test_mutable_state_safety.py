@@ -15,6 +15,8 @@ from attestation_support import PLAN, finish, git, new_repository, record_sectio
 from forge_test_helpers import MANUAL_WAIVER, ROOT, run_cmd, run_raw, without_user_excludes
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
+from test_compatibility_reanchor import add_check, reanchor, strip_events
+from test_contract_amendments import started
 from test_verification_symlinks import symlink
 
 
@@ -289,8 +291,8 @@ def lock_sites(module):
     return sites
 
 
-def plan_run_locks(runtime, repo, evidence, monkeypatch):
-    """The lock files real plan commands take in `repo`, by the module and function that takes each."""
+def plan_run_locks(runtime, repo, evidence, monkeypatch, capsys):
+    """The lock files real plan commands take in `repo`'s plans, by the module and function that takes each."""
     taken, file_lock = {}, runtime.storage.file_lock
 
     def recorded(path, *args, **kwargs):
@@ -332,10 +334,21 @@ def plan_run_locks(runtime, repo, evidence, monkeypatch):
     code, result = run(runtime, "implement-progress", "--planning-dir", str(planning), "--section", SECTION,
                        "--stage", "amended", "--reason", "Review: normalize must also accept str subclasses.")
     assert code == 0, result
-    return taken
+    # Review changes a required section's Compatibility declaration, so its pair is re-anchored; once progress loses
+    # that event, a rerun saves it again.
+    compatible, target = started(runtime, capsys, repo / "compatible")
+    add_check(compatible, target)
+    code, result = reanchor(runtime, capsys, compatible)
+    assert code == 0, result
+    strip_events(compatible, "reanchored")
+    code, result = reanchor(runtime, capsys, compatible)
+    assert code == 0 and result["restored"], result
+    plans = planning.resolve(), compatible.resolve()
+    return {site: {path for path in paths if any(path.is_relative_to(plan) for plan in plans)}
+            for site, paths in taken.items()}
 
 
-def test_every_plan_lock_is_listed(runtime, tmp_path, monkeypatch):
+def test_every_plan_lock_is_listed(runtime, tmp_path, monkeypatch, capsys):
     modules = sorted((ROOT / "scripts/forge").glob("*.py"))
     sites = set().union(*(lock_sites(module) for module in modules if module.name != "storage.py"))
     assert sites == LOCK_SITES.keys()
@@ -347,8 +360,7 @@ def test_every_plan_lock_is_listed(runtime, tmp_path, monkeypatch):
     evidence.mkdir()
     (evidence / "home.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(24)))
     plan = (repo / PLAN).resolve()
-    taken = {site: {path for path in paths if path.is_relative_to(plan)}
-             for site, paths in plan_run_locks(runtime, repo, evidence, monkeypatch).items()}
+    taken = plan_run_locks(runtime, repo, evidence, monkeypatch, capsys)
     # Each lock by the rule Git ignores it by, so a path renamed at one of a site's calls fails even when another call
     # keeps the site covered. Only an older plan takes the Forge-era progress lock.
     rules = ignore_rules(repo.resolve(), set().union(*taken.values()))
