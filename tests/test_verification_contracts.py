@@ -339,6 +339,20 @@ def test_a_code_span_never_closes_past_its_paragraph(modules, text):
     assert "R-OLD-001" not in visible and visible.endswith("`x`.\n"), visible
 
 
+@pytest.mark.parametrize("text", [
+    "> ~~~\n> <!-- code -->\n> ~~~\n<!-- note -->\n",
+    "> > ~~~\n> > <!-- code -->\n> > ~~~\n<!-- note -->\n",
+    "> ~~~\n>\n> <!-- code -->\n> ~~~\n<!-- note -->\n",
+    "> ~~~\n> > ~~~\n> <!-- code -->\n> ~~~\n<!-- note -->\n",
+    "> - ~~~\n>   <!-- code -->\n>   ~~~\n> <!-- note -->\n",
+    "> ~~~\n> <!-- code -->\nText <!-- note -->\n",
+], ids=["quoted", "nested-quotes", "quoted-blank-line", "deeper-quote-inside", "list-item-in-a-quote",
+        "ended-by-the-quote"])
+def test_fences_in_block_quotes_open_and_close_inside_the_quote(modules, text):
+    visible = modules.markdown.visible_markdown(text)
+    assert "<!-- code -->" in visible and "note" not in visible, visible
+
+
 def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp_path):
     markdown = modules.markdown
     text = f"  ## Checks\nRun the suite.\n\n   ## Regression\n{REGRESSION}"

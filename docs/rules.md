@@ -74,21 +74,22 @@ metadata:
 - **R-BIL-002** SHOULD NOT: Log card numbers.
 ```
 
-`root` is a folder, by default the target folder itself; `paths` are globs from
-the root, and with none the rule covers the whole root; `status` works as an
-ADR's. Rules are the `- **ID** LEVEL: statement` items under `### Rules`, up to
-the next heading of level three or above; an indented line continues the statement.
+`root` is a folder, by default the target folder itself; `paths` are globs from the
+root, and with none the rule covers the whole root; `status` works as an ADR's.
+Rules are the `- **ID** LEVEL: statement` items under `### Rules`, indented up to
+three spaces or nested in another item, up to the next heading of level three or
+above; another indented line, a nested list item included, continues the statement.
 The header is a YAML subset: block mappings and lists, plain or quoted values, flow
 lists and comments. Inside double quotes `\"` stands for a quote, as `''` does
 inside single quotes, so neither ends the value. Quote a path that starts with `!`.
 
 A source that is a link or sits in a linked folder, cannot be read, is not UTF-8 or
 is over 256 KiB, has a header outside the subset or nested over 32 levels, or names
-a bad root or path is skipped with a warning naming it, as is an ADR or rules
-folder that is a link or cannot be listed, and each list item under `### Rules`
-that is not a rule. When rules share an id, the first of rule files, then ADRs,
-then lessons keeps it, so a lesson never hides a rule nicodeen only reads; each
-later one is skipped with a warning.
+a bad root or path is skipped with a warning naming it, as is an ADR or rules folder
+that is a link or cannot be listed, and each list item under `### Rules` that is not
+a rule, unless it is nested in another item. When rules share an id, the first of
+rule files, then ADRs, then lessons keeps it, so a lesson never hides a rule
+nicodeen only reads; each later one is skipped with a warning.
 
 Headings are read as CommonMark reads them: up to three spaces may come before the
 `#`s, which a space, a tab or the line's end must follow, and closing `#`s are not
@@ -98,11 +99,12 @@ a lesson's text leaves out its comments. Indented code starts after a blank line
 four columns past the margin or past the content of an open list item. A fence in a
 list item, even one on the item's marker line, is measured from the item's content
 as others are from the margin, and a line indented less ends the item and the fence
-with it. A fence closes only at a line of its own character, at least as long as the
-opening, with nothing after it, a code span never runs past a blank line, a heading
-or a fence opener, and nothing in code opens a comment. A comment or fence that
-never closes runs to the end of the file, as Markdown renders it, and warns, except
-in an ADR or rule file that does not govern.
+with it. A fence in a block quote is read inside its `>` markers, and a line without
+them ends the quote and the fence with it. A fence closes only at a line of its own
+character, at least as long as the opening, with nothing after it, a code span never
+runs past a blank line, a heading or a fence opener, and nothing in code opens a
+comment. A comment or fence that never closes runs to the end of the file, as
+Markdown renders it, and warns, except in an ADR or rule file that does not govern.
 
 ## Globs
 

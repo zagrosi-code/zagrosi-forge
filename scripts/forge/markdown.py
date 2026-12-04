@@ -171,6 +171,7 @@ def parse_project_config(text: str) -> tuple[dict[str, str], list[str]]:
 # CommonMark's line endings: a lone carriage return ends a line too.
 LINE_ENDING = re.compile(r"\r\n|\r|\n")
 LIST_MARKER = re.compile(r" *(?:[-+*]|\d{1,9}[.)])(?= |$)")
+QUOTE_MARKER = re.compile(r" {0,3}> ?")
 
 
 def markdown_fence_opening(line: str) -> tuple[str, int, str] | None:
@@ -390,7 +391,7 @@ def code_span_end(text: str, run: str, position: int, next_line: int) -> int | N
     return None if ends else close.end()
 
 
-def _indent(line: str) -> int:
+def line_indent(line: str) -> int:
     """The columns of space that start `line`, with tabs reaching stops four columns apart."""
     expanded = line.expandtabs(4)
     return len(expanded) - len(expanded.lstrip(" "))
@@ -401,7 +402,7 @@ def _held(indent: int, items: list[int]) -> list[int]:
     return [column for column in items if column <= indent]
 
 
-def _item_content(expanded: str) -> int | None:
+def list_item_content(expanded: str) -> int | None:
     """The content column of the list item whose marker starts the tab-expanded `expanded`, or None: one to four
     spaces after the marker lead to the content; otherwise, or when nothing follows it, one column past the marker."""
     if not (marker := LIST_MARKER.match(expanded)):
@@ -415,22 +416,32 @@ def _indented_code(line: str, items: list[int], after_blank: bool, code: bool) -
     """The content columns of the list items still open at the non-blank `line`, and whether it is indented code:
     after a blank line or more code, four columns past the innermost open item's content. An item closes only at a
     less indented line after a blank line, so a line that may continue a paragraph, table or list item is not code."""
-    indent = _indent(line)
+    indent = line_indent(line)
     kept = _held(indent, items) if after_blank else items
     return kept, (after_blank or code) and indent >= (kept[-1] if kept else 0) + 4
 
 
-def _fence_opening(line: str, items: list[int]) -> tuple[tuple[str, int, str], int, list[int]] | None:
-    """The fence `line` opens, read from the content column of the innermost list item it sits in, or of the item
-    its own marker opens, as in "- ```", when that marker is indented less than four columns past the item it sits
-    in: the opening, that column, and the list items left open. None for no fence."""
-    expanded = line.expandtabs(4)
-    held = _held(indent := _indent(expanded), items)
+def _unquoted(line: str, limit: int | None = None) -> tuple[int, str]:
+    """How many block quote markers, up to `limit`, open `line`, and the text inside them."""
+    depth = 0
+    while (limit is None or depth < limit) and (marker := QUOTE_MARKER.match(line)):
+        line, depth = line[marker.end():], depth + 1
+    return depth, line
+
+
+def _fence_opening(line: str, items: list[int]) -> tuple[tuple[str, int, str], int, int, list[int]] | None:
+    """The fence `line` opens inside its block quotes, read from the content column of the innermost list item it
+    sits in, or of the item its own marker opens, as in "- ```", when that marker is indented less than four columns
+    past the item it sits in. The open list items `items` count only outside block quotes. Returns the opening, the
+    block quote depth, that column and the list items left open, or None for no fence."""
+    quotes, content = _unquoted(line)
+    expanded = content.expandtabs(4)
+    held = _held(indent := line_indent(expanded), [] if quotes else items)
     margin = held[-1] if held else 0
-    if indent - margin < 4 and (column := _item_content(expanded)) is not None:
+    if indent - margin < 4 and (column := list_item_content(expanded)) is not None:
         held, margin = [*held, column], column
     opening = markdown_fence_opening(expanded[margin:])
-    return (opening, margin, held) if opening else None
+    return (opening, quotes, margin, held) if opening else None
 
 
 def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[tuple[str, int]]]:
@@ -440,12 +451,14 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
 
     Nothing in code, or after an odd run of backslashes, opens a comment or a code span. A fence opens only at a line
     that starts outside comments and code spans, and closes only at a line of its own character, at least as long,
-    with nothing after it. In a list item both are read from the item's content column, and a line indented less
-    ends the item and the fence with it. A line that opens with a comment is measured for indented code without it."""
+    with nothing after it. In a block quote both are read inside its markers, and in a list item from the item's
+    content column; a line without the markers, or indented less, ends the quote or item and the fence with it. A
+    line that opens with a comment is measured for indented code without it."""
     removed: list[tuple[int, int]] = []
     code_lines: set[int] = set()
     unclosed: list[tuple[str, int]] = []
-    fence, opened, margin = None, 0, 0  # `margin`: the content column of the list item the open fence sits in
+    # The open fence's block quote depth and the content column of the list item it sits in.
+    fence, opened, quotes, margin = None, 0, 0, 0
     items: list[int] = []  # content columns of the open list items
     code, after_blank = False, True
     start = skip = 0  # `skip`: where the comment or code span the scan is in ends
@@ -453,11 +466,17 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
         end = start + len(line)
         following = ending.end() if (ending := LINE_ENDING.match(text, end)) else end
         visible = line
-        if fence and line.strip() and (indent := _indent(line)) < margin:
-            fence, items = None, _held(indent, items)  # the line leaves the list item, which ends the fence in it
+        if fence:
+            depth, content = _unquoted(line, quotes)
+            if depth < quotes:
+                fence = None  # the line leaves the block quote, which ends the fence in it
+            elif content.strip() and (indent := line_indent(content)) < margin:
+                fence = None  # the line leaves the list item, which ends the fence in it
+                if not quotes:  # list items count outside block quotes only
+                    items = _held(indent, items)
         if fence:
             code_lines.add(index)
-            if markdown_fence_closes(line.expandtabs(4)[margin:], *fence):
+            if markdown_fence_closes(content.expandtabs(4)[margin:], *fence):
                 fence = None
         else:
             fresh = skip <= start  # the line starts outside comments and code spans
@@ -467,8 +486,8 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
                 items, code = kept, True
                 code_lines.add(index)
             elif fresh and (found := _fence_opening(line, kept)):
-                (opening, margin, items), code, opened = found, False, index
-                fence = opening[:2]
+                (opening, quotes, margin, held), code, opened = found, False, index
+                fence, items = opening[:2], kept if quotes else held  # list items count outside quotes only
                 code_lines.add(index)
             else:
                 for token in re.finditer(r"<!--|`+", line):
@@ -498,9 +517,9 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
                     items, code = _indented_code(visible, items, after_blank, code)
                     if code:
                         code_lines.add(index)
-                    elif (column := _item_content(expanded := visible.expandtabs(4))) is not None:
+                    elif (column := list_item_content(expanded := visible.expandtabs(4))) is not None:
                         # The marker closes each item it is not indented into, earlier siblings included.
-                        items = [*_held(_indent(expanded), items), column]
+                        items = [*_held(line_indent(expanded), items), column]
         after_blank = not visible.strip()
         start = following
     if fence:

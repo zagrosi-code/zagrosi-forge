@@ -38,9 +38,11 @@ STATUS_LINE = re.compile(r"[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?status(?:\*\*|__)?[
 DECISION_HEADING = re.compile(r"decision(?:[ \t]+outcome)?", re.IGNORECASE)
 STATUS_HEADING = re.compile("status", re.IGNORECASE)
 NUMBERING = re.compile(r"^(?:adr[-_ ]?\d+|\d+)[ \t]*[.:)-]?[ \t]*", re.IGNORECASE)
-RULE_ITEM = re.compile(r"^[-*][ \t]+\*\*(?P<id>[^*\s]+)\*\*[ \t]+(?P<level>must[ \t]+not|must|should[ \t]+not|should)"
-                       r"[ \t]*:[ \t]*(?P<text>\S.*)$", re.IGNORECASE)
-LIST_ITEM = re.compile(r"^[-*+][ \t]")
+# A rule item may sit at any depth; a list item that is no rule warns only outside the last top-level item.
+RULE_ITEM = re.compile(r"^[ \t]*[-*][ \t]+\*\*(?P<id>[^*\s]+)\*\*[ \t]+"
+                       r"(?P<level>must[ \t]+not|must|should[ \t]+not|should)[ \t]*:[ \t]*(?P<text>\S.*)$",
+                       re.IGNORECASE)
+LIST_ITEM = re.compile(r"^ {0,3}[-*+][ \t]")
 # A status may link the record that replaced it, whose title can name any state; group 1 is the link's text. No part
 # reaches past another bracket or parenthesis, so a run of unclosed ones never rescans the line.
 LINK = re.compile(r"!?\[([^\[\]\n]*)\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])")
@@ -487,18 +489,23 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
     lines, warnings = visible_lines(relative, body, offset)
     current: dict[str, Any] | None = None
     in_rules = False
+    top: int | None = None  # the content column of the last list item at the top of the Rules section
     for index, line in enumerate(lines):
         number = offset + index + 1
         heading = _markdown.atx_heading(line)
         if heading:
-            current = None
+            current = top = None
             if heading[0] <= 3:
                 in_rules = heading[0] == 3 and heading[1].casefold() == "rules"
             continue
         if not in_rules:
             continue
-        if LIST_ITEM.match(line):
-            match = RULE_ITEM.match(line)
+        expanded = line.expandtabs(4)
+        nested = top is not None and _markdown.line_indent(expanded) >= top
+        match = RULE_ITEM.match(line)
+        if match or (LIST_ITEM.match(line) and not nested):
+            if not nested:
+                top = _markdown.list_item_content(expanded)
             if match and ID.fullmatch(match["id"]):
                 current = {"id": match["id"], "level": " ".join(match["level"].upper().split()),
                            "title": match["text"].strip(), "text": match["text"].strip(), "source": relative,
@@ -511,6 +518,8 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
             current["text"] = current["title"] = f"{current['text']} {line.strip()}"
         else:
             current = None
+            if line[:1] not in " \t" and line.strip():
+                top = None  # text at the margin ends the list
     return rules, warnings
 
 

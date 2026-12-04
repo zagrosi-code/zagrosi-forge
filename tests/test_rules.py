@@ -518,6 +518,32 @@ def test_fences_in_list_items_start_at_the_item_content(forge, tmp_path, example
     assert [rule["id"] for rule in rules] == ["R-REAL-001"] and warnings == [], (rules, warnings)
 
 
+SKIPPED_ITEM = ".actual/rules/guide.md line 4 is not a `- **ID** LEVEL: statement` rule; it is skipped."
+
+
+@pytest.mark.parametrize(("items", "rules", "warnings"), [
+    ("  - **R-ONE-001** MUST: Indented two spaces.\n   * **R-TWO-001** SHOULD: Indented three.\n",
+     [("R-ONE-001", "Indented two spaces."), ("R-TWO-001", "Indented three.")], []),
+    ("- **R-ONE-001** MUST: Charge through the ledger.\n  - Except refunds.\n  - **R-TWO-001** MUST NOT: Log cards.\n",
+     [("R-ONE-001", "Charge through the ledger. - Except refunds."), ("R-TWO-001", "Log cards.")], []),
+    (" - **R-ONE-001** MUST: One.\n - Not a rule.\n", [("R-ONE-001", "One.")], [SKIPPED_ITEM]),
+    ("- **R-ONE-001** MUST: One.\n\n  - A detail.\n", [("R-ONE-001", "One.")], []),
+    ("- **R-ONE-001** MUST: One.\n\nA note.\n\n  - **R-TWO-001** MUST: Two.\n",
+     [("R-ONE-001", "One."), ("R-TWO-001", "Two.")], []),
+], ids=["indented", "nested", "indented-sibling-that-is-not-a-rule", "nested-after-a-blank", "after-a-paragraph"])
+def test_rule_items_may_be_indented_or_nested(forge, tmp_path, items, rules, warnings):
+    write(tmp_path, ".actual/rules/guide.md", f"### Rules\n\n{items}")
+    found, notes = forge.rule_sources.load(tmp_path)
+    assert [(rule["id"], rule["text"]) for rule in found] == rules and notes == warnings, (found, notes)
+
+
+def test_fences_in_block_quotes_hide_no_rules(forge, tmp_path):
+    write(tmp_path, ".actual/rules/guide.md",
+          "> ~~~html\n> <!--\n> ~~~\n\n### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["R-REAL-001"] and warnings == [], (rules, warnings)
+
+
 def test_tabs_expand_to_stops_four_columns_apart(forge, tmp_path):
     # After "-" and a tab an item's text starts at column 4, so a line indented eight columns is code; after "-"
     # and four spaces it starts at column 5, and the same line continues the item.
