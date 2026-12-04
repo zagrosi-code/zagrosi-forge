@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, declare_test_command
+from forge_test_helpers import ROOT, declare_test_command, seed_red
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_mutable_state_safety import add_dependent_section, record_args, setup_args
@@ -51,6 +51,7 @@ def test_interrupted_dependency_sequence_keeps_one_effective_target(tmp_path, mo
         assert next_work["commands"]["record"][next_work["commands"]["record"].index("--target-dir") + 1] == str(target)
     assert json.loads(progress_path.read_text())["events"] == [original]
 
+    seed_red(planning, second, list(check))
     receipt = invoke("implement-verify", "--planning-dir", str(planning), "--section", second,
                      "--integration", "--", *check)
     invoke("implement-record-section", "--sections-dir", str(planning / "sections"), "--section", second,

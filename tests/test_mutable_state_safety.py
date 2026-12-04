@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from forge_test_helpers import run_cmd, run_raw
+from forge_test_helpers import MANUAL_WAIVER, run_cmd, run_raw
 from test_compact_plan import SECTION, make_plan
 
 
@@ -16,7 +16,7 @@ def setup_args(planning, target=None):
 def record_args(planning, target=None, section=SECTION):
     args = ["implement-record-section", "--sections-dir", str(planning / "sections"),
             "--section", section, "--review-status", "pass", "--verification-source", "attestation",
-            "--verification-outcome", "passed", "--verification", "Targeted label checks passed",
+            "--verification-outcome", "passed", "--verification", "Targeted label checks passed", *MANUAL_WAIVER,
             "--flight", "off"]
     return [*args, "--target-dir", str(target)] if target is not None else args
 

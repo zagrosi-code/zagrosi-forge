@@ -10,7 +10,7 @@ from types import ModuleType
 
 import pytest
 
-from forge_test_helpers import simulate_detached_host
+from forge_test_helpers import CAPTURE_FIRST, MANUAL_WAIVER, simulate_detached_host
 from test_compact_plan import SECTION, make_plan
 
 
@@ -89,6 +89,17 @@ def test_changed_inputs_require_revalidation_and_keep_notes(forge, workspace, ca
     assert result["resume"]["changed_inputs"]
     assert result["next_action"].startswith("revalidate changed inputs")
     assert result["resume"]["notes"] == "Only review and final integration remain."
+
+
+def test_a_started_section_keeps_its_start_action_as_its_files_change(forge, workspace, capsys):
+    """A started section saved no verification to revalidate: its own edits lead on to its red run and green."""
+    root, planning = workspace
+    save_progress(forge, capsys, planning, stage="started")
+    (root / "src/labels.py").write_text("def normalize(value):\n    return value\n")
+    code, result = invoke(forge, capsys, "next-section", "--planning-dir", str(planning))
+    assert code == 0, result
+    assert result["resume"]["evidence_current"] is False and result["resume"]["changed_inputs"], result
+    assert result["next_action"] == f"implement {SECTION}: {CAPTURE_FIRST}"
 
 
 def test_unrelated_file_changes_do_not_discard_current_progress(forge, workspace, capsys):
@@ -200,7 +211,7 @@ def test_mutable_profile_resume_preserves_saved_value_and_allows_override(forge,
     monkeypatch.setattr(forge.child_process, "execute", worker)
     arguments = ["--profile", override] if override else []
     if operation == "implement-record-section":
-        arguments += ["--section", SECTION, "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest passed"]
+        arguments += ["--section", SECTION, "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest passed", *MANUAL_WAIVER]
     code, result = invoke(forge, capsys, operation, *common, *arguments)
     assert code == 0, result
     expected = override or "enterprise"
@@ -246,7 +257,7 @@ def test_record_returns_next_packet_after_publication(forge, tmp_path, capsys):
     from test_workflow_admission import two_sections
     planning = two_sections(tmp_path / "plan")
     code, result = invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
-                          "--section", SECTION, "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest -q", "--flight", "off")
+                          "--section", SECTION, "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest -q", *MANUAL_WAIVER, "--flight", "off")
     assert code == 0, result
     assert result["recorded"] is True
     assert result["next_section"] == "section-02-consumer"
@@ -264,7 +275,7 @@ def test_next_packet_failure_does_not_report_record_failure(forge, tmp_path, cap
 
     monkeypatch.setattr(forge.resume, "section_entry", fail_entry)
     code, result = invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
-                          "--section", SECTION, "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest -q", "--flight", "off")
+                          "--section", SECTION, "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest -q", *MANUAL_WAIVER, "--flight", "off")
     assert code == 0, result
     assert result["success"] and result["recorded"]
     assert not result["entry"]["success"]
@@ -330,7 +341,7 @@ def test_final_record_returns_verification_without_repeating_tests(forge, worksp
     root, planning = workspace
     code, result = invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
                           "--target-dir", str(root), "--section", SECTION, "--review-status", "pass",
-                          "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest tests/test_labels.py", "--flight", "off")
+                          "--verification-outcome", "passed", "--verification-source", "attestation", "--verification", "pytest tests/test_labels.py", *MANUAL_WAIVER, "--flight", "off")
     assert code == 0, result
     assert result["recorded"]
     assert result["next_section"] is None
@@ -343,7 +354,7 @@ def record(forge, capsys, root, planning, *extra):
     return invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
                   "--target-dir", str(root), "--section", SECTION, "--review-status", "pass",
                   "--verification-outcome", "passed", "--verification-source", "attestation",
-                  "--verification", "pytest tests/test_labels.py", "--flight", "off", *extra)
+                  "--verification", "pytest tests/test_labels.py", *MANUAL_WAIVER, "--flight", "off", *extra)
 
 
 @pytest.mark.parametrize("models", [(), ("--model", " claude-opus-5-5 "), ("--review-model", "host default"),

@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, seed_red
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_example_rounds import DECISION_HEADER, FULL, ambiguity, pool, reseal
@@ -122,6 +122,7 @@ def test_bound_examples_run_as_acceptance_journeys(workspace, capsys):
     receipts = []
     for row in recorded["journeys"]:
         args = verify_args(workspace, "--section", SECTION, "--journey", row["id"], "--", *row["argv"])
+        seed_red(workspace[1], SECTION, row["argv"])
         code, captured = invoke(workspace, capsys, *args)
         assert code == 0, captured
         receipts.append(captured["receipt_path"])
