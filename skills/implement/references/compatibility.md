@@ -220,10 +220,13 @@ newly declared source path needs `--base <commit>` naming the commit that held
 its original source: HEAD or an ancestor of it, authored and committed before
 the origin's `captured_at`, whose blobs, in checkout form, reproduce every
 source hash the pair's receipts recorded, dropped paths included. Its hash comes
-from that commit, never from the working tree: Git reads each blob in checkout
-form, with this repository's attributes and filters, as
-`git checkout <base> -- <path>` would, and ignores replacement objects and
-inherited repository variables. A commit written, amended or rebased later could hold the
+from that commit, never from the working tree: Git writes the base's files in
+one checkout from a temporary index, as
+`git --attr-source=<base> checkout <base> -- <path>` would, with `.gitattributes`
+read from the base commit and this repository's `info/attributes`,
+`core.attributesFile`, line-ending settings and filters, and ignores replacement
+objects and inherited repository variables; `--base` needs Git 2.41 or later,
+for `--attr-source`. A commit written, amended or rebased later could hold the
 section's own edits, so it proves nothing; neither does one dated in the same
 second as the origin, since both times are whole seconds, nor one that holds a
 path as a link or submodule. Commit dates are the committer's word: name the
@@ -241,11 +244,13 @@ source paths, the base commit's copy of every source path is the original
 source. The pair's `reanchors` keeps each re-anchor's finding, time, superseded
 receipt, the declaration and amendments it replaced and the base; the pair's
 own amendments restart from the contract the re-anchor bound. A live pair whose
-superseded receipt left history, or changed there, is refused, and that history
-is retained work, as above; the attestation statement digests it too. Status,
-the section record, the attestation statement, the delivery certificate and the
+superseded receipt left history, or changed there, is refused, and attest-build
+and the review packet name the re-anchor and the path; that history is retained
+work, as above, and the attestation statement digests it too. Status, the
+section record, the attestation statement, the delivery certificate and the
 review packet show each re-anchor with its finding and what it changed;
-`whole_change_review.reanchors` lists them at Finish.
+`whole_change_review.reanchors` lists them at Finish, from each section's live
+pair as well as progress, so an event progress lost still shows.
 
 Setup, capture and record refuse a changed declaration with
 `declaration-changed`, and an amendment with `amendment-refused`; each names the
