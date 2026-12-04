@@ -491,13 +491,13 @@ def _checked(result: subprocess.CompletedProcess[bytes], doing: str) -> subproce
 def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str) -> Generator[dict[str, str], None, None]:
     """Git's environment over a scratch copy of the index that reads hidden entries again and holds the untracked
     files Git does not ignore, added with `add` options; the real index stays untouched."""
-    from .mutable_inputs import _IGNORED_SOURCE_DIRECTORIES
+    from .mutable_inputs import in_tool_folder
 
     listed = _checked(_git(target_dir, "ls-files", "-z", "--others", "--exclude-standard"), "list the change")
     # Like receipts, skip dependency and tool folders such as an unignored `venv/`.
     untracked = [name for name in listed.stdout.split(b"\0") if name
                  and not (text := name.decode("utf-8", "replace")).startswith(excluded) and _file_class(text)
-                 and _IGNORED_SOURCE_DIRECTORIES.isdisjoint(text.split("/")[:-1])]
+                 and not in_tool_folder(text)]
     with ExitStack() as stack:
         with _refuse("integrity-git-failed"):
             revealed = stack.enter_context(_diffs.revealed_index(target_dir))

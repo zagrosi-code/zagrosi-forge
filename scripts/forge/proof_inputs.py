@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from itertools import pairwise
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -10,6 +11,7 @@ import re
 import subprocess
 from typing import Any
 
+from . import mutable_inputs
 from .team_git import _REPOSITORY_ENV
 
 # Command-line options override user config that would reshape the parsed output; hunk bodies are
@@ -28,6 +30,7 @@ MAX_REPORT_BYTES = 256 * 1024 * 1024  # parsing JSON this size already takes gig
 DETECTED = {"killed", "timeout"}
 UNDETECTED = {"survived", "no_coverage"}
 IGNORED = {"error", "skipped"}
+HAND_WRITTEN = "hand-written"  # a builder's wrong version, not a tool's mutant
 
 
 class GitError(ValueError):
@@ -121,12 +124,15 @@ def _patch_lines(path: str, text: str) -> tuple[list[int], int, bool]:
 
 
 def changed_files(target: Path, base: str, exclude=()) -> tuple[str, list[dict[str, Any]]]:
-    """Files changed from base to the working tree, untracked files included, with added post-image lines."""
+    """Files changed from base to the working tree, with added post-image lines, attestation statements left out.
+    Untracked files count too, except those in cache, dependency or environment folders, which only a tracked copy
+    makes part of a change."""
     sha = resolve_base(target, base)
     prefixes = [PurePosixPath(item).as_posix().rstrip("/") for item in exclude]
 
     def kept(path: str) -> bool:
-        return not any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes)
+        return not mutable_inputs.is_statement(path) and not any(
+            path == prefix or path.startswith(prefix + "/") for prefix in prefixes)
 
     fields = _git(target, *DIFF, "--name-status", "-z", sha, "--").split("\0")
     entries: list[dict[str, Any]] = []
@@ -156,7 +162,7 @@ def changed_files(target: Path, base: str, exclude=()) -> tuple[str, list[dict[s
             added, removed, binary = _patch_lines(entry["path"], text)
             files.append({**entry, "added": added, "removed": removed, "binary": binary})
     for path in filter(None, _git(target, "ls-files", "--others", "--exclude-standard", "-z").split("\0")):
-        if kept(path):
+        if kept(path) and not mutable_inputs.in_tool_folder(path):
             lines = file_lines(target, path)  # unreadable files are not scored; Git has not classified them
             files.append({"kind": "untracked", "old_path": None, "path": path, "removed": 0, "binary": False,
                           "added": list(range(1, len(lines) + 1)) if lines else []})
@@ -290,6 +296,26 @@ def load_coverage(paths, target: Path, *, strict: bool = True) -> tuple[dict[str
     return merged, used
 
 
+def _posix_relative(name: str) -> bool:
+    path = PurePosixPath(name)
+    return not (path.is_absolute() or ".." in path.parts or "\\" in name or not path.parts)
+
+
+def _line_ranges(value) -> dict[str, list[tuple[int, int]]] | None:
+    """Per file, the [start, end] ranges of changed lines whose every built-in mutant ran; kept as ranges, so a
+    record cannot make the map expand a huge span."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not all(
+            isinstance(name, str) and _posix_relative(name) and isinstance(spans, list) and all(
+                isinstance(span, list) and len(span) == 2 and all(type(number) is int for number in span)
+                and 1 <= span[0] <= span[1] for span in spans)
+            and all(earlier[1] < later[0] for earlier, later in pairwise(spans)) for name, spans in value.items()):
+        raise ValueError("Malformed mutation results: lines must map target-relative paths to ordered, disjoint "
+                         "[start, end] line ranges.")
+    return {PurePosixPath(name).as_posix(): [(start, end) for start, end in spans] for name, spans in value.items()}
+
+
 def _mutant(item, index: int) -> dict:
     where = f"Malformed mutation results: mutants[{index}]"
     if not isinstance(item, dict):
@@ -300,9 +326,9 @@ def _mutant(item, index: int) -> dict:
     for key in ("mutated", "description"):  # some tools describe an edit without giving its text
         if not isinstance(item.get(key), (str, type(None))):
             raise ValueError(f"{where}.{key} must be a string or null.")
-    path = PurePosixPath(item["path"])
-    if path.is_absolute() or ".." in path.parts or "\\" in item["path"] or not path.parts:
+    if not _posix_relative(item["path"]):
         raise ValueError(f"{where}.path must be a target-relative POSIX path.")
+    path = PurePosixPath(item["path"])
     line, end_line = item.get("line"), item.get("end_line", item.get("line"))
     if type(line) is not int or type(end_line) is not int or not 1 <= line <= end_line:
         raise ValueError(f"{where}.line and end_line must be integers with 1 <= line <= end_line.")
@@ -317,10 +343,19 @@ def _mutant(item, index: int) -> dict:
     suite = item.get("suite")
     if suite not in (None, "normal", "sealed"):
         raise ValueError(f"{where}.suite must be normal, sealed or null.")
+    origin = item.get("origin")
+    if origin not in (None, HAND_WRITTEN):
+        raise ValueError(f"{where}.origin must be {HAND_WRITTEN} or null.")
+    edited = item.get("edited")  # the lines a wrong version's hunks change, as the gate read them
+    if edited is not None and (origin != HAND_WRITTEN or not isinstance(edited, list) or not edited or any(
+            type(number) is not int for number in edited) or edited != sorted(set(edited))
+            or not line <= edited[0] <= edited[-1] <= end_line):
+        raise ValueError(f"{where}.edited must list lines from line to end_line in order, each once, on a "
+                         f"{HAND_WRITTEN} row only.")
     return {"id": str(item.get("id") or f"M{index + 1}"), "path": path.as_posix(), "line": line,
             "end_line": end_line, "operator": str(item.get("operator") or ""), "original": item["original"],
             "mutated": item.get("mutated"), "description": item.get("description"), "status": status,
-            "outcome": outcome, "suite": suite, "killed_by": killed_by}
+            "outcome": outcome, "suite": suite, "killed_by": killed_by, "origin": origin, "edited": edited}
 
 
 def load_mutations(path: Path) -> dict:
@@ -353,4 +388,5 @@ def load_mutations(path: Path) -> dict:
         seen.add(mutant["id"])
     return {"tool": data.get("tool") if isinstance(data.get("tool"), str) else None,
             "paths": None if paths is None else {PurePosixPath(item).as_posix() for item in paths},
+            "lines": _line_ranges(data.get("lines")),
             "snapshot_digest": digest, "sha256": hashlib.sha256(raw).hexdigest(), "mutants": mutants}

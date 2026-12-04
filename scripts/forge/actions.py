@@ -70,11 +70,19 @@ def whole_change_review(planning_dir: Path) -> dict:
     try:
         path = storage.progress_path(path)  # DEC-003: this run's progress name; both names fail closed.
         progress = state.validate_implementation_progress(storage.load_json(path), path) if path.exists() else {}
-        events = [event for event in progress.get("events", [])
-                  if isinstance(event, dict) and event.get("stage") == "review" and isinstance(event.get("notes"), str)
+        saved_events = [event for event in progress.get("events", []) if isinstance(event, dict)]
+        events = [event for event in saved_events
+                  if event.get("stage") == "review" and isinstance(event.get("notes"), str)
                   and event["notes"].startswith((WHOLE_CHANGE_FINDINGS, WHOLE_CHANGE_RULINGS))]
     except (OSError, ValueError) as exc:
         return {**review, "state": "unreadable", "error": str(exc), "path": str(path)}
+    # An amendment can loosen a contract after its code exists, so the review and the packet list each one. Only a
+    # hand edit saves a finding that is not text; it reads as none.
+    if amendments := [{"section": event.get("section"),
+                       "finding": reason if isinstance(reason := event.get("reason"), str) else None,
+                       "timestamp": event.get("timestamp")}
+                      for event in saved_events if event.get("stage") == "amended"]:
+        review["amendments"] = amendments
     rulings = [event for event in events if event["notes"].startswith(WHOLE_CHANGE_RULINGS)]
     if deferred and rulings:
         latest = rulings[-1]

@@ -35,6 +35,11 @@ missing, test what the brief supports and name the gap in your report.
   or golden files.
 - Keep helpers inside the sealed folder; add no conftest or package files
   outside it.
+- Under `python -m unittest` discovery, seal makes sealed folders packages so
+  the project's command runs your tests. Define helpers in the test file that
+  uses them: that command skips a folder whose files import a module beside
+  them by its top-level name. A test that runs the project's whole test command
+  must make that run skip it, or it runs itself again.
 
 ## Report
 

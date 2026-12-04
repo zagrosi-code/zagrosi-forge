@@ -121,6 +121,42 @@ def test_finish_captures_suite_and_postflight(run, workspace):
     assert payload["postflight"]["blocking_gates"] == ["final-verification"]
 
 
+def test_postflight_names_files_changed_after_the_final_suite(run, workspace):
+    planning = ready(run, workspace)
+    finish_sections(run, planning)
+    assert run("implement-verify", "--planning-dir", str(planning), "--target-dir", str(workspace), "--", *PASS)[0] == 0
+
+    def error():
+        code, payload = run("postflight", "--phase", "implement", "--planning-dir", str(planning))
+        assert code == 1 and payload["blocking_gates"] == ["final-verification"], payload
+        return next(gate for gate in payload["gates"] if gate["name"] == "final-verification")["payload"]["error"]
+
+    (workspace / "src/labels.py").write_text("changed = True\n")
+    (workspace / "src/new.py").write_text("VALUE = 1\n")
+    assert error() == "Files changed after the final suite: src/labels.py, src/new.py; rerun it."
+    for index in range(9):
+        (workspace / f"src/extra_{index}.py").write_text("VALUE = 1\n")
+    shown = ", ".join([*(f"src/extra_{index}.py" for index in range(9)), "src/labels.py"])
+    assert error() == f"Files changed after the final suite: {shown} and 1 more; rerun it."
+    snapshot = planning / "implementation/state-snapshot.json"
+    saved = json.loads(snapshot.read_text())
+    saved["files"][next(iter(saved["files"]))] = "0" * 64  # status moved on from the final suite's tree
+    snapshot.write_text(json.dumps(saved))
+    assert error() == "Files changed after the final suite; rerun it."
+    snapshot.unlink()  # names need the tree the final suite ran on
+    assert error() == "Files changed after the final suite; rerun it."
+
+
+def test_a_final_without_its_tree_reads_as_changed(forge, tmp_path):
+    final = {"source": "captured", "outcome": "passed", "result": "3 passed"}
+    assert forge.state_first.final_error(tmp_path, {"final": final}, {}) == "Files changed after the final suite; rerun it."
+
+
+def test_a_short_section_row_counts_one_cell(forge):
+    _, errors = forge.state_first._section_rows("| Section | Files | Why |\n|---|---|---|\n| section-01-a |\n")
+    assert errors == ["Row `| section-01-a |` has 1 cell; the header has 3."]
+
+
 @pytest.mark.parametrize(("name", "old", "new"), [
     ("plan.md", "- Internal spaces stay.\n", "- Internal spaces stay.\n- Tabs count as edges.\n"),
     ("spec.md", "REQ-001: Trim label edges.\n", "REQ-001: Trim label edges and tabs.\n"),

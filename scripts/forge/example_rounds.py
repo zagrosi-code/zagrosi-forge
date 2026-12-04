@@ -309,8 +309,8 @@ def _select(pool: dict, start: int) -> list[dict]:
                          "some ambiguities with direct questions first.")
     while len(chosen) < MIN_EXAMPLES:
         if not free():
-            raise RoundError("too-few-examples", f"The candidates yield {len(chosen)} examples; a round needs "
-                             f"{MIN_EXAMPLES}. Add candidates.")
+            raise RoundError("too-few-examples", f"The candidates yield {output.plural(len(chosen), 'example')}; "
+                             f"a round needs {MIN_EXAMPLES}. Add candidates.")
         have = kinds()
         chosen.append(max(free(), key=lambda index: (len(entries[index].pairs), entries[index].kind not in have, -index)))
     # Group by ambiguity; within one, examples that split interpretations come first.

@@ -51,8 +51,11 @@ def record(forge, capsys, planning, target, *extra):
 
 
 def files(path):
+    """The plan's files without the lock machinery any locked command writes: lock files and the ignore file
+    nicodeen keeps beside them."""
     return {item.relative_to(path): item.read_bytes() for item in path.rglob('*')
-            if item.is_file() and not item.name.endswith('.lock')}
+            if item.is_file() and not item.name.endswith('.lock')
+            and not (item.name == '.gitignore' and item.read_bytes().startswith(b'# Written by nicodeen: '))}
 
 
 def configure(forge, capsys, root):
