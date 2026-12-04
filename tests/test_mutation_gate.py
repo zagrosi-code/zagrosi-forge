@@ -837,6 +837,11 @@ def test_invalid_wrong_versions_are_refused(forge, capsys, project):
     write_wrong_versions(project, {"a.diff": good})
     status, result = gate(forge, capsys, project, "--report", "reports/mutation.json")
     assert status == 1 and result["error_code"] == "mutation-wrong-version-invalid", result
+    write_wrong_versions(project, {"notes.txt": "why\n"})
+    code = forge.entrypoint.main(["--pretty", "mutation-gate", "--planning-dir", str(project.planning), "--target-dir",
+                                  str(project.target), "--", *SUITE])
+    shown = capsys.readouterr().out  # The refusal names its entry as text, not as a next-step entry.
+    assert code == 1 and "Wrong version notes.txt is not a regular .diff file" in shown, shown
 
 
 def test_hand_written_mutants_never_lift_a_failing_or_untested_gate(forge, capsys, project):

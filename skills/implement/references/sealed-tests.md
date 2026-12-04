@@ -40,7 +40,7 @@ After the contract review and before plan postflight:
 python3 "{plugin_root}/scripts/zagrosi_skills.py" sealed-tests seal --planning-dir "{planning_dir}" --target-dir "{target_dir}" --from "{staging}" --author "{provider}:{model}" -- {command naming the sealed folder}
 ```
 
-Sealing removes the staged files and prints `tests`, one per marker comment
+Sealing removes the staging folder and prints `tests`, one per marker comment
 naming a requirement, and `tests_per_requirement`, where a test naming two
 requirements counts for each; the plan records only a commitment and those
 counts per requirement. `--mutation-threshold` sets the mutation score (default
@@ -84,9 +84,9 @@ and the mutation gate, in that order; the review is not repeated.
    docstrings get no statement mutant.
    It runs at most 100 mutants; statement mutants fill only the slots the
    others leave, so earlier mutants keep their ids.
-   To test what no operator writes, save wrong versions: each a unified diff
-   (`git diff --relative` from the target folder, or `diff -u`) of one changed
-   non-test file that edits lines the change touches, at
+   To test what no operator writes, save wrong versions: make the mistake in a
+   copy of one changed non-test file, on lines the change touches, and from the
+   target folder save `diff -u FILE COPY`, naming FILE with `/`, as
    `{planning_dir}/implementation/verification/wrong-versions/NAME.diff`; keep
    nothing else in that folder. Up to 20 run in name order after the built-in
    mutants as `H001` onward, with origin `hand-written`; survivors name their
