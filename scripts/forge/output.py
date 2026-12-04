@@ -483,6 +483,15 @@ def format_setup(payload: dict[str, Any]) -> list[str]:
     return lines
 
 
+def format_usage(usage: Any) -> list[str]:
+    """Usage lines per stage, then budget warnings and notes on what could not be counted."""
+    if not isinstance(usage, dict):
+        return []
+    rows = [f"{prefix}{item}" for key, prefix in (("lines", ""), ("warnings", "Warning: "), ("notes", "Note: "))
+            if isinstance(usage.get(key), list) for item in usage[key]]
+    return ["Usage:", *(f"  {row}" for row in rows)] if rows else []
+
+
 def format_pretty(payload: dict[str, Any]) -> str:
     diagnostic_label = "Diagnostics"
     if {"phase", "stage", "gates"}.issubset(payload):
@@ -658,6 +667,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
                 shown = ", ".join(map(str, value)) if isinstance(value, list) else value
                 lines.append(f"{key.replace('_', ' ').title()}: {shown}")
     lines.extend(format_workflow_details(payload))
+    lines.extend(format_usage(payload.get("usage")))
     if "required_words" in payload and "max_words" in payload:
         lines.append(f"Context words: {payload['required_words']} required; {payload['max_words']} budget")
     diagnostics = _format_diagnostics(payload, diagnostic_label, actions_shown=True)
