@@ -3,16 +3,30 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PROMPT_FLAGS = {"gemini": "--prompt-interactive", "opencode": "--prompt", "grok": "--"}
-NPM_PACKAGES = {"gemini": ("@google/gemini-cli",), "opencode": ("@opencode/cli", "opencode-ai")}
+PROMPT_FLAGS = {
+    "copilot": "--interactive", "gemini": "--prompt-interactive", "grok": "--",
+    "opencode": "--prompt", "qwen": "--prompt-interactive", "vibe": "--",
+}
+# Expose the selected package so a skill can also read its siblings and run their helper.
+PACKAGE_FLAGS = {
+    "copilot": ("--plugin-dir", "--add-dir"), "gemini": ("--include-directories",),
+    "qwen": ("--include-directories",), "vibe": ("--add-dir",),
+}
+NPM_PACKAGES = {
+    "copilot": ("@github/copilot",), "gemini": ("@google/gemini-cli",),
+    "kimi": ("@moonshot-ai/kimi-code",), "opencode": ("@opencode/cli", "opencode-ai"),
+    "qwen": ("@qwen-code/qwen-code",),
+}
 # npm's final command passes %* to the quoted package bin, relative to the shim.
 NPM_TARGET = re.compile(r'"%(?:dp0%|~dp0)[\\/]*([^"\r\n]+)"[ \t]+%\*\s*\Z', re.IGNORECASE)
 
@@ -68,9 +82,27 @@ def opencode_mode(command: list[str], target: Path) -> list[str]:
     return ["mini"] if match[1] == "2" else []
 
 
+def run_kimi(command: list[str], *, model: str, target: Path, plugin_root: Path,
+             prompt: str, dry_run: bool) -> int:
+    """Hand a task to the Kimi TUI. Its --prompt mode silently approves ordinary tool calls."""
+    first_turn = "/skill:nicodeen Follow request.md in the additional nicodeen-request directory."
+    args = [*command, "--add-dir", str(plugin_root), "--model", model, "--add-dir"]
+    if dry_run:
+        print(json.dumps({"argv": [*args, "<temporary-directory>/nicodeen-request"],
+                          "cwd": str(target), "first_turn": first_turn, "request": prompt}))
+        return 0
+
+    with tempfile.TemporaryDirectory(prefix="nicodeen-kimi-") as temporary:
+        directory = Path(temporary) / "nicodeen-request"
+        directory.mkdir()
+        (directory / "request.md").write_bytes(prompt.encode("utf-8"))
+        print(f"Enter this first message in Kimi:\n{first_turn}", file=sys.stderr, flush=True)
+        return subprocess.run([*args, str(directory)], cwd=target).returncode
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("host", choices=sorted(PROMPT_FLAGS))
+    parser.add_argument("host", choices=sorted({*PROMPT_FLAGS, "kimi"}))
     parser.add_argument("--model", required=True, help="Exact host model ID (provider/model for OpenCode)")
     parser.add_argument("--target-dir", type=Path, default=Path.cwd(), help="Project directory (default: current)")
     parser.add_argument("--dry-run", action="store_true", help="Print native arguments and working directory as JSON")
@@ -85,6 +117,10 @@ def main() -> int:
     provider, _, model = args.model.partition("/")
     if args.host == "opencode" and not (provider and model):
         parser.error("OpenCode requires a provider/model ID.")
+    if args.host == "copilot" and args.model.lower() in {"auto", "fusion"}:
+        parser.error("Choose a specific Copilot model. Auto and Fusion enable model routing.")
+    if args.host == "qwen" and "," in args.model:
+        parser.error("Choose a single Qwen model ID without commas.")
     if not args.task.strip():
         parser.error("Give a nonempty task.")
     target = args.target_dir.resolve()
@@ -99,20 +135,34 @@ def main() -> int:
               "Resolve symlinks when checking its location. If it is missing or comes from another "
               "installation, stop and report its location. "
               f"Run the bundled helper at {helper} with {sys.executable}. Use the current working directory as the target.\n\n"
-              f"{args.task}")
-    arguments = ["--model", args.model, PROMPT_FLAGS[args.host], prompt]
-    if args.host == "gemini":
-        # Activation exposes only one skill folder. Sibling skills, docs and the helper live at ROOT.
-        arguments = ["--include-directories", str(ROOT), *arguments]
+              f"Follow the target project's contribution rules when editing it.\n\n{args.task}")
     try:
         need_executable = args.host == "opencode" or not args.dry_run
         command = host_command(args.host) if need_executable else [args.host]
+        if args.host == "kimi":
+            return run_kimi(command, model=args.model, target=target, plugin_root=ROOT,
+                            prompt=prompt, dry_run=args.dry_run)
+        arguments = []
+        for flag in PACKAGE_FLAGS.get(args.host, ()):
+            arguments.extend([flag, str(ROOT)])
+        if args.host == "qwen":
+            # Override the user's configured fallback chain on capacity errors for this session.
+            arguments.extend(["--fallback-model", args.model])
+        arguments.extend(["--model", args.model, PROMPT_FLAGS[args.host], prompt])
         if args.host == "opencode":
             arguments = [*opencode_mode(command, target), *arguments]
+        # Copilot BYOK may otherwise send an inherited wire model regardless of --model.
+        overrides = {}
+        if args.host == "copilot" and os.environ.get("COPILOT_PROVIDER_WIRE_MODEL"):
+            overrides["COPILOT_PROVIDER_WIRE_MODEL"] = args.model
         if args.dry_run:
-            print(json.dumps({"argv": [args.host, *arguments], "cwd": str(target)}))
+            preview = {"argv": [args.host, *arguments], "cwd": str(target)}
+            if overrides:
+                preview["env"] = overrides
+            print(json.dumps(preview))
             return 0
-        return subprocess.run([*command, *arguments], cwd=target).returncode
+        env = {**os.environ, **overrides} if overrides else None
+        return subprocess.run([*command, *arguments], cwd=target, env=env).returncode
     except FileNotFoundError as error:
         print(error, file=sys.stderr)
         return 127

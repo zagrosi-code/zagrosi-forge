@@ -1,8 +1,10 @@
-# Run nicodeen in Gemini CLI, Grok Build or OpenCode
+# Run nicodeen in a coding CLI
 
 Each host loads the same seven skills and runs the packaged Python 3.11+ helper in your project. Gemini CLI and Grok Build use their own model IDs. OpenCode runs the workflow on any provider/model enabled in your OpenCode installation. Sign in with the host and choose an available model there first.
 
 The examples use a POSIX shell. Set `plugin_root` to the absolute path of a complete nicodeen checkout or installation and `TARGET` to the project you want to work on. Set each model variable to the exact ID you selected in that host. In PowerShell use `py -3` and pass the same arguments to the launcher.
+
+For Qwen Code and Kimi Code CLI, see [Qwen and Kimi setup](provider-qwen-kimi.md). For GitHub Copilot CLI and Mistral Vibe, see [Copilot and Vibe setup](provider-copilot-vibe.md).
 
 ## Gemini CLI
 
@@ -52,6 +54,15 @@ python3 "$plugin_root/scripts/run_workflow.py" opencode --model "$OPENCODE_MODEL
 ```
 
 The launcher reads the installed OpenCode version. It opens `opencode mini --model … --prompt …` on 2.x and `opencode --model … --prompt …` on 1.x. Both modes let you respond to approval prompts in the terminal. [OpenCode CLI commands](https://opencode.ai/docs/cli/commands/)
+
+### Z.ai GLM
+
+Connect your general Z.AI account in OpenCode, then run `opencode models zai`. Use an available ID including the `zai/` prefix for the workflow. The direct packet reviewer takes the provider name `zai` and the bare model ID. The general API and the Z.AI Coding Plan have separate endpoints and quotas. [Z.AI API](https://docs.z.ai/api-reference/introduction) · [OpenCode provider identities](https://github.com/anomalyco/opencode/blob/dev/packages/ai/README.md)
+
+```sh
+python3 "$plugin_root/scripts/run_workflow.py" opencode --model "zai/$GLM_MODEL" --target-dir "$TARGET" \
+  "Plan and implement the requested change."
+```
 
 ## Preview a workflow
 

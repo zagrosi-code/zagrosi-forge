@@ -13,6 +13,9 @@ VENDORS = {
     "grok": ("XAI_API_KEY", "api.x.ai", "/v1/responses"),
     "deepseek": ("DEEPSEEK_API_KEY", "api.deepseek.com", "/chat/completions"),
     "mistral": ("MISTRAL_API_KEY", "api.mistral.ai", "/v1/chat/completions"),
+    "qwen": ("DASHSCOPE_API_KEY", "llm-fixture.ap-southeast-1.maas.aliyuncs.com", "/compatible-mode/v1/chat/completions"),
+    "kimi": ("MOONSHOT_API_KEY", "api.moonshot.ai", "/v1/chat/completions"),
+    "zai": ("ZAI_API_KEY", "api.z.ai", "/api/paas/v4/chat/completions"),
 }
 
 
@@ -37,6 +40,7 @@ def test_status_lists_key_presence_offline(forge, monkeypatch, capsys):
     for key, _, _ in VENDORS.values():
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("XAI_API_KEY", "private-token")
+    monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)
     monkeypatch.setattr(forge.providers, "execute", lambda *a, **k: pytest.fail("Unexpected request"))
     assert forge.entrypoint.main(["provider-status"]) == 0
     raw = capsys.readouterr().out
@@ -44,6 +48,8 @@ def test_status_lists_key_presence_offline(forge, monkeypatch, capsys):
     status = json.loads(raw)
     assert [row["provider"] for row in status["providers"]] == ["codex", "claude", "gemini"]
     reviewers = {row["provider"]: row for row in status["api_reviewers"]}
+    assert reviewers["qwen"]["endpoint_env"] == "DASHSCOPE_BASE_URL"
+    assert reviewers["qwen"]["endpoint_configured"] is False
     for provider, (key, _, _) in VENDORS.items():
         assert reviewers[provider]["credential_configured"] is (provider == "grok")
         assert reviewers[provider]["credential_env"] == key
@@ -94,7 +100,7 @@ def service(forge, monkeypatch):
         assert "private-token" not in str(argv) and "Review only this packet" not in str(argv)
         assert not kwargs["inherit_env"] and "OTHER_SECRET" not in kwargs["env"]
         assert set(kwargs["env"]) & {item[0] for item in VENDORS.values()} == {VENDORS[reply["provider"]][0]}
-        host = VENDORS[reply["provider"]][1]
+        host = reply.get("host", VENDORS[reply["provider"]][1])
         hook = ("import http.client\n"
                 "def local_connection(host, *args, **kwargs):\n"
                 f"    assert host == {host!r}\n"
@@ -106,6 +112,7 @@ def service(forge, monkeypatch):
 
     monkeypatch.setattr(forge.providers, "execute", loopback)
     monkeypatch.setenv("OTHER_SECRET", "unrelated credential")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", f"https://{VENDORS['qwen'][1]}/compatible-mode/v1")
     for key, _, _ in VENDORS.values():
         monkeypatch.setenv(key, "private-token")
     try:
@@ -134,6 +141,8 @@ def test_one_request_preserves_model_and_review_only(provider, service, review, 
     assert messages[1]["content"] == "Review only this packet. £"
     if provider == "grok":
         assert body["store"] is False
+    if provider == "qwen":
+        assert body["enable_search"] is False
     assert report["review"] == "Check the caller." and "private trace" not in json.dumps(report)
     assert report["model_identity"] == "reported" and report["observed_models"] == ["exact"]
     assert report["usage"]["input_tokens"] == 10 and report["usage"]["output_tokens"] == 4
@@ -177,6 +186,10 @@ def test_explicit_custom_grok_adapter_retains_its_contract(review, tmp_path, mon
     ("deepseek", {"choices": [{"finish_reason": "stop", "message": {
         "role": "assistant", "server_tool_calls": [{"name": "search"}], "content": "partial"}}]}, "invalid_output"),
     ("mistral", {"model": None}, "invalid_output"),
+    ("qwen", {"usage": {"x_tools": {"search": {"count": 1}}}}, "invalid_output"),
+    ("zai", {"web_search": [{"title": "remote search result"}]}, "invalid_output"),
+    ("kimi", {"choices": [{"finish_reason": "tool_calls", "message": {
+        "role": "assistant", "tool_calls": [{"id": "search"}], "content": "partial"}}]}, "invalid_output"),
     ("deepseek", {"usage": {"server_tool_use": {"tool_fetch": 1}}}, "invalid_output"),
     ("deepseek", {"model": "routed"}, "model_mismatch"),
     ("grok", {"model": "routed"}, "model_mismatch"),
@@ -217,3 +230,37 @@ def test_request_deadline_includes_worker_startup(service, review):
     reply.update(provider="grok", body=json.dumps(completion("grok")).encode())
     code, report = review("grok", "--model", "exact", "--timeout", "0.001")
     assert code == 1 and report["failure_kind"] == "timeout" and report["timed_out"]
+
+
+@pytest.mark.parametrize("host", [
+    "ws-sample.cn-beijing.maas.aliyuncs.com", "llm-sample.ap-southeast-1.maas.aliyuncs.com",
+    "ws-sample.us-east-1.maas.aliyuncs.com", "llm-sample.cn-hongkong.maas.aliyuncs.com",
+    "ws-sample.eu-central-1.maas.aliyuncs.com", "llm-sample.ap-northeast-1.maas.aliyuncs.com",
+    "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "cn-hongkong.dashscope.aliyuncs.com",
+])
+def test_qwen_uses_the_selected_official_endpoint(service, review, monkeypatch, host):
+    reply, requests = service
+    reply.update(provider="qwen", host=host, body=json.dumps(completion("qwen")).encode())
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", f"https://{host}/compatible-mode/v1/")
+    code, report = review("qwen", "--model", "exact")
+    assert code == 0, report
+    assert len(requests) == 1 and requests[0][0] == "/compatible-mode/v1/chat/completions"
+
+
+@pytest.mark.parametrize("base_url", [
+    "", "http://dashscope.aliyuncs.com/compatible-mode/v1",
+    "https://llm-fixture.eu-west-3.maas.aliyuncs.com/compatible-mode/v1",
+    "https://llm-fixture.eu-central-1.maas.aliyuncs.com.example.net/compatible-mode/v1",
+    "https://dashscope-intl.aliyuncs.com@unexpected.invalid/compatible-mode/v1",
+    "https://dashscope.aliyuncs.com:1234/compatible-mode/v1",
+    "https://llm-.eu-central-1.maas.aliyuncs.com/compatible-mode/v1",
+    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    "https://dashscope.aliyuncs.com/compatible-mode/v1?key=private-token",
+])
+def test_qwen_refuses_missing_or_unrecognised_endpoint_before_request(forge, monkeypatch, review, base_url):
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "private-token")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", base_url)
+    monkeypatch.setattr(forge.providers, "execute", lambda *a, **kw: pytest.fail("Unexpected external request"))
+    code, report = review("qwen", "--model", "exact")
+    assert code == 1 and "DASHSCOPE_BASE_URL" in report["error"]
+    assert report["failure_kind"] == "invalid_request"

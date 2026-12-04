@@ -25,7 +25,7 @@
   "interface": {
     "displayName": "nicodeen",
     "shortDescription": "Highly habit-forming.",
-    "longDescription": "nicodeen takes a task from brief to tested change: a plan with requirements, owned files and tests; test-first implementation that saves progress to disk, so another session or host can resume; and cleanup that captures passing checks before an edit and replays them unchanged after. Black-box user tests try the running product the way its users would. Optional code reviews from Codex, Claude, Gemini, Grok, Mistral or DeepSeek, with one agent writing. No telemetry.\n\nnicodeen is parody branding for a software plugin. It is not affiliated with, and does not sell or promote, tobacco or nicotine products.",
+    "longDescription": "nicodeen takes a task from brief to tested change: a plan with requirements, owned files and tests; test-first implementation that saves progress to disk, so another session or host can resume; and cleanup that captures passing checks before an edit and replays them unchanged after. Black-box user tests try the running product the way its users would. Optional code reviews from native CLIs, hosted model APIs or local Ollama models, with one agent writing. No telemetry.\n\nnicodeen is parody branding for a software plugin. It is not affiliated with, and does not sell or promote, tobacco or nicotine products.",
     "developerName": "Zagrosi",
     "category": "Developer Tools",
     "capabilities": [

@@ -12,7 +12,7 @@
 </p>
 
 **Highly habit-forming.** nicodeen takes a task from brief to tested, reviewed change.
-Run it in Codex, Claude Code, [Grok Build, Gemini CLI or OpenCode](docs/provider-workflows.md).
+Run it in Codex, Claude Code or [seven other coding CLIs](docs/provider-workflows.md).
 
 - **Plans first:** requirements, owned files and proving tests; [examples](skills/nicodeen/references/examples.md) settle ambiguity.
 - **Builds test-first** with sealed tests, a mutation gate and [attestations](docs/attestations.md); any session or host resumes it from disk.
@@ -122,8 +122,7 @@ For example, ask for independent reviews:
 Implement this feature with independent Codex and Claude reviews. Keep one writer.
 ```
 
-Codex, Claude and Gemini use their CLI login. Grok, Mistral and DeepSeek use
-an API key and an explicit model. See [provider setup](skills/nicodeen/references/providers.md).
+Choose a native CLI, a hosted API or a local Ollama model. See [provider setup](skills/nicodeen/references/providers.md).
 
 ## Teams
 
@@ -183,7 +182,7 @@ Python script on your machine.
 - **Teams (opt-in):** after you join, nicodeen commands fetch `refs/heads/nicodeen/team`
   (Forge-era boards: `refs/heads/forge/team`) from your remote, and team updates push [what teammates see](docs/collaboration.md#what-teammates-see).
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to your selected CLI
-  or provider API for a tool-free review. Custom `--adapter` programs run with
+  or model server for a tool-free review. Custom `--adapter` programs run with
   your account permissions. Exclude credentials from packets. Provider terms apply.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
   which never push, run checks or call models; other commands keep your host's prompt.

@@ -521,11 +521,17 @@ def format_pretty(payload: dict[str, Any]) -> str:
         for reviewer in payload.get("api_reviewers", []):
             state = "set" if reviewer["credential_configured"] else "unset"
             lines.append(f"  {reviewer['provider']}: {reviewer['credential_env']} {state}; authentication: unchecked")
+            if reviewer.get("endpoint_env"):
+                setting = "configured" if reviewer["endpoint_configured"] else "missing or invalid"
+                lines.append(f"    {reviewer['endpoint_env']}: {setting}")
+        for reviewer in payload.get("local_reviewers", []):
+            address = reviewer.get("address") or "invalid loopback address"
+            lines.append(f"  {reviewer['provider']}: {address}; local server unchecked")
         if payload.get("note"):
             lines.append(payload["note"])
     elif payload.get("schema") == "forge-provider-review-v1":
         transport = payload.get("transport")
-        model_default = {"api": "required", "adapter": "adapter default"}.get(transport, "native default")
+        model_default = {"api": "required", "local": "required", "adapter": "adapter default"}.get(transport, "native default")
         lines = [f"{_policy.PRODUCT} PROVIDER REVIEW", f"Request: {plain_status(payload.get('success'))}",
                  f"Provider: {payload.get('provider')}",
                  f"Requested model: {payload.get('requested_model') or model_default}",

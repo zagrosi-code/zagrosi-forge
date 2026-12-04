@@ -13,7 +13,7 @@ from . import codex_config as _codex_config
 from . import hosts as _hosts
 from . import output as _output
 from . import policy as _policy
-from . import provider_http
+from . import provider_http, provider_ollama
 from . import storage as _storage
 
 def local_tool_status(names: list[str] | None = None) -> dict[str, dict[str, Any]]:
@@ -270,12 +270,12 @@ def review_capabilities(args: argparse.Namespace) -> int:
     api_reviewers = provider_http.status()
     if configured_mode == "external_llm":
         has_candidate = any(item["available"] for item in external.values()) or any(
-            row["credential_configured"] for row in api_reviewers
+            row["credential_configured"] and row.get("endpoint_configured", True) for row in api_reviewers
         )
         if has_candidate:
             recommendations.append("External review candidates are opt-in; run them only after explicit user consent.")
         else:
-            recommendations.append("No reviewer CLI or API key was detected; use active-agent review.")
+            recommendations.append("No hosted reviewer was detected; use active-agent review or a configured local Ollama server.")
     agent_review = {"available": True, "mandatory": True, "execution": "agent_review"}
     payload = {
         "success": True,
@@ -290,6 +290,7 @@ def review_capabilities(args: argparse.Namespace) -> int:
         },
         "external": external,
         "api_reviewers": api_reviewers,
+        "local_reviewers": [provider_ollama.status()],
         "recommendations": recommendations,
     }
     return _output.print_json(payload)

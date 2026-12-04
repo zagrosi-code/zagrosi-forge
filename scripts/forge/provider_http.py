@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 from . import CLI_PATH
@@ -16,7 +17,7 @@ from .provider_output import optional_object
 @dataclass(frozen=True)
 class Endpoint:
     credential_env: str
-    host: str
+    host: str | None
     path: str
 
 
@@ -24,13 +25,38 @@ ENDPOINTS = {
     "grok": Endpoint("XAI_API_KEY", "api.x.ai", "/v1/responses"),
     "deepseek": Endpoint("DEEPSEEK_API_KEY", "api.deepseek.com", "/chat/completions"),
     "mistral": Endpoint("MISTRAL_API_KEY", "api.mistral.ai", "/v1/chat/completions"),
+    "qwen": Endpoint("DASHSCOPE_API_KEY", None, "/compatible-mode/v1/chat/completions"),
+    "kimi": Endpoint("MOONSHOT_API_KEY", "api.moonshot.ai", "/v1/chat/completions"),
+    "zai": Endpoint("ZAI_API_KEY", "api.z.ai", "/api/paas/v4/chat/completions"),
 }
+
+QWEN_BASE_URL = "DASHSCOPE_BASE_URL"
+QWEN_REGIONS = {"cn-beijing", "ap-southeast-1", "us-east-1", "cn-hongkong", "eu-central-1", "ap-northeast-1"}
+QWEN_SHARED_HOSTS = {"dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "cn-hongkong.dashscope.aliyuncs.com"}
+
+
+def qwen_host() -> str | None:
+    """Accept only Model Studio workspace and shared pay-as-you-go endpoints."""
+    match = re.fullmatch(r"https://([a-z0-9.-]+)/compatible-mode/v1/?", os.environ.get(QWEN_BASE_URL, ""))
+    if not match:
+        return None
+    host = match[1]
+    if host in QWEN_SHARED_HOSTS:
+        return host
+    workspace, _, domain = host.partition(".")
+    region, _, suffix = domain.partition(".")
+    if (region in QWEN_REGIONS and suffix == "maas.aliyuncs.com" and len(workspace) <= 63
+            and re.fullmatch(r"(?:ws|llm)-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", workspace)):
+        return host
+    return None
+
 
 # Load the same manifest-verified package as the public CLI in a deadline-bound child.
 WORKER = """import importlib, runpy, sys
 entrypoint = runpy.run_path(sys.argv[1], run_name="nicodeen_entrypoint")
 package = entrypoint["load_runtime"]()
-transport = importlib.import_module(".provider_http", package.__name__)
+module = ".provider_ollama" if sys.argv[2] == "ollama" else ".provider_http"
+transport = importlib.import_module(module, package.__name__)
 sys.exit(transport.worker(sys.argv[2], int(sys.argv[3])))
 """
 
@@ -43,9 +69,15 @@ class RequestFailure(ValueError):
 
 
 def status() -> list[dict]:
-    return [{"provider": name, "credential_env": endpoint.credential_env,
-             "credential_configured": bool(os.environ.get(endpoint.credential_env, "").strip()),
-             "authentication": "unchecked"} for name, endpoint in ENDPOINTS.items()]
+    rows = []
+    for name, endpoint in ENDPOINTS.items():
+        row = {"provider": name, "credential_env": endpoint.credential_env,
+               "credential_configured": bool(os.environ.get(endpoint.credential_env, "").strip()),
+               "authentication": "unchecked"}
+        if name == "qwen":
+            row.update(endpoint_env=QWEN_BASE_URL, endpoint_configured=qwen_host() is not None)
+        rows.append(row)
+    return rows
 
 
 def request(provider: str, model: str | None, instruction: str, packet: str,
@@ -66,39 +98,59 @@ def request(provider: str, model: str | None, instruction: str, packet: str,
         body.update(input=messages, store=False, tools=[])
     else:
         body["messages"] = messages
-    # A fresh interpreter needs SystemRoot on Windows. Only its selected credential crosses over.
-    env = {name: os.environ[name] for name in ("SystemRoot",) if name in os.environ}
-    env[endpoint.credential_env] = key
+    env = {endpoint.credential_env: key}
+    if provider == "qwen":
+        if qwen_host() is None:
+            raise ValueError(f"Set {QWEN_BASE_URL} to the official Model Studio base URL for your workspace and region.")
+        env[QWEN_BASE_URL] = os.environ[QWEN_BASE_URL]
+        body["enable_search"] = False
+    return run_worker(provider, body, env, workspace, timeout, output_limit, execute)
+
+
+def run_worker(provider: str, body: dict, env: dict[str, str], workspace: Path,
+               timeout: float, output_limit: int, execute) -> dict:
+    # A fresh interpreter needs SystemRoot on Windows; other variables are opt-in.
+    child_env = {"SystemRoot": os.environ["SystemRoot"]} if "SystemRoot" in os.environ else {}
+    child_env.update(env)
     argv = [sys.executable, "-I", "-S", "-c", WORKER, str(CLI_PATH), provider, str(output_limit)]
     return execute(argv, workspace, prompt=json.dumps(body, ensure_ascii=False), timeout=timeout,
-                   output_limit=output_limit, env=env, inherit_env=False)
+                   output_limit=output_limit, env=child_env, inherit_env=False)
 
 
 def worker(provider: str, output_limit: int) -> int:
     """Write bounded response bytes on success. Failed requests emit only their HTTP status."""
     endpoint = ENDPOINTS[provider]
+    host = endpoint.host or qwen_host()
+    if host is None:
+        return 1
     headers = {"Authorization": "Bearer " + os.environ[endpoint.credential_env],
                "Content-Type": "application/json"}
     try:
-        # Direct TLS to a fixed host. HTTPConnection never follows redirects or retries requests.
-        with closing(http.client.HTTPSConnection(endpoint.host)) as connection:
+        # Direct TLS to the chosen host. HTTPConnection never follows redirects or retries requests.
+        with closing(http.client.HTTPSConnection(host)) as connection:
             connection.request("POST", endpoint.path, body=sys.stdin.buffer.read(), headers=headers)
             with connection.getresponse() as response:
-                if response.status != 200:
-                    print(response.status)
-                    return 1
-                body = response.read(output_limit + 1)
-                if len(body) > output_limit:
-                    return 2
-                if response.length:
-                    return 3
-        body.decode("utf-8", errors="strict")
-        sys.stdout.buffer.write(body)
-        return 0
-    except UnicodeDecodeError:
-        return 3
+                return emit_response(response, output_limit)
     except (http.client.HTTPException, OSError, ValueError):
         return 1
+
+
+def emit_response(response: http.client.HTTPResponse, output_limit: int) -> int:
+    """Pass complete UTF-8 through to the parent. Error bodies may contain private data."""
+    if response.status != 200:
+        print(response.status)
+        return 1
+    body = response.read(output_limit + 1)
+    if len(body) > output_limit:
+        return 2
+    if response.length:
+        return 3
+    try:
+        body.decode("utf-8")
+    except UnicodeDecodeError:
+        return 3
+    sys.stdout.buffer.write(body)
+    return 0
 
 
 def failure(provider: str, result: dict) -> RequestFailure:
@@ -112,10 +164,10 @@ def failure(provider: str, result: dict) -> RequestFailure:
     status_code = result["stdout"].strip()
     if not result.get("stdout_truncated") and status_code.isascii() and status_code.isdigit() and len(status_code) == 3:
         message = f"Provider returned HTTP {status_code}."
-        if status_code in {"401", "403"}:
+        if provider in ENDPOINTS and status_code in {"401", "403"}:
             return RequestFailure("authentication", message, f"Check {ENDPOINTS[provider].credential_env} and model access.")
     else:
-        message = "Provider HTTPS request failed."
+        message = "Provider request failed."
     return RequestFailure("request_failed", message, "Check connectivity, service status and model access before retrying.")
 
 
@@ -180,7 +232,9 @@ def review_output(provider: str, raw: str) -> dict:
         input_field, output_field = "input_tokens", "output_tokens"
     else:
         tool_counts = optional_object(usage.get("server_tool_use"), "server-side tool statistics")
-        if any(tool_counts.values()):
+        x_tools = optional_object(usage.get("x_tools"), "tool usage")
+        if (any(tool_counts.values()) or data.get("web_search")
+                or any(optional_object(detail, "tool usage detail").get("count") for detail in x_tools.values())):
             raise ValueError("Packet review attempted tool activity")
         review = _chat_text(data)
         input_field, output_field = "prompt_tokens", "completion_tokens"

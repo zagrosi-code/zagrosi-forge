@@ -149,6 +149,11 @@ proves nothing. Incomplete probes remain `unknown`, and unrun checks `unchecked`
 | xAI Grok | `grok` | `XAI_API_KEY` | [Responses](https://docs.x.ai/developers/rest-api-reference/inference/responses) |
 | Mistral | `mistral` | `MISTRAL_API_KEY` | [Chat completions](https://docs.mistral.ai/api/endpoint/chat) |
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` | [Chat completions](https://api-docs.deepseek.com/api/create-chat-completion) |
+| Alibaba Qwen | `qwen` | `DASHSCOPE_API_KEY`, `DASHSCOPE_BASE_URL` | [Model Studio](https://www.alibabacloud.com/help/en/model-studio/regions/) |
+| Moonshot Kimi | `kimi` | `MOONSHOT_API_KEY` | [International API](https://platform.kimi.ai/docs/api/chat) |
+| Z.ai GLM | `zai` | `ZAI_API_KEY` | [General API](https://docs.z.ai/api-reference/introduction) |
+
+For Qwen, copy the HTTPS OpenAI-compatible base URL for your workspace and region from Model Studio, ending in `/compatible-mode/v1`. This setting and the key must belong to the same region. Choose a model that supports non-streaming chat. Kimi uses the international Moonshot Platform account. Z.ai uses its general pay-as-you-go API.
 
 Choose a model ID from the provider account. For example, set `GROK_MODEL` to that
 ID and run the following from a shell where `XAI_API_KEY` is available:
@@ -162,6 +167,14 @@ HTTPS. Each request requires an explicit model. Reviewers receive no tools or
 repository access. Use `provider-status --pretty` to see which credential variables
 are set. Only a real request confirms that the key and model work together.
 Usage and billing follow the selected provider account.
+
+## Local Ollama reviewer
+
+Use an installed chat model with its exact tag from `ollama list`. Start the local Ollama server with `OLLAMA_NO_CLOUD=1` or enable its server-side local-only configuration. Before sending the packet, nicodeen checks that the server reports cloud inference disabled. The default address is `127.0.0.1:11434`. Set `OLLAMA_HOST` to a loopback address and port to select a different local instance. The reviewer does not pull a model. [Ollama local configuration](https://docs.ollama.com/faq) · [Chat API](https://docs.ollama.com/api/chat)
+
+```sh
+python3 "{plugin_root}/scripts/zagrosi_skills.py" provider-review --provider ollama --model "$LOCAL_MODEL" --input packet.md --output local-review.json --pretty
+```
 
 ## Packet and execution
 

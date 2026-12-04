@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import uuid
 
-from . import provider_http
+from . import provider_http, provider_ollama
 from .child_process import execute
 from .output import print_json
 from .provider_preflight import check_cli
@@ -81,6 +81,7 @@ def provider_status(args: argparse.Namespace) -> int:
                     row["authentication"] = "unknown"
         rows.append(row)
     return print_json({"success": True, "providers": rows, "api_reviewers": provider_http.status(),
+                       "local_reviewers": [provider_ollama.status()],
                        "note": "CLI compatibility means review arguments were accepted by help, not model access. Availability and login status do not prove model access. Gemini authentication is checked by its next request."})
 
 
@@ -130,8 +131,11 @@ def provider_review(args: argparse.Namespace) -> int:
     report = {"schema": "forge-provider-review-v1", "success": False, "provider": args.provider,
               "requested_model": args.model, "observed_models": [], "model_identity": "unreported"}
     transport = "api" if args.provider in provider_http.ENDPOINTS else "cli"
+    if args.provider == "ollama":
+        transport = "local"
     if args.adapter:
         transport = "adapter"
+    client = {"local": provider_ollama, "api": provider_http}.get(transport)
     report["transport"] = transport
     failure_kind = "invalid_request"
     recovery = "Correct the packet, output path or review options before retrying."
@@ -151,9 +155,9 @@ def provider_review(args: argparse.Namespace) -> int:
         report["input_sha256"] = hashlib.sha256(packet).hexdigest()
         with tempfile.TemporaryDirectory(prefix="forge-review-") as directory:
             workspace = Path(directory)
-            if transport == "api":
-                result = provider_http.request(args.provider, args.model, REVIEW_INSTRUCTION, packet_text,
-                                               workspace, args.timeout, OUTPUT_LIMIT, execute)
+            if client is not None:
+                result = client.request(args.provider, args.model, REVIEW_INSTRUCTION, packet_text,
+                                        workspace, args.timeout, OUTPUT_LIMIT, execute)
             else:
                 argv = review_command(args.provider, args.model, workspace, args.adapter)
                 result = execute(argv, workspace, prompt=REVIEW_INSTRUCTION + packet_text,
@@ -168,8 +172,8 @@ def provider_review(args: argparse.Namespace) -> int:
             failure_kind, recovery = "timeout", "Reduce the packet or explicitly choose a larger --timeout before retrying."
             raise ValueError(f"Provider review exceeded its {args.timeout:g}-second timeout (exit {result['returncode']}); no retry was attempted.")
         if result["returncode"]:
-            if transport == "api":
-                raise provider_http.failure(args.provider, result)
+            if client is not None:
+                raise client.failure(args.provider, result)
             failure_kind, recovery = "request_failed", "Inspect the native CLI's request settings, service status and model access before retrying."
             reported = None if result.get("stdout_truncated") else provider_error(args.provider, result["stdout"])
             if reported:
@@ -184,9 +188,9 @@ def provider_review(args: argparse.Namespace) -> int:
             failure_kind, recovery = "output_limit", "Split the packet by responsibility to request shorter complete reviews."
             raise ValueError("Provider output exceeded the limit; incomplete reviews are rejected")
         failure_kind = "invalid_output"
-        if transport == "api":
+        if client is not None:
             recovery = "Check the API response format and request a complete text-only review."
-            report.update(provider_http.review_output(args.provider, result["stdout"]))
+            report.update(client.review_output(args.provider, result["stdout"]))
         else:
             recovery = "Check the native CLI or adapter's review format; partial or tool-using reviews cannot be accepted."
             report.update(review_output(args.provider, result["stdout"]))
