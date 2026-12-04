@@ -14,6 +14,7 @@ from test_verification_receipts import passing_plan
 # The check's verdict is the exit code written in verdict.txt, so a test sets red and green by editing the tree.
 CHECK = [sys.executable, "check.py"]
 OTHER = [sys.executable, "check.py", "--other"]
+STATE = "implementation/zagrosi_implement_state.json"
 
 
 @pytest.fixture
@@ -117,6 +118,15 @@ def test_exits_without_a_verdict_are_no_red_run(ws, capsys, exit_code):
     assert f"exit {exit_code}" in result["error"]
 
 
+@pytest.mark.parametrize("field", ["command", "started_at", "finished_at"])
+def test_a_failing_receipt_missing_a_field_is_no_red_run(ws, capsys, field):
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    red = json.loads((ws[1] / "implementation/verification" / f"{SECTION}.json").read_text())
+    assert ws[0].red_runs.red_problem(red) is None
+    del red[field]
+    assert ws[0].red_runs.red_problem(red) == "the receipt is incomplete"
+
+
 def test_a_failing_run_that_rewrites_its_inputs_is_no_red(ws, capsys):
     (ws[2] / "check.py").write_text("import pathlib, sys\npathlib.Path('generated.txt').write_text('x')\n"
                                     "sys.exit(int(pathlib.Path('verdict.txt').read_text()))\n")
@@ -202,6 +212,16 @@ def test_only_the_scope_hook_leaves_the_source_tree_unhashed(ws, capsys, monkeyp
     assert f"- Next action: rerun {SECTION}'s passing check" in answer["hookSpecificOutput"]["additionalContext"], answer
 
 
+def test_a_green_without_its_start_time_pairs_with_no_red(ws, capsys):
+    red_then_green(ws, capsys)
+    assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2]) == "paired"
+    path = ws[1] / "implementation/verification" / f"{SECTION}.json"
+    green = json.loads(path.read_text())
+    del green["started_at"]
+    path.write_text(json.dumps(green))
+    assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2]) is None
+
+
 def test_a_journey_red_is_rerun_as_that_journey(ws, capsys):
     assert verify(ws, capsys)[1]["outcome"] == "failed"
     path = ws[1] / "implementation/verification" / f"{SECTION}.json"
@@ -227,8 +247,10 @@ def test_entries_without_a_readable_red_keep_placeholders(ws, capsys, receipt):
     assert commands["verify_section"][-3:] == ["--", "<command>", "<argument>"]
 
 
-def test_manual_green_pairs_with_a_red_on_another_tree(ws, capsys):
+def test_manual_green_pairs_with_a_red_on_another_tree_only(ws, capsys):
     assert verify(ws, capsys)[1]["outcome"] == "failed"
+    code, result = record(ws, capsys, receipt=False)  # A manual green was checked on the current tree.
+    assert code == 1 and result["error_code"] == "unchanged-since-red", result
     verdict(ws, 0)
     code, result = record(ws, capsys, receipt=False)
     assert code == 0, result
@@ -355,12 +377,16 @@ def test_waivers_that_cannot_stand_are_refused(ws, capsys, waiver):
     assert SECTION not in completed(ws)
 
 
-def test_refactor_waiver_with_a_baseline_names_it(ws, capsys):
+def record_refactor_with_a_baseline(ws, capsys):
     verdict(ws, 0)
     assert verify(ws, capsys)[0] == 0
     (ws[2] / "check.py").write_text((ws[2] / "check.py").read_text() + "# restructured\n")
     assert verify(ws, capsys)[0] == 0
-    code, result = record(ws, capsys, "--red-waiver", "refactor", "Same behavior, new structure")
+    return record(ws, capsys, "--red-waiver", "refactor", "Same behavior, new structure")
+
+
+def test_refactor_waiver_with_a_baseline_names_it(ws, capsys):
+    code, result = record_refactor_with_a_baseline(ws, capsys)
     assert code == 0, result
     assert result["record"]["red_waiver"] == {"kind": "refactor", "reason": "Same behavior, new structure",
                                               "coverage": "baseline"}
@@ -376,6 +402,12 @@ def test_refactor_waiver_with_declared_probes_names_the_differential_check(ws, c
     assert result["record"]["red_waiver"]["coverage"] == "differential"
 
 
+def test_a_failing_run_before_the_change_is_no_refactor_baseline(ws, capsys):
+    red_then_green(ws, capsys)
+    code, result = record(ws, capsys, "--red-waiver", "refactor", "Same behavior, new structure")
+    assert code == 1 and result["error_code"] == "invalid-red-waiver" and "needs coverage" in result["error"], result
+
+
 def test_manual_waiver_needs_a_manual_green(ws, capsys):
     code, result = record(ws, capsys, "--red-waiver", "manual", "Visual check only", receipt=False)
     assert code == 0, result
@@ -383,10 +415,16 @@ def test_manual_waiver_needs_a_manual_green(ws, capsys):
 
 
 def edit_record(ws, change):
-    path = ws[1] / "implementation" / "zagrosi_implement_state.json"
+    path = ws[1] / STATE
     state = json.loads(path.read_text())
     change(state["completed_sections"][SECTION])
     path.write_text(json.dumps(state))
+
+
+def stored_findings(ws):
+    """Completion findings for the section's stored record."""
+    saved = json.loads((ws[1] / STATE).read_text())["completed_sections"][SECTION]
+    return ws[0].state.completion_evidence_findings(ws[1], SECTION, saved)
 
 
 @pytest.mark.parametrize("field", ["files_changed", "test_files"])
@@ -396,11 +434,30 @@ def test_a_stored_docs_waiver_with_malformed_file_lists_is_a_finding(ws, capsys,
     assert verify(ws, capsys)[0] == 0
     assert record(ws, capsys, "--red-waiver", "docs", "README wording only", "--file", "README.md")[0] == 0
     edit_record(ws, lambda saved: saved.update({field: files}))
-    saved = json.loads((ws[1] / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"]
-    findings = ws[0].state.completion_evidence_findings(ws[1], SECTION, saved[SECTION])
+    findings = stored_findings(ws)
     assert [finding.code for finding in findings] == ["invalid-red-evidence"], findings
     assert findings[0].message.count("again") == 1, findings  # One way to repair it, said once.
     assert SECTION not in completed(ws)
+
+
+@pytest.mark.parametrize("field,value", [("command", []), ("exit_code", 127), ("source_digest", "f" * 63),
+                                         ("finished_at", "yesterday")])
+def test_a_malformed_stored_red_run_is_a_finding(ws, capsys, field, value):
+    red_then_green(ws, capsys)
+    assert record(ws, capsys)[0] == 0
+    edit_record(ws, lambda saved: saved["red_run"].update({field: value}))
+    assert SECTION not in completed(ws)
+    assert [(finding.code, "its red run is malformed" in finding.message)
+            for finding in stored_findings(ws)] == [("invalid-red-evidence", True)]
+
+
+@pytest.mark.parametrize("coverage", [None, "hope"])
+def test_a_stored_refactor_waiver_names_its_coverage(ws, capsys, coverage):
+    assert record_refactor_with_a_baseline(ws, capsys)[0] == 0
+    edit_record(ws, lambda saved: saved["red_waiver"].update(coverage=coverage))
+    assert SECTION not in completed(ws)
+    assert [(finding.code, "names its coverage, baseline or differential" in finding.message)
+            for finding in stored_findings(ws)] == [("invalid-red-evidence", True)]
 
 
 def test_stored_proofs_are_checked_and_records_without_one_predate_the_gate(ws, capsys):
@@ -409,9 +466,8 @@ def test_stored_proofs_are_checked_and_records_without_one_predate_the_gate(ws, 
     assert record(ws, capsys, "--red-waiver", "config", "Settings only")[0] == 0
     edit_record(ws, lambda saved: saved["red_waiver"].update(kind="bogus"))
     assert SECTION not in completed(ws)
-    findings = ws[0].state.completion_evidence_findings(ws[1], SECTION, json.loads(
-        (ws[1] / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"][SECTION])
-    assert [(finding.code, SECTION in finding.message) for finding in findings] == [("invalid-red-evidence", True)]
+    assert [(finding.code, SECTION in finding.message) for finding in stored_findings(ws)] == [
+        ("invalid-red-evidence", True)]
     edit_record(ws, lambda saved: saved.pop("red_waiver"))
     assert SECTION in completed(ws)
 
@@ -420,5 +476,6 @@ def test_detached_records_refuse_a_waiver(ws, capsys, tmp_path):
     code, result = call(ws, capsys, "implement-record-section", "--sections-dir", ws[1] / "sections",
                         "--implementation-root", tmp_path / "detached", "--section", SECTION, "--commit", "abc123",
                         "--flight", "off", "--red-waiver", "config", "Settings only")
-    assert code == 1 and result["error_code"] == "invalid-red-waiver" and "--red-waiver" in result["error"]
+    assert (code, result["success"], result["error_code"]) == (1, False, "invalid-red-waiver"), result
+    assert "--red-waiver" in result["error"]
     assert not (tmp_path / "detached").exists()
