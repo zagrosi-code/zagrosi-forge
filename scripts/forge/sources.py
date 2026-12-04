@@ -50,7 +50,7 @@ TEST_MANIFEST = {
     "test_completion_records.py": "c9ff3aa83ed15078378214237b7c7f8a88785626abae852cc573020274448481",
     "test_context_packets.py": "3a7b83fc7d250b05656a52dc22360fdd49ab2311d62e9e1b5ba16d7130e690d0",
     "test_context_usability.py": "6043d7f8b56f0c8f47b7a11d9ae7f59f2c9a8cd82996efbb79f478337ec8e993",
-    "test_contract_amendments.py": "4eaba61d05914467907acfe0b4789fd9b5773861ec136fcd895e47a2b7690272",
+    "test_contract_amendments.py": "e0f70ce43404454c8933d8bfd91a0215ee16eceb66d8d2b9847112cfef73c6c7",
     "test_controlled_trials.py": "7e8a61ca6ead6394222b67adf6ded470e2a8d72ade0b56ad4157d69a1812c83e",
     "test_cross_host_resume.py": "9b5259b03de79db5ac1c9524c1b1f8849f5e4be33de70ffffe273992ad2a5ba8",
     "test_debug_record.py": "a7155c182adbd9406e7e25606f47dfd6db53413329a800684bdecda87b28d804",

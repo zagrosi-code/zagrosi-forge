@@ -6,6 +6,9 @@ from datetime import datetime, timedelta
 import json
 import sys
 
+import pytest
+
+from forge_test_helpers import DETACHED_POSIX_ONLY, simulate_detached_host
 from test_compact_plan import SECTION, forge, invoke
 from test_compatibility_workflows import record, setup, verify, workspace, write_checks
 from test_state_first import cli, ready, write_workspace
@@ -471,8 +474,20 @@ def test_contract_amendment_refusals(forge, tmp_path, capsys, monkeypatch):
     code, payload = run("implement-progress", "--planning-dir", str(state_first), "--section", "section-01-trim",
                         "--stage", "amended", "--reason", REASON)
     assert (code, payload["error_code"]) == (1, "outcome-unsupported"), payload
+
+
+@pytest.mark.parametrize("host, refusal", [pytest.param("posix", "outcome-unsupported", marks=DETACHED_POSIX_ONLY),
+                                           ("nt", "unsupported-detached-platform")])
+def test_detached_runs_record_no_amendment(forge, tmp_path, capsys, monkeypatch, host, refusal):
+    """A detached run refuses the amendment; without detached support the platform gate answers first."""
+    planning, _ = started(forge, capsys, tmp_path)
+    saved = [forge.compatibility.receipt_path(planning, SECTION), planning / "implementation/nicodeen-progress.json"]
+    before = [path.read_bytes() if path.exists() else None for path in saved]
+    simulate_detached_host(monkeypatch, forge, host)
     code, payload = amend(forge, capsys, planning, "--reason", REASON, "--implementation-root", str(tmp_path / "detached"))
-    assert (code, payload["error_code"]) == (1, "outcome-unsupported"), payload
+    assert (code, payload["error_code"]) == (1, refusal), payload
+    assert [path.read_bytes() if path.exists() else None for path in saved] == before
+    assert not (tmp_path / "detached").exists()
 
 
 def test_broken_amendment_chains_fail_closed(forge, tmp_path, capsys):
