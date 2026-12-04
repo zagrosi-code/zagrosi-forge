@@ -440,11 +440,10 @@ class _Context(ShellReader):
 
     def toplevel(self, cwd: str) -> str | None:
         try:
-            result = self.git(_GitCall(cwd, (), "rev-parse", []), "rev-parse", "--show-toplevel")
+            top = _top(self, _GitCall(cwd, (), "rev-parse", []))
         except GuardError:
             return None
-        found = result.stdout.decode("utf-8", "surrogateescape").strip()
-        return self.resolve(found, None, follow=True) if not result.returncode and found else None
+        return self.resolve(top, None, follow=True) if top else None
 
     def git_text(self, call: _GitCall, *args: str, data: bytes | None = None) -> str:
         result = self.git(call, *args, data=data)
@@ -604,6 +603,26 @@ def _settled(pairs: Iterable[tuple[str | None, list[Value] | None]], aliases: Ma
 
 def _quoted(path: str) -> str:
     return f'"{path}"'
+
+
+def _git_paths(output: str) -> list[str]:
+    return [path for path in output.split("\0") if path]
+
+
+def _git_lines(output: str) -> list[str]:
+    """The lines Git printed, each without its newline but with every other character, spaces included."""
+    return output.removesuffix("\n").split("\n") if output else []
+
+
+def _top(context: _Context, call: _GitCall) -> str | None:
+    """The top of the command's work tree as Git prints it, spaces ending its name included, or None outside Git."""
+    result = context.git(call, "rev-parse", "--show-toplevel")
+    if result.returncode and b"not a git repository" in result.stderr:
+        return None
+    lines = _git_lines(context.git_text(call, "rev-parse", "--show-toplevel"))
+    if len(lines) != 1 or not lines[0]:
+        raise GuardError("Git did not name the top of the work tree")
+    return lines[0]
 
 
 def _acts(shell: Shell) -> bool:
@@ -914,15 +933,18 @@ def _push(context: _Context, call: _GitCall) -> _Push | None:
                 raise GuardError("no push destination is configured")
             repository = repository or "origin"
         repository = repository or ""
+        if any("\n" in text for text in (repository, *config.get(f"remote.{repository}.url", []),
+                                          *config.get(f"remote.{repository}.pushurl", []))):
+            raise GuardError(f"a URL of {repository} holds a line break, which the guard does not read")
         if repository in remotes and not send:
             push.remote = repository
-            urls = context.git_text(call, "remote", "get-url", "--push", "--all", repository).splitlines()
+            urls = _git_lines(context.git_text(call, "remote", "get-url", "--push", "--all", repository))
             if (config.get(f"remote.{repository}.mirror") or ["false"])[-1].lower() in _TRUE:
                 force = every = True  # A mirror remote pushes as --mirror does.
         elif (pushed := _instead_of(repository, config, "pushinsteadof")) is not None:
             urls = [pushed]  # A URL Git rewrites for pushes only, which ls-remote does not show.
         else:
-            urls = context.git_text(call, "ls-remote", "--get-url", repository).splitlines()
+            urls = _git_lines(context.git_text(call, "ls-remote", "--get-url", repository))
         push.urls = [_url(url, context, call.cwd) for url in urls if url.strip()]
         # A URL reaches the remotes configured with it, so their default branches count.
         named = [push.remote] if push.remote else [name for name in sorted(remotes) if set(push.urls) & {
@@ -962,8 +984,8 @@ def unlisted_origin_urls(target_dir: str | os.PathLike[str]) -> list[str]:
     """Origin's push URLs as push-remote reads them, less those `C` already allows; a GuardError when Git cannot
     read them, as without a repository or `origin`."""
     context = _Context({"tool_name": "Bash", "tool_input": {}}, target_dir)
-    lines = context.git_text(_GitCall(context.target, (), "remote", []), "remote", "get-url", "--push", "--all",
-                             "origin").splitlines()
+    lines = _git_lines(context.git_text(_GitCall(context.target, (), "remote", []), "remote", "get-url", "--push",
+                                        "--all", "origin"))
     urls = dict.fromkeys(_url(line, context, context.target) for line in lines if line.strip())
     return [url for url in urls if not _url_allowed(url, context.config.allow(RULES[1]), context)]
 
@@ -1441,10 +1463,6 @@ def _sniffed(path: str) -> tuple[int, bool]:
         return info.st_size, b"\0" in handle.read(8000)
 
 
-def _git_paths(output: str) -> list[str]:
-    return [path for path in output.split("\0") if path]
-
-
 def _index_of(context: _Context, call: _GitCall) -> tuple[str, ...] | None:
     """The work tree, repository and index a Git command uses, after -C, --git-dir, --work-tree and the
     environment; None outside Git, where the command fails on its own."""
@@ -1452,19 +1470,62 @@ def _index_of(context: _Context, call: _GitCall) -> tuple[str, ...] | None:
     result = context.git(call, *query)
     if result.returncode and b"not a git repository" in result.stderr:
         return None
-    lines = context.git_text(call, *query).splitlines()
+    lines = _git_lines(context.git_text(call, *query))
     found = tuple(context.key(path) for line in lines if (path := context.resolve(line, call.cwd, follow=True)))
     if len(lines) != 3 or len(found) != 3:
         raise GuardError("Git did not name the work tree, repository and index a command uses")
     return found
 
 
-def _commit_candidates(context: _Context, call: _GitCall, adds: list[tuple[_GitCall, bool]]
+def _staged(context: _Context, call: _GitCall, spec: list[str]) -> dict[str, tuple[bool, int, bool]]:
+    """What the index stores anew against HEAD among the paths `spec` matches: (new, size, binary) per path. Git
+    reads each size by object ID, which no file name can split, and a size it cannot read is a GuardError."""
+    entries = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--raw", "-z", "--no-abbrev",
+                                          "--find-renames=100%", *spec))
+    staged: list[tuple[str, str, str]] = []  # (status, path, object ID)
+    index = 0
+    while index < len(entries):
+        fields = entries[index].split(" ")  # ":old-mode new-mode old-ID new-ID status", then its path or paths.
+        if len(fields) != 5:
+            raise GuardError("Git listed staged changes in a form the guard does not read")
+        if fields[4][0] in "RC":
+            index += 3  # An exact rename stores nothing new.
+            continue
+        if fields[4] not in ("D", "U") and fields[1] != "160000":  # A submodule's entry names a commit, not a file.
+            staged.append((fields[4], entries[index + 1], fields[3]))
+        index += 2
+    if not staged:
+        return {}
+    names = "".join(f"{name}\n" for *_, name in staged)
+    listed = context.git_text(call, "cat-file", "--batch-check", data=names.encode())
+    sizes = {found[1]: int(found[2]) for line in _git_lines(listed)
+             if (found := re.fullmatch(r"([0-9a-f]+) blob (\d+)", line))}
+    if unread := next((path for _, path, name in staged if name not in sizes), None):
+        raise GuardError(f"Git could not read the size of {_quoted(unread)}")
+    numstat = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--numstat", "-z", "--no-renames", *spec))
+    binary = {entry.split("\t", 2)[2] for entry in numstat if entry.startswith("-\t-\t")}
+    return {path: (code == "A", sizes[name], path in binary) for code, path, name in staged}
+
+
+def _changed(context: _Context, call: _GitCall, spec: list[str]) -> list[str]:
+    """Tracked paths `spec` matches whose work-tree content differs from what is staged, relative to the top."""
+    return _git_paths(context.git_text(call, "diff", *_DIFF, "--name-only", "-z", "--no-renames", *spec))
+
+
+def _untracked(context: _Context, call: _GitCall, spec: list[str], *, ignored: bool) -> list[str]:
+    """Untracked files `spec` matches, relative to the top; ignored ones too when `ignored`."""
+    return _git_paths(context.git_text(call, "ls-files", "-z", "--others", "--full-name",
+                                       *([] if ignored else ["--exclude-standard"]), *spec))
+
+
+def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[tuple[_GitCall, bool]]
                        ) -> dict[str, tuple[bool, int, bool]]:
-    """Each path a `git commit` would record, relative to the top: (new, size, binary). Pathspecs limit what is
-    staged to their matches unless `--include` keeps the rest; paths an earlier `git add` into the same index names
-    always count. Where an interactive add or commit picks between what is staged and what the work tree holds, or
-    an add, with whether it surely runs, may not run, either may count."""
+    """Each path a `git commit` would record, relative to `top`: (new, size, binary). It records what is staged: with
+    -a after every tracked change, with --include after the tracked changes its pathspecs match, and with --patch or
+    --interactive after what it picks among the changes they match. Naming paths otherwise, or with --only, it records
+    HEAD with what the work tree holds for the paths its pathspecs match among those the index lists by then, an
+    earlier `git add` into the same index included. Where a pick, or an add that may not run, chooses between what is
+    staged and what the work tree holds, either may count."""
     pairs = _commit_pairs(call)
     options = _settled(pairs, _COMMIT_ALIASES)
     if "--pathspec-from-file" in options:
@@ -1477,41 +1538,23 @@ def _commit_candidates(context: _Context, call: _GitCall, adds: list[tuple[_GitC
             pathspecs.append(text)
     every, include = "--all" in options, "--include" in options
     picks = bool(options.keys() & {"--patch", "--interactive"})
-    only = ["--", *pathspecs] if pathspecs and not include else []
-    found: dict[str, tuple[bool, int, bool]] = {}
-    status = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--name-status", "-z",
-                                         "--find-renames=100%", *only))
-    numstat = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--numstat", "-z", "--no-renames", *only))
-    binary = {entry.split("\t", 2)[2] for entry in numstat if entry.startswith("-\t-\t")}
-    staged: list[tuple[str, str]] = []
-    index = 0
-    while index < len(status):
-        code = status[index]
-        if code.startswith("R"):
-            index += 3  # An exact rename stores nothing new.
-            continue
-        if code != "D":
-            staged.append((code, status[index + 1]))
-        index += 2
-    sizes = context.git_text(call, "cat-file", "--batch-check=%(objectsize)",
-                             data="".join(f":{path}\n" for _, path in staged).encode()).splitlines() if staged else []
-    for (code, path), size in zip(staged, sizes, strict=False):
-        found[path] = (code == "A", int(size) if size.isdigit() else 0, path in binary)
-    top = context.git_text(call, "rev-parse", "--show-toplevel").strip()
+    partial = bool(pathspecs or "--only" in options) and not (every or include or picks)
+    if partial and not pathspecs:
+        return {}  # --only naming no path records what HEAD holds, where Git runs it at all.
+    spec = ["--", *pathspecs] if pathspecs and not every else []
+    found = _staged(context, call, spec if partial else [])
     worktree: dict[str, bool] = {}  # path -> new, for what the work tree holds in place of what is staged
     maybe: dict[str, bool] = {}  # The same, for what the work tree holds beside what is staged.
-    intents: list[str] = []  # New paths `git add -N` records with no content.
-    spec = ["--", *pathspecs] if pathspecs and not every else []
-    if every or pathspecs:
-        worktree.update(dict.fromkeys(_git_paths(context.git_text(call, "diff", *_DIFF, "--name-only", "-z",
-                                                                  "--no-renames", *spec)), False))
+    if every or (pathspecs and not picks):
+        worktree.update(dict.fromkeys(_changed(context, call, spec), False))
     if picks:  # It may take any change, and with --interactive a new file too.
-        maybe.update(dict.fromkeys(_git_paths(context.git_text(call, "diff", *_DIFF, "--name-only", "-z",
-                                                               "--no-renames", *spec)), False))
-        maybe.update(dict.fromkeys(_git_paths(context.git_text(
-            call, "ls-files", "-z", "--others", "--full-name", "--exclude-standard", *spec)), True))
+        maybe.update(dict.fromkeys(_changed(context, call, spec), False))
+        maybe.update(dict.fromkeys(_untracked(context, call, spec, ignored=False), True))
     if (index := _index_of(context, call)) is None:
         raise GuardError("Git finds no work tree for the commit")
+    news: list[tuple[str, dict[str, bool]]] = []  # Untracked files an earlier add stages, and where they count.
+    intents: list[str] = []  # New paths `git add -N` records with no content.
+    forced = False  # Whether an earlier add may stage an ignored file.
     for add, sure in adds:
         if (staging := _index_of(context, add)) is None or staging[-1] != index[-1]:
             continue  # It fails, or stages into another index, so what this commit records stays as it is.
@@ -1528,18 +1571,25 @@ def _commit_candidates(context: _Context, call: _GitCall, adds: list[tuple[_GitC
             continue  # Nothing staged: a dry run, `--refresh`, which updates only the index's file stats, or
             # `--ignore-missing`, which Git refuses without --dry-run.
         add_spec = ["--", *(paths or [":/"])]
-        ignored = [] if "--force" in options else ["--exclude-standard"]
-        untracked = [] if options.keys() & {"--update", "--renormalize"} else _git_paths(context.git_text(
-            add, "ls-files", "-z", "--others", "--full-name", *ignored, *add_spec))
+        forced = forced or "--force" in options
+        untracked = [] if options.keys() & {"--update", "--renormalize"} else _untracked(
+            context, add, add_spec, ignored="--force" in options)
         if "--intent-to-add" in options:
             intents.extend(untracked)
             continue
         found_by = worktree if sure and not options.keys() & {"--patch", "--interactive", "--edit"} else maybe
-        found_by.update(dict.fromkeys(_git_paths(context.git_text(add, "diff", *_DIFF, "--name-only", "-z",
-                                                                  "--no-renames", *add_spec)), False))
-        found_by.update(dict.fromkeys(untracked, True))
-    if every or pathspecs:  # A commit -a, or one naming paths, takes what the work tree holds for them.
-        worktree.update({path: True for path in intents if path not in worktree})
+        if not partial:  # A partial commit reads the tracked paths it names itself.
+            found_by.update(dict.fromkeys(_changed(context, add, add_spec), False))
+        news.extend((path, found_by) for path in untracked)
+    # A file staged only now counts where the commit's pathspecs match it: in a partial commit, and as an
+    # intent-to-add entry, which only -a, a pathspec or a pick records.
+    matched = set(_untracked(context, call, spec, ignored=forced)) if spec and (intents or (partial and news)) else None
+    for path, found_by in news:
+        if not partial or matched is None or path in matched:
+            found_by[path] = True
+    if every or pathspecs or picks:
+        (maybe if picks else worktree).update(
+            {path: True for path in intents if (matched is None or path in matched) and path not in worktree})
     for path in {**maybe, **worktree}:
         absolute = context.path.join(top, *path.split("/"))
         if not os.path.isfile(absolute):
@@ -1568,11 +1618,9 @@ def _binary_rule(context: _Context) -> Iterator[Finding]:
         if call.command != "commit" or "--dry-run" in _settled(_commit_pairs(call)):
             continue
         try:
-            inside = context.git(call, "rev-parse", "--is-inside-work-tree")
-            if inside.returncode and b"not a git repository" in inside.stderr:
+            if (top := _top(context, call)) is None:
                 continue  # Outside Git the commit fails on its own.
-            top = context.git_text(call, "rev-parse", "--show-toplevel").strip()
-            candidates = _commit_candidates(context, call, adds)
+            candidates = _commit_candidates(context, call, top, adds)
         except (GuardError, OSError) as exc:
             yield Finding(rule, f"Git could not list what it commits: {_sentence(exc)}", context.how_user(rule))
             continue
@@ -2072,16 +2120,6 @@ def _covered(context: _Context, path: str, specs: list[str | None], cwd: str | N
         if child == parent or child.startswith(parent + context.path.sep):
             return True
     return False
-
-
-def _top(context: _Context, call: _GitCall) -> str | None:
-    """The top of the command's work tree, or None outside Git."""
-    inside = context.git(call, "rev-parse", "--show-toplevel")
-    if inside.returncode:
-        if b"not a git repository" in inside.stderr:
-            return None
-        raise GuardError(f"git rev-parse failed: {inside.stderr.decode('utf-8', 'replace').strip()}")
-    return inside.stdout.decode("utf-8", "surrogateescape").strip()
 
 
 def _blob(context: _Context, call: _GitCall, revision: str, relative: str) -> str | None:

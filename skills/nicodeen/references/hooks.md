@@ -110,11 +110,12 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   `binary-commit` makes no decision.
 - `binary-commit` judges what the commit takes: what `git add` stages into the commit's index
   earlier in the call, but not with `-n`, `--refresh` or `-N`, which stage no content, and the work
-  tree with `commit -a` or paths. An add that stages another work tree's files into that index, as
-  `--work-tree` can, is denied. Where `add -p`, `-i` or `-e`, or `commit -p`, picks between the
-  staged and the work tree version, either counts, and so does either where the call may skip the
-  add: after `&&` or `||`, in a branch, loop, function, substitution or background list, or run by
-  `find` or `xargs`.
+  tree with `commit -a` or paths. Naming paths without `-i` or `-p`, a commit takes only the files
+  they match, those an earlier add stages included. An add that stages another work tree's files
+  into that index, as `--work-tree` can, is denied. Where `add -p`, `-i` or `-e`, or `commit -p`,
+  picks between the staged and the work tree version, either counts, and so does either where the
+  call may skip the add: after `&&` or `||`, in a branch, loop, function, substitution or
+  background list, or run by `find` or `xargs`.
 - `guard-tamper` also judges what a command reaches below the folders it names: `find -delete`,
   recursive deletes, `rsync --delete`, `del /s`, `git rm`, and what a command does with the files
   `find`, `Get-ChildItem` or `Get-Item` hand it: through `-exec`, `xargs` or a pipe, past

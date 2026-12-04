@@ -1297,6 +1297,15 @@ def test_push_rules_follow_mirror_and_autocorrect_settings(guard, repo):
     assert "help.autocorrect may run one" in denied(guard, repo, bash("git pshu origin main", repo))
 
 
+def test_push_rules_deny_a_push_url_holding_a_line_break(guard, repo):
+    """Git prints a remote's URLs one per line, so one holding a line break would read as two."""
+    allow(repo, push_remote=["github.com/acme/app"])
+    with open(repo / ".git/config", "a", encoding="utf-8") as config:
+        config.write('[remote "origin"]\n\tpushurl = "https://github.com/acme/app\\nhttps://github.com/acme/app"\n')
+    text = denied(guard, repo, bash("git push origin main", repo))
+    assert rules_of(text) == ["push-remote"] and "a URL of origin holds a line break" in text
+
+
 def test_push_rules_list_origins_unlisted_urls(guard, repo):
     assert guard.unlisted_origin_urls(repo) == ["github.com/acme/app"]
     git(repo, "remote", "set-url", "--add", "--push", "origin", "git@gitlab.com:acme/app.git")
@@ -1648,6 +1657,67 @@ def test_binary_commit_passes_exact_renames(guard, repo):
     git(repo, "mv", "a.png", "b.png")
     git(repo, "mv", "big.bin", "moved.bin")
     assert guard.decide(bash("git commit -m x", repo), repo) is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names hold no newline")
+def test_binary_commit_reads_staged_sizes_whatever_the_name(guard, repo):
+    """Git's batch reads one name per line, so the guard asks for each staged file's size by its object."""
+    name = "data\n.bin"
+    (repo / name).write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "add", name)
+    assert "6.0 MiB binary" in denied(guard, repo, bash("git commit -m x", repo))
+
+
+def test_binary_commit_denies_a_staged_size_git_cannot_read(guard, repo):
+    git(repo, "update-index", "--add", "--cacheinfo", f"100644,{'1' * 40},ghost.bin")
+    text = denied(guard, repo, bash("git commit -m x", repo))
+    assert rules_of(text) == ["binary-commit"] and 'Git could not read the size of "ghost.bin"' in text
+
+
+def test_binary_commit_reads_earlier_adds_through_the_commit_pathspecs(guard, repo):
+    """A commit naming paths, or with --only, records HEAD with what the work tree holds for those of them the index
+    lists by then, so an earlier add counts only where it matches them; --include records all that is staged."""
+    (repo / "README.md").write_text("docs\n", encoding="utf-8")
+    media(repo / "shots/shot.png")
+    (repo / ".gitignore").write_text("ignored.png\n", encoding="utf-8")
+    media(repo / "ignored.png")
+    for passing in ("git add shots; git commit --only README.md -m docs", "git add shots && git commit -m x README.md",
+                    "git add shots; git commit -m x '*.md'", "git add shots; cd shots && git commit -m x ../README.md",
+                    "git add -N shots && git commit -m x README.md", "git add -N shots && git commit -i -m x README.md",
+                    "git add shots; git commit --only --amend -m x", "git add -f ignored.png; git commit -m x shots"):
+        assert guard.decide(bash(passing, repo), repo) is None, passing
+    for command in ("git add shots; git commit -m x shots", "git add shots; git commit -m x '*.png'",
+                    "git add shots; cd shots && git commit -m x shot.png",
+                    "git add shots && git commit -i -m x README.md",
+                    "git add -N shots && git commit -m x shots/shot.png",
+                    "git add -f ignored.png; git commit -m x '*.png'"):
+        assert rules_of(denied(guard, repo, bash(command, repo))) == ["binary-commit"], command
+
+
+def test_binary_commit_reads_all_that_is_staged_around_an_interactive_pick(guard, repo):
+    """`commit -p` or `--interactive` naming paths picks only among them, then records all that is staged, and for a
+    path it names may keep what is staged rather than what the work tree holds."""
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "add", "big.bin")
+    (repo / "README.md").write_text("docs\n", encoding="utf-8")
+    for command in ("git commit -p -m x README.md", "git commit --interactive -m x README.md"):
+        assert '"big.bin"' in denied(guard, repo, bash(command, repo)), command
+    (repo / "big.bin").write_text("small\n", encoding="utf-8")
+    assert '"big.bin"' in denied(guard, repo, bash("git commit -p -m x big.bin", repo))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows drops the spaces that end a folder name")
+def test_git_rules_read_a_top_folder_whose_name_ends_in_a_space(guard, repo):
+    """Git prints the top folder with the spaces that end its name, so a work tree beside the project named as it is
+    plus a space is not the project, and its files are found."""
+    spaced = repo.parent / f"{repo.name} "
+    spaced.mkdir()
+    git(spaced, "init", "-q")
+    (spaced / "victim").mkdir()
+    text = denied(guard, repo, bash('rm -rf "$(git rev-parse --show-toplevel)/victim"', spaced), host="claude")
+    assert rules_of(text) == ["delete-outside-project"]
+    media(spaced / "shot.png")
+    assert '"shot.png"' in denied(guard, repo, bash("git add shot.png && git commit -m x", spaced))
 
 
 def test_binary_commit_needs_a_work_tree_and_denies_git_errors(guard, repo, tmp_path):
