@@ -149,7 +149,9 @@ def load_config(target_dir: str | os.PathLike[str]) -> Config:
         return Config(path, error=str(exc))
     try:
         return Config(path, _validated(json.loads(raw.decode("utf-8-sig"))))
-    except (ValueError, RecursionError) as exc:  # Invalid JSON, UTF-8 or settings, or JSON nested too deep.
+    except RecursionError:  # Python 3.14 words it as a stack overflow, earlier versions as recursion.
+        return Config(path, error="its JSON is nested too deep")
+    except ValueError as exc:  # Invalid JSON, UTF-8 or settings.
         return Config(path, error=str(exc) or type(exc).__name__)
 
 
@@ -446,6 +448,8 @@ class _Context(ShellReader):
         moves Git to another repository or configuration, or a misspelling Git may correct, is a GuardError."""
         if shell.program != "git":
             return None
+        if "*" in shell.environment:
+            raise GuardError("Git may run with variables the guard does not know, which may move it")
         if moved := sorted(name for name in shell.environment if _GIT_ENVIRONMENT.fullmatch(name)):
             raise GuardError(f"the command sets {moved[0]} for Git, which the guard does not follow")
         cwd, options, index = shell.cwd, [], 1
@@ -993,7 +997,12 @@ _FIND_NAMES = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-i
 def _home_secret(context: _Context, path: str) -> bool:
     if not context.home or not context.inside(path, context.home, strict=True):
         return False
-    relative = context.key(path)[len(context.key(context.home)):].strip("\\/").replace("\\", "/").lower()
+    relative = context.key(path)[len(context.key(context.home)):].strip("\\/")
+    return _secret_location(relative.replace("\\", "/").lower())
+
+
+def _secret_location(relative: str) -> bool:
+    """Whether a path below a home folder, lowercased with `/` between names, is a credential file or folder."""
     if relative == ".ssh" or relative in _HOME_SECRET_DIRS:
         return True  # Reading the folder reads what it holds.
     if relative.startswith(".ssh/"):
@@ -1081,17 +1090,19 @@ def _within(context: _Context, values: list[Value] | None, folder: str | None) -
 
 
 def _tar_values(context: _Context, shell: Shell) -> Iterator[list[Value] | None]:
+    """The paths tar reads: the operands, from the folder the `-C` options before them name, as written so that a
+    folder only the shell knows leaves them unknown."""
     folder: str | None = None
     known = True
     for option, values in option_pairs(shell.argv, short="fCXTbHgIKLNV", long=_TAR_VALUES, start=1):
         if option in ("-C", "--directory"):
             text = _single(values)
-            folder = context.resolve(text, folder or shell.cwd, follow=True) if text and known else None
+            folder = (context.path.join(folder, text) if folder else text) if text and known else None
             known = folder is not None
         elif option in ("-T", "--files-from"):
             yield values  # The list of names is read too.
-        elif option is None and known:
-            yield _within(context, values, folder)
+        elif option is None:
+            yield _within(context, values, folder) if known else None
 
 
 def _zip_values(shell: Shell) -> Iterator[list[Value] | None]:
@@ -1171,8 +1182,9 @@ def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | No
             windows_alias and name == "cat"):
         yield from _pwsh_sources(context, shell, _GET_CONTENT, _GET_CONTENT_VALUES, first=False)
     elif name in _READERS:
-        for _, values in option_pairs(shell.argv, start=1):
-            yield values
+        for option, values in option_pairs(shell.argv, start=1):
+            if option is None or values is not None:  # A flag holds no path.
+                yield values
     elif name == "tar":
         yield from _tar_values(context, shell)
     elif name == "zip":
@@ -1239,6 +1251,8 @@ def _git_read_paths(call: _GitCall) -> Iterator[str]:
 def _secret_rule(context: _Context) -> Iterator[Finding]:
     rule = RULES[3]
     reads: list[str] = []
+    unplaced: list[str] = []  # Paths in a folder the guard cannot resolve.
+    unknown = False  # A read of a value only the shell knows.
     patterns: list[str] = []
     if context.tool == "Read" and isinstance(path := context.data.get("file_path"), str):
         reads.append(context.resolve(path, context.cwd) or path)
@@ -1257,18 +1271,42 @@ def _secret_rule(context: _Context) -> Iterator[Finding]:
                 for value in values or []:
                     if value.feed is not None and value.feed.program == "find":
                         patterns.extend(_find_patterns(value.feed))  # What find -exec or xargs reads.
-                for target in context.targets(values, shell.cwd) if values is not None else []:
+                for target in context.targets(values, shell.cwd):
                     if target.path is not None:
                         reads.append(target.path)
+                    elif target.unplaced:
+                        unplaced.append(target.shown)
+                    else:
+                        unknown = True
             call = context.git_call(shell)
             if call and call.command in _GIT_READERS:
-                reads.extend(context.resolve(path, call.cwd) or path for path in _git_read_paths(call))
+                for path in _git_read_paths(call):
+                    if call.cwd is None and context.absolute(path, None) is None:
+                        unplaced.append(path)
+                    else:
+                        reads.append(context.resolve(path, call.cwd) or path)
     for pattern in dict.fromkeys(patterns):
         if finding := _glob_finding(context, rule, pattern):
             yield finding
     for path in dict.fromkeys(reads):
         if _secret(context, path) and not context.allowed(rule, path):
             yield context.allows(rule, f"it reads {_quoted(path)}, which may hold secrets.", path)
+    for text in dict.fromkeys(unplaced):  # Any folder may be a credential folder, such as ~/.aws.
+        yield Finding(rule, f"it reads {_quoted(text)} in a folder the guard cannot resolve, which may hold secrets.",
+                      context.how_user(rule))
+    if unknown and (named := _named_secret(_outside_messages(context))):
+        yield Finding(rule, f"it reads a value only the shell knows, and the command names {_quoted(named)}, which "
+                            "may hold secrets.", context.how_user(rule))
+
+
+def _named_secret(text: str) -> str | None:
+    """A word of the command naming a secret file: by name, or as a credential file or folder below any home."""
+    for word in re.split(r"[\s'\"`;|&()<>=,{}$]+", text):
+        names = [name for name in re.split(r"[\\/]", word) if name not in ("", ".", "~")]
+        if names and (_SECRET_NAME.fullmatch(names[-1]) or any(
+                _secret_location("/".join(names[index:]).lower()) for index in range(len(names)))):
+            return word
+    return None
 
 
 def _names_secrets(pattern: str) -> bool:
@@ -1318,8 +1356,9 @@ def _git_paths(output: str) -> list[str]:
 
 def _commit_candidates(context: _Context, call: _GitCall, adds: list[_GitCall]) -> dict[str, tuple[bool, int, bool]]:
     """Each path a `git commit` would record, relative to the top: (new, size, binary). Pathspecs limit what is
-    staged to their matches unless `--include` keeps the rest; paths an earlier `git add` names always count."""
-    every = include = False
+    staged to their matches unless `--include` keeps the rest; paths an earlier `git add` names always count. Where
+    an interactive add or commit picks between what is staged and what the work tree holds, either may count."""
+    every = include = picks = False
     pathspecs: list[str] = []
     for option, values in _commit_pairs(call):
         text = values[0].text if values and len(values) == 1 and values[0].feed is None else None
@@ -1333,6 +1372,8 @@ def _commit_candidates(context: _Context, call: _GitCall, adds: list[_GitCall]) 
             every = True
         elif option in ("-i", "--include"):
             include = True
+        elif option in ("-p", "--patch", "--interactive"):
+            picks = True
     only = ["--", *pathspecs] if pathspecs and not include else []
     found: dict[str, tuple[bool, int, bool]] = {}
     status = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--name-status", "-z",
@@ -1354,11 +1395,18 @@ def _commit_candidates(context: _Context, call: _GitCall, adds: list[_GitCall]) 
     for (code, path), size in zip(staged, sizes, strict=False):
         found[path] = (code == "A", int(size) if size.isdigit() else 0, path in binary)
     top = context.git_text(call, "rev-parse", "--show-toplevel").strip()
-    worktree: dict[str, bool] = {}  # path -> new
+    worktree: dict[str, bool] = {}  # path -> new, for what the work tree holds in place of what is staged
+    maybe: dict[str, bool] = {}  # The same, for what the work tree holds beside what is staged.
+    intents: list[str] = []  # New paths `git add -N` records with no content.
+    spec = ["--", *pathspecs] if pathspecs and not every else []
     if every or pathspecs:
-        spec = ["--", *pathspecs] if pathspecs and not every else []
         worktree.update(dict.fromkeys(_git_paths(context.git_text(call, "diff", *_DIFF, "--name-only", "-z",
                                                                   "--no-renames", *spec)), False))
+    if picks:  # It may take any change, and with --interactive a new file too.
+        maybe.update(dict.fromkeys(_git_paths(context.git_text(call, "diff", *_DIFF, "--name-only", "-z",
+                                                               "--no-renames", *spec)), False))
+        maybe.update(dict.fromkeys(_git_paths(context.git_text(
+            call, "ls-files", "-z", "--others", "--full-name", "--exclude-standard", *spec)), True))
     for add in adds:
         pairs = list(option_pairs(add.args, long=frozenset({"--chmod", "--pathspec-from-file"}), names=_ADD_NAMES))
         options = {option for option, _ in pairs if option}
@@ -1366,21 +1414,32 @@ def _commit_candidates(context: _Context, call: _GitCall, adds: list[_GitCall]) 
         paths = [values[0].text for values in operands if values and len(values) == 1 and values[0].feed is None]
         if "--pathspec-from-file" in options or len(paths) != len(operands):
             raise GuardError("an earlier git add names paths the guard cannot resolve")
-        if options & {"-n", "--dry-run"} or not (paths or options & {"-A", "--all", "-u", "--update"}):
+        if options & {"-n", "--dry-run", "--refresh", "--ignore-missing"} or not (
+                paths or options & {"-A", "--all", "-u", "--update"}):
+            continue  # Nothing staged: a dry run, `--refresh`, which updates only the index's file stats, or
+            # `--ignore-missing`, which Git refuses without --dry-run.
+        add_spec = ["--", *(paths or [":/"])]
+        ignored = [] if options & {"-f", "--force"} else ["--exclude-standard"]
+        untracked = [] if options & {"-u", "--update", "--renormalize"} else _git_paths(context.git_text(
+            add, "ls-files", "-z", "--others", "--full-name", *ignored, *add_spec))
+        if options & {"-N", "--intent-to-add"}:
+            intents.extend(untracked)
             continue
-        spec = ["--", *(paths or [":/"])]
-        worktree.update(dict.fromkeys(_git_paths(context.git_text(add, "diff", *_DIFF, "--name-only", "-z",
-                                                                  "--no-renames", *spec)), False))
-        if not options & {"-u", "--update"}:
-            ignored = [] if options & {"-f", "--force"} else ["--exclude-standard"]
-            worktree.update(dict.fromkeys(_git_paths(context.git_text(
-                add, "ls-files", "-z", "--others", "--full-name", *ignored, *spec)), True))
-    for path, new in worktree.items():
+        found_by = maybe if options & {"-p", "--patch", "-i", "--interactive", "-e", "--edit"} else worktree
+        found_by.update(dict.fromkeys(_git_paths(context.git_text(add, "diff", *_DIFF, "--name-only", "-z",
+                                                                  "--no-renames", *add_spec)), False))
+        found_by.update(dict.fromkeys(untracked, True))
+    if every or pathspecs:  # A commit -a, or one naming paths, takes what the work tree holds for them.
+        worktree.update({path: True for path in intents if path not in worktree})
+    for path in {**maybe, **worktree}:
         absolute = context.path.join(top, *path.split("/"))
-        if os.path.isfile(absolute):
-            size, is_binary = _sniffed(absolute)
-            was = found.get(path)
-            found[path] = (new or bool(was and was[0]), size, is_binary)
+        if not os.path.isfile(absolute):
+            continue
+        size, is_binary = _sniffed(absolute)
+        was = found.get(path)
+        new = worktree.get(path, maybe.get(path)) or bool(was and was[0])
+        found[path] = (new, size, is_binary) if path in worktree or was is None else (
+            new, max(size, was[1]), is_binary or was[2])
     return found
 
 
@@ -1683,14 +1742,19 @@ def _starts_guard(context: _Context, path: str) -> bool:
     """On Windows, a file run in place of the guard: named like the interpreter its command starts with, with an
     extension `PATHEXT` lists, in the call's folder or any folder of `R`, where a host may start hooks once the agent
     moves there, and where cmd and libuv look before `PATH`."""
+    folder = context.path.dirname(path)
+    return _interpreter_name(context, context.path.basename(path)) and (
+        context.inside(folder, context.target) or _same_file(context, folder, context.cwd))
+
+
+def _interpreter_name(context: _Context, name: str) -> bool:
+    """On Windows, a file name the system would run as the guard's interpreter."""
     if not context.nt:
         return False
-    stem, extension = context.path.splitext(context.path.basename(path))
+    stem, extension = context.path.splitext(name)
     extensions = {item.casefold() for item in (context.env.get("PATHEXT") or _PATHEXT).split(";") if item}
     extensions |= {".com", ".exe"}  # The two libuv tries, whatever PATHEXT says.
-    folder = context.path.dirname(path)
-    return (stem.casefold() == _runtime("command_args").INTERPRETER.casefold() and extension.casefold() in extensions
-            and (context.inside(folder, context.target) or _same_file(context, folder, context.cwd)))
+    return stem.casefold() == _runtime("command_args").INTERPRETER.casefold() and extension.casefold() in extensions
 
 
 def _changes_guard(context: _Context, path: str) -> str | None:
@@ -1700,6 +1764,22 @@ def _changes_guard(context: _Context, path: str) -> str | None:
     if _guarded_file(context, path):
         return "a host settings file"
     return "a file Windows would run as the guard's interpreter" if _starts_guard(context, path) else None
+
+
+def _may_change_guard(context: _Context, text: str, folders: set[str]) -> str | None:
+    """What a path written relative to a folder the guard cannot resolve may name, judged by its last name in any
+    case: `C`, a host settings file, a folder holding one, or the program the guard starts."""
+    name = re.split(r"[\\/]", text.rstrip("\\/"))[-1].casefold()
+    if name in ("", ".", ".."):
+        return "which may hold hook settings"
+    if name in {context.path.basename(path).casefold() for path in (context.config_file, *(
+            item.path for item in context.guarded))}:
+        return "which may be the guardrails config or a host settings file"
+    if name in {context.path.basename(folder).casefold() for folder in folders}:
+        return "which may hold hook settings"
+    if _interpreter_name(context, name):
+        return "which may be a file Windows would run as the guard's interpreter"
+    return None
 
 
 def _changes_hooks(old: str | None, new: str | None, guarded: _Guarded) -> bool:
@@ -2044,6 +2124,9 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
             for target in context.targets(values, shell.cwd) if _WRITES.fullmatch(operator) and values else []:
                 if target.path and (what := _changes_guard(context, target.path)):
                     yield Finding(rule, f"it redirects output into {_quoted(target.path)}, {what}.", how)
+                elif target.unplaced and (what := _may_change_guard(context, target.shown, folders)):
+                    yield Finding(rule, f"it redirects output into {_quoted(target.shown)} in a folder the guard "
+                                        f"cannot resolve, {what}.", how)
         if shell not in unsafe:
             continue
         call = context.git_call(shell)
@@ -2055,6 +2138,9 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
         for index, values in enumerate(shell.argv[1:], start=1):
             for target in context.targets(values, shell.cwd) if values else []:
                 if target.path is None:
+                    if target.unplaced and (what := _may_change_guard(context, target.shown, folders)):
+                        yield Finding(rule, f"it runs {program} on {_quoted(target.shown)} in a folder the guard "
+                                            f"cannot resolve, {what}.", how)
                     continue
                 if what := _changes_guard(context, target.path):
                     yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, {what}.", how)
@@ -2062,9 +2148,11 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
                     yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, which holds hook settings.",
                                   how)
             for value in _attached(shell.text(index)) if context.nt else []:  # Names in raw text cover the rest.
-                if (path := context.resolve(value, shell.cwd)) and _starts_guard(context, path):
-                    yield Finding(rule, f"it runs {program} on {_quoted(path)}, a file Windows would run as the "
-                                        "guard's interpreter.", how)
+                path = context.resolve(value, shell.cwd)
+                if _starts_guard(context, path) if path else shell.cwd is None and _interpreter_name(
+                        context, context.path.basename(value)):
+                    yield Finding(rule, f"it runs {program} on {_quoted(path or value)}, a file Windows would run as "
+                                        "the guard's interpreter.", how)
 
 
 def _tamper_rule(context: _Context) -> Iterator[Finding]:

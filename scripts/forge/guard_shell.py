@@ -15,17 +15,26 @@ import os
 import posixpath
 import re
 import shlex
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Generator, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from itertools import islice, takewhile
 from typing import Any, ClassVar
 
 NESTING_LIMIT = 8
+LOOP_PASSES = 4  # Passes of a loop body past the first before the guard stops following its state.
 CANDIDATES = 64  # Values one word may take before it counts as unresolvable.
 GLOB_LIMIT = 4096  # Paths one wildcard may match before it counts as unresolvable.
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DECLARATIONS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+_STACK_COMMANDS = frozenset({"pushd", "popd", "dirs", "push-location", "pop-location"})
+_LOCATION_SWITCHES = frozenset({"-path", "-literalpath", "-lp", "-pspath", "-passthru"})  # PowerShell's, read.
+# POSIX builtins that set or unset the variables they name, and the ones they always set.
+_SETTERS = {"read": (), "unset": (), "mapfile": ("MAPFILE",), "readarray": ("MAPFILE",),
+            "getopts": ("OPTARG", "OPTIND"), "vared": ()}
+_DEFAULTING = re.compile(r"\$\{([A-Za-z_]\w*)(::?=|=)")  # `${NAME=…}`, `${NAME:=…}` and zsh's `${NAME::=…}`.
+_CASE_ENDS = (";;", ";&", ";;&")  # `;&` runs the next branch too; `;;&` tests its pattern.
+_SCOPE_WORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "{", "}"})
 
 
 class GuardError(Exception):
@@ -69,24 +78,47 @@ class Command:
     nested: list[list] = field(default_factory=list)  # Scripts an unquoted here-document's expansions run.
     stdin_expands: bool = False  # The here-document's body holds text the shell expands before the command reads it.
 
+    def _all_words(self) -> tuple[Word, ...]:
+        return (*self.words, *(target for _, target in self.redirects), *((self.stdin,) if self.stdin else ()))
+
     def scripts(self) -> Iterator[list]:
-        for word in (*self.words, *(target for _, target in self.redirects), *((self.stdin,) if self.stdin else ())):
+        for word in self._all_words():
             yield from word.scripts()
         yield from self.nested
 
+    def defaulted(self) -> set[tuple[str, str]]:
+        """The variables its expansions may assign as they expand, such as `${NAME:=…}`, with the operator."""
+        return {found for word in self._all_words() for kind, value in word.parts
+                if kind == "dyn" and isinstance(value, str) for found in _DEFAULTING.findall(value)}
+
 
 class Pipeline(list):
-    """Commands joined by pipes; `chained` when `&&` follows, so the commands after it run only if it succeeds."""
+    """Commands joined by pipes. `operator` follows it: `&&` or `||`, after which the next runs only if this one
+    succeeds or fails, `&`, which runs it in the background, or None. `keywords` are the POSIX words read before
+    it that open, split or close a compound command whose body may not run, such as `then`, `do` or `}`; a `)`
+    starts a case branch and `;;`, `;&` or `;;&` ends one. `certain` is False for text no parser read, whose
+    operators stay unknown, and `negated` True when `!` inverts its status."""
 
-    def __init__(self, commands: Iterable = (), chained: bool = False):
+    def __init__(self, commands: Iterable = (), operator: str | None = None, keywords: Iterable[str] = (),
+                 certain: bool = True, negated: bool = False):
         super().__init__(commands)
-        self.chained = chained
+        self.operator, self.keywords, self.certain, self.negated = operator, tuple(keywords), certain, negated
+
+    @property
+    def chained(self) -> bool:
+        """`&&` follows and no `!` inverts it, so the commands after it run only if it succeeds."""
+        return self.operator == "&&" and not self.negated
+
+    def __eq__(self, other: object) -> bool:
+        return (isinstance(other, Pipeline) and list.__eq__(self, other) is True
+                and (self.operator, self.keywords, self.certain, self.negated)
+                == (other.operator, other.keywords, other.certain, other.negated))
 
 
 @dataclass
 class Group:
+    """A subshell: directory and variable changes inside do not last."""
     body: list
-    isolated: bool  # A subshell: directory and variable changes inside do not last.
 
 
 def _merged(parts: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
@@ -186,7 +218,7 @@ class _Posix(_Parser):
     SKIPPED = frozenset({"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time",
                          "function", "coproc"})
     REDIRECT = re.compile(r"(?:\d+|&)?(?:<<<|<<-|<<|<>|<&|>>!|>>|>&|>\||>!|>|<)")  # zsh's >! and >>! clobber.
-    OPERATORS = ("&&", "||", ";;", ";&", "|&", ";", "&", "|")
+    OPERATORS = ("&&", "||", ";;&", ";;", ";&", "|&", ";", "&", "|")
 
     def __init__(self, text: str, depth: int, spans: bool = False, start: int = 0):
         super().__init__(text, depth, spans, start)
@@ -198,6 +230,8 @@ class _Posix(_Parser):
         pipeline: list = []
         command = Command([], [], self.dialect)
         cases, patterns, skipped = 0, False, ""  # Open `case`s, a case pattern being read, the keyword just skipped.
+        keywords: list[str] = []  # Compound keywords read since the last pipeline.
+        negated = False  # A `!` starts the pipeline.
 
         def end_command() -> None:
             nonlocal command
@@ -205,12 +239,19 @@ class _Posix(_Parser):
                 pipeline.append(command)
             command = Command([], [], self.dialect)
 
-        def end_pipeline(chained: bool = False) -> None:
-            nonlocal pipeline
+        def end_pipeline(operator: str | None = None) -> None:
+            nonlocal pipeline, negated
             end_command()
             if pipeline:
-                pipelines.append(Pipeline(pipeline, chained))
-            pipeline = []
+                pipelines.append(Pipeline(pipeline, operator, keywords, negated=negated))
+                keywords.clear()
+            pipeline, negated = [], False
+
+        def finish() -> list:
+            end_pipeline()
+            if keywords:  # Keywords after the last command, such as a closing `done`, still close their scope.
+                pipelines.append(Pipeline((), None, keywords))
+            return pipelines
 
         while True:
             while self.pos < len(text) and (text[self.pos] in " \t" or text.startswith("\\\n", self.pos)):
@@ -218,17 +259,16 @@ class _Posix(_Parser):
             if self.pos >= len(text):
                 if closer:
                     raise _ParseError(f"no closing {closer}")
-                end_pipeline()
-                return pipelines
+                return finish()
             char = text[self.pos]
             if char == ")" and patterns:
-                self.pos += 1  # A case pattern ends; its words were no command.
-                command, patterns = Command([], [], self.dialect), False
+                self.pos += 1  # A case pattern ends; its words were no command, but their substitutions run.
+                command, patterns = Command([], [], self.dialect, nested=list(command.scripts())), False
+                keywords.append(")")
                 continue
             if closer and char == closer:
                 self.pos += 1
-                end_pipeline()
-                return pipelines
+                return finish()
             if char == "#":
                 newline = text.find("\n", self.pos)
                 self.pos = len(text) if newline < 0 else newline
@@ -253,20 +293,25 @@ class _Posix(_Parser):
                 if operator in ("|", "|&"):
                     end_command()
                     continue
-                end_pipeline(operator == "&&")
-                patterns = patterns or (cases > 0 and operator in (";;", ";&"))
+                end_pipeline(operator if operator in ("&&", "||", "&") else None)
+                if cases > 0 and operator in _CASE_ENDS:  # A case branch ends; the next pattern follows.
+                    patterns = True
+                    keywords.append(operator)
                 continue
             if char == "(":
                 self.pos += 1
-                if command.words:  # `name()` declares a function; its body follows as commands.
+                if command.words or skipped == "name":  # `name()` or `function name()` declares a function.
                     while self.pos < len(text) and text[self.pos] in " \t":
                         self.pos += 1
                     if not text.startswith(")", self.pos):
                         raise _ParseError("unexpected (")
                     self.pos += 1
-                    command = Command([], [], self.dialect)
+                    if command.words:
+                        name = command.words[0].plain() if len(command.words) == 1 else None
+                        keywords.append(f"function {name or ''}")
+                    command, skipped = Command([], [], self.dialect), ""
                     continue
-                pipeline.append(Group(self._nested(")"), isolated=True))
+                pipeline.append(Group(self._nested(")")))
                 continue
             if char == ")":
                 raise _ParseError("unbalanced )")
@@ -274,15 +319,20 @@ class _Posix(_Parser):
             plain = word.plain()
             if not command.words and not command.redirects:
                 if skipped == "function":  # `function name`: the name is no command.
-                    skipped = ""
+                    keywords.append(f"function {plain or ''}")
+                    skipped = "name"
                     continue
                 if plain in self.SKIPPED or (skipped == "time" and plain == "-p"):
                     skipped = plain or ""
+                    negated ^= plain == "!"
+                    if plain in _SCOPE_WORDS:
+                        keywords.append(plain)
                     continue
             skipped = ""
             if not command.words and plain in ("case", "esac"):
                 cases += 1 if plain == "case" else -1
                 patterns = False
+                keywords.append(plain)
             elif plain == "in" and len(command.words) == 2 and command.words[0].plain() == "case":
                 patterns = True  # Patterns follow `case WORD in`, each ending at `)`.
             command.words.append(word)
@@ -475,11 +525,11 @@ class _Pwsh(_Parser):
                 pipeline.append(command)
             command = Command([], [], self.dialect)
 
-        def end_pipeline(chained: bool = False) -> None:
+        def end_pipeline(operator: str | None = None) -> None:
             nonlocal pipeline
             end_command()
             if pipeline:
-                pipelines.append(Pipeline(pipeline, chained))
+                pipelines.append(Pipeline(pipeline, operator))
             pipeline = []
 
         while True:
@@ -502,15 +552,16 @@ class _Pwsh(_Parser):
                 newline = text.find("\n", self.pos)
                 self.pos = len(text) if newline < 0 else newline
             elif char in "\n;" or text.startswith(("&&", "||"), self.pos):
-                self.pos += 1 if char in "\n;" else 2
-                end_pipeline(text.startswith("&&", self.pos - 2))
+                operator = None if char in "\n;" else text[self.pos:self.pos + 2]
+                self.pos += 1 if operator is None else 2
+                end_pipeline(operator)
             elif char == "|":
                 self.pos += 1
                 end_command()
             elif char == "&":
                 self.pos += 1  # The call operator before a command; after one, a background job.
                 if command.words:
-                    end_pipeline()
+                    end_pipeline("&")
             elif char == ",":
                 self.pos += 1
             elif match := self.REDIRECT.match(text, self.pos):
@@ -588,7 +639,8 @@ class _Pwsh(_Parser):
                 while self.pos < len(text) and text[self.pos] not in self.BREAK and text[self.pos] not in "`'\"$":
                     self.pos += 1
                 parts.append(("raw", text[start:self.pos]))
-        return Word(_merged(parts))
+        merged = _merged(parts)  # PowerShell never splits text at blanks, but an expansion alone may be an array.
+        return Word(merged, splits=all(kind not in ("lit", "raw") for kind, _ in merged))
 
     def _double(self, parts: list[tuple[str, Any]], *, heredoc: bool = False) -> None:
         """A double-quoted string from just inside the quote; with `heredoc`, a whole here-string body."""
@@ -648,22 +700,49 @@ class _Cmd(_Parser):
         pipelines: list = []
         pipeline: list = []
         command = Command([], [], self.dialect)
+        # What an `if`, `else` or a for's `do` runs may not run: the rest of its line, from `inline` parentheses deep,
+        # or the parentheses that follow it, `groups` deep.
+        depth, inline, groups, pending = 0, None, [], False
+
+        def end_command() -> None:
+            nonlocal command, inline, pending
+            if command.words:
+                conditional = False
+                while command.words:  # As in `else if exist x …` or `do if …`.
+                    command.words, found = _cmd_body(command.words)
+                    if not found:
+                        break
+                    conditional = True
+                pending = conditional and not command.words
+                inline = depth if conditional and command.words and inline is None else inline
+            if command.words or command.redirects:
+                pipeline.append(command)
+            command = Command([], [], self.dialect)
+
         while self.pos <= len(text):
             while self.pos < len(text) and text[self.pos] in " \t\r":
                 self.pos += 1
             if self.pos >= len(text) or text[self.pos] in "\n&()" or text.startswith("||", self.pos):
-                chained = text.startswith("&&", self.pos)
-                self.pos += 2 if text.startswith(("&&", "||"), self.pos) else 1
-                if command.words or command.redirects:
-                    pipeline.append(command)
+                operator = text[self.pos:self.pos + 2] if text.startswith(("&&", "||"), self.pos) else None
+                char = text[self.pos] if self.pos < len(text) else "\n"
+                self.pos += 2 if operator else 1  # A single & runs the next command after this one.
+                end_command()
                 if pipeline:
-                    pipelines.append(Pipeline(pipeline, chained))
-                command, pipeline = Command([], [], self.dialect), []
+                    pipelines.append(Pipeline(pipeline, operator, certain=inline is None and not groups))
+                pipeline = []
+                if char == "(":
+                    depth += 1
+                    groups += [depth] if pending else []
+                elif char == ")":
+                    groups = [group for group in groups if group < depth]
+                    inline = None if inline is not None and inline >= depth else inline
+                    depth = max(depth - 1, 0)
+                elif char == "\n" and inline is not None and inline >= depth:
+                    inline = None
+                pending = pending and char not in "()\n"
             elif text[self.pos] == "|":
                 self.pos += 1
-                if command.words or command.redirects:
-                    pipeline.append(command)
-                command = Command([], [], self.dialect)
+                end_command()
             elif match := self.REDIRECT.match(text, self.pos):
                 self.pos = match.end()
                 if not re.search(r"&\d$", match.group()):
@@ -699,6 +778,32 @@ class _Cmd(_Parser):
                 parts.append(("lit" if quoted else "raw", char))
                 self.pos += 1
         return Word(_merged(parts))
+
+
+_CMD_TESTS = frozenset({"exist", "defined", "errorlevel", "cmdextversion"})  # `if` tests that take one value.
+_CMD_COMPARES = frozenset({"==", "equ", "neq", "lss", "leq", "gtr", "geq"})
+
+
+def _cmd_body(words: list[Word]) -> tuple[list[Word], bool]:
+    """The command an `if`, an `else` or a for's `do` runs, past the condition, and whether it is one of those."""
+    # Each word's text, with \0 for what only cmd knows, so that `%A%==` still ends with `==`.
+    texts = ["".join(value if kind in ("lit", "raw") else "\0" for kind, value in word.parts).lower() for word in words]
+    if texts[0] in ("else", "do"):
+        return words[1:], True
+    if texts[0] != "if":
+        return words, False
+    index = 1 + (texts[1:2] == ["/i"])
+    index += texts[index:index + 1] == ["not"]
+    if texts[index:index + 1] and texts[index] in _CMD_TESTS:
+        index += 2
+    elif texts[index + 1:index + 2] and texts[index + 1] in _CMD_COMPARES:
+        index += 3
+    elif texts[index:index + 1] and texts[index].endswith("==") or texts[index + 1:index + 2] and texts[
+            index + 1].startswith("=="):
+        index += 2
+    else:
+        index += 1  # As in `a==b`, one word.
+    return words[index:], True
 
 
 _PARSERS = {"posix": _Posix, "pwsh": _Pwsh, "cmd": _Cmd}
@@ -747,7 +852,7 @@ def _fallback(text: str, dialect: str) -> list:
             elif command.words or dialect != "posix" or item not in _Posix.SKIPPED:
                 command.words.append(word)
         if command.words or command.redirects:
-            pipelines.append([command])
+            pipelines.append(Pipeline([command], certain=False))
     return pipelines
 
 
@@ -775,6 +880,7 @@ class Shell:
     stdin: list[Value] | None = None
     wrapper: bool = False  # Runs the commands unwrapped after it rather than acting itself.
     environment: frozenset[str] = frozenset()  # Variables it gets set: as a prefix, through env, or exported.
+    prefixed: frozenset[str] = frozenset()  # Of those, the ones its prefix or a wrapper sets; "*" all after env -i.
     heads: tuple[str | None, ...] = ()  # Per argument, the text an unknown one that stays one word starts with.
 
     @property
@@ -802,11 +908,159 @@ class Shell:
 class _State:
     cwd: str | None
     variables: dict[str, list[str] | None] = field(default_factory=dict)
-    exported: set[str] = field(default_factory=set)  # Names later commands get in their environment.
-    stack: list[str | None] = field(default_factory=list)  # Folders pushd saved.
+    exported: set[str] = field(default_factory=set)  # Names later commands get in their environment; "*" any.
+    stack: list[str | None] = field(default_factory=list)  # Folders pushd saved, newest last; more may lie below.
+    functions: dict[str, tuple[list, ...]] = field(default_factory=dict)  # "dialect name": the bodies it may run.
+    opaque: bool = False  # Code the guard did not read ran in this shell: see `obscure`.
 
     def copy(self) -> _State:
-        return _State(self.cwd, dict(self.variables), set(self.exported), list(self.stack))
+        return _State(self.cwd, dict(self.variables), set(self.exported), list(self.stack), dict(self.functions),
+                      self.opaque)
+
+    def adopt(self, other: _State) -> None:
+        """Become `other`, for callers that hold this state."""
+        self.cwd, self.variables, self.exported = other.cwd, other.variables, other.exported
+        self.stack, self.functions, self.opaque = other.stack, other.functions, other.opaque
+
+    def obscure(self) -> None:
+        """Forget the folder, the saved folders and every variable, and take any variable the script sets no value
+        to afterwards, and any it exports, as unknown: code the guard did not read may have changed them, or
+        defined a function under any command's name, so every command after it obscures the state again."""
+        self.cwd, self.stack, self.opaque = None, [], True
+        self.variables = {name: None for name in self.variables}
+        self.exported = self.exported | {"*"}
+
+    def join(self, *others: _State) -> _State:
+        """What this state and the others agree on, when the shell may be in any of them: a folder, variable or
+        saved folder they disagree on is unknown, a name any of them exports stays exported, and a function name
+        may run the body any of them gives it, or nothing where one gives none. Saved folders count from the
+        newest, and below the fewest any folder may lie."""
+        joined = self.copy()
+        for other in others:
+            if joined.cwd != other.cwd:
+                joined.cwd = None
+            for name in joined.variables.keys() | other.variables.keys():
+                if joined.variables.get(name, _UNSET) != other.variables.get(name, _UNSET):
+                    joined.variables[name] = None
+            joined.exported |= other.exported
+            joined.opaque |= other.opaque
+            if joined.stack != other.stack:
+                depth = min(len(joined.stack), len(other.stack))
+                joined.stack = [mine if mine == theirs else None for mine, theirs in
+                                zip(joined.stack[len(joined.stack) - depth:], other.stack[len(other.stack) - depth:])]
+            for name in joined.functions.keys() | other.functions.keys():
+                bodies = joined.functions.get(name, ([],))
+                joined.functions[name] = bodies + tuple(body for body in other.functions.get(name, ([],))
+                                                       if body not in bodies)
+        return joined
+
+
+_UNSET = object()  # A variable the script never set.
+
+
+@dataclass
+class _Scope:
+    """An open compound command whose body may not run: a branch, a loop, a case, a function body or a brace group,
+    which always runs. A position is a (pipeline, keyword) index pair in the script."""
+    kind: str
+    entry: _State | None = None  # The state its current body starts from, once that is known.
+    ends: list[_State] = field(default_factory=list)  # The states the branches it closed end in.
+    otherwise: bool = False  # It has an `else`, so one of its branches runs.
+    opened: bool = False  # A function whose body has started.
+    name: str = ""  # A function's name.
+    start: tuple[int, int] = (0, 0)  # Where a loop's condition, or a function's body, starts.
+    restart: _State | None = None  # The state a loop's condition starts from.
+    body: tuple[int, int] = (0, 0)  # Where a loop's body starts.
+    stop: tuple[int, int] = (0, 0)  # Where it closed,
+    end: _State | None = None  # and the state its body left there.
+
+
+_CLOSERS = {"fi": ("if",), "done": ("loop",), "esac": ("case",), "}": ("{", "function")}
+
+
+class _Scopes(list[_Scope]):
+    """The compound commands open at a point of a script, innermost last. Unbalanced keywords, which leave the
+    script unrunnable, change nothing."""
+
+    def _top(self, *kinds: str) -> _Scope | None:
+        return self[-1] if self and self[-1].kind in kinds else None
+
+    def unopened(self) -> _Scope | None:
+        """A function declared but given no `{` body yet."""
+        return scope if (scope := self._top("function")) and not scope.opened else None
+
+    def enter(self, keyword: str, state: _State, at: tuple[int, int]) -> tuple[_State, _Scope | None]:
+        """The state after `keyword` at `at`, which opens, splits or closes a compound command, and the loop or
+        function it closes."""
+        if self.unopened() and keyword != "{":
+            raise GuardError("it declares a function whose body is not { … } or ( … )")
+        if keyword in ("while", "until"):
+            self.append(_Scope("loop", start=at, restart=state.copy()))
+        elif keyword in ("if", "case"):
+            self.append(_Scope(keyword))
+        elif keyword.startswith("function "):
+            if not keyword[9:]:
+                raise GuardError("it declares a function whose name only the shell knows")
+            if re.fullmatch(r"TRAP[A-Z0-9]+", keyword[9:]):
+                raise GuardError("it declares a zsh trap function, which runs at points the guard cannot follow")
+            self.append(_Scope("function", state.copy(), name=keyword[9:]))
+        elif keyword in ("then", "do"):  # A body starts after its condition; `for` and `select` open no scope.
+            kind = "if" if keyword == "then" else "loop"
+            scope = self._top(kind)
+            if scope is None or (kind == "loop" and scope.entry is not None):
+                scope = _Scope(kind, start=at, restart=state.copy())
+                self.append(scope)
+            scope.entry, scope.body = state.copy(), at
+        elif keyword in ("elif", "else") and (scope := self._top("if")) and scope.entry:
+            scope.ends.append(state)
+            scope.otherwise = keyword == "else"
+            return scope.entry.copy(), None
+        elif keyword == ")":
+            if (scope := self._top("case")) is None:
+                scope = _Scope("case")
+                self.append(scope)
+            if scope.entry is None:
+                scope.entry = state.copy()
+        elif keyword in _CASE_ENDS and (scope := self._top("case")) and scope.entry:
+            scope.ends.append(state)  # A branch ended; after `;&` or `;;&` the next may start there too.
+            return (scope.entry.copy() if keyword == ";;" else scope.entry.join(state)), None
+        elif keyword == "{":
+            if scope := self.unopened():
+                scope.opened, scope.start = True, at
+            else:
+                self.append(_Scope("{"))
+        elif keyword in _CLOSERS and (scope := self._top(*_CLOSERS[keyword])):
+            self.pop()
+            if scope.kind != "{" and scope.entry is not None:
+                scope.stop, scope.end = at, state
+                skipped = [] if scope.otherwise else [scope.entry]  # No branch, loop pass or call ran.
+                return state.join(*scope.ends, *skipped), scope if scope.kind in ("loop", "function") else None
+        return state, None
+
+
+def _slice(script: list, start: tuple[int, int], stop: tuple[int, int]) -> list:
+    """The part of `script` from the keyword at `start` to the one at `stop`: the pipelines between them, the first
+    with only its keywords from `start` on, then the keywords before `stop`, whose pipeline runs after the part."""
+    (first, offset), (last, position) = start, stop
+    if start >= stop:
+        return []
+    head, tail = script[first], script[last]
+    if not isinstance(head, Pipeline) or not isinstance(tail, Pipeline):
+        raise GuardError("a compound command the guard cannot follow")
+    if first == last:
+        return [Pipeline((), None, head.keywords[offset:position])]
+    return [Pipeline(head, head.operator, head.keywords[offset:], head.certain, head.negated), *script[first + 1:last],
+            Pipeline((), None, tail.keywords[:position])]
+
+
+def _pwsh_function(command: Command) -> tuple[str, list] | None:
+    """The name and body a PowerShell `function NAME { … }` or `filter NAME { … }` declares."""
+    if command.dialect != "pwsh" or len(command.words) < 3:
+        return None
+    keyword, name, body = command.words[0].plain(), command.words[1].plain(), command.words[-1].parts
+    if (keyword or "").lower() not in ("function", "filter") or not name or len(body) != 1 or body[0][0] != "block":
+        return None
+    return name.rpartition(":")[2].lower(), body[0][1]  # A scope such as `global:` is not part of the name.
 
 
 # Homebrew installs GNU tools on macOS with a g prefix.
@@ -815,6 +1069,55 @@ _GNU = frozenset(f"g{name}" for name in (
     "tail", "od", "strings", "base64", "base32", "sed", "grep", "egrep", "fgrep", "awk", "tar", "dd", "sort", "cut",
     "uniq", "comm", "paste", "diff", "cmp", "ls", "stat", "wc", "echo", "printf", "readlink", "realpath", "basename",
     "dirname", "mkdir"))
+
+
+def _reorders(shell: Shell) -> bool:
+    """Whether pushd, popd, dirs or a PowerShell location command does more than save, restore or list folders or
+    change to one: it has an option or `+N` the guard does not read."""
+    words = [shell.text(index) for index in range(1, len(shell.argv))]
+    if shell.dialect == "pwsh":
+        return any(word is not None and word.startswith("-") and word.lower() not in _LOCATION_SWITCHES
+                   for word in words)
+    return shell.dialect == "posix" and any(word is not None and word[:1] in ("-", "+") for word in words)
+
+
+def _unfollowed(shell: Shell) -> str | None:
+    """Why the guard cannot follow a POSIX builtin: a trap or mapfile's callback runs commands at points it cannot
+    see, and alias, enable and disable change what later command names run."""
+    name, texts = shell.program, shell.texts()
+    if name == "trap":
+        index = 0
+        while texts and index < len(texts) and re.fullmatch(r"-[lpP]+", texts[index]):
+            index += 1
+        rest = None if texts is None else texts[index + (texts[index:index + 1] == ["--"]):]
+        if rest is None or (len(rest) > 1 and rest[0] not in ("", "-") and not rest[0].isdigit()):
+            return "it sets a trap, whose commands run at points the guard cannot follow"
+    elif name in ("mapfile", "readarray") and any(text.startswith("-") and "C" in text for text in texts or []):
+        return f"{name} -C runs a callback at points the guard cannot follow"
+    elif name in ("alias", "enable", "disable") and (texts is None or any(
+            "=" in text if name == "alias" else not text.startswith("-") for text in texts)):
+        return f"{name} changes what later command names run, which the guard does not follow"
+    return None
+
+
+def _set_names(shell: Shell) -> list[str]:
+    """The variables a POSIX builtin that sets or unsets them by name changes: the names among its words and the
+    ones it always sets, or the target of printf's or print's -v. A word only the shell knows may name any."""
+    name, texts = shell.program or "", shell.texts()
+    if name in ("printf", "print"):
+        for index in range(1, len(shell.argv)):
+            text = shell.text(index)
+            if text is None or text == "--" or not text.startswith("-"):
+                break
+            if "v" in text[1:]:  # -v NAME, -vNAME, or a cluster such as print's -rv NAME.
+                target = text[text.index("v") + 1:] or shell.text(index + 1)
+                if target is None:
+                    raise GuardError(f"{name} -v sets a variable whose name only the shell knows")
+                return [target] if _NAME.fullmatch(target) else []
+        return []
+    if texts is None:
+        raise GuardError(f"{name} sets a variable whose name only the shell knows")
+    return [text for text in texts if _NAME.fullmatch(text)] + list(_SETTERS[name])
 
 
 def _program(text: str) -> str:
@@ -897,10 +1200,12 @@ def _windows_path(text: str) -> str | None:
 
 @dataclass(frozen=True)
 class Target:
-    """A path a command acts on, or None when no value is known; `contents` means only what lies inside it."""
+    """A path a command acts on, or None when no value is known; `contents` means only what lies inside it, and
+    `unplaced` a path written relative to a folder the guard cannot resolve."""
     path: str | None
     shown: str
     contents: bool = False
+    unplaced: bool = False
 
 
 _FIND_NON_TESTS = frozenset({"-delete", "-print", "-print0", "-printf", "-ls", "-prune", "-quit", "-depth", "-d",
@@ -1075,10 +1380,15 @@ class ShellReader:
                 found.extend(self.find_targets(value.feed)[1] if value.feed.program == "find"
                              else [Target(None, "piped input")])
             elif value.pattern is None:
-                found.append(Target(self.resolve(value.text, cwd, follow=follow), value.text))
+                found.append(self._target(value.text, cwd, follow))
             else:
                 found.extend(self._globbed(value, cwd, follow))
         return found
+
+    def _target(self, text: str, cwd: str | None, follow: bool) -> Target:
+        path = self.resolve(text, cwd, follow=follow)
+        unplaced = path is None and cwd is None and self.absolute(text, self.target) is not None
+        return Target(path, text, unplaced=unplaced)
 
     def _globbed(self, value: Value, cwd: str | None, follow: bool) -> list[Target]:
         """A glob whose last part is only wildcards names its folder; others match on disk, or stand as written."""
@@ -1088,13 +1398,14 @@ class ShellReader:
         if text == value.text and re.fullmatch(r"(?:\*+|\?|\[[^\]]*\])+", tail):
             cut, pattern_cut = (max(item.rfind(separator) for separator in separators) for item in (text, pattern))
             folder = Value(text[:cut + 1] if cut >= 0 else ".", pattern[:pattern_cut + 1] if pattern_cut >= 0 else ".")
-            return [Target(target.path, value.text) for target in self._globbed(folder, cwd, follow)]
+            return [Target(target.path, value.text, unplaced=target.unplaced)
+                    for target in self._globbed(folder, cwd, follow)]
         absolute = self.absolute(value.pattern or value.text, cwd)
         matches = list(islice(glob.iglob(absolute), GLOB_LIMIT + 1)) if absolute and not self.remote(absolute) else []
         if len(matches) > GLOB_LIMIT:
             return [Target(None, value.text)]
         if not matches:
-            return [Target(self.resolve(value.text, cwd, follow=follow), value.text)]
+            return [self._target(value.text, cwd, follow)]
         return [Target(self.resolve(match, None, follow=follow), match) for match in sorted(matches)]
 
     def find_targets(self, shell: Shell) -> tuple[bool, list[Target]]:
@@ -1182,30 +1493,130 @@ class ShellReader:
         return " ".join(command) if isinstance(command, list) else str(command)
 
     def walk(self, script: list, state: _State, depth: int = 0) -> Iterator[Shell]:
-        """Every simple command in order, nested ones included, with the folder and variables it sees."""
+        """Every simple command in order, nested ones included, with the folder and variables it sees; `state` ends
+        as the script leaves it. What a command that may not run or may fail changes, after `&&` or `||`, in a
+        compound command's body or in text no parser read, leaves only what both outcomes agree on; a list run in
+        the background changes nothing."""
         if depth > NESTING_LIMIT:
             raise GuardError(f"commands nest deeper than {NESTING_LIMIT} levels")
-        for pipeline in script:
-            feed = None
-            chained = isinstance(pipeline, Pipeline) and pipeline.chained
-            for position, item in enumerate(pipeline):
-                if isinstance(item, Group):
-                    yield from self.walk(item.body, state.copy() if item.isolated else state, depth + 1)
-                    feed = None
-                    continue
-                for nested in item.scripts():
-                    yield from self.walk(nested, state.copy(), depth + 1)
-                if (shell := self.expand(item, state, feed)) is None:
-                    continue
-                yield shell
-                yield from self.unwrap(shell, depth + 1)
-                self.effects(shell, state, chained and position == len(pipeline) - 1)
-                feed = shell
+        scopes, current, before = _Scopes(), state, None  # `before`: the operator before this pipeline.
+        start = succeeded = failed = current  # The state its list started from, and where the list stands so far.
+        for index, pipeline in enumerate(script):
+            operator, keywords, certain = ((pipeline.operator, pipeline.keywords, pipeline.certain)
+                                           if isinstance(pipeline, Pipeline) else (None, (), True))
+            member = before in ("&&", "||")  # It runs only once the pipeline before it succeeds, or fails.
+            if member:
+                current = (succeeded if before == "&&" else failed).copy()
+            for position, keyword in enumerate(keywords):
+                current, closed = scopes.enter(keyword, current, (index, position))
+                if closed is not None and closed.kind == "loop":
+                    current = yield from self._repeat(script, closed, current, depth)
+                elif closed is not None:
+                    current.functions[f"posix {closed.name}"] = (_slice(script, closed.start, closed.stop),)
+            if (function := scopes.unopened()) is not None:  # `name() ( … )`: a subshell is its body.
+                scopes.pop()
+                if not pipeline or not isinstance(pipeline[0], Group):
+                    raise GuardError("it declares a function whose body is not { … } or ( … )")
+                current.functions[f"posix {function.name}"] = ([Pipeline(pipeline[:1])],)
+            if not member:
+                start = current.copy()
+            prior = current.copy()
+            yield from self._pipeline(pipeline, current, depth)
+            if not certain:
+                current = start.join(current)
+            if isinstance(pipeline, Pipeline) and pipeline.negated:  # `!` swaps its outcomes, so take both.
+                current = prior.join(current)
+            # A cd `&&` follows is taken to succeed, but one into a missing folder may fail and stay put.
+            missing = (operator == "&&" and current.cwd not in (None, prior.cwd) and not self.remote(current.cwd)
+                       and not os.path.isdir(current.cwd))
+            fails = prior.join(current) if missing else current
+            if before == "&&":
+                succeeded, failed = current, failed.join(fails)
+            elif before == "||":
+                succeeded, failed = succeeded.join(current), fails
+            else:
+                succeeded, failed = current, fails
+            if operator not in ("&&", "||"):  # The list ends.
+                current = start if operator == "&" else succeeded if succeeded is failed else succeeded.join(failed)
+            before = operator
+        state.adopt(current)
+
+    def _repeat(self, script: list, loop: _Scope, stopped: _State, depth: int) -> Generator[Shell, None, _State]:
+        """A loop's condition and body may run again from where its body ended: walk them again from each state an
+        earlier pass could leave, until a pass adds none, and return the states the loop may stop in."""
+        restart, end = loop.restart, loop.end
+        if restart is None or end is None:
+            return stopped
+        condition, body = _slice(script, loop.start, loop.body), _slice(script, loop.body, loop.stop)
+        for _ in range(LOOP_PASSES):
+            widened = restart.join(end)
+            if widened == restart:
+                return stopped
+            restart, tested = widened, widened.copy()
+            yield from self.walk(condition, tested, depth + 1)
+            end = tested.copy()
+            yield from self.walk(body, end, depth + 1)
+            stopped = stopped.join(tested, end)
+        raise GuardError(f"a loop changes its folder or variables on more than {LOOP_PASSES + 1} passes")
+
+    def _call(self, shell: Shell, state: _State, depth: int) -> Iterator[Shell]:
+        """A command that names a function runs its body in this shell, leaving `state` where a body it may run
+        ends; one whose name only the shell knows may run any function, or none."""
+        prefix, values = f"{shell.dialect} ", shell.argv[0] if shell.argv else None
+        if values is None:
+            names = [name for name in state.functions if name.startswith(prefix)]
+            bodies = [body for name in names for body in state.functions[name]] + [[]] if names else []
+        else:
+            names = [prefix + (value.text.lower() if shell.dialect == "pwsh" else value.text) for value in values]
+            bodies = ([body for name in names for body in state.functions.get(name, ([],))]
+                      if any(name in state.functions for name in names) else [])
+        ends = []
+        for body in bodies:
+            ran = state.copy()
+            yield from self.walk(body, ran, depth + 1)
+            ends.append(ran)
+        if ends:
+            state.adopt(ends[0].join(*ends[1:]))
+
+    def _pipeline(self, pipeline: list, state: _State, depth: int) -> Iterator[Shell]:
+        """The commands of one pipeline, changing `state`. In a longer pipeline each command runs in a subshell, but
+        zsh runs the last in the shell itself, so what that one changes may last."""
+        feed, member = None, state
+        chained = isinstance(pipeline, Pipeline) and pipeline.chained
+        for position, item in enumerate(pipeline):
+            member = state if len(pipeline) == 1 else state.copy()
+            if isinstance(item, Group):
+                yield from self.walk(item.body, member.copy(), depth + 1)
+                feed = None
+                continue
+            for nested in item.scripts():
+                inner = member.copy()
+                yield from self.walk(nested, inner, depth + 1)
+                if item.dialect == "pwsh":  # Its blocks and subexpressions run in this scope, when they run at all.
+                    member.adopt(member.join(inner))
+            if (function := _pwsh_function(item)) is not None:
+                member.functions[f"pwsh {function[0]}"] = (function[1],)
+            if (shell := self.expand(item, member, feed)) is None:
+                continue
+            yield shell
+            yield from self.unwrap(shell, depth + 1, member)
+            self.effects(shell, member, chained and position == len(pipeline) - 1)
+            if member.functions:
+                yield from self._call(shell, member, depth)
+            if member.opaque:  # Any command may be a function code the guard did not read defined.
+                member.obscure()
+            feed = shell
+        if member is not state:
+            state.adopt(state.join(member))
 
     def expand(self, command: Command, state: _State, feed: Shell | None) -> Shell | None:
         """The command with its words expanded; assignments alone change `state` and run nothing."""
         words, prefixed = list(command.words), set()
         if command.dialect == "posix":
+            for name, operator in command.defaulted():  # `${NAME:=…}` assigns NAME while it is unset or empty.
+                found = self.variable(name, state, "posix")
+                if operator == "::=" or found is None or (operator == ":=" and not all(found)):
+                    state.variables[name] = None
             assignments = []
             while words and (assignment := _assignment(words[0])):
                 assignments.append(assignment)
@@ -1218,13 +1629,18 @@ class ShellReader:
             prefixed = {name for name, _ in assignments}
             if words and (builtin := words[0].plain()) in _DECLARATIONS:
                 # Their assignments expand as assignments do, so a leading ~ is the home folder.
-                exports = builtin == "export" or any(re.fullmatch(r"-\w*x\w*", word.plain() or "") for word in words)
+                options = [plain for word in words[1:] if (plain := word.plain() or "").startswith("-")]
+                if builtin != "export" and any("n" in option for option in options):
+                    raise GuardError(f"{builtin} -n declares a name reference, which the guard does not follow")
+                exports = builtin == "export" or any(re.fullmatch(r"-\w*x\w*", option) for option in options)
+                functions = any(re.fullmatch(r"-\w*f\w*", option) for option in options)
                 for word in words[1:]:
                     assignment = _assignment(word)
                     if assignment:
                         self._set(*assignment, state)
-                    if exports and (name := assignment[0] if assignment else word.plain()) and _NAME.fullmatch(name):
-                        state.exported.add(name)
+                    name = assignment[0] if assignment else self._declared(word, builtin, state)
+                    if exports and _NAME.fullmatch(name):
+                        state.exported.add(f"function {name}" if functions else name)
         elif (command.dialect == "pwsh" and len(words) >= 2 and words[1].plain() == "="
               and len(words[0].parts) == 1 and words[0].parts[0][0] == "var"):
             values = self.values(words[2], state, "pwsh") if len(words) == 3 else None
@@ -1240,7 +1656,22 @@ class ShellReader:
             heads.extend(head if values is None else None for values in fields)
         return Shell(argv, redirects, state.cwd, command.dialect, feed,
                      self.values(command.stdin, state, command.dialect) if command.stdin else None,
-                     environment=frozenset(prefixed | state.exported), heads=tuple(heads))
+                     environment=frozenset(prefixed | state.exported), heads=tuple(heads), prefixed=frozenset(prefixed))
+
+    def _declared(self, word: Word, builtin: str, state: _State) -> str:
+        """The name a declaration's word other than a plain assignment gives. A quoted or expanded NAME=value
+        assigns its text, and local, declare or typeset NAME leaves NAME unknown: unset, in a function."""
+        found = self.values(word, state, "posix")
+        if found is None or len(found) != 1:
+            raise GuardError(f"{builtin} names a variable only the shell knows")
+        name, equals, value = found[0].text.partition("=")
+        if equals and _NAME.fullmatch(base := name.removesuffix("+")):
+            state.variables[base] = None if name.endswith("+") else [value]
+            self._inherited(base, state)
+            return base
+        if builtin in ("local", "declare", "typeset") and _NAME.fullmatch(name):
+            state.variables[name] = None
+        return name
 
     def _head(self, word: Word, state: _State, dialect: str) -> str | None:
         """The text an unknown word surely starts with while it stays one word: the value of its text before the
@@ -1283,8 +1714,9 @@ class ShellReader:
         if len(found) > 1:
             return [None]
         text, pattern, _ = found[0]
-        fields = [[Value(piece, piece_pattern if piece_pattern != glob.escape(piece) else None)]
-                  for piece, piece_pattern in zip(text.split("\0"), pattern.split("\0"), strict=True) if piece]
+        fields: list[list[Value] | None] = [
+            [Value(piece, piece_pattern if piece_pattern != glob.escape(piece) else None)]
+            for piece, piece_pattern in zip(text.split("\0"), pattern.split("\0"), strict=True) if piece]
         return fields or ([[Value("")]] if quoted else [])
 
     def _expanded(self, word: Word, state: _State, dialect: str, *, split: bool) -> list[tuple[str, str, bool]] | None:
@@ -1302,10 +1734,11 @@ class ShellReader:
                 elif kind in ("var", "uvar", "sub", "usub"):
                     texts = self.variable(value, state, dialect) if kind in ("var", "uvar") else (
                         None if (output := self._substitution(value, state)) is None else [output])
-                    pieces = None if texts is None else [
+                    expanded = [] if texts is None else [
                         (text, glob.escape(text), False) if kind in ("var", "sub") else self._unquoted(text, state, split)
                         for text in texts]
-                    pieces = None if pieces is None or None in pieces else pieces
+                    pieces = [piece for piece in expanded if piece is not None]
+                    pieces = None if texts is None or len(pieces) < len(expanded) else pieces
                 else:
                     pieces = None
                 if pieces is None:
@@ -1331,16 +1764,16 @@ class ShellReader:
 
     def _raw(self, text: str, first: bool, state: _State, dialect: str) -> list[tuple[str, str, bool]] | None:
         if self.nt and "%" in text:
-            names = re.findall(r"%([A-Za-z_][\w()]*)%", text)
-            if any(self.env.get(name.upper()) is None for name in names):
+            found = {name: self._cmd_variable(name, state) for name in re.findall(r"%([A-Za-z_][\w()]*)%", text)}
+            if None in found.values():
                 return None
-            text = re.sub(r"%([A-Za-z_][\w()]*)%", lambda match: self.env[match[1].upper()], text)
+            text = re.sub(r"%([A-Za-z_][\w()]*)%", lambda match: found[match[1]] or "", text)
         head = ""
         if first and dialect in ("posix", "pwsh") and text.startswith("~"):
             if re.match(r"~(?:$|/)" if not self.nt else r"~(?:$|[/\\])", text):
-                if self.home is None:
+                if (home := self._home(state)) is None:
                     return None
-                head, text = self.home, text[1:]
+                head, text = home, text[1:]
             elif dialect == "posix" and re.match(r"~\+(?:$|/)", text) and state.cwd:
                 head, text = state.cwd, text[2:]
             elif dialect == "posix":
@@ -1353,7 +1786,7 @@ class ShellReader:
             if lowered.startswith("env:"):
                 if lowered in state.variables:
                     return state.variables[lowered]
-                found = self.env.get(name[4:].upper() if self.nt else name[4:])
+                found = None if state.opaque else self.env.get(name[4:].upper() if self.nt else name[4:])
                 return None if found is None else [found]
             key = "pwsh:" + lowered.split(":", 1)[-1]
             if key in state.variables:
@@ -1364,8 +1797,33 @@ class ShellReader:
             return state.variables[name]
         if name == "PWD":
             return [state.cwd] if state.cwd else None
-        found = self.env.get(name.upper() if self.nt else name)
+        found = None if state.opaque else self.env.get(name.upper() if self.nt else name)
         return None if found is None else [found]
+
+    def _cmd_variable(self, name: str, state: _State) -> str | None:
+        """A `%NAME%` value: as the shell that started cmd exported it, or from the environment, since cmd expands
+        a line before its own `set` runs."""
+        if (key := "env:" + name.lower()) in state.variables:
+            found = state.variables[key]
+            return found[0] if found and len(found) == 1 else None
+        return None if state.opaque else self.env.get(name.upper())
+
+    def _home(self, state: _State) -> str | None:
+        """The folder `~` names: HOME as the command set it, or as the guard found it."""
+        if "HOME" in state.variables:
+            found = state.variables["HOME"]
+            return found[0] if found and len(found) == 1 else None
+        return None if state.opaque else self.home
+
+    def _exported(self, name: str, state: _State) -> list[str] | None:
+        """The value a shell passes on for a variable it exports: as it set it, in whichever dialect, or as it got
+        it."""
+        wanted = {name.lower(), "env:" + name.lower()} if self.nt else {name, "env:" + name.lower()}
+        found = [value for key, value in state.variables.items() if (key.lower() if self.nt else key) in wanted]
+        if found:
+            return found[0] if all(value == found[0] for value in found) else None
+        value = None if state.opaque else self.env.get(name.upper() if self.nt else name)
+        return None if value is None else [value]
 
     @staticmethod
     def assign(name: str, values: list[str] | None, state: _State, dialect: str) -> None:
@@ -1393,26 +1851,44 @@ class ShellReader:
 
     def effects(self, shell: Shell, state: _State, chained: bool) -> None:
         """What a command changes for the commands after it: the folder, the folders pushd saved and variables.
-        `chained` when `&&` follows it."""
+        `chained` when `&&` follows it. A command whose name only the shell knows, a sourced file, a PowerShell
+        script and a batch file may change anything, so they obscure the state."""
         name, texts = shell.program, shell.texts() or []
         if name in ("builtin", "command") and shell.dialect == "posix":
-            for inner in self._wrapped(shell, name, 0):  # They run their command in this shell.
+            for inner in self._wrapped(shell, name):  # They run their command in this shell.
                 self.effects(inner, state, chained)
-        elif name in ("pushd", "push-location") and len(shell.argv) == 1 and shell.dialect == "posix":
-            if state.stack:  # Alone, pushd swaps the two newest folders.
-                state.cwd, state.stack[-1] = state.stack[-1], state.cwd
+        elif shell.argv and (name is None or name in ("source", ".")
+                             or shell.dialect == "pwsh" and name.endswith(".ps1")
+                             or shell.dialect == "cmd" and (name == "call" or name.endswith((".bat", ".cmd")))):
+            state.obscure()
+        elif shell.dialect == "posix" and (reason := _unfollowed(shell)):
+            raise GuardError(reason)
+        elif ((name in _STACK_COMMANDS or shell.dialect == "pwsh" and name in ("cd", "chdir", "set-location", "sl"))
+              and _reorders(shell)):
+            state.stack = []  # +N and -N rotate or drop saved folders, -c clears them and -StackName picks a stack;
+            if name != "dirs" and not (shell.dialect == "posix" and "-n" in texts):  # -n leaves the folder.
+                state.cwd = None
+        elif name in ("pushd", "push-location") and len(shell.argv) == 1:
+            if shell.dialect == "posix":  # Alone, pushd swaps the folder with the newest saved one.
+                state.cwd, state.stack = ((state.stack[-1], [*state.stack[:-1], state.cwd]) if state.stack
+                                          else (None, state.stack))
+            elif shell.dialect == "pwsh":  # Push-Location saves the folder and stays; cmd's pushd lists them.
+                state.stack.append(state.cwd)
         elif name in ("cd", "chdir", "pushd", "set-location", "sl", "push-location"):
             if name in ("pushd", "push-location"):
                 state.stack.append(state.cwd)
             state.cwd = self._directory(shell, state, chained)
         elif name in ("popd", "pop-location"):
             state.cwd = state.stack.pop() if state.stack else None
-        elif shell.dialect == "posix" and name in ("unset", "read"):
-            for text in texts:
-                if _NAME.fullmatch(text):
-                    state.variables[text] = None
-                    if name == "read":
-                        self._inherited(text, state)
+        elif shell.dialect == "posix" and name in (*_SETTERS, "printf", "print"):
+            for variable in _set_names(shell):
+                state.variables[variable] = None
+                if name != "unset":
+                    self._inherited(variable, state)
+            if name == "unset" and "-v" not in texts:  # Without -v, unset may remove a function of the name.
+                for text in texts:
+                    if (key := f"posix {text}") in state.functions:
+                        state.functions[key] = ([],) if "-f" in texts else (*state.functions[key], [])
         elif shell.dialect == "cmd" and name == "set" and texts and "=" in texts[0]:
             key, _, value = texts[0].partition("=")
             state.variables[key] = [value]
@@ -1439,76 +1915,133 @@ class ShellReader:
         return values[:CANDIDATES] if len(values) <= CANDIDATES else None
 
     def _directory(self, shell: Shell, state: _State, chained: bool) -> str | None:
-        """Where a cd goes: `..` folds before links resolve, as cd does unless -P. A folder that does not exist
-        leaves the folder unknown, since the commands after a failed cd still run, unless `&&` follows."""
-        operands, physical = [], False
-        index = 1
-        while index < len(shell.argv):
+        """Where a cd goes: `..` folds before links resolve, as cd does unless -P. A folder that does not exist or
+        cannot be entered leaves the folder unknown, since the commands after a failed cd still run, unless `&&`
+        follows. So do `-`, the last folder, zsh's `+N` and `cd old new`, which read the saved folders or the
+        path, an option the guard does not read, and a name CDPATH may find elsewhere."""
+        operands: list[str | None] = []
+        physical = False
+        for index in range(1, len(shell.argv)):
             text = shell.text(index)
             lowered = (text or "").lower()
-            if shell.dialect == "pwsh" and lowered in ("-path", "-literalpath", "-lp"):
-                index += 1
-                continue
-            if text is None or not (re.fullmatch(r"-[LPe@]+|--", text) or lowered in ("/d", "-passthru")):
-                operands.append(index)
-            elif shell.dialect == "posix" and re.search("[LP]", text):
-                physical = re.findall("[LP]", text)[-1] == "P"
-            index += 1
+            if shell.dialect == "posix" and text is not None and re.fullmatch(r"-[LPe@]+|--", text):
+                physical = re.findall("[LP]", text)[-1] == "P" if re.search("[LP]", text) else physical
+            elif not (shell.dialect == "pwsh" and lowered in _LOCATION_SWITCHES
+                      or shell.dialect == "cmd" and lowered == "/d"):
+                operands.append(text)
         if not operands:
-            return state.cwd if shell.dialect == "cmd" else self.home
-        text = shell.text(operands[0])
-        absolute = self.absolute(text, state.cwd) if text not in (None, "-") else None
+            return state.cwd if shell.dialect == "cmd" else self._home(state)
+        text = operands[0]
+        if (len(operands) > 1 or text is None or text[:1] in ("-", "+") or shell.dialect == "cmd" and text[:1] == "/"
+                or shell.dialect == "posix" and self._searched(text, state)):
+            return None
+        absolute = self.absolute(text, state.cwd)
         if absolute is None:
             return None
         folder = self.resolve(absolute if physical else self.path.normpath(absolute), None, follow=True)
-        if folder is None or (not chained and not self.remote(folder) and not os.path.isdir(folder)):
+        if folder is None or (not chained and not self.remote(folder)
+                              and not (os.path.isdir(folder) and os.access(folder, os.X_OK))):
             return None
         return folder
 
-    def unwrap(self, shell: Shell, depth: int) -> Iterator[Shell]:
-        """The commands a wrapper, shell or interpreter of shell text runs, which rules judge like any other."""
+    def _searched(self, text: str, state: _State) -> bool:
+        """Whether cd may find a relative name through CDPATH, or zsh's cdpath, rather than in the folder."""
+        if text.startswith("/") or text in (".", "..") or text.startswith(("./", "../")):
+            return False
+        for name in ("CDPATH", "cdpath"):
+            found = (state.variables[name] if name in state.variables else None if state.opaque
+                     else [self.env.get(name.upper() if self.nt else name) or ""])
+            if found is None or any(found):
+                return True
+        return False
+
+    def unwrap(self, shell: Shell, depth: int, state: _State) -> Iterator[Shell]:
+        """The commands a wrapper, shell or interpreter of shell text runs, which rules judge like any other.
+        `state` is the calling shell's: eval and Invoke-Expression run in it, and a new shell gets the variables it
+        exports. Shell text arrives walked, its nested commands included."""
         name = shell.program
-        inner: list[Shell] = []
+        walked = name not in self.WRAPPERS and name != "find"
         if name in self.WRAPPERS:
-            inner = self._wrapped(shell, name, depth)
-        elif name in self.SHELLS:
-            inner = self._script(shell, self._shell_script(shell), "posix", depth)
-        elif name == "eval":
-            inner = self._script(shell, " ".join(shell.texts() or []) if shell.texts() is not None else None,
-                                 "posix", depth)
-        elif name in ("pwsh", "powershell", "invoke-expression", "iex"):
-            inner = self._script(shell, self._pwsh_script(shell), "pwsh", depth)
-        elif name == "cmd":
-            inner = self._script(shell, self._cmd_script(shell), "cmd", depth)
-        elif name == "watch":
-            texts, index = shell.texts(), 0
-            while texts and index < len(texts) and texts[index].startswith("-"):
-                index += 2 if texts[index] in ("-n", "--interval", "-q", "--equexit") else 1
-            inner = self._script(shell, " ".join(texts[index:]) if texts and index < len(texts) else None, "posix",
-                                 depth)
+            inner = self._wrapped(shell, name)
         elif name == "find":
             inner = self._find_commands(shell)
+        elif name in ("eval", "invoke-expression", "iex"):
+            inner = self._evaluated(shell, depth, state)
+        else:
+            dialect, text = self._interpreted(shell)
+            inner = self._script(shell, text, dialect, depth, state)
         if inner:
             if depth > NESTING_LIMIT:  # Shell text checks its depth as it parses; wrappers count here.
                 raise GuardError(f"commands nest deeper than {NESTING_LIMIT} levels")
             shell.wrapper = True
         for command in inner:
             yield command
-            if command.cwd is not None or command.argv:
-                yield from self.unwrap(command, depth + 1)
+            if not walked and (command.cwd is not None or command.argv):
+                yield from self.unwrap(command, depth + 1, state)
 
-    def _script(self, shell: Shell, text: str | None, dialect: str, depth: int) -> list[Shell]:
+    def _interpreted(self, shell: Shell) -> tuple[str, str | None]:
+        """The dialect and text of the shell text a shell or watch runs; None when there is none to read."""
+        name = shell.program
+        if name in self.SHELLS:
+            return "posix", self._shell_script(shell)
+        if name in ("pwsh", "powershell"):
+            return "pwsh", self._pwsh_script(shell)
+        if name == "cmd":
+            return "cmd", self._cmd_script(shell)
+        if name == "watch":
+            texts, index = shell.texts(), 0
+            while texts and index < len(texts) and texts[index].startswith("-"):
+                index += 2 if texts[index] in ("-n", "--interval", "-q", "--equexit") else 1
+            return "posix", " ".join(texts[index:]) if texts and index < len(texts) else None
+        return "posix", None
+
+    def _evaluated(self, shell: Shell, depth: int, state: _State) -> list[Shell]:
+        """What eval or Invoke-Expression runs in the calling shell, changing `state`. Prefix assignments last
+        while it runs, exported, with values the guard leaves unknown; text it cannot read may change anything."""
+        texts = shell.texts()
+        posix = shell.program == "eval"
+        text = (None if texts is None else " ".join(texts)) if posix else self._pwsh_script(shell)
+        if text is None:
+            state.obscure()
+            return []
+        for name in shell.prefixed:
+            state.variables[name] = None
+        state.exported = state.exported | shell.prefixed
+        return list(self.walk(parse(text, "posix" if posix else "pwsh", depth), state, depth))
+
+    def _script(self, shell: Shell, text: str | None, dialect: str, depth: int, state: _State) -> list[Shell]:
+        """The commands of shell text a new shell runs, from the state `_child` gives it."""
         if text is None:
             return []
-        state = _State(shell.cwd, exported=set(shell.environment))
-        return list(self.walk(parse(text, dialect, depth), state, depth))
+        return list(self.walk(parse(text, dialect, depth), self._child(shell, state, dialect), depth))
 
-    def _wrapped(self, shell: Shell, name: str, depth: int) -> list[Shell]:
+    def _child(self, shell: Shell, state: _State, dialect: str) -> _State:
+        """A new shell's state: the folder `shell` runs in and the variables the caller exports, with the values
+        it gave them, and the functions `export -f` passes, which only bash surely reads. A value a prefix or
+        wrapper sets stays unknown; after `env -i`, sudo or code the guard did not read, so does any variable the
+        command sets no value to, and when bash first runs the file BASH_ENV names, everything."""
+        child = _State(shell.cwd, exported=set(shell.environment))
+        for name in shell.environment - {"*"}:
+            if name.startswith("function "):
+                if dialect == "posix" and (bodies := state.functions.get(f"posix {name[9:]}")):
+                    child.functions[f"posix {name[9:]}"] = bodies if shell.program == "bash" else (*bodies, [])
+                continue
+            value = None if name in shell.prefixed else self._exported(name, state)
+            child.variables[name if dialect == "posix" else "env:" + name.lower()] = value
+        child.opaque = "*" in shell.environment
+        found = child.variables.get("BASH_ENV", [self.env.get("BASH_ENV") or ""])
+        if shell.program == "bash" and (child.opaque or found is None or any(found)):
+            child.obscure()
+        return child
+
+    def _wrapped(self, shell: Shell, name: str) -> list[Shell]:
         """The command after a wrapper's options, with the folder `sudo -D` or `env -C` sets and the variables
-        env and sudo set."""
+        env and sudo set; after sudo or `env -i`, any variable may differ from the shell's."""
         options, operands, cwd, index = self.WRAPPERS[name], self.OPERAND_WRAPPERS.get(name, 0), shell.cwd, 1
         optional = self.OPTIONAL_VALUES.get(name, set())
         placeholder, split, environment = None, None, set(shell.environment)
+        if name in ("sudo", "doas"):
+            environment.add("*")
         while index < len(shell.argv) and split is None:
             text = shell.text(index)
             if text is None:
@@ -1540,8 +2073,10 @@ class ShellReader:
                             split = [[Value(word)] for word in shlex.split(value or "")]
                         except ValueError as exc:
                             raise GuardError(f"env -S text does not split: {exc}") from exc
-                    if name == "flock" and option in ("-c", "--command"):
-                        return self._script(shell, value, "posix", depth)
+                    if name == "env" and option in ("-u", "--unset", "-i", "--ignore-environment"):
+                        environment.add(value or "*")
+                    if name == "flock" and option in ("-c", "--command"):  # It runs its command with sh -c.
+                        split = [[Value("sh")], [Value("-c")], [Value(value)]] if value is not None else []
                     if name == "command" and option in ("-v", "-V"):
                         return []  # It names the command, never runs it.
                 continue
@@ -1563,7 +2098,8 @@ class ShellReader:
             argv = argv or [[Value("echo")]]
             fed = [Value("{}", feed=shell.feed or Shell([], [], None, shell.dialect))]
             argv = [_placed(values, placeholder, fed) for values in argv] if placeholder else [*argv, fed]
-        return [Shell(argv, [], cwd, shell.dialect, shell.feed, environment=frozenset(environment))] if argv else []
+        return [Shell(argv, [], cwd, shell.dialect, shell.feed, environment=frozenset(environment),
+                      prefixed=shell.prefixed | (environment - shell.environment))] if argv else []
 
     @staticmethod
     def _shell_script(shell: Shell) -> str | None:

@@ -108,6 +108,10 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   `$TEMP`, `$TMP`, `/tmp`) pass, but the temp folder itself never does. A temp folder that is a
   root or holds the home folder counts as an ordinary folder. Outside a Git work tree,
   `binary-commit` makes no decision.
+- `binary-commit` judges what the commit takes: what `git add` stages earlier in the call, but not
+  with `-n`, `--refresh` or `-N`, which stage no content, and the work tree with `commit -a` or
+  paths. Where `add -p`, `-i` or `-e`, or `commit -p`, picks between the staged and the work tree
+  version, either counts.
 - Each rule gets one line. It leads with a finding no allow entry can pass, if there is one, and
   names up to two more after `Also:`, then `and N more`. When every finding can be allowed, the hint
   names every entry they need.
@@ -210,9 +214,26 @@ The guard is best effort. It never gives full protection:
 - `source .env && env` prints secrets without a file read the guard sees, and copies made by
   unread programs carry secrets under new names.
 - The guard reads commands as written. A path the shell builds as it runs, as in
-  `cat $(ls -a | grep env)`, is unknown: `delete-outside-project` and `binary-commit` deny it, but
-  `secret-read` and `guard-tamper` judge only what they can read. `guard-tamper` does deny `hooks`
-  followed by a word only the shell knows, as in `hooks $action`.
+  `cat $(ls -a | grep env)`, is unknown: `delete-outside-project` and `binary-commit` deny it.
+  `secret-read` denies it only when the command names a secret file, as in `cat $(echo .env)`, and
+  `guard-tamper` only for `hooks` followed by a word only the shell knows, as in `hooks $action`.
+- A folder or variable that a skipped branch, a failed `cd`, a loop pass, a function call or a
+  PowerShell block may leave different is unknown, not either value. The guard then denies deletes
+  that depend on it, reads of relative paths, and writes of names that could be the config, a
+  settings file or, on Windows, the guard's interpreter.
+- The guard doesn't judge text only the shell knows, as in `eval "$X"` or `bash -c "$X"`. After
+  code that runs in the shell but that it can't read, such as a `source`d file, `eval "$X"`, a
+  `.ps1` script or a cmd `call`, every folder and variable is unknown, so it denies later relative
+  deletes and reads and every Git command in the call.
+- A `trap`, an `alias`, a name reference (`declare -n`), `enable`, `mapfile -C` and zsh `TRAP…`
+  functions make the guard deny the call: they change what later commands run in ways it doesn't
+  follow.
+- The guard doesn't read shell startup files, so a `cd` that a profile function or a tool such as
+  zoxide wraps, zsh's `AUTO_PUSHD` or `cdable_vars`, and a `CDPATH` set only there can change
+  folders without it knowing. It judges paths as they stand when the call starts, so a link or
+  folder that changes before a command runs can send it elsewhere.
+- `binary-commit` reads the index and work tree when the call starts, so it misses files an earlier
+  command in the same call writes and index changes made by Git commands other than `git add`.
 - A recursive read, such as `grep -r key .` or `tar -czf all.tgz .`, passes unless the folder
   itself is a secret folder such as `~/.ssh`, even when files inside hold secrets.
 - Git configuration the agent changes, such as a remote URL or an alias, and the branch it switches

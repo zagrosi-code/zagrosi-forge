@@ -107,7 +107,8 @@ def git(cwd: Path, *args: str) -> str:
 # Shell reading.
 
 def shells(forge, root: Path, command: str, tool: str = "Bash") -> list:
-    reader = forge.guard_shell.ShellReader(event(tool, {"command": command}, root), root)
+    # Claude Code's Bash tool runs a POSIX shell everywhere; another host may also run PowerShell on Windows.
+    reader = forge.guard_shell.ShellReader(event(tool, {"command": command}, root), root, host="claude")
     dialect = "pwsh" if tool == "PowerShell" else "posix"
     return [shell for shell in reader.commands if shell.dialect == dialect]
 
@@ -328,7 +329,7 @@ def test_config_disables_a_rule_and_hints_name_the_file(guard, root, monkeypatch
     ({"version": 1, "rules": {"push-remote": {"allow": [" "]}}}, "rules.push-remote.allow must be a list"),
     ({"version": 1, "rules": {"binary-commit": {"max_bytes": -1}}}, "max_bytes must be a whole number"),
     ({"version": 1, "rules": {"binary-commit": {"max_bytes": 1.5}}}, "max_bytes must be a whole number"),
-    (b"[" * 100_000, "recursion"),
+    (b"[" * 1_000_000, "its JSON is nested too deep"),  # Deeper than any stack Python 3.14 measures holds.
 ])
 def test_config_invalid_file_is_ignored_whole(guard, root, monkeypatch, content, error):
     stub(guard, monkeypatch)
@@ -561,7 +562,7 @@ def test_delete_rule_denies_paths_it_cannot_resolve(guard, tree, command, shown)
     "git rm -rf build", "rm -rf ~/../work/repo/build",
 ])
 def test_delete_rule_passes_project_and_plain_deletes(guard, tree, command):
-    assert guard.decide(bash(command, tree), tree) is None
+    assert guard.decide(bash(command, tree), tree, host="claude") is None
 
 
 def test_delete_rule_passes_inside_temp_folders_but_never_their_root(guard, tree, tmp_path):
@@ -578,6 +579,20 @@ def test_delete_rule_reads_powershell_parameters(guard, tree):
                     "Remove-Item -LiteralPath:~ -Force", "rm -Recurse $env:USERPROFILE"):
         assert ", the home folder." in denied(guard, tree, event("PowerShell", {"command": command}, tree)), command
     assert guard.decide(event("PowerShell", {"command": "Remove-Item -Recurse build"}, tree), tree) is None
+
+
+@pytest.mark.parametrize("command", [
+    "if ($x) { Set-Location ~ }; Remove-Item -Recurse -Force victim", "$(Set-Location ~); Remove-Item -Recurse victim",
+    "Get-ChildItem | ForEach-Object { Set-Location .. }; Remove-Item -Recurse -Force victim",
+    '$d = "build"; if ($y) { $d = "~" }; Remove-Item -Recurse $d',
+    "function f { Remove-Item -Recurse victim }; Set-Location ~; f",
+])
+def test_delete_rule_reads_folders_and_variables_a_powershell_block_may_change(guard, tree, command):
+    payload = event("PowerShell", {"command": command}, tree)
+    assert "- delete-outside-project: it deletes " in denied(guard, tree, payload)
+    for passing in ("if (Test-Path build) { Remove-Item -Recurse -Force build }; Remove-Item -Recurse dist",
+                    "function f { Remove-Item -Recurse build }; f"):
+        assert guard.decide(event("PowerShell", {"command": passing}, tree), tree) is None, passing
 
 
 @pytest.mark.parametrize("command, why", [
@@ -632,6 +647,8 @@ def test_delete_rule_passes_project_items_piped_into_remove_item(guard, tree, co
     ("sudo -Hu root rm -rf ~", "the home folder"),
     ("env -S'rm -rf ..'", "a parent of the project root"),  # env -S expands no ~.
     (": $((rm -rf ~); true)", "the home folder"),
+    ("case $(rm -rf ~) in *) ;; esac", "the home folder"),
+    ("case x in $(rm -rf ~)) ;; esac", "the home folder"),
 ])
 def test_delete_rule_reads_flags_wrappers_and_folders_as_the_shell_does(guard, tree, command, why):
     assert why in denied(guard, tree, bash(command, tree)), command
@@ -642,9 +659,124 @@ def test_delete_rule_reads_flags_wrappers_and_folders_as_the_shell_does(guard, t
     "pushd .. && popd && rm -rf build", "cd missing && rm -rf *", "rsync --delete dist/",
     "rsync -a --delete --info progress2 dist/ build/", 'f="build dist"; rm -rf $f',
     "for ((i=0; i<2; i++)); do rm -rf build; done", 'X=build; rm -rf $X/*', "[[ -d build ]] && rm -rf build",
+    'cmd /c "if exist build (rd /s /q build) else echo none"',
+    'cmd /c "for %f in (a b) do if exist build rd /s /q build"',
 ])
 def test_delete_rule_passes_project_deletes_read_as_the_shell_does(guard, tree, command):
-    assert guard.decide(bash(command, tree), tree) is None, command
+    assert guard.decide(bash(command, tree), tree, host="claude") is None, command
+
+
+@pytest.mark.parametrize("command", [
+    "false && cd sub; rm -rf ../victim", "false && cd sub\nrm -rf ../victim", "[ -d sub ] && cd sub; rm -rf ../victim",
+    "a && cd sub || rm -rf ../victim", "false || cd sub && true; rm -rf ../victim",
+    "cd missing && true; rm -rf ../victim", "if false; then cd sub; fi; rm -rf ../victim",
+    "if true; then :; else cd sub; fi; rm -rf ../victim", "if a; then cd sub; else rm -rf ../victim; fi",
+    "if a; then :; elif cd sub; then :; fi; rm -rf ../victim", "while false; do cd sub; done; rm -rf ../victim",
+    "until true; do cd sub; done; rm -rf ../victim", "for d in $L; do cd sub; done; rm -rf ../victim",
+    "case x in y) cd sub;; esac; rm -rf ../victim", "case x in a) cd sub;; b) rm -rf ../victim;; esac",
+    "case x in a) cd sub;& b) rm -rf ../victim;; esac", "case x in a) cd sub;;& b) rm -rf ../victim;; esac",
+    "f() { cd sub; }; rm -rf ../victim", "function f { cd sub; }; rm -rf ../victim", "cd sub | true; rm -rf ../victim",
+    "cd sub & rm -rf ../victim", "X=~; false && X=build; rm -rf $X", "X=build; true || X=~; rm -rf $X",
+    "X=build; if a; then X=~; fi; rm -rf $X", 'cmd /c "(if exist x cd ..) & rd /s /q victim"',
+    'cmd /c "if exist x cd .. & rd /s /q victim"', 'cmd /c "for %f in (a) do cd .. & rd /s /q victim"',
+    'cmd /c "if exist x (echo) else if exist y (cd ..)\nrd /s /q victim"',
+])
+def test_delete_rule_reads_folders_and_variables_a_skipped_or_failed_command_leaves(guard, tree, command):
+    """The guard cannot tell which way a condition goes, so the folder or variable may be either one."""
+    assert "- delete-outside-project: it deletes " in denied(guard, tree, bash(command, tree), host="claude"), command
+
+
+@pytest.mark.parametrize("command", [
+    "while true; do rm -rf victim; cd ..; done", "for i in 1 2; do rm -rf victim; cd ..; done",
+    "until false; do rm -rf victim; pushd ..; done", "X=build; while true; do rm -rf $X; X=~; done",
+    "while true; do if a; then cd ..; fi; done; rm -rf build", "f() { rm -rf victim; }; cd ~; f",
+    "f() ( rm -rf victim ); cd ~; f", "function f { rm -rf victim; }; cd ~; f", "function f() { rm -rf $X; }; X=~; f",
+    "if a; then f() { X=build; }; fi; X=~; f; rm -rf $X", "f() { cd ..; }; f; rm -rf repo",
+])
+def test_delete_rule_reads_loop_passes_and_function_calls_where_they_run(guard, tree, command):
+    """A loop body runs again from where it ended, and a function body runs wherever it is called."""
+    assert "- delete-outside-project: it deletes " in denied(guard, tree, bash(command, tree), host="claude"), command
+
+
+@pytest.mark.parametrize("command, error", [
+    ("f() if true; then rm -rf build; fi", "it declares a function whose body is not { … } or ( … )"),
+    ("$(echo f)() { rm -rf build; }", "it declares a function whose name only the shell knows"),
+    ("f() { f; }; f", "commands nest deeper than"),
+])
+def test_guard_denies_functions_it_cannot_follow(guard, tree, command, error):
+    text = denied(guard, tree, bash(command, tree), host="claude")
+    assert rules_of(text) == ["guard-error"] and error in text, command
+
+
+@pytest.mark.parametrize("command", [
+    "cd sub && rm -rf ../build", "cd sub; rm -rf ../build", "cd sub || exit 1; rm -rf ../build",
+    "cd sub && make; rm -rf ../build", "cd missing && rm -rf *", "{ cd sub; }; rm -rf ../build",
+    "if [ -d build ]; then cd build && rm -rf *; fi", "if [ ! -d node_modules ]; then\n  npm install\nfi\nrm -rf dist",
+    "for d in build dist; do (cd $d && make clean); done; rm -rf dist", "case x in a) cd sub;; b) rm -rf build;; esac",
+    "f() { rm -rf build; }; f", 'for f in *.log; do rm -f "$f"; done',
+    "cd sub; for x in a b; do :; done; rm -rf ../build",
+])
+def test_delete_rule_passes_deletes_every_outcome_keeps_in_the_project(guard, tree, command):
+    assert guard.decide(bash(command, tree), tree, host="claude") is None, command
+
+
+@pytest.mark.parametrize("tool, command", [
+    ("Bash", "eval 'cd ~'; rm -rf victim"), ("Bash", "X=build; eval 'X=~'; rm -rf $X"),
+    ("Bash", "f() { X=~; }; eval f; rm -rf $X"), ("Bash", 'eval "$X"; rm -rf build'),
+    ("Bash", "builtin eval 'cd ~'; rm -rf victim"), ("Bash", "source y.sh; rm -rf build"),
+    ("Bash", ". ./y.sh; X=build; rm -rf $X"), ("Bash", "$CMD; rm -rf build"), ("Bash", "! cd sub && rm -rf ../build"),
+    ("Bash", "export TMPDIR=~; bash -c 'rm -rf $TMPDIR/x'"), ("Bash", "TMPDIR=~ bash -c 'rm -rf $TMPDIR/x'"),
+    ("Bash", "env TMPDIR=~ bash -c 'rm -rf $TMPDIR/x'"), ("Bash", "(export TMPDIR=~; bash -c 'rm -rf $TMPDIR/x')"),
+    ("Bash", "TMPDIR=~ eval 'rm -rf $TMPDIR/x'"), ("Bash", 'env -u HOME bash -c "rm -rf ~/x"'),
+    ("Bash", "f() { rm -rf ~; }; export -f f; bash -c f"), ("Bash", 'BASH_ENV=x bash -c "rm -rf build"'),
+    ("Bash", "X=build; mapfile -t X <<< ~; rm -rf $X"), ("Bash", "X=build; getopts a: X; rm -rf $X"),
+    ("Bash", "X=build; printf -v X ~; rm -rf $X"), ("Bash", "X=build; : ${X::=~}; rm -rf $X"),
+    ("Bash", "X=; : ${X:=~}; rm -rf $X"), ("Bash", "X=build; read -r X <<< ~; rm -rf $X"),
+    ("Bash", "X=build; typeset X=~; rm -rf $X"), ("Bash", "X=build; readonly X=~; rm -rf $X"),
+    ("Bash", "X=build; export X=~; rm -rf $X"), ("Bash", "set -- ~; rm -rf $1"),
+    ("Bash", "pushd ~; popd -n; rm -rf victim"), ("Bash", "pushd ~; dirs -c; popd; rm -rf victim"),
+    ("Bash", "pushd -n ~; popd; rm -rf victim"), ("Bash", 'pushd ~ && pushd "$PWD" && pushd +1 && rm -rf victim'),
+    ("Bash", "cd ~; pushd sub; pushd; rm -rf victim"), ("Bash", "cd -q && rm -rf victim"),
+    ("Bash", "cd proj Library && rm -rf victim"), ("Bash", "export CDPATH=~; cd Documents && rm -rf victim"),
+    ("Bash", "time cd ~; rm -rf victim"), ("Bash", 'cmd /c "call x.bat & rd /s /q build"'),
+    ("PowerShell", "Push-Location -StackName s ~; Pop-Location; Remove-Item -Recurse victim"),
+    ("PowerShell", ". ./x.ps1; Remove-Item -Recurse build"), ("PowerShell", "& ./x.ps1; Remove-Item -Recurse build"),
+    ("PowerShell", "Invoke-Expression $x; Remove-Item -Recurse build"),
+])
+def test_delete_rule_reads_state_that_evaluated_sourced_and_nested_code_may_change(guard, tree, tool, command):
+    """eval runs in the shell itself, a new shell gets what its caller exports, and code the guard did not read,
+    such as a sourced file, may change the folder, any variable or what a command name runs."""
+    payload = event(tool, {"command": command}, tree)
+    assert "- delete-outside-project: it deletes " in denied(guard, tree, payload, host="claude"), command
+
+
+@pytest.mark.parametrize("command, error", [
+    ("trap 'rm -rf ~' EXIT", "it sets a trap"), ("trap 'cd ~' DEBUG; rm -rf victim", "it sets a trap"),
+    ("TRAPEXIT() { rm -rf ~; }", "it declares a zsh trap function"),
+    ("alias cd=pushd; cd ~; rm -rf build", "alias changes what later command names run"),
+    ("enable -n cd; cd sub; rm -rf ../build", "enable changes what later command names run"),
+    ("declare -n R=X; X=~; rm -rf $R", "declare -n declares a name reference"),
+    ("mapfile -C cb -c 1 X < f; rm -rf build", "mapfile -C runs a callback"),
+    ('read "$N" <<< ~; rm -rf build', "read sets a variable whose name only the shell knows"),
+])
+def test_guard_denies_shell_features_it_cannot_follow(guard, tree, command, error):
+    text = denied(guard, tree, bash(command, tree), host="claude")
+    assert rules_of(text) == ["guard-error"] and error in text, command
+
+
+@pytest.mark.parametrize("command", [
+    "X=build; eval 'rm -rf $X'", "export X=build; bash -c 'rm -rf $X'", "trap - EXIT; rm -rf build", "trap -p",
+    "alias", "X=build; for i in 1 2; do pushd sub; popd; done; rm -rf $X", "pushd sub && rm -rf ../build && popd",
+    "cd sub && pushd .. && popd && rm -rf ../build", "./x.sh; rm -rf build", "bash x.sh; rm -rf build",
+    "X=build; : ${X:=dist}; rm -rf $X", 'eval "$X"',
+])
+def test_delete_rule_passes_project_deletes_after_code_it_follows(guard, tree, command):
+    assert guard.decide(bash(command, tree), tree, host="claude") is None, command
+
+
+def test_reader_walks_nested_shell_text_once(forge, root):
+    programs = [shell.program for shell in shells(forge, root, "bash -c \"bash -c 'rm -rf /x'\"")]
+    assert programs == ["bash", "bash", "rm"]
 
 
 def test_delete_rule_never_passes_contents_of_a_temp_folder_holding_the_project(guard, tree, monkeypatch):
@@ -698,6 +830,11 @@ def windows(monkeypatch, tmp_path):
     ("Bash", "rm -rf C:/work", "a parent of the project root"),
     ("Bash", "rd /s/q C:\\Users\\me\\.", "the home folder"),
     ("Bash", "cmd /c \"rd /s /q C:\\Users\\me\"", "the home folder"),
+    ("Bash", 'cmd /c "if exist x rd /s /q C:\\Users\\me"', "the home folder"),
+    ("Bash", 'cmd /c "for %f in (a) do if exist %f (rd /s /q C:\\Users\\me)"', "the home folder"),
+    ("PowerShell", 'cmd /c "if /i not %A%==b rd /s /q C:\\Users\\me"', "the home folder"),
+    ("Bash", 'cmd /c "if %A%== b rd /s /q C:\\Users\\me"', "the home folder"),
+    ("Bash", 'cmd /c "if %A% ==%B% rd /s /q C:\\Users\\me"', "the home folder"),
     ("PowerShell", "Remove-Item -Recurse FileSystem::C:\\Users\\me", "the home folder"),
     ("PowerShell", "Remove-Item -Recurse Microsoft.PowerShell.Core\\FileSystem::C:\\Users\\me", "the home folder"),
     ("PowerShell", "Remove-Item -Recurse HKCU:\\Software", "a path the guard cannot resolve"),
@@ -825,6 +962,7 @@ def test_push_rules_pass_dry_runs_other_branches_and_other_defaults(guard, repo)
     ("git $UNSET push origin main", "guard-error", "a value only the shell knows"),
     ("GIT_DIR=/elsewhere git push origin main", "guard-error", "GIT_DIR"),
     ("export GIT_CONFIG_GLOBAL=/x; git push origin main", "guard-error", "GIT_CONFIG_GLOBAL"),
+    ("GIT_CONFIG_GLOBAL=/x eval 'git push origin main'", "guard-error", "GIT_CONFIG_GLOBAL"),
     ("env HOME=/x git push origin main", "guard-error", "HOME"),
     ("HOME=/x; git push origin main", "guard-error", "HOME"),  # HOME is inherited, so Git gets the new one.
     ("read -r HOME < x; git push origin main", "guard-error", "HOME"),
@@ -945,6 +1083,26 @@ def test_secret_read_denies_shell_reads(guard, secrets, command):
 ])
 def test_secret_read_passes_other_reads(guard, secrets, command):
     assert guard.decide(bash(command, secrets), secrets) is None, command
+
+
+@pytest.mark.parametrize("command", [
+    'cd "$X"; cat .env', 'cd "$X"; cat README.md', "if a; then cd ~/.aws; fi; cat credentials",
+    "if a; then cd sub; fi; cat .env", "source y.sh; cat .env", "X=.env; source y.sh; cat $X",
+    "source y.sh; cat ~/.aws/credentials", "X=~/.aws/credentials; if a; then X=README.md; fi; cat $X",
+    "X=README.md; if a; then X=.env; fi; cat $X", "cat $(echo .env)", 'tar -C "$X" -czf out.tgz .env',
+    'cd "$X"; tar -C sub -czf out.tgz src', 'cd "$X"; git show HEAD:.env',
+])
+def test_secret_read_denies_reads_whose_folder_or_value_a_command_may_change(guard, secrets, command):
+    """Any folder may be a credential folder, and a value only the shell knows may be a secret the command names."""
+    assert rules_of(denied(guard, secrets, bash(command, secrets), host="claude")) == ["secret-read"], command
+
+
+@pytest.mark.parametrize("command", [
+    'cat "$f"', 'cat "$f" .env.example', "diff <(sort a) <(sort b)", 'tar -C "$X" -czf out.tgz src',
+    "if [ -d sub ]; then cd sub && cat ../README.md; fi", "source y.sh; cat /etc/hosts",
+])
+def test_secret_read_passes_unknown_values_naming_no_secret(guard, secrets, command):
+    assert guard.decide(bash(command, secrets), secrets, host="claude") is None, command
 
 
 @pytest.mark.parametrize("command", [
@@ -1091,6 +1249,37 @@ def test_binary_commit_reads_optional_values_prefixes_and_relative_paths(guard, 
     git(repo, "add", "shots")
     git(repo, "config", "diff.relative", "true")
     assert "shots/new.png" in denied(guard, repo, bash("git commit -m x", repo / "sub"))
+
+
+@pytest.mark.parametrize("add", [
+    "git add --refresh data.bin", "git add --refresh -A", "git add --ignore-missing data.bin", "git add -n data.bin",
+    "git add -N -A", "git add -p data.bin", "git add -e data.bin", "git add -i",
+])
+def test_binary_commit_keeps_a_staged_binary_an_add_may_leave(guard, repo, add):
+    """A dry run, a refresh, `--ignore-missing` without --dry-run and `-N` stage no content, and an interactive add
+    may stage none."""
+    (repo / "data.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "add", "data.bin")
+    (repo / "data.bin").write_text("small\n", encoding="utf-8")
+    assert "data.bin" in denied(guard, repo, bash(f"{add} && git commit -m x", repo)), add
+    assert guard.decide(bash("git add data.bin && git commit -m x", repo), repo) is None
+
+
+def test_binary_commit_reads_intent_to_add_entries_as_empty(guard, repo):
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    media(repo / "shot.png")
+    assert guard.decide(bash("git add -N big.bin shot.png && git commit -m x", repo), repo) is None
+    assert guard.decide(bash("git add --renormalize . && git commit -m x", repo), repo) is None  # Tracked files only.
+    for command in ("git add -N big.bin && git commit -am x", "git add -N big.bin && git commit -m x big.bin",
+                    "git add --intent-to-add shot.png && git commit -a -m x"):
+        assert "it commits " in denied(guard, repo, bash(command, repo)), command
+
+
+def test_binary_commit_reads_changes_an_interactive_commit_may_pick(guard, repo):
+    (repo / "README.md").write_bytes(b"\0" * (6 * 1024 * 1024))
+    media(repo / "shot.png")
+    assert '"README.md"' in denied(guard, repo, bash("git commit -p -m x", repo))
+    assert '"shot.png"' in denied(guard, repo, bash("git commit --interactive -m x", repo))
 
 
 def test_binary_commit_passes_exact_renames(guard, repo):
@@ -1272,7 +1461,19 @@ def test_guard_tamper_denies_shell_writes(guard, settings, monkeypatch, command,
     "case x in a) cat .claude/settings.json;; esac", "sleep 1; wait; : ; cat .codex/config.toml",
 ])
 def test_guard_tamper_passes_reads_and_discards_of_clean_settings(guard, settings, command):
-    assert guard.decide(bash(command, settings), settings) is None, command
+    assert guard.decide(bash(command, settings), settings, host="claude") is None, command
+
+
+@pytest.mark.parametrize("command", [
+    "if a; then cd .claude; fi; echo x > settings.json", "false && cd .claude; sed -i s/a/b/ settings.json",
+    'cd "$X"; echo x > .claude/settings.json', 'cd "$X"; cp x .codex/config.toml', 'cd "$X"; chmod 000 .',
+    "source y.sh; echo x > .claude/settings.json", "F=out; if a; then F=.claude/settings.json; fi; echo x > $F",
+])
+def test_guard_tamper_denies_writes_in_a_folder_the_guard_cannot_resolve(guard, settings, command):
+    """A path written relative to an unknown folder may name a settings file, or a folder holding one, by its name."""
+    assert "guard-tamper" in rules_of(denied(guard, settings, bash(command, settings), host="claude")), command
+    for passing in ('cd "$X"; echo x > out.log', "source y.sh; echo x > out.log"):
+        assert guard.decide(bash(passing, settings), settings, host="claude") is None, passing
 
 
 def test_guard_reads_a_config_and_settings_with_a_byte_order_mark(guard, settings):
@@ -1314,7 +1515,7 @@ def test_guard_tamper_reads_commit_messages_as_text(guard, settings):
                     "git commit -m \"$(cat <<'EOF'\ndocs: hooks install --guardrails\n\nEdits `.claude/settings.json`, "
                     "then $HOME.\nEOF\n)\" && git push origin main",
                     'git commit -m "$(cat <<EOF\nrun hooks uninstall\nEOF\n)" && git push origin main'):
-        assert guard.decide(bash(command, settings), settings) is None, command
+        assert guard.decide(bash(command, settings), settings, host="claude") is None, command
     for command in ("git commit -m x && python3 x.py hooks uninstall",
                     "git commit -m 'hooks uninstall' && python3 x.py hooks uninstall",
                     "echo 'python3 x.py hooks uninstall' > x.sh && sh x.sh",
@@ -1440,8 +1641,45 @@ def test_windows_guard_tamper_reads_messages_and_lookups_in_both_dialects(forge,
         assert guard.decide(payload, windows, host="codex") is None, payload
 
 
-def test_guard_tamper_passes_interpreter_names_outside_windows(guard, root):
-    assert guard.decide(event("Write", {"file_path": str(root / "python.exe"), "content": "x"}, root), root) is None
+def test_guard_tamper_reads_interpreter_names_as_the_platform_runs_them(guard, root):
+    """Windows runs `python.exe` from the call's folder before PATH, so writing it there may replace the guard's
+    interpreter; elsewhere the name runs nothing."""
+    payload = event("Write", {"file_path": str(root / "python.exe"), "content": "x"}, root)
+    if os.name == "nt":
+        assert "a file Windows would run as the guard's interpreter" in denied(guard, root, payload)
+    else:
+        assert guard.decide(payload, root) is None
+
+
+@pytest.mark.parametrize("command, rule", [
+    # PowerShell reads `{}` as a script block, so the operand find or xargs gives rm is unknown.
+    ("find . -name '*.tmp' -exec rm -f {} +", "delete-outside-project"),
+    ("find build -print0 | xargs -0 -I{} rm -rf {}", "delete-outside-project"),
+    # PowerShell runs `NAME=…` as a program, so `$f` and `$X` are its own variables, which nothing set.
+    ('f="build dist"; rm -rf $f', "delete-outside-project"), ("X=build; rm -rf $X/*", "delete-outside-project"),
+    # `LC_ALL=C` runs as a program, given the words `hooks uninstall`.
+    ("LC_ALL=C grep -rn 'hooks uninstall' skills", "guard-tamper"),
+    # PowerShell has no such loop and reserves `<`, so the text that names the settings file is read raw,
+    ('while read -r line; do echo "$line"; done < .claude/settings.json', "guard-tamper"),
+    # and no here-documents, so the message's lines read as commands.
+    ("git commit -m \"$(cat <<'EOF'\nrun hooks uninstall\nEOF\n)\"", "guard-tamper"),
+])
+def test_windows_judges_bash_calls_of_other_hosts_as_powershell_reads_them_too(guard, windows, monkeypatch, command,
+                                                                               rule):
+    """On Windows a host other than Claude Code may run a Bash call in PowerShell, so the guard also judges that
+    reading; Claude Code's Bash tool runs a POSIX shell on every system, which reads these as harmless."""
+    monkeypatch.setattr(guard, "_CHECKS", {rule: guard._CHECKS[rule]})
+    assert rules_of(denied(guard, windows, bash(command, windows), host="codex")) == [rule], command
+    assert guard.decide(bash(command, windows), windows, host="claude") is None, command
+
+
+def test_windows_powershell_reading_keeps_a_quoted_expansion_one_word(forge, guard, windows):
+    command = ('python3 x.py hooks install --host claude --target-dir="$(git rev-parse --show-toplevel)" '
+               '--planning-dir p')
+    assert guard.decide(bash(command, windows), windows, host="codex") is None
+    reader = forge.guard_shell.ShellReader(bash("bash -c 'rm -rf ~/x'", windows), windows, host="codex")
+    assert [(shell.dialect, shell.program) for shell in reader.commands] == [
+        ("posix", "bash"), ("posix", "rm"), ("pwsh", "bash"), ("posix", "rm")]  # Both readings, each once.
 
 
 # Install, self-test and uninstall.

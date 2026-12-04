@@ -58,11 +58,6 @@ applies_when: teaching guard_shell new syntax such as `[[ ]]`, `NAME=( )` or `((
 retire_when: the parser reads those as bash does, and as dash does under `sh`
 A reverted test mode started at a quoted `[[` or one after a redirect and swallowed the commands after it; process substitution inside `[[ ]]` and arrays runs, and dash runs `[[` and `((` as commands and subshells. Check each new form against the old reading's denials.
 
-## eval passes prefix assignments to what it runs
-applies_when: changing how eval, builtin or command share the calling shell's state
-retire_when: eval shares the caller's folder and keeps its own prefix assignments exported
-Sharing state dropped `GIT_CONFIG_GLOBAL=x eval 'git push'` variables, so that fix was reverted.
-
 ## A moved Git variable stays a guard-error for Git commands
 applies_when: relaxing variables such as GIT_DIR or HOME for Git commands
 retire_when: force-push-default reads the default branch of the repository a moved variable names
@@ -82,3 +77,8 @@ Remove-Item pipelines judge only the first operand of a feeding Get-ChildItem or
 applies_when: running mutation-gate or another mutant run over scripts/forge modules
 retire_when: the helper's runtime integrity check ignores mutation copies
 The helper refuses modules whose hashes no longer match, so mutants die for that reason alone and the score overstates the tests. Start the test command with `python3 tools/update_runtime_manifest.py`.
+
+## A folder or variable two outcomes disagree on is unknown
+applies_when: changing how guard_shell joins state, or adding or changing a rule that resolves paths
+retire_when: guard_shell carries every value a folder or variable may hold, and each rule judges each one
+Every path rule must deny what an unknown folder or value may reach: marking states unknown first let secret-read and guard-tamper pass reads and writes the old reading denied, such as `[ -d ~/.aws ] && cd ~/.aws; cat credentials`. The cost is friction: after `source`, `.`, an unread `eval` or a `.ps1` script, relative deletes and reads and every Git command are denied, while a value naming no secret or guarded file still passes both rules.
