@@ -288,6 +288,37 @@ def test_rule_files_keep_ids_levels_root_and_paths(forge, tmp_path):
     assert warnings == [".actual/rules/billing.md line 18 is not a `- **ID** LEVEL: statement` rule; it is skipped."]
 
 
+def test_rule_file_headers_keep_quoted_hashes_and_start_comments_only_after_a_space(forge, tmp_path):
+    write(tmp_path, ".actual/rules/notes.md",
+          "---\nmetadata:\n  scope:\n    root: services/billing #the service\n"
+          "    paths: ['src/**', 'notes/ #draft/**', docs/c#2/**]  # three paths\n---\n"
+          "### Rules\n- **R-NOTE-001** MUST: Keep notes.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [("R-NOTE-001", "MUST", ".actual/rules/notes.md", 8, "services/billing",
+                               ["src/**", "notes/ #draft/**", "docs/c#2/**"])] and warnings == [], (rules, warnings)
+
+
+def test_rule_file_headers_read_empty_values_and_mappings_in_lists(forge, tmp_path):
+    header = ("---\nmetadata:\n  owners:\n    -\n      name: Ada\n    -\n  reviewed:\n  actual:\n"
+              "    status: STATUS\n---\n### Rules\n- **R-ID-001** MUST: Keep the rule.\n")
+    write(tmp_path, ".actual/rules/new.md", header.replace("STATUS", "active").replace("ID", "NEW"))
+    write(tmp_path, ".actual/rules/old.md", header.replace("STATUS", "superseded").replace("ID", "OLD"))
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [("R-NEW-001", "MUST", ".actual/rules/new.md", 12, "", [])] and warnings == [], (
+        rules, warnings)
+
+
+def test_rule_file_headers_nest_up_to_32_levels(forge, tmp_path):
+    def nested(levels):
+        keys = "".join(f"{'  ' * (depth + 1)}k{depth}:\n" for depth in range(levels))
+        return f"---\nmetadata:\n{keys}---\n### Rules\n- **R-DEEP-001** MUST: Keep the rule.\n"
+    write(tmp_path, ".actual/rules/deep.md", nested(32))
+    assert [rule["id"] for rule in forge.rule_sources.load(tmp_path)[0]] == ["R-DEEP-001"]
+    write(tmp_path, ".actual/rules/deep.md", nested(33))
+    assert forge.rule_sources.load(tmp_path) == (
+        [], [".actual/rules/deep.md is skipped: it nests deeper than 32 levels."])
+
+
 @pytest.mark.parametrize("example", [
     "````markdown\n```markdown\n### Rules\n- **R-EX-001** MUST: Follow the example.\n```\n````\n",
     "~~~text\n```\n### Rules\n- **R-EX-001** MUST: Follow the example.\n~~~\n",
@@ -342,6 +373,18 @@ def test_indented_code_never_counts_in_any_source(forge, tmp_path):
     assert [rule["id"] for rule in rules] == [None, "R-REAL-001", "ADR-0007"] and warnings == [], (rules, warnings)
 
 
+def test_tabs_expand_to_stops_four_columns_apart(forge, tmp_path):
+    # After "-" and a tab an item's text starts at column 4, so a line indented eight columns is code; after "-"
+    # and four spaces it starts at column 5, and the same line continues the item.
+    entry = PLAIN + "\n-GAPFreeze the clock first.\n\n        level: MUST\n"
+    write(tmp_path, ".nicodeen/lessons.md", entry.replace("GAP", "\t"))
+    assert "warnings" not in forge.lessons.check(tmp_path)
+    write(tmp_path, ".nicodeen/lessons.md", entry.replace("GAP", "    "))
+    assert forge.lessons.check(tmp_path)["warnings"] == [
+        "Lesson 'Pin the clock in tests' has level: on line 7, which does not count; write level: in lowercase at "
+        "the start of the line."]
+
+
 def test_commented_rules_sections_never_count_and_warnings_keep_their_lines(forge, tmp_path):
     write(tmp_path, ".actual/rules/old.md", "# Old\n\n<!--\n### Rules\n\n- **R-OLD-001** MUST: A retired rule.\n-->\n")
     write(tmp_path, ".actual/rules/guide.md", "<!--\nA note\nover three lines\n-->\n### Rules\n\n- not a rule\n")
@@ -349,11 +392,23 @@ def test_commented_rules_sections_never_count_and_warnings_keep_their_lines(forg
     assert rules == [] and warnings == [
         ".actual/rules/guide.md line 7 is not a `- **ID** LEVEL: statement` rule; it is skipped."]
 
-def test_a_comment_that_never_closes_warns(forge, tmp_path):
-    write(tmp_path, ".nicodeen/lessons.md", PLAIN + "\n<!-- An old note.\n\n" + RULE)
+
+@pytest.mark.parametrize("before", ["", "Kept. <!-- closed --> "], ids=["alone", "after-a-closed-comment"])
+def test_a_comment_that_never_closes_warns(forge, tmp_path, before):
+    write(tmp_path, ".nicodeen/lessons.md", PLAIN + f"\n{before}<!-- An old note.\n\n" + RULE)
     warning = ".nicodeen/lessons.md line 5 opens a comment that never closes, so nothing after it counts."
     assert forge.lessons.check(tmp_path)["warnings"] == [warning]
     assert forge.rule_sources.load(tmp_path)[1] == [warning]
+
+
+def test_only_markdown_files_directly_in_rule_folders_are_read(forge, tmp_path):
+    write(tmp_path, "docs/adr/0002-notes.txt", "# 2. Notes\n\nStatus: Accepted\n")
+    write(tmp_path, "docs/adr/0005-archive.md/0001-old.md", "# 1. Old\n\nStatus: Accepted\n")
+    write(tmp_path, ".actual/rules/notes.txt", "### Rules\n- **R-TXT-001** MUST: Not read.\n")
+    write(tmp_path, "docs/adr/0006-shout.MD", "# 6. Shout\n\nStatus: Accepted\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["ADR-0006"] and warnings == [], (rules, warnings)
+
 
 def test_only_template_file_names_are_left_out_of_adr_folders(forge, tmp_path):
     for name in ("docs/adr/template.md", "docs/adr/0000-adr-template.md", "docs/adr/0001-template.md",
@@ -371,6 +426,7 @@ def test_only_template_file_names_are_left_out_of_adr_folders(forge, tmp_path):
     assert [rule["id"] for rule in rules] == ["ADR-0003", "ADR-0004"], rules
     assert warnings == ["docs/adr/0009-adr-template-engine.md is named as a template, so it is skipped, though its "
                         "status 'Accepted' would let it govern; rename it if it is a record."]
+
 
 def test_a_fence_that_never_closes_in_a_governing_source_warns(forge, tmp_path):
     write(tmp_path, ".actual/rules/guide.md",
@@ -1199,12 +1255,17 @@ def test_gate_warns_pre_gate_runs_and_refuses_a_bad_record(forge, capsys, tmp_pa
     good = {"version": 1, "stage": "finish", "base": None, "words": "", "limit": 8, "touched": [], "verdicts": [],
             "known": ["labels-pure", "no-sleep"], "quoted": {}, "checked_at": "2026-12-04T00:00:00+00:00"}
     for bad in ({**good, "version": True}, {**good, "quoted": {"labels-pure": "sideways"}}, {**good, "touched": [1]},
-                {**good, "quoted": {"labels-pure": []}}, {**good, "seen": 1}, {**good, "verdicts": {}}):
+                {**good, "quoted": {"labels-pure": []}}, {**good, "seen": 1}, {**good, "verdicts": {}},
+                {**good, "limit": 0}, {**good, "limit": forge.rules.MAX_LIMIT + 1}):
         write(planning, "implementation/code_review/rules.json", json.dumps(bad))
         assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record", bad
     for bad in ('{"version": 1, "version": 1}', "[" * 100_000):
         write(planning, "implementation/code_review/rules.json", bad)
         assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record", bad[:30]
+    for limit in (1, forge.rules.MAX_LIMIT):  # each end of the range `rules check --limit` takes
+        write(planning, "implementation/code_review/rules.json", json.dumps({**good, "limit": limit}))
+        report = forge.rules.gate_report(planning, target)
+        assert "error_code" not in report and report["state"].startswith("not checked: "), (limit, report)
     write(planning, "implementation/code_review/rules.json", json.dumps(good))
     assert forge.rules.gate_report(planning, target)["state"] == (
         "not checked: no verdict for no-sleep, labels-pure (2 of 2 MUST rules)")

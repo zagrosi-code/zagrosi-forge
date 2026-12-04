@@ -209,10 +209,11 @@ def markdown_visible_lines(text: str) -> tuple[list[str], list[tuple[str, int]]]
             elif opening := markdown_fence_opening(line):
                 fence, opened, line = opening[:2], index, ""
             elif marker := LIST_MARKER.match(expanded):
-                # One to four spaces lead to the content; otherwise it starts one column past the marker.
+                # A space or the line's end follows the marker: one to four spaces lead to the content; otherwise
+                # it starts one column past the marker.
                 rest = expanded[marker.end():]
                 gap = len(rest) - len(rest.lstrip(" "))
-                items.append(marker.end() + (gap if 0 < gap <= 4 and rest.strip() else 1))
+                items.append(marker.end() + (gap if gap <= 4 and rest.strip() else 1))
         after_blank = not expanded.strip()
         lines.append(line)
     # `visible_markdown` hides a comment that never closes to the end: its opener is the first hidden one with no
