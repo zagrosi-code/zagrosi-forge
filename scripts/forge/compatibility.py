@@ -458,6 +458,22 @@ def _load_pair(planning: Path, target: Path, section: str) -> dict:
     return pair
 
 
+def kept_pair(planning: Path, section: str) -> dict | None:
+    """The section's live pair as Finish lists the changes it keeps, or None when it is missing, unsafe, unreadable or
+    keeps malformed amendments or re-anchors: status refuses such a pair itself."""
+    from .verification import _check_managed_path
+
+    path = receipt_path(planning, section)
+    try:
+        pair = _read_pair(path) if _check_managed_path(planning, path) else None
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(pair, dict) or not _steps(pair.get("amendments", []))
+            or (pair.get("reanchors", []) != [] and not _valid_reanchors(pair["reanchors"]))):
+        return None
+    return pair
+
+
 def _read_pair(path: Path, raw: bytes | None = None):
     """A saved pair, from its file or the bytes read from it; one that is not JSON fails naming its file."""
     try:

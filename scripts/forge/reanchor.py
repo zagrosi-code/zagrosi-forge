@@ -249,25 +249,33 @@ def _base_source(target: Path, base: str, captured_at: str, recorded: dict[str, 
                           "amended or rebased since may hold the section's own edits; name the commit activation "
                           "started from.")
         names = list(dict.fromkeys([*recorded, *added]))
-        files: dict[str, str] = {}
+        # Index paths start at the repository's top level, which may sit above the target.
+        prefix = os.fsdecode(_git(target, "rev-parse", "--show-prefix").rstrip(b"\n"))
+        listings, files = [], {}
         for name in names:
-            if not (held := tree_modes(_git(target, "ls-tree", "-r", "-z", commit, "--", name))):
+            listings.append(_git(target, "ls-tree", "-r", "-z", "--full-name", commit, "--", name))
+            if not (held := tree_modes(listings[-1])):
                 raise Refusal("reanchor-refused", f"--base {commit} holds no {name}.")
             files.update(held)
-        if linked := sorted(path for path, mode in files.items() if mode not in ("100644", "100755")):
+        if linked := sorted(path.removeprefix(prefix) for path, mode in files.items()
+                            if mode not in ("100644", "100755")):
             raise Refusal("reanchor-refused", f"--base {commit} holds {', '.join(linked)} as links or submodules, "
                           "which compatibility inputs never are.")
         with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            for path, mode in files.items():
-                # Checkout filters and the umask apply, so each file reads as a checkout of the base would.
-                data = _git(target, "cat-file", "--filters", f"{commit}:./{path}")
-                (root / path).parent.mkdir(parents=True, exist_ok=True)
-                descriptor = os.open(root / path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
-                                     0o777 if mode == "100755" else 0o666)
-                with os.fdopen(descriptor, "wb") as handle:
-                    handle.write(data)
-            source, _ = mutable_inputs.regular_tree_observations(root, names)
+            # One temporary index and one checkout write every file as `git --attr-source=<base> checkout <base> --
+            # <path>` would: with the base's own `.gitattributes`, this repository's filters and the umask, whatever
+            # the work tree holds now. The index never splits, which would leave a shared index file in `.git`.
+            index, copy = {"GIT_INDEX_FILE": str(Path(scratch, "index"))}, Path(scratch, "copy")
+            _git(target, "-c", "core.splitIndex=false", "update-index", "-z", "--index-info",
+                 data=b"".join(listings), environment=index)
+            checkout = _run_git(target, f"--attr-source={commit}", "checkout-index", "--all",
+                                f"--prefix={copy.as_posix()}/", environment=index)
+            if checkout.returncode == 129 and b"--attr-source" in checkout.stderr:  # Git names an unknown option.
+                raise Refusal("reanchor-refused", "--base needs Git 2.41 or later, whose --attr-source reads "
+                              "attributes from the base commit; this Git does not know the option.")
+            if checkout.returncode:
+                raise _failed(checkout, "checkout-index")
+            source, _ = mutable_inputs.regular_tree_observations(copy / prefix, names)
     except (OSError, EvidenceError) as exc:  # Git or the scratch copy failed, not the plan's files.
         raise ValueError(f"--base {base} could not be read in {target} ({exc}).") from exc
     if differing := [name for name in recorded if source[name] != recorded[name]]:

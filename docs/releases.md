@@ -1,5 +1,14 @@
 # Releases
 
+## 0.8.16 — Finish lists every kept amendment and re-anchor, and re-anchor bases read their own attributes
+
+- `whole_change_review.amendments` and `whole_change_review.reanchors` list what each section's live compatibility pair keeps as well as what progress saved, so an event progress lost, anywhere in an amendment chain, no longer hides an amendment or re-anchor from the whole-change review; event fields are checked to be text before use as keys. A `reanchored` event whose `superseded` a hand edit made other than text, such as a list, names no re-anchor, where it stopped amendment and re-anchor runs with `TypeError`.
+- Attestation verify calendar-checks each v2 section's `reanchors[].reanchored_at`, reporting a date the calendar lacks as `invalid-time`; v1 statements, whose section fields stay open, are not read there.
+- `implement-reanchor --base` now needs Git 2.41 or later: it writes the base's files in one checkout from a temporary index, with `.gitattributes` read from the base commit (`git --attr-source`), so an attribute changed since the base no longer refuses a valid base. An older Git is refused naming the version. The read starts one Git process per declared source path and a few more, not one per file, and leaves no shared index file in a split-index repository. A Git failure names the command, not a global option before it.
+- attest-build and the review packet name the re-anchor whose superseded receipt is missing from history, with its path, as they do for a changed one.
+
+No model trials were run for this release.
+
 ## 0.8.15 — singular counts, one owner rule for the lock ignore file and checked lock paths
 
 - Counts beside a flag set to zero read in the singular: `score --max-files 0` says a section `owns 1 file`, and `context-budget --max-words 0` says the plan's artifacts `total 1 word`. A one-second timeout reads `1 second` where a review-map coverage command or a debug capture cut short by the verification allowance stops, even when the allowance left is a float a hair under 1. A differential probe that times out names its limit, as review-map does, rather than the time its stop took.

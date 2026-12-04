@@ -56,8 +56,9 @@ def _valid_start(start: object) -> bool:
 
 
 def whole_change_review(planning_dir: Path) -> dict:
-    """Finish's review state and marked notes from saved progress, the commit implement setup started from, and the
-    sections recorded with a deferred review, with those the latest rulings leave uncovered."""
+    """Finish's review state and marked notes from saved progress and each section's compatibility pair, the commit
+    implement setup started from, and the sections recorded with a deferred review, with those the latest rulings
+    leave uncovered."""
     saved = state.load_implementation_state(planning_dir)
     review: dict = {"start": saved.get("start")}
     if deferred := state.deferred_sections(saved):
@@ -77,12 +78,14 @@ def whole_change_review(planning_dir: Path) -> dict:
     except (OSError, ValueError) as exc:
         return {**review, "state": "unreadable", "error": str(exc), "path": str(path)}
     # An amendment or a re-anchor can loosen a contract, or what its checks protect, after its code exists, so the
-    # review and the packet list each one. Only a hand edit saves a finding that is not text; it reads as none.
+    # review and the packet list each one: those progress saved, then those only a section's pair keeps, since
+    # progress lost their events. Only a hand edit saves a finding that is not text; it reads as none.
+    listed = [*saved_events, *_kept_changes(planning_dir, saved_events)]
     for stage, field in (("amended", "amendments"), ("reanchored", "reanchors")):
         if changes := [{"section": event.get("section"),
                         "finding": reason if isinstance(reason := event.get("reason"), str) else None,
                         "timestamp": event.get("timestamp")}
-                       for event in saved_events if event.get("stage") == stage]:
+                       for event in listed if event.get("stage") == stage]:
             review[field] = changes
     rulings = [event for event in events if event["notes"].startswith(WHOLE_CHANGE_RULINGS)]
     if deferred and rulings:
@@ -91,6 +94,17 @@ def whole_change_review(planning_dir: Path) -> dict:
             deferred, latest["notes"].removeprefix(WHOLE_CHANGE_RULINGS), latest.get("timestamp"))
     return {**review, "state": "done" if rulings else "fixing" if events else "due",
             "notes": [event["notes"] for event in events]}
+
+
+def _kept_changes(planning_dir: Path, events: list[dict]) -> list[dict]:
+    """Events for the amendments and re-anchors each section's live pair keeps that progress lost."""
+    from . import compatibility, scheduling
+
+    kept = []
+    for section in sections.check_section_progress(planning_dir).get("sections", []):
+        if (pair := compatibility.kept_pair(planning_dir, section)) is not None:
+            kept += [*scheduling.lost_reanchors(section, events, pair), *scheduling.lost_amendments(section, events, pair)]
+    return kept
 
 
 def _declared_sections(body: str) -> set[str]:
