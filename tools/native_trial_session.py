@@ -11,7 +11,8 @@ import threading
 import time
 
 from coding_trial_process import _execute
-from coding_trial_runner import ClaudeTelemetry, Telemetry, writer_command, writer_environment
+from coding_trial_runner import (ClaudeTelemetry, Telemetry, changed_names, executable_path, writer_command,
+                                 writer_environment)
 from native_plugin_smoke import live_flags
 import plugin_layout
 
@@ -42,7 +43,7 @@ def red_event(workspace):
 
 
 def native_command(host, model, effort, installation):
-    command = writer_command(host, host, model, effort, {"plugin_root": installation[host + "_plugin"]})
+    command = writer_command(host, executable_path(host), model, effort, {"plugin_root": installation[host + "_plugin"]})
     if host == "codex":
         # Match app-server discovery's native configuration layers for this acceptance test.
         command.remove("--ignore-user-config")
@@ -125,7 +126,7 @@ def run_session(command, workspace, destination, prompt, *, host, plugin_root, t
         finally:
             stream.close()
 
-    environment, removed = writer_environment(host, os.environ)
+    environment, removed = writer_environment(host, os.environ, str(workspace))
     with tempfile.TemporaryFile() as stdin:
         stdin.write(prompt.encode()); stdin.seek(0)
         process = subprocess.Popen(command, cwd=workspace, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -162,6 +163,7 @@ def run_session(command, workspace, destination, prompt, *, host, plugin_root, t
     exceeded = evidence["stdout_bytes"] > output_limit
     (destination / "stderr.txt").write_text(stderr_text)
     report = {"host": host, "command": command, "removed_environment": removed,
+              "changed_environment": changed_names(os.environ, environment),
               "cli_version": version["stdout"].strip() or None, "seconds": round(time.monotonic() - start, 3),
               "returncode": process.returncode, "stop": stop, "termination_error": termination_error,
               "checkpoint": checkpoint, "stderr_bytes": stderr_bytes, "output_exceeded": exceeded,

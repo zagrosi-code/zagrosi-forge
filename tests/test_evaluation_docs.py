@@ -126,3 +126,11 @@ def test_proposal_names_existing_helper_commands():
     assert current <= subcommands
     assert all(f"`{name}`" in text for name in current), sorted(name for name in current if f"`{name}`" not in text)
     assert "../../examples/evals/session-break-protocol.md" in text
+
+
+def test_docs_say_what_a_bash_call_status_proves():
+    releases = (ROOT / "docs/releases.md").read_text()
+    entry = next(part for part in releases.split("\n## ") if "`trial_matrix.py audit`" in part)
+    for text in (" ".join(entry.split()), " ".join(CODING.read_text().split())):
+        # Status zero shows only the last pipeline, unless `||` joined it, and each before it that `&&` joined.
+        assert "last pipeline" in text and "unless `||` joined it" in text and "that `&&` joined" in text, text[:200]

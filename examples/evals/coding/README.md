@@ -445,9 +445,11 @@ session's environment and with auto-memory off. Credentials,
 OpenAI and Codex settings do not, and the Codex home is the null device, so a
 Codex CLI on `PATH` finds no sign-in. Nor do the launching shell's `PWD` and
 `OLDPWD`, which name the folder a trial started from, not its workspace, or any
-path into that folder, such as `VIRTUAL_ENV` or an entry of `PATH`, unless the
-folder holds the home folder. Each `session.json` lists the removed names. Authentication stays with each CLI;
-the harness never copies credential stores.
+path into that folder outside the workspace, such as `VIRTUAL_ENV` or an entry
+of `PATH`, unless the folder holds the home folder. Each `session.json`, like a
+coding trial's `telemetry.json`, lists the removed names and those whose value
+changed, and the CLI starts from the path its version check ran. Authentication
+stays with each CLI; the harness never copies credential stores.
 
 `--resume-host codex` permits Codex-only acceptance while preserving direct rows'
 cross-host checks as pending. Keep the matrix, frozen evaluator/plugin trees and
@@ -493,8 +495,10 @@ though not inside a function. Two measures read a finished Claude trial:
   agent opened through `Read`, a search such as `Grep`, `rg` or `git grep`, a
   shell read such as `cat` or `sed -n`, `git show REV:PATH` or Git output that
   prints the file's patch, the first step and turn that read its content,
-  whether it was opened and whether its content was read before the first edit,
-  and the rule files covering a changed path that were never opened. A turn is
+  whether it was opened (unknown when only a step the audit cannot confirm may
+  have opened it, as `unsure_read_steps` lists) and whether its content was read
+  before the first edit, and the rule files covering a changed path that no step
+  opened or may have opened by name, though an opaque step still may have. A turn is
   one model response; a step counts before the first edit only when its result
   is logged before the response holding that edit began, since a response is
   written before the results of its own calls come back and agents that run at
@@ -502,27 +506,35 @@ though not inside a function. Two measures read a finished Claude trial:
   file opens it without reading it, and so does a shell read whose output goes
   to a file, a search or a count, as in `cat FILE | grep WORD`. The first edit
   is the first write under `src/` or `tests/` the log shows happened: an editing
-  tool call that did not fail, or a redirect, `tee`, `sed -i`, `rm`, `touch`,
-  `cp` or `mv` that the Bash call's status shows succeeded. A call that returned
-  zero shows only that its last pipeline succeeded, unless `||` joined it, and
-  each before it that `&&` joined; a write anywhere else may have failed, so it
-  makes the step opaque. A command after `&&` or `||` behind one whose status
-  the audit cannot tell, in an `if` or a loop, in the background, after `exit`,
-  or after `set -e` in a failed call may not have run, so a read there never
-  counts and leaves an answer it could change unknown. Shell words are read
-  after quoting, brace expansion and `*`, `?` and `[...]` globs. Front matter
+  tool call whose result came back without an error, or a redirect, `tee`,
+  `sed -i`, `rm`, `touch`, `cp` or `mv` that the Bash call's status shows
+  succeeded. A call that returned zero shows only that its last pipeline
+  succeeded, unless `||` joined it, and each before it that `&&` joined, unless
+  `exit` or `exec` may have ended it first; a write anywhere else may have
+  failed, so it makes the step opaque. A call without a logged result, and a
+  Bash call sent to the background or moved there by the CLI, shows nothing: its
+  reads never count and its writes are possible edits. A command after `&&` or
+  `||` behind one whose status the audit cannot tell, in an `if` or a loop, in a
+  list sent to the background with `&`, after `exit` or `exec`, or after
+  `set -e` in a failed call may not have run, so a read there never counts and
+  leaves an answer it could change unknown. Shell words are read after quoting,
+  brace expansion and `*`, `?` and `[...]` globs; quoted text may span lines,
+  and command, arithmetic and process substitution and an array's values stand
+  for values the log does not hold. Front matter
   `paths:` or `globs:` sets a rule file's scope; otherwise `AGENTS.md` and
   `CLAUDE.md` cover their folder and other rule files the repository. The
   shell's folder carries over between Bash calls, except where the CLI notes
-  that it reset the folder or ran the command in the background. The log does
+  that it reset the folder or ran the command in the background; a `cd` in a
+  subshell or in a list sent to the background moves only that shell. The log does
   not say whether a subagent shares the main shell, so a folder counts only
   where both readings agree. After a `cd` the log cannot resolve, one out of the
   workspace, one into a folder the workspace does not hold, one the call may
-  have skipped, or a script the audit cannot follow to its end, the folder is
-  unknown until a `cd` to a known workspace folder. Steps the audit cannot
+  have skipped, or a script the audit cannot follow to its end that holds `cd`,
+  `pushd`, `popd`, `source`, `.` or `eval`, the folder is unknown until a `cd`
+  to a known workspace folder. Steps the audit cannot
   follow are listed as `opaque_steps`, since each may hide a read or an edit,
   which leaves an answer they could change unknown: loops, `xargs`, `eval`,
-  `patch`, `find -exec`, Git commands that may rewrite files, command
+  `patch`, `find -exec`, Git commands that may rewrite files, command or process
   substitution the shell runs (not quoted text or a quoted heredoc's body), a
   heredoc the command never ends, interpreter scripts given inline or on standard
   input, `pushd`, `popd`, files named through a variable, brace expansions too
@@ -539,7 +551,8 @@ though not inside a function. Two measures read a finished Claude trial:
   step that started its subagent; the pilot ran `wrong-turns/v1`, which marked
   such steps only as subagent steps. A matrix takes one judge: `judge` refuses a
   model, effort, prompt version, `--batch-steps` value or Claude Code version
-  other than its saved judgments' before `--retry` keeps anything. Each judgment keeps its `prompt_version`; compare
+  other than its saved judgments' before `--retry` keeps anything, and stops
+  before a trial's call when the CLI's version changed since the run began. Each judgment keeps its `prompt_version`; compare
   wrong-turn counts only between matrices judged with the same one, never as
   one series across versions. The judge runs without tools from an empty folder,
   labels at most `--batch-steps` (200) steps per call and records each call

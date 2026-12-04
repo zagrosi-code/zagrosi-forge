@@ -28,8 +28,8 @@ from coding_trial_decision import decide
 from coding_trial_judge import BATCH_STEPS, PROMPT_VERSION, cli_version, judge_trial, planned_calls
 from coding_trial_outcomes import accepted_outcomes
 from coding_trial_rules import audit_trial
-from coding_trial_runner import (EFFORT_CHOICES, require_effort, subscription_problem, version_problem,
-                                 writer_environment)
+from coding_trial_runner import (EFFORT_CHOICES, executable_path, require_effort, subscription_problem,
+                                 version_problem, writer_environment)
 from coding_trial_steps import steps as trial_steps
 from session_break_evidence import code_path
 
@@ -142,8 +142,9 @@ def rule_reads(audit: dict) -> dict | None:
 
     A content read is a Read call or a shell read, never a search listing, counted where the audit orders it before
     the first edit. A run with no seen edit, no step the audit cannot follow and no changed code made no edit, so every
-    rule file it opened or read counts. Without a seen edit, an opaque step may have edited code, so the order of each
-    rule file is unknown. A run without an audit or without logged steps has no result.
+    rule file it opened or read counts, and one it may have read only in a step the audit cannot confirm is unknown.
+    Without a seen edit, an opaque step may have edited code, so the order of each rule file is unknown. A run without
+    an audit or without logged steps has no result.
     """
     if not audit.get("steps"):
         return None
@@ -152,7 +153,7 @@ def rule_reads(audit: dict) -> dict | None:
             and not any(code_path(path) for path in changed)):
         opened = [row for row in rows if row["opened"]]
         read = [row for row in rows if row["first_read_step"] is not None]
-        unknown = []
+        unknown = [row for row in rows if row["first_read_step"] is None and row.get("unsure_read_steps")]
     else:
         opened = [row for row in rows if row["before_first_edit"]]
         read = [row for row in rows if row.get("read_before_first_edit")]
@@ -314,7 +315,8 @@ def judge(directory: Path, model: str, effort: str, max_calls: int, batch_steps:
     failed judgment of the trial `retry` names.
 
     Every judgment in a matrix comes from one judge: a model, effort, prompt version, batch size or CLI version
-    other than the saved judgments' is refused before anything changes.
+    other than the saved judgments' is refused before anything changes, and a CLI whose version changes during the
+    run is refused before its next trial's call.
 
     max_attempts also caps the matrix's whole budget, writer runs included. The first trial that would pass either
     limit stops the run, so later trials wait rather than jump ahead, and so does the first failed call, so a broken
@@ -327,9 +329,10 @@ def judge(directory: Path, model: str, effort: str, max_calls: int, batch_steps:
     saved = [(item["id"], found) for item in manifest["trials"]
              if (found := judge_identity(read(directory / item["id"] / "wrong-turns.json")))]
     refuse_other_judges(saved, wanted)
-    if saved:
-        # The CLI is asked its version only once every saved judgment matches the rest.
-        refuse_other_judges(saved, {**wanted, "cli_version": cli_version(executable, claude_version)})
+    # The CLI is asked its version once every saved judgment matches the rest, and each trial then requires it.
+    executable = executable_path(executable)
+    version = cli_version(executable, claude_version)
+    refuse_other_judges(saved, {**wanted, "cli_version": version})
     if retry:
         retry_judgment(directory, retry)
     calls, judged, skipped, excluded, errors = 0, [], [], [], []
@@ -345,7 +348,7 @@ def judge(directory: Path, model: str, effort: str, max_calls: int, batch_steps:
                 max_attempts is not None and budget(directory)["total"] + needed > max_attempts):
             skipped.append(item["id"])
             continue
-        result = judge_trial(trial, model, effort, batch_steps, executable, subscription_only, claude_version)
+        result = judge_trial(trial, model, effort, batch_steps, executable, subscription_only, version.split()[0])
         calls += len(result["calls"])
         if result["error"] is None:
             judged.append(item["id"])
@@ -484,6 +487,7 @@ def claude_preflight(executable: str, subscription_only: bool, claude_version: s
     """Why Claude writers must not start: another CLI version, or a sign-in that is not a claude.ai subscription."""
     if not subscription_only and claude_version is None:
         return None
+    executable = executable_path(executable)
     try:
         version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=30).stdout
         refused = version_problem(version, claude_version)

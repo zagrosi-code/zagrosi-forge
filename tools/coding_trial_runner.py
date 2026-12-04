@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -90,7 +91,13 @@ def within(path: str, folder: str) -> bool:
     return False
 
 
-def writer_environment(host: str, environ) -> tuple[dict, list[str]]:
+def executable_path(name: str) -> str:
+    """A CLI's path as the launching shell finds it, so a writer whose PATH lost that entry starts the CLI that the
+    version check ran."""
+    return shutil.which(name) or name
+
+
+def writer_environment(host: str, environ, workspace: str | None = None) -> tuple[dict, list[str]]:
     """The writer's environment and the inherited names it drops.
 
     Claude auto-memory is on by default and keyed by the workspace path, so a second session in the same
@@ -99,7 +106,8 @@ def writer_environment(host: str, environ) -> tuple[dict, list[str]]:
     writer cannot start model runs outside the trial's budget. The launching shell's PWD and OLDPWD stay out too: they
     name the folder the trial started from, not the workspace the writer runs in. So does every path into that folder,
     such as VIRTUAL_ENV, or an entry of a list like PATH, unless the folder holds the home folder, where the CLI's own
-    paths live; passed-through Claude settings keep theirs.
+    paths live, or the path lies in the writer's own workspace, such as the harness's PYTHONPATH; passed-through Claude
+    settings keep theirs.
     """
     if host != "claude":
         return dict(environ), []
@@ -110,7 +118,8 @@ def writer_environment(host: str, environ) -> tuple[dict, list[str]]:
     if os.path.isabs(launched) and not within(environ.get("HOME") or os.path.expanduser("~"), launched):
         for name, value in list(environment.items()):
             entries = value.split(os.pathsep)
-            kept = [entry for entry in entries if not within(entry, launched)]
+            kept = [entry for entry in entries
+                    if not within(entry, launched) or workspace is not None and within(entry, workspace)]
             if CLAUDE_PASSTHROUGH.fullmatch(name) or len(kept) == len(entries):
                 continue
             if kept:
@@ -122,6 +131,11 @@ def writer_environment(host: str, environ) -> tuple[dict, list[str]]:
     environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     environment["CODEX_HOME"] = os.devnull
     return environment, removed
+
+
+def changed_names(environ, environment: dict) -> list[str]:
+    """The inherited names a writer's environment gives another value, such as a list that lost entries."""
+    return sorted(name for name, value in environment.items() if name in environ and environ[name] != value)
 
 
 def loaded_plugin(record: dict) -> str | None:
@@ -370,19 +384,20 @@ def main() -> int:
     trial = Path.cwd().parent
     record_path = trial / "trial.json"
     record = json.loads(record_path.read_text()) if record_path.exists() else {}
-    executable = args.claude if args.host == "claude" else args.codex
+    executable = executable_path(args.claude if args.host == "claude" else args.codex)
     try:
         command = writer_command(args.host, executable, args.model, args.effort, record)
     except ValueError as exc:
         parser.error(str(exc))
     version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=10)
-    environment, removed = writer_environment(args.host, os.environ)
+    environment, removed = writer_environment(args.host, os.environ, str(Path.cwd()))
     telemetry = ClaudeTelemetry(loaded_plugin(record)) if args.host == "claude" else Telemetry()
     signed_in = None
     def persist(code=None):
         report = {**telemetry.summary(), "host": args.host, "model": args.model, "effort": args.effort,
                   "command": command, args.host + "_version": version.stdout.strip(), "returncode": code,
-                  "removed_environment": removed, **({"sign_in": signed_in} if signed_in else {})}
+                  "removed_environment": removed, "changed_environment": changed_names(os.environ, environment),
+                  **({"sign_in": signed_in} if signed_in else {})}
         temporary = trial / "telemetry.tmp"
         temporary.write_text(json.dumps(report) + "\n")
         temporary.replace(trial / "telemetry.json")

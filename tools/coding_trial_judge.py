@@ -20,8 +20,8 @@ import time
 from coding_trial_cases import CASES, PACK
 from coding_trial_comparison import task_acceptance
 from coding_trial_rules import rule_texts
-from coding_trial_runner import (credentials, require_effort, subscription_problem, version_problem,
-                                 writer_environment)
+from coding_trial_runner import (credentials, executable_path, require_effort, subscription_problem,
+                                 version_problem, writer_environment)
 from coding_trial_steps import RESULT_CHARS, steps as trial_steps
 from session_break_evidence import spellings
 
@@ -234,6 +234,7 @@ def judge_trial(trial: Path, model: str, effort: str, batch_steps: int = BATCH_S
     require_effort("claude", effort)
     if batch_steps < 1:
         raise ValueError("batch_steps must be positive")
+    executable = executable_path(executable)
     environment, _ = writer_environment("claude", os.environ)
     signed_in = None
     if subscription_only:

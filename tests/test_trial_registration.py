@@ -10,7 +10,7 @@ import pytest
 from test_coding_trials import trials
 from test_trial_hosts import fake_claude
 
-from coding_trial_runner import ClaudeTelemetry, credentials, registration, writer_environment
+from coding_trial_runner import ClaudeTelemetry, changed_names, credentials, registration, writer_environment
 import plugin_layout
 
 BUILTIN = {"name": "hooks-helper", "path": "/opt/claude/plugins/hooks-helper", "source": "hooks-helper@builtin"}
@@ -187,6 +187,29 @@ def test_claude_writers_get_no_paths_into_the_launching_folder(tmp_path):
     environment, removed = writer_environment("claude", {**inherited, "PWD": str(tmp_path)})
     assert removed == ["PWD"] and environment["VIRTUAL_ENV"] == str(folder / ".venv")
     assert writer_environment("codex", inherited) == (inherited, [])
+
+
+def test_claude_writers_keep_paths_into_their_own_workspace(tmp_path):
+    folder = tmp_path / "checkout"
+    workspace = folder / "matrix/trial/workspace"
+    inherited = {"PWD": str(folder), "HOME": str(tmp_path / "home"), "PYTHONPATH": str(workspace / "src"),
+                 "PATH": os.pathsep.join([str(folder / ".venv/bin"), "/usr/bin"])}
+    # A matrix under the launching folder keeps the harness's own paths into the workspace, whatever the layout.
+    environment, removed = writer_environment("claude", inherited, str(workspace))
+    assert (environment["PYTHONPATH"], environment["PATH"], removed) == (str(workspace / "src"), "/usr/bin", ["PWD"])
+    # A trimmed list is named among the changed variables, so the record shows the writer's PATH differed.
+    assert changed_names(inherited, environment) == ["PATH"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The fake writer uses a POSIX executable script")
+def test_runner_starts_a_cli_found_only_through_a_path_entry_writers_do_not_get(tmp_path, monkeypatch):
+    path = os.pathsep.join([str(tmp_path), os.environ["PATH"]])
+    result = run_writer(tmp_path, monkeypatch, {"apiKeySource": "none", "plugins": [CAVEMAN]}, ["--claude", "claude"],
+                        {"PWD": str(tmp_path), "PATH": path})
+    # The writer started, from the CLI the version check ran, and the runner then stopped it for its plugin.
+    assert result.returncode == 1 and "unexpected plugins: caveman" in result.stderr, result.stderr
+    telemetry = json.loads((tmp_path / "trial/telemetry.json").read_text())
+    assert telemetry["changed_environment"] == ["PATH"] and telemetry["command"][0] == str(tmp_path / "claude")
 
 
 def test_prompts_name_the_plugin(tmp_path):

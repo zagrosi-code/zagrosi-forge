@@ -35,7 +35,9 @@ import json, os, sys, time
 if sys.argv[1:] == ["--version"]:
     if os.environ.get("FAKE_JUDGE_VERSION") == "fail":
         sys.exit("claude: command failed")
-    sys.exit(print("2.1.322 (Claude Code)"))
+    # "update" reports a newer CLI once a judge call has run, as after an update midway through a run.
+    updated = os.environ.get("FAKE_JUDGE_VERSION") == "update" and os.path.exists(os.environ["FAKE_JUDGE_LOG"])
+    sys.exit(print("2.1.323 (Claude Code)" if updated else "2.1.322 (Claude Code)"))
 if sys.argv[1:] == ["auth", "status"]:
     sys.exit(print(os.environ.get("FAKE_AUTH") or json.dumps({**SUBSCRIPTION, "email": "someone@example.com"})))
 prompt = sys.stdin.read()
@@ -75,17 +77,25 @@ def tool_use(identifier, name, data, text):
         {"type": "text", "text": text}, {"type": "tool_use", "id": identifier, "name": name, "input": data}]}}
 
 
+def tool_result(identifier, text):
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": identifier,
+                                                       "content": text}]}}
+
+
 def write_events(trial, events):
     (trial / "agent-events.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
 
 
 def trial_events(trial, plugin_root):
-    """Three steps that name the plugin, the trial's workspace and its arm."""
+    """Three steps that name the plugin, the trial's workspace and its arm, each with its result."""
     workspace, said = trial / "workspace", f"Following Forge from {plugin_root} in {trial.name}."
     return [tool_use("t1", "Read", {"file_path": f"{plugin_root}/skills/nicodeen/SKILL.md"}, said),
+            tool_result("t1", "# nicodeen"),
             tool_use("t2", "Bash", {"command": f"cd {workspace} && python3 zagrosi_skills.py status"}, said),
+            tool_result("t2", "ready"),
             tool_use("t3", "Edit", {"file_path": f"{workspace}/src/ledger.py", "old_string": "a", "new_string": "b"},
-                     said)]
+                     said),
+            tool_result("t3", "The file has been updated.")]
 
 
 def finished(trial, **runner):
@@ -600,6 +610,18 @@ def test_judge_refuses_another_cli_version_before_changing_anything(tmp_path):
     assert not (trial / "wrong-turns.failed.json").exists()
 
 
+@posix_only
+def test_judge_keeps_one_cli_version_for_the_whole_run(judge_setup, monkeypatch):
+    tmp_path, executable, _ = judge_setup
+    directory = tmp_path / "matrix"
+    monkeypatch.setenv("FAKE_JUDGE_VERSION", "update")
+    stopped = judge_matrix(directory, executable, "--max-calls", 2)
+    # The CLI changed after the first trial's call, so the second trial is refused before its call.
+    assert stopped.returncode == 2 and "2.1.323" in stopped.stderr
+    versions = [json.loads(path.read_text())["cli_version"] for path in sorted(directory.glob("*/wrong-turns.json"))]
+    assert versions == ["2.1.322 (Claude Code)"] and len(judge_calls(tmp_path)) == 1
+
+
 def test_rule_reads_count_reads_before_an_edit_only_where_the_order_is_known():
     tax = "docs/adr/0002-tax-per-line.md"
 
@@ -618,6 +640,10 @@ def test_rule_reads_count_reads_before_an_edit_only_where_the_order_is_known():
     assert lists(matrix.rule_reads(audited(None, [2], [], None))) == ([], [], [tax])
     # A seen edit keeps the audit's own order.
     assert lists(matrix.rule_reads(audited({"step": 4}, [], ["src/shop/orders.py"], True))) == ([tax], [tax], [])
+    # Without an edit, a read the audit cannot confirm leaves that file's order unknown, not a definite no.
+    unsure = audited(None, [], [], None)
+    unsure["rule_files"][0].update(opened=None, first_read_step=None, unsure_read_steps=[3])
+    assert lists(matrix.rule_reads(unsure)) == ([], [], [tax])
 
 
 def test_rule_read_summary_counts_runs_per_rule_file():

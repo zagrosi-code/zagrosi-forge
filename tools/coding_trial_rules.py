@@ -8,27 +8,33 @@ lists it at the start of a line, or that searched only that file and printed som
 to a file, a search or a count opens the file without showing it. Writes are editing tools, redirects, `tee`,
 `sed -i`, `rm`, `touch`, `cp` and `mv`; a failed editing tool wrote nothing and a failed read tool read nothing. A Bash
 call's status shows only what ran and succeeded: with status zero, its last pipeline unless `||` joined it, and each
-before it that `&&` joined; a call without a logged result counts as one with status zero. A shell write the status
-does not show succeeded may have failed, so it makes the step opaque, and the first edit is the first write under
-`src/` or `tests/` the log shows happened. A command after `&&` or `||` behind one whose status the audit cannot tell,
-in an `if` or a loop, in the background, after `exit`, or after `set -e` in a failed call may not have run, so a read
-there is one the audit cannot confirm. Words are read as the shell reads them, after quoting, brace expansion and `*`,
-`?` and `[...]` globs. The shell's folder carries over from one Bash call to the next unless the CLI notes that it reset
-the folder or ran the command in the background, and a subshell's `cd` ends with it. The log does not say whether a
-subagent's shell is the main one, so a folder counts only where both readings agree. After a `cd` the log does not
-resolve, one that leaves the workspace or enters a folder the workspace does not hold, one the call may have skipped,
-or a script the audit cannot follow to its end, the folder is unknown until a `cd` to a known workspace folder. Steps
-the audit cannot follow are listed as opaque, since each may hide a read or a write: loops, `xargs`, `eval`, `patch`,
-`find -exec`, Git commands that may rewrite files, command substitution, interpreter scripts given inline or on standard
-input, `pushd` and `popd`, files named through a variable, brace expansions too large to follow, commands run in an
-unknown folder, lines that do not parse and syntax the audit does not follow, such as `case`. Wrappers such as `env`,
-`timeout` and `uv run` are looked through. A rule file's `first_read_step` counts only reads that showed its content,
-never search output. A step comes before another only when the log holds its result before the first event of the model
-response holding the other: a response was written before the results of its own calls came back, and agents that run
-at the same time interleave in the log. An opaque step logged before the first seen edit may be an earlier edit, so a
-read counts only when it comes before that edit and each such step. When no read does, a read the audit cannot confirm
-or an opaque step that comes before one of them may be the read the audit missed. Either leaves the answer unknown.
-Steps that name `..` or the matrix beyond the workspace are listed as outside references.
+before it that `&&` joined, unless `exit` or `exec` may have ended the call first. A call without a logged result, and
+a Bash call sent to the background or moved there by the CLI, shows nothing: its reads are unconfirmed and its writes
+possible. A shell write the status does not show succeeded may have failed, so it makes the step opaque, and the first
+edit is the first write under `src/` or `tests/` the log shows happened. A command after `&&` or `||` behind one whose
+status the audit cannot tell, in an `if` or a loop, in a list sent to the background with `&`, after `exit` or `exec`,
+or after `set -e` in a failed call may not have run, so a read there is one the audit cannot confirm. Words are read as
+the shell reads them, after quoting, brace expansion and `*`, `?` and `[...]` globs; quoted text may span lines, and
+command, arithmetic and process substitution and an array's values stand for values the log does not hold. The shell's
+folder carries over from one Bash call to the next unless the CLI notes that it reset the folder or ran the command in
+the background, and a `cd` in a subshell or in a list sent to the background ends with it. The log does not say
+whether a subagent's shell is the main one, so a folder counts only where both readings agree. After a `cd` the log
+does not resolve, one that leaves the workspace or enters a folder the workspace does not hold, one the call may have
+skipped, or a script the audit cannot follow to its end that holds a word that may move the shell, the folder is
+unknown until a `cd` to a known workspace folder. Steps the audit cannot follow are listed as opaque, since each may
+hide a read or a write: loops, `xargs`, `eval`, `patch`, `find -exec`, Git commands that may rewrite files, command and
+process substitution, interpreter scripts given inline or on standard input, `pushd` and `popd`, files named through a
+variable, brace expansions too large to follow, commands run in an unknown folder, lines that do not parse and syntax
+the audit does not follow, such as `case` or a function. Wrappers such as `env`, `timeout` and `uv run` are looked
+through. A rule file's `first_read_step` counts only reads that showed its content, never search output; its `opened`
+is None when only a step the audit cannot confirm may have opened it, and `unsure_read_steps` lists the steps that may
+have shown its content. A step comes before another only when the log holds its result before the first event of the
+model response holding the other: a response was written before the results of its own calls came back, and agents
+that run at the same time interleave in the log. An opaque step logged before the first seen edit may be an earlier
+edit, so a read counts only when it comes before that edit and each such step. When no read does, a read the audit
+cannot confirm or an opaque step that comes before one of them may be the read the audit missed. Either leaves the
+answer unknown. Rule files governing a changed path that no step opened, or may have opened by name, are listed as
+unread. Steps that name `..` or the matrix beyond the workspace are listed as outside references.
 """
 from __future__ import annotations
 
@@ -38,6 +44,7 @@ import posixpath
 import re
 import shlex
 import sys
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
@@ -101,8 +108,18 @@ FIND_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 QUOTING = re.compile(r"\\(.)|'([^']*)'|\"((?:\\.|[^\"\\])*)\"", re.DOTALL)
 # Characters after which a new word starts, where `#` starts a comment.
 WORD_BREAKS = frozenset(" \t;&|()<>")
-# Command substitution the shell runs: `$(` or a backquote outside single quotes and escapes.
+# Command substitution in a plain heredoc body: `$(` or a backquote that no backslash escapes.
 SUBSTITUTION = re.compile(r"\$\(|`")
+# What the shell works out before a command runs: command substitution `$(...)` and backquotes, arithmetic `$((...))`,
+# process substitution `<(...)` and `>(...)`, and an array's values `name=(...)`. lexed() puts MASK, a variable, in
+# place of each outermost one, so a word holding one names nothing the log can tell. RUNS are those that run commands.
+MASK = "$_"
+RUNS = frozenset({"$(", "`", "<(", ">("})
+EXPANSIONS = RUNS | {"$((", "=("}
+ARRAY = re.compile(r"(?:^|[\s;&|()])[A-Za-z_]\w*\+?=$")
+HEREDOC = re.compile(r"<<(-?)[ \t]*((?:\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|[^\s;&|()<>])+)")
+# Words that may move the shell to another folder, in a script the audit does not follow to its end.
+MOVES = re.compile(r"(?<![\w./-])(?:cd|pushd|popd|source|eval)(?![\w./-])|(?:^|[\n;&|({])\s*\.\s")
 SYNTAX = re.compile(r"[*?\[\]{},|&;<>()$]")
 ESC, SLOT, TABS = "\ue000", "\ue001", "\ue002"
 GLOB = re.compile(r"(?<!%s)[*?\[]" % ESC)
@@ -147,8 +164,8 @@ class Simple(NamedTuple):
 
 
 class Compound(NamedTuple):
-    """A subshell `(`, a group `{`, an `if` or a loop, with the redirections after its closing word as a Simple
-    named by that word."""
+    """A subshell `(`, a group `{`, an `if`, a loop, or a list sent to the background `&`, with the redirections
+    after its closing word as a Simple named by that word."""
     kind: str
     body: list[Pipeline]
     redirect: Simple
@@ -257,11 +274,10 @@ def unquote(match: re.Match) -> str:
     return "".join(protect(part, "" if index % 2 else "$") for index, part in enumerate(parts))
 
 
-def substitutes(line: str, body: bool = False) -> bool:
-    """Whether a line runs command substitution; in a heredoc body quotes are plain text and only escapes hold."""
-    if body:
-        return bool(SUBSTITUTION.search(re.sub(r"\\.", "", line)))
-    return bool(SUBSTITUTION.search(QUOTING.sub(lambda match: re.sub(r"\\.", "", match[3] or ""), line)))
+def substitutes(line: str) -> bool:
+    """Whether a plain heredoc body line runs command substitution: quotes there are plain text and only escapes
+    hold."""
+    return bool(SUBSTITUTION.search(re.sub(r"\\.", "", line)))
 
 
 def shell_words(line: str) -> tuple[list[str], list[bool]] | None:
@@ -408,35 +424,115 @@ def continued(line: str) -> bool:
     return (len(line) - len(line.rstrip("\\"))) % 2 == 1
 
 
-def comment_start(line: str) -> int | None:
-    """Where a command line's comment starts: the first `#` outside quoting that starts a word. A comment ends at its
-    newline, even after a backslash, and a quote the line leaves open holds the rest of it."""
-    quote, index, starts = None, 0, True
-    while index < len(line):
-        char = line[index]
-        if char == "\\" and quote != "'":
-            index, starts = index + 2, False
+def body_line(line: str, lines: Iterator[str], body: tuple[str, bool, bool]) -> tuple[bool, bool]:
+    """Read one heredoc body line, after joining escaped newlines in a plain body: whether it is the line that ends the
+    body, and whether it runs command substitution."""
+    delimiter, tabs, expanding = body
+    while expanding and continued(line):
+        line = line[:-1] + next(lines, "")
+    if (line.lstrip("\t") if tabs else line) == delimiter:
+        return True, False
+    return False, expanding and substitutes(line)
+
+
+def command_line(line: str, lines: Iterator[str]) -> tuple[str, bool, bool]:
+    """A command line read on to where the shell ends it: past escaped newlines, the newlines inside quotes and
+    expansions, and the bodies of heredocs opened inside an expansion. Returns the line with its comment cut and each
+    outermost expansion replaced by MASK; whether the shell runs commands to expand it; and whether every quote and
+    expansion closed before the script ended. A comment starts at a `#` outside quoting that starts a word, and ends at
+    its newline, even after a backslash."""
+    out: list[str] = []
+    stack: list[list] = []  # [kind, where it starts in out, open parentheses]
+    pending: list[tuple[str, bool, bool]] = []  # heredocs opened inside an expansion, whose bodies follow its line
+    index, starts, runs = 0, True, False
+
+    def enter(kind: str, width: int) -> None:
+        nonlocal index, starts, runs
+        stack.append([kind, len(out), 1])
+        out.append(line[index:index + width])
+        index, starts, runs = index + width, False, runs or kind in RUNS
+
+    def leave() -> None:
+        nonlocal index, starts
+        begun = stack.pop()[1]
+        out.append(line[index])
+        index, starts = index + 1, False
+        if not any(kind in EXPANSIONS for kind, _, _ in stack):
+            out[begun:] = [MASK]
+
+    def keep(width: int = 1, starting: bool = False) -> None:
+        nonlocal index, starts
+        out.append(line[index:index + width])
+        index, starts = index + width, starting
+
+    while True:
+        if index == len(line):
+            if not stack:
+                return "".join(out), runs, True
+            out.append("\n")
+            following, starts = next(lines, None), True
+            while following is not None and pending:
+                ended, body_runs = body_line(following, lines, pending[0])
+                if ended:
+                    pending.pop(0)
+                runs = runs or body_runs
+                following = next(lines, None)
+            if following is None:
+                return "".join(out), runs, False
+            line, index = following, 0
             continue
-        if quote:
-            quote = None if char == quote else quote
-        elif char in "'\"":
-            quote = char
+        kind, char = stack[-1][0] if stack else None, line[index]
+        if kind == "'":
+            if char == "'":
+                stack.pop()
+            keep()
+        elif char == "\\":
+            if index == len(line) - 1:
+                line = line[:index] + next(lines, "")  # an escaped newline joins the next line
+            else:
+                keep(2)
+        elif kind == "`":
+            if char == "`":
+                leave()
+            else:
+                keep()
+        elif char == "`":
+            enter("`", 1)
+        elif line.startswith("$(", index):
+            enter("$((" if line.startswith("$((", index) else "$(", 2)
+        elif kind == '"':
+            if char == '"':
+                stack.pop()
+            keep()
         elif char == "#" and starts:
-            return index
-        starts = quote is None and char in WORD_BREAKS
-        index += 1
-    return None
-
-
-def joins(line: str) -> bool:
-    """Whether a command line goes on to the next: it ends in an escaped newline outside a comment."""
-    return continued(line) and comment_start(line) is None
+            index = len(line)
+        elif char in "'\"":
+            stack.append([char, len(out), 0])
+            keep()
+        elif char in "<>" and line.startswith("(", index + 1):
+            enter(char + "(", 2)
+        elif char == "(" and kind is None and ARRAY.search("".join(out)):
+            enter("=(", 1)
+        elif kind is not None and char in "()":
+            stack[-1][2] += 1 if char == "(" else -1
+            if stack[-1][2]:
+                keep(starting=True)
+            else:
+                leave()
+        elif kind in RUNS and line.startswith("<<<", index):
+            keep(3, starting=True)
+        elif kind in RUNS and (match := HEREDOC.match(line, index)):
+            pending.append((literal(QUOTING.sub(unquote, match[2])), match[1] == "-",
+                            not re.search(r"['\"\\]", match[2])))
+            keep(len(match[0]))
+        else:
+            keep(starting=char in WORD_BREAKS)
 
 
 def lexed(script: str) -> tuple[list[tuple[str, bool]], bool, bool]:
     """A script's words and operators, each with whether it held quoting, and a `;` closing each line that ends a
-    command; whether the shell runs command substitution in it; and whether the audit read all of it, which a line
-    that does not split or a heredoc body the script never ends prevents.
+    command; whether the shell runs commands to expand part of it; and whether the audit read all of it, which a line
+    that does not split, or a quote, expansion or heredoc body the script never ends, prevents.
 
     Heredoc bodies follow their line in order. A plain body joins escaped newlines and runs command substitution; a
     body whose delimiter is quoted keeps both literal.
@@ -445,19 +541,14 @@ def lexed(script: str) -> tuple[list[tuple[str, bool]], bool, bool]:
     lines = iter(script.split("\n"))
     for line in lines:
         if bodies:
-            delimiter, tabs, expanding = bodies[0]
-            while expanding and continued(line):
-                line = line[:-1] + next(lines, "")
-            if (line.lstrip("\t") if tabs else line) == delimiter:
+            ended, runs = body_line(line, lines, bodies[0])
+            if ended:
                 bodies.pop(0)
-            else:
-                substituted = substituted or expanding and substitutes(line, body=True)
+            substituted = substituted or runs
             continue
-        while joins(line):
-            line = line[:-1] + next(lines, "")
-        line = line[:comment_start(line)]
-        substituted = substituted or substitutes(line)
-        if (parsed := shell_words(line)) is None:
+        line, runs, closed = command_line(line, lines)
+        substituted = substituted or runs
+        if not closed or (parsed := shell_words(line)) is None:
             return tokens, substituted, False
         found = [(part, quoted) for word, quoted in zip(*parsed)
                  for part in (OPERATOR.findall(word) if word and set(word) <= set("();<>|&") else [word])]
@@ -472,7 +563,8 @@ def lexed(script: str) -> tuple[list[tuple[str, bool]], bool, bool]:
 
 def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
     """A script's top-level pipelines, and whether the audit followed all of it. It stops at syntax it does not
-    follow, such as `case`, a function or process substitution, and keeps the pipelines before it."""
+    follow, such as `case` or a function, and keeps the pipelines before it. `&` sends the whole and-or list before it
+    to the background, as one pipeline holding a Compound of kind `&`."""
     position = 0
 
     def peek(*words: str) -> bool:
@@ -486,17 +578,21 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
         return tokens[position - 1][0]
 
     def series(closers: frozenset[str], found: list[Pipeline]) -> list[Pipeline]:
-        op = ";"
+        op, begun = ";", len(found)
         while position < len(tokens) and not peek(*closers):
             if peek(";"):
                 op = take()
                 continue
+            if op == ";":
+                begun = len(found)
             found.append(pipeline(op))
             if peek("&&", "||", ";"):
                 op = take()
             elif peek("&"):
                 take()
-                found[-1], op = found[-1]._replace(background=True), ";"
+                found[begun:] = [Pipeline(";", [Compound("&", found[begun:], Simple([], [], [], False))],
+                                          background=True)]
+                op = ";"
             else:
                 break
         return found
@@ -574,10 +670,12 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
 
 class Shell:
     """A Bash call's shell as the audit follows it: its folder (None when unknown), whether the call ended with status
-    zero, whether `set -e` or `exit` may have stopped it, whether part of it is opaque, and the commands it ran."""
+    zero, whether `set -e`, `exit` or `exec` may have stopped it, whether its commands run apart from what the log
+    shows (in the background, or in a call whose status proves nothing), whether part of it is opaque, and the commands
+    it ran."""
 
-    def __init__(self, folder: str | None, workspace: Path, succeeded: bool):
-        self.folder, self.workspace, self.succeeded = folder, workspace, succeeded
+    def __init__(self, folder: str | None, workspace: Path, succeeded: bool, apart: bool = False):
+        self.folder, self.workspace, self.succeeded, self.apart = folder, workspace, succeeded, apart
         self.errexit = self.stopped = self.opaque = False
         self.commands: list[Command] = []
 
@@ -600,8 +698,9 @@ def runs(op: str, status: bool | None, context: bool | None) -> bool | None:
 
 
 def proven(pipes: list[Pipeline]) -> set[int]:
-    """The pipelines a list that ended with status zero surely ran with status zero: its last, unless `||` may have
-    skipped it, and each before it that `&&` joined. A negated or background pipeline proves nothing."""
+    """The pipelines a list that ended with status zero ran with status zero, unless `exit` or `exec` ended it first:
+    its last, unless `||` may have skipped it, and each before it that `&&` joined. A negated or background pipeline
+    proves nothing."""
     found = set()
     for index in range(len(pipes) - 1, -1, -1):
         if pipes[index].op == "||" or pipes[index].negated or pipes[index].background:
@@ -657,7 +756,8 @@ def change_folder(shell: Shell, words: list[str], ran: bool | None, alone: bool)
 def follow_simple(shell: Shell, part: Simple, ran: bool | None, succeeded: bool, piped: bool, visible: bool | None,
                   alone: bool) -> bool | None:
     """Follow a simple command, and return its status where the audit knows it: `true` and `:` succeed, `false`
-    fails, and so does a `cd` that surely moved into a workspace folder."""
+    fails, and so does a `cd` that surely moved into a workspace folder. After `exit`, or `exec` with a command, the
+    shell may have ended."""
     words, expanded = command_words(part.words)
     shell.opaque = shell.opaque or not expanded
     if not words:
@@ -671,10 +771,11 @@ def follow_simple(shell: Shell, part: Simple, ran: bool | None, succeeded: bool,
     elif words[0] == "exit":
         shell.stopped = True
     else:
-        command = Command(shell.folder, words, piped, part.inputs, part.outputs, part.diverted, ran is True, succeeded,
-                          both(visible, not part.diverted))
+        command = Command(shell.folder, words, piped, part.inputs, part.outputs, part.diverted,
+                          ran is True and not shell.apart, succeeded, both(visible, not part.diverted))
         shell.opaque = shell.opaque or shell.folder is None or hidden(command)
         shell.commands.append(command)
+        shell.stopped = shell.stopped or words[0] == "exec" and len(words) > 1
         return {"true": True, ":": True, "false": False}.get(words[0])
     return None
 
@@ -682,18 +783,22 @@ def follow_simple(shell: Shell, part: Simple, ran: bool | None, succeeded: bool,
 def follow_compound(shell: Shell, part: Compound, ran: bool | None, succeeded: bool,
                     visible: bool | None) -> bool | None:
     """Follow a compound command after the redirections the shell sets up first. A subshell keeps its folder and
-    settings to itself; an `if` or a loop may run any part of its body, or none."""
+    settings to itself; an `if` or a loop may run any part of its body, or none. A list sent to the background runs
+    in a shell of its own while this one goes on, so none of its commands is known to have run or shown its output."""
     if part.redirect.inputs or part.redirect.outputs:
         follow_simple(shell, part.redirect, ran, succeeded, False, visible, True)
-    visible, saved = both(visible, not part.redirect.diverted), (shell.folder, shell.errexit, shell.stopped)
+    visible, saved = both(visible, not part.redirect.diverted), (shell.folder, shell.errexit, shell.stopped, shell.apart)
     if part.kind in ("(", "{"):
         status = follow_list(shell, part.body, ran, succeeded, visible)
+    elif part.kind == "&":
+        shell.apart = True
+        status = follow_list(shell, part.body, ran, False, None)
     else:
         shell.opaque = shell.opaque or part.kind == "loop"
         follow_list(shell, part.body, None, False, visible)
         status = None
-    if part.kind == "(":
-        shell.folder, shell.errexit, shell.stopped = saved
+    if part.kind in ("(", "&"):
+        shell.folder, shell.errexit, shell.stopped, shell.apart = saved
     return status
 
 
@@ -718,28 +823,33 @@ def follow_list(shell: Shell, pipes: list[Pipeline], context: bool | None, succe
     `succeeded` says it ended with status zero, and `visible` whether its standard output reaches the agent."""
     sure, status = proven(pipes) if succeeded else set(), True
     for index, pipe in enumerate(pipes):
-        if index in sure:
+        tail = index in sure and not shell.stopped
+        if tail:
             ran = True
         else:
             ran = runs(pipe.op, status, context)
-            if pipe.background or shell.stopped or shell.errexit and not shell.succeeded:
+            if shell.stopped or shell.errexit and not shell.succeeded:
                 ran = both(ran, None)
         if ran is not False:
-            own = follow_pipeline(shell, pipe, ran, index in sure, visible)
+            own = follow_pipeline(shell, pipe, ran, tail, visible)
             status = True if pipe.background else own if ran else None
     return status
 
 
 def parse(script: str, folder: str | None, workspace: Path,
-          succeeded: bool = True) -> tuple[list[Command], str | None, bool]:
-    """A Bash call's simple commands, the workspace folder it ends in, and whether part of it is opaque; `succeeded`
-    says the call ended with status zero. A script the audit does not follow to its end leaves the folder unknown."""
+          succeeded: bool | None = True) -> tuple[list[Command], str | None, bool]:
+    """A Bash call's simple commands, the workspace folder it ends in, and whether part of it is opaque. `succeeded`
+    says the call ended with status zero (True) or another (False), or is None when the call ran apart from what the
+    log shows, so that no command in it is known to have run and a folder it may have moved to is unknown. A script the
+    audit does not follow to its end keeps its folder only when no word in it may move the shell."""
     tokens, substituted, read = lexed(script)
     pipes, followed = structure(tokens)
     followed = followed and read
-    shell = Shell(folder, workspace, succeeded and followed)
-    follow_list(shell, pipes, True, shell.succeeded, True)
-    return shell.commands, shell.folder if followed else None, shell.opaque or substituted or not followed
+    shell = Shell(folder, workspace, bool(succeeded) and followed, succeeded is None)
+    follow_list(shell, pipes, True, shell.succeeded, None if shell.apart else True)
+    ended = shell.folder if followed else None if MOVES.search(script) else folder
+    return (shell.commands, None if shell.apart and ended != folder else ended,
+            shell.opaque or substituted or not followed)
 
 
 def resolve(argument: str, folder: str | None, workspace: Path) -> str | None:
@@ -856,7 +966,8 @@ def reads(step: dict, parsed: list[Command], workspace: Path,
     if tool in ("Read", "Grep") and step["error"] is True:
         return set()
     if tool == "Read" and isinstance(data.get("file_path"), str):
-        return {(rule, tool, True, True) for rule in matching(protect(data["file_path"]), ".", workspace, rules)}
+        return {(rule, tool, True, step["error"] is False)
+                for rule in matching(protect(data["file_path"]), ".", workspace, rules)}
     if tool == "Grep":
         path = protect(data["path"]) if isinstance(data.get("path"), str) else "."
         return {(rule, tool, False, True) for rule in surfaced([path], ".", workspace, rules, step["result"])}
@@ -881,7 +992,7 @@ def edits(step: dict, parsed: list[Command], workspace: Path) -> list[tuple[str,
     """(workspace path, tool or command, whether the write surely happened) for each file a step may write."""
     key, data, found = EDIT_PATH_KEYS.get(step["tool"]), step["input"], []
     if key and step["error"] is not True and isinstance(data.get(key), str):
-        found.append((workspace_path(data[key], workspace), step["tool"], True))
+        found.append((workspace_path(data[key], workspace), step["tool"], step["error"] is False))
     for command in parsed:
         name = PurePosixPath(command.words[0]).name
         operands = [word for word in command.words[1:] if not word.startswith("-")]
@@ -933,7 +1044,11 @@ def audit(events_path: Path, workspace: Path, baseline_paths, changed_paths, tex
         if step["tool"] == "Bash" and isinstance(script, str):
             # One shell for every agent, or one per agent starting in the workspace: each reading follows its own
             # folder, and a step's commands resolve only where both agree.
-            readings, succeeded = (shared, own.get(step["agent"], ".")), step["error"] is not True
+            # A call sent to the background, moved there by the CLI or without a logged result ran apart from
+            # what the log shows, so its status proves nothing.
+            apart = (step["error"] is None or step["input"].get("run_in_background") is True
+                     or KEPT.search(step["result"]) is not None)
+            readings, succeeded = (shared, own.get(step["agent"], ".")), None if apart else not step["error"]
             start = readings[0] if readings[0] == readings[1] else None
             parsed, end, unfollowed = parse(script, start, workspace, succeeded)
             shared, own[step["agent"]] = (
@@ -968,14 +1083,16 @@ def audit(events_path: Path, workspace: Path, baseline_paths, changed_paths, tex
     for path in rules:
         rule_scope = scope(path, texts.get(path, ""))
         row, maybe = opened.get(path) or {"steps": [], "reads": []}, unsure.get(path) or {"steps": [], "reads": []}
-        rule_files.append({"path": path, "scope": rule_scope, "opened": path in opened,
+        rule_files.append({"path": path, "scope": rule_scope,
+                           "opened": True if path in opened else None if maybe["steps"] else False,
                            "first_step": row.get("first_step"), "first_read_step": row.get("first_read_step"),
                            "first_read_turn": row.get("first_read_turn"),
                            "before_first_edit": came_before(row["steps"], edit, opaque, maybe["steps"]),
                            "read_before_first_edit": came_before(row["reads"], edit, opaque, maybe["reads"]),
+                           "unsure_read_steps": [step["step"] for step in maybe["reads"]],
                            "via": sorted(row.get("via", []))})
         governed = [changed_path for changed_path in changed if governs(rule_scope, changed_path)]
-        if path not in opened and governed:
+        if path not in opened and not maybe["steps"] and governed:
             unread.append({"path": path, "changed_paths": governed})
     return {"rule_files": rule_files, "first_edit": first_edit, "changed_paths": changed,
             "unread_governing": unread, "opaque_steps": [step["step"] for step in opaque],
