@@ -108,15 +108,19 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   `$TEMP`, `$TMP`, `/tmp`) pass, but the temp folder itself never does. A temp folder that is a
   root or holds the home folder counts as an ordinary folder. Outside a Git work tree,
   `binary-commit` makes no decision.
-- `binary-commit` judges what the commit takes: what `git add` stages earlier in the call, but not
-  with `-n`, `--refresh` or `-N`, which stage no content, and the work tree with `commit -a` or
-  paths. Where `add -p`, `-i` or `-e`, or `commit -p`, picks between the staged and the work tree
-  version, either counts, and so does either where the call may skip the add: after `&&` or `||`,
-  in a branch, loop, function, substitution or background list, or run by `find` or `xargs`.
+- `binary-commit` judges what the commit takes: what `git add` stages into the commit's index
+  earlier in the call, but not with `-n`, `--refresh` or `-N`, which stage no content, and the work
+  tree with `commit -a` or paths. An add that stages another work tree's files into that index, as
+  `--work-tree` can, is denied. Where `add -p`, `-i` or `-e`, or `commit -p`, picks between the
+  staged and the work tree version, either counts, and so does either where the call may skip the
+  add: after `&&` or `||`, in a branch, loop, function, substitution or background list, or run by
+  `find` or `xargs`.
 - `guard-tamper` also judges what a command reaches below the folders it names: `find -delete`,
-  what `find -exec` or `xargs` runs on what `find` picks, recursive deletes, `rsync --delete`,
-  `del /s`, what `Get-ChildItem` or `Get-Item` pipes to `Remove-Item` and other cmdlets that change
-  items, and `git rm`. `find` tests and depth limits, `-Filter`, `-Include` and `git rm` pathspecs
+  recursive deletes, `rsync --delete`, `del /s`, `git rm`, and what a command does with the files
+  `find`, `Get-ChildItem` or `Get-Item` hand it: through `-exec`, `xargs` or a pipe, past
+  `Where-Object`, as the whole of a `$(…)`, backquoted or parenthesized command, as the variable of
+  a `for`, `while read`, `foreach` or `ForEach-Object` loop, or as `sh -c` arguments.
+  `find` tests and depth limits, `-Filter`, `-Include` and `git rm` pathspecs
   decide which files count. A test the guard can't read, a pathspec read from a file and a Windows
   short name such as `settin~1.jso` count as matching. So
   `find . -name '*.pyc' -delete` passes and `find . -name '*.json' -delete` is denied.
@@ -227,9 +231,12 @@ The guard is best effort. It never gives full protection:
   `cat $(echo .env)`, and `guard-tamper` denies a write to it only when the command names the config
   or a settings file, as in `echo x > "$(echo .claude/settings.json)"`, or runs `hooks`
   followed by a word only the shell knows, as in `hooks $action`. So `cat "$(ls | head -1)"`
-  passes. `guard-tamper` also passes a command given what `find` prints through `$(…)`, `read` or
-  `sh -c` arguments, as in `rm $(find . -name '*.json')`, while it judges `-exec`, `-ok` and `xargs`. `$(git rev-parse --show-toplevel)` counts as the project root when Git reports it from
-  the command's folder; from a nested repository or submodule it stays unknown.
+  passes. `guard-tamper` follows what `find`, `Get-ChildItem` or `Get-Item` hands a command only
+  directly. It passes output kept in a variable or file for later, as in
+  `files=$(find . -name '*.json'); rm $files`, output another command, a function or a process
+  substitution passes on, and items a .NET method such as `$_.Delete()` changes.
+  `$(git rev-parse --show-toplevel)` counts as the project root when Git reports it from the
+  command's folder; from a nested repository or submodule it stays unknown.
 - A folder or variable that a skipped branch, a failed `cd`, a loop pass, a function call or a
   PowerShell block may leave different is unknown, not either value. The guard then denies deletes
   that depend on it, reads of relative paths, which on Windows include paths naming no drive, such

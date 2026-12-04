@@ -1303,6 +1303,7 @@ def test_binary_commit_reads_optional_values_prefixes_and_relative_paths(guard, 
     "bash -c 'false && git add data.bin'; git commit -m x",
     "find . -name none -exec git add data.bin \\;; git commit -m x",
     "echo $(false && git add data.bin); git commit -m x",
+    "git add --no-dry-run --dry-run data.bin && git commit -m x", "git commit -a --no-all -m x",
 ])
 def test_binary_commit_keeps_a_staged_binary_an_add_may_leave(guard, repo, command):
     """A dry run, a refresh, `--ignore-missing` without --dry-run and `-N` stage no content, an interactive add may
@@ -1312,8 +1313,49 @@ def test_binary_commit_keeps_a_staged_binary_an_add_may_leave(guard, repo, comma
     (repo / "data.bin").write_text("small\n", encoding="utf-8")
     assert "data.bin" in denied(guard, repo, bash(command, repo)), command
     for passing in ("git add data.bin && git commit -m x", "git add data.bin; git commit -m x",
-                    "{ git add data.bin; } && git commit -m x", "bash -c 'git add data.bin'; git commit -m x"):
+                    "bash -c 'git add data.bin'; git commit -m x", "git commit --no-all -a -m x"):
         assert guard.decide(bash(passing, repo), repo) is None, passing
+    braced = "{ git add data.bin; } && git commit -m x"
+    assert guard.decide(bash(braced, repo), repo, host="claude") is None  # A POSIX shell runs the group.
+    if os.name == "nt":  # PowerShell reads `{ … }` as a script block, which it never runs, so the add may not run.
+        assert "data.bin" in denied(guard, repo, bash(braced, repo), host="codex")
+
+
+@pytest.mark.parametrize("on, off", [
+    ("--dry-run", "--no-dry-run"), ("-n", "--no-dry"), ("-nv", "--no-dry-run"), ("--refresh", "--no-refresh"),
+    ("-N", "--no-intent-to-add"), ("--intent-to-add", "--no-intent"), ("-u", "--no-update"),
+    ("--ignore-missing", "--no-ignore-missing"),
+])
+def test_binary_commit_reads_add_options_as_git_settles_them(guard, repo, on, off):
+    """Git reads an add's options in order, so the last of an option and its --no- form, short or cut short, wins:
+    turned off, the add stages the new binary; turned on last, it stages none."""
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    assert "big.bin" in denied(guard, repo, bash(f"git add {on} {off} big.bin && git commit -m x", repo))
+    assert guard.decide(bash(f"git add {off} {on} big.bin && git commit -m x", repo), repo) is None
+
+
+def test_binary_commit_reads_adds_into_their_own_index_only(guard, repo):
+    """An add stages into the index of the repository it runs in: one into another index leaves what this commit
+    records as it is, and one staging another work tree's files into this index is denied."""
+    (repo / "data.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "add", "data.bin")
+    (repo / "data.bin").write_text("small\n", encoding="utf-8")
+    other = repo.parent / "b"
+    other.mkdir()
+    git(other, "init", "-q")
+    (other / "data.bin").write_text("small\n", encoding="utf-8")
+    for command in ("git -C ../b add data.bin; git commit -m x", "git -C ../b add data.bin && git commit -m x",
+                    "git --git-dir=../b/.git --work-tree=../b add data.bin; git commit -m x",
+                    "cd ../b && git add data.bin; cd ../repo && git commit -m x"):
+        assert "data.bin" in denied(guard, repo, bash(command, repo)), command
+    assert "another work tree" in denied(guard, repo, bash("git --work-tree=../b add data.bin; git commit -m x", repo))
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))  # A folder the call makes may lie in this repository.
+    assert "binary-commit" in rules_of(denied(guard, repo, bash(
+        "mkdir new && cd new && git add ../big.bin; cd .. && git commit -m x", repo)))
+    for command in ("git -C ../b add data.bin; git add data.bin; git commit -m x",
+                    "git -C ../b add data.bin && git -C ../b commit -m x",
+                    "cd ../b && git add data.bin && git commit -m x"):
+        assert guard.decide(bash(command, repo), repo) is None, command
 
 
 def test_binary_commit_reads_intent_to_add_entries_as_empty(guard, repo):
@@ -1551,7 +1593,8 @@ def traversed(settings):
         "find . -name guardrails.json -delete", "rsync -a --delete empty/ .", "git rm -r -q .", "git rm -q '*.json'",
         "git rm -q ':(glob)**/*.json'", "git rm -q -r --pathspec-from-file=list.txt", 'cmd /c "del /s /q *.json"',
         'cmd /c "del /s /q *.jso"', 'cmd /c "del /s /q .claude"', 'cmd /c "del /s /q settin~1.jso"',
-        "rm -rf .claude", 'find . -name "$X" -delete')),
+        "rm -rf .claude", 'find . -name "$X" -delete', "git rm -r -q --cached --no-cached .",
+        "git rm -q -n --no-dry-run '*.json'")),
     ("PowerShell", "Remove-Item -Recurse -Force .claude"),
     ("PowerShell", "Get-ChildItem -Recurse -Filter *.json | Remove-Item"),
     ("PowerShell", "Get-ChildItem .claude/sett* | Remove-Item"),
@@ -1578,7 +1621,12 @@ def test_guard_tamper_denies_traversals_that_reach_settings(guard, traversed, to
         "find . -name '*.json' -exec cat {} +", "find . -name '*.orig' -exec rm {} \\;",
         "find . -type d -name node_modules -prune -exec rm -rf {} +", "rsync -a --delete empty/ build/",
         "git rm -r -q --cached .", "git rm -q -n '*.json'", "git rm -q '*.pyc'", 'cmd /c "del /s /q *.pyc"',
-        "find . -name '*.json' | head -50", "for f in $(find . -name '*.json'); do echo \"$f\"; done")),
+        "git rm -r -q --no-cached --cached .", "git rm -q --no-dry-run -n '*.json'",
+        "find . -name '*.json' | head -50", "for f in $(find . -name '*.json'); do echo \"$f\"; done",
+        'X=$(mktemp); echo hi > "$X"; find . -name \'*.json\'', 'find . -name \'*.json\'; X=$(mktemp); echo hi > "$X"',
+        'find . -name \'*.json\' | while read -r f; do f=README.md; rm "$f"; done',
+        'find . -name \'*.json\' | while read -r f; do echo "$f"; done; rm "$f"',
+        'find . -name \'*.json\' | while read -r f; do [ -f "$f" ] && printf \'%s\\n\' "$f"; done')),
     ("PowerShell", "Get-ChildItem -Recurse -Filter *.pyc | Remove-Item"),
     ("PowerShell", "Get-ChildItem -Filter *.json | Remove-Item"),
     ("PowerShell", "Get-ChildItem .claude -Filter *.pyc | Remove-Item"),
@@ -1588,6 +1636,54 @@ def test_guard_tamper_denies_traversals_that_reach_settings(guard, traversed, to
 def test_guard_tamper_passes_traversals_that_skip_settings(guard, traversed, tool, command):
     payload = event(tool, {"command": command}, traversed)
     assert guard.decide(payload, traversed, host="claude") is None, command
+
+
+LISTED_DELETES = [  # Each hands rm or Remove-Item what find or Get-ChildItem picks with PATTERN.
+    *(("Bash", command) for command in (
+        "rm $(find . -name 'PATTERN')", "rm -f `find . -name 'PATTERN'`", 'rm "$(find . -name \'PATTERN\')"',
+        "for f in $(find . -name 'PATTERN'); do rm \"$f\"; done",
+        "find . -name 'PATTERN' | while read -r f; do rm \"$f\"; done",
+        "find . -name 'PATTERN' -print0 | while IFS= read -r -d '' f; do rm -- \"$f\"; done",
+        "find . -name 'PATTERN' | while read; do rm \"$REPLY\"; done",
+        "find . -name 'PATTERN' -exec sh -c 'rm \"$1\"' sh {} \\;",
+        "find . -name 'PATTERN' -exec bash -c 'rm \"$@\"' bash {} +",
+        "find . -name 'PATTERN' -exec sh -c 'for f; do rm \"$f\"; done' sh {} +",
+        "find . -name 'PATTERN' -exec sh -c 'rm \"$0\"' {} \\;",
+        "find . -name 'PATTERN' | xargs sh -c 'rm \"$@\"' sh")),
+    *(("PowerShell", command) for command in (
+        "Remove-Item (Get-ChildItem -Recurse -Filter PATTERN)", "Remove-Item @(gci -Recurse -Filter PATTERN)",
+        "Get-ChildItem -Recurse -Filter PATTERN | ForEach-Object { Remove-Item $_ }",
+        "Get-ChildItem -Recurse -Filter PATTERN | ForEach-Object { Remove-Item $PSItem }",
+        "Get-ChildItem -Recurse -Filter PATTERN | % { Remove-Item -LiteralPath $_.FullName -Force }",
+        "foreach ($f in Get-ChildItem -Recurse -Filter PATTERN) { Remove-Item $f }",
+        "Get-ChildItem -Recurse -Filter PATTERN | Where-Object { $_.Length -gt 0 } | Remove-Item",
+        "Get-ChildItem -Recurse -Filter PATTERN | ForEach-Object { $_ | Remove-Item }")),
+]
+
+
+@pytest.mark.parametrize("tool, command", LISTED_DELETES)
+def test_guard_tamper_judges_what_a_lister_hands_a_delete(guard, traversed, tool, command):
+    """What find or Get-ChildItem picks, as the whole of a command substitution, a loop variable a pipe from it
+    sets, or the parameters of `sh -c` that find or xargs runs, reaches what its tests and filters allow."""
+    reaching = event(tool, {"command": command.replace("PATTERN", "*.json")}, traversed)
+    assert "guard-tamper" in rules_of(denied(guard, traversed, reaching, host="claude")), command
+    skipping = event(tool, {"command": command.replace("PATTERN", "*.pyc")}, traversed)
+    assert guard.decide(skipping, traversed, host="claude") is None, command
+
+
+@pytest.mark.parametrize("tool, command", [
+    ("Bash", "rm -rf $(find ~ -name '*.tmp')"),
+    ("Bash", "find ~ -name '*.tmp' | while read -r f; do rm -rf \"$f\"; done"),
+    ("Bash", "find ~ -name '*.tmp' -exec sh -c 'rm -rf \"$1\"' sh {} \\;"),
+    ("PowerShell", "Remove-Item -Recurse -Force (Get-ChildItem ~ -Filter *.tmp)"),
+    ("PowerShell", "Get-ChildItem ~ -Filter *.tmp | ForEach-Object { Remove-Item -Recurse -Force $_ }"),
+    ("PowerShell", "Get-ChildItem ~ -Filter *.tmp | Where-Object { $_.Length -gt 0 } | Remove-Item -Recurse -Force"),
+])
+def test_delete_rule_reads_what_a_lister_hands_a_delete(guard, tree, tool, command):
+    """A delete given what find or Get-ChildItem finds reaches below the folders it searches."""
+    assert "the home folder" in denied(guard, tree, event(tool, {"command": command}, tree)), command
+    local = command.replace("~", ".")
+    assert guard.decide(event(tool, {"command": local}, tree), tree) is None, local
 
 
 def test_guard_reads_a_config_and_settings_with_a_byte_order_mark(guard, settings):
@@ -1606,7 +1702,8 @@ def test_guard_reads_a_config_and_settings_with_a_byte_order_mark(guard, setting
 def test_guard_tamper_denies_git_discards_of_changed_settings(guard, settings):
     (settings / ".claude/settings.json").write_text('{"permissions": {"allow": ["x"]}}\n', encoding="utf-8")
     for command in ("git stash", "git stash push -m wip", "git reset --hard", "git checkout -f main", "git restore .",
-                    "git switch --discard-changes main", "git checkout ."):
+                    "git switch --discard-changes main", "git checkout .",
+                    "git checkout --orphan x --no-orphan -f main"):
         assert "would discard uncommitted changes" in tamper_line(denied(guard, settings, bash(command, settings))), command
     # Naming a settings file outside the readers' list is denied whatever Git would do.
     assert "naming .claude/settings.json" in tamper_line(denied(guard, settings, bash(
@@ -1615,9 +1712,10 @@ def test_guard_tamper_denies_git_discards_of_changed_settings(guard, settings):
         assert guard.decide(bash(command, settings), settings) is None, command
     git(settings, "checkout", "--", ".claude/settings.json")
     (settings / ".claude/settings.local.json").write_text("{}\n", encoding="utf-8")
-    for command in ("git clean -fdx", "git stash -u"):
+    for command in ("git clean -fdx", "git stash -u", "git clean -fdx -n --no-dry-run"):
         assert "settings.local.json" in tamper_line(denied(guard, settings, bash(command, settings))), command
-    assert guard.decide(bash("git clean -fd -n", settings), settings) is None
+    for command in ("git clean -fd -n", "git clean -fdx --no-dry-run -n"):
+        assert guard.decide(bash(command, settings), settings) is None, command
 
 
 def test_guard_tamper_reads_commit_messages_as_text(guard, settings):

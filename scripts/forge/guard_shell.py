@@ -18,7 +18,7 @@ import shlex
 from collections.abc import Collection, Generator, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from itertools import islice, takewhile
+from itertools import dropwhile, islice, takewhile
 from typing import Any, ClassVar
 
 NESTING_LIMIT = 8
@@ -35,6 +35,11 @@ _SETTERS = {"read": (), "unset": (), "mapfile": ("MAPFILE",), "readarray": ("MAP
 _DEFAULTING = re.compile(r"\$\{([A-Za-z_]\w*)(::?=|=)")  # `${NAME=…}`, `${NAME:=…}` and zsh's `${NAME::=…}`.
 _CASE_ENDS = (";;", ";&", ";;&")  # `;&` runs the next branch too; `;;&` tests its pattern.
 _SCOPE_WORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "{", "}"})
+_CHILD_LISTERS = frozenset({"get-childitem", "gci", "dir"})  # Get-ChildItem's names; on Windows `ls` too.
+_PASSERS = frozenset({"where-object", "where", "?", "sort-object"})  # Cmdlets handing on the items they get, or some.
+_FOREACH = frozenset({"foreach-object", "%", "foreach"})
+_PARAMETER = re.compile(r"\$(?:([0-9@*])|\{([0-9@*])\})")  # A positional parameter, `$@` or `$*`.
+_ITEM_PATH = re.compile(r"\.(?:FullName|PSPath)", re.IGNORECASE)  # The properties holding an item's path.
 GIT_ENVIRONMENT = re.compile(  # Variables that move Git to another repository or configuration.
     r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|NAMESPACE|CEILING_DIRECTORIES|OBJECT_DIRECTORY"
     r"|ALTERNATE_OBJECT_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|CONFIG\w*)|HOME|XDG_CONFIG_HOME", re.IGNORECASE)
@@ -584,9 +589,10 @@ class _Pwsh(_Parser):
                     if not target.parts:
                         raise _ParseError(f"{match.group()} has no target")
                     command.redirects.append((match.group().lstrip("123456*"), target))
-            elif char in "({":
+            elif char in "({":  # A parenthesis' output fills the argument; a script block is a value.
                 self.pos += 1
-                command.words.append(Word([("block", self._nested(")" if char == "(" else "}"))], listed=listed))
+                command.words.append(Word([("sub", self._nested(")")) if char == "(" else ("block", self._nested("}"))],
+                                          listed=listed))
                 listed = False
             elif char in ")}":
                 raise _ParseError(f"unbalanced {char}")
@@ -613,9 +619,9 @@ class _Pwsh(_Parser):
                 return Word([("lit", body)])
             _Pwsh(body, self.depth)._double(parts, heredoc=True)  # A double-quoted here-string expands.
             return Word(_merged(parts))
-        if text.startswith(("@(", "@{"), self.pos):
+        if text.startswith(("@(", "@{"), self.pos):  # An array's elements are its script's output; a hash is a value.
             self.pos += 2
-            return Word([("block", self._nested(")" if text[self.pos - 1] == "(" else "}"))])
+            return Word([("sub", self._nested(")")) if text[self.pos - 1] == "(" else ("block", self._nested("}"))])
         if match := re.compile(r"@\w+").match(text, self.pos):
             self.pos = match.end()
             return Word([("dyn", match.group())])  # Splatting: arguments only running it knows.
@@ -1138,6 +1144,30 @@ def _set_names(shell: Shell) -> list[str]:
     return [text for text in texts if _NAME.fullmatch(text)] + list(_SETTERS[name])
 
 
+def _piped_read(pipeline: list) -> str | None:
+    """The variable `… | while read NAME` sets to each line the command before it prints: NAME, or REPLY without
+    one. None for any other pipeline, or a read that splits the line or reads elsewhere."""
+    if not isinstance(pipeline, Pipeline) or len(pipeline) < 2 or pipeline.keywords[-1:] != ("while",):
+        return None
+    command = pipeline[-1]
+    if not isinstance(command, Command) or command.redirects or command.stdin:
+        return None
+    texts = [word.plain() for word in dropwhile(_assignment, command.words)]
+    if texts[:1] != ["read"] or None in texts:
+        return None
+    names, index = [], 1
+    while index < len(texts):
+        text = texts[index] or ""
+        if re.fullmatch(r"-[rse]*d", text):  # -d takes the delimiter that ends a line.
+            index += 1
+        elif not re.fullmatch(r"-[rse]+", text):
+            if text.startswith("-"):
+                return None  # Such as -u, which reads another file, or -a and -n, which split the line.
+            names.append(text)
+        index += 1
+    return None if len(names) > 1 or not all(map(_NAME.fullmatch, names)) else names[0] if names else "REPLY"
+
+
 def _program(text: str) -> str:
     """A command word as the program it runs: its basename in lowercase, without `.exe`, zsh's `=` prefix, npx's
     `@version` or Homebrew's g prefix of a GNU tool."""
@@ -1322,6 +1352,7 @@ class ShellReader:
                 if self.nt else self.env.get("HOME") or os.path.expanduser("~"))
         self.home = self.resolve(home, None, follow=True) if home else None
         self._temps: list[str] | None = None
+        self._fed: dict[str, Shell] = {}  # The value standing for each item a lister hands a loop: see `_sentinel`.
 
     @property
     def shell_call(self) -> bool:
@@ -1399,13 +1430,16 @@ class ShellReader:
         found: list[Target] = []
         for value in values:
             if value.feed is not None:
-                found.extend(self.find_targets(value.feed)[1] if value.feed.program == "find"
-                             else [Target(None, "piped input")])
+                found.extend(self.items(value.feed))
             elif value.pattern is None:
                 found.append(self._target(value.text, cwd, follow))
             else:
                 found.extend(self._globbed(value, cwd, follow))
         return found
+
+    def items(self, feed: Shell) -> list[Target]:
+        """What the input or output of `feed` stands for: what a find visits, or input the guard cannot resolve."""
+        return self.find_targets(feed)[1] if feed.program == "find" else [Target(None, "piped input")]
 
     def _target(self, text: str, cwd: str | None, follow: bool) -> Target:
         path = self.resolve(text, cwd, follow=follow)
@@ -1479,6 +1513,82 @@ class ShellReader:
                    else not fnmatch.fnmatchcase(*((name.lower(), value.lower()) if test == "-iname" else (name, value)))
                    for test, value in named)
 
+    # Files a lister hands on.
+
+    def lists_children(self, shell: Shell) -> bool:
+        """Whether a PowerShell command is Get-ChildItem, by a name or alias."""
+        return shell.dialect == "pwsh" and (shell.program in _CHILD_LISTERS or (self.nt and shell.program == "ls"))
+
+    def lister(self, shell: Shell) -> bool:
+        """Whether a command hands on the files it finds, each a line or item: find, Get-ChildItem or Get-Item.
+        PowerShell on Windows runs find.exe, which searches text."""
+        if shell.program == "find":
+            return not (self.nt and shell.dialect == "pwsh")
+        return self.lists_children(shell) or (shell.dialect == "pwsh" and shell.program in ("get-item", "gi"))
+
+    @staticmethod
+    def items_source(feed: Shell | None) -> Shell | None:
+        """The command whose items a PowerShell pipeline hands on, past Where-Object and Sort-Object."""
+        while feed is not None and feed.feed is not None and feed.dialect == "pwsh" and feed.program in _PASSERS:
+            feed = feed.feed
+        return feed
+
+    def _sentinel(self, feed: Shell) -> str:
+        """The value of a variable a loop or `sh -c` sets to each file `feed` lists in turn. No shell value holds a
+        NUL, and every reader of variables but `_handed` takes it as unknown."""
+        text = next((text for text, shell in self._fed.items() if shell is feed), f"\0{len(self._fed)}\0")
+        self._fed[text] = feed
+        return text
+
+    def _plain(self, found: list[str] | None) -> list[str] | None:
+        """A variable's values; None while it stands for the files a lister finds."""
+        return None if found is None or any(text in self._fed for text in found) else found
+
+    def _handed(self, word: Word, state: _State, dialect: str) -> list[Value] | None:
+        """The files a lister finds, for a word that is all of its output: a whole `$(find …)`, backquoted find or
+        PowerShell `(Get-ChildItem …)`, or a variable a loop or `sh -c` sets to each of them in turn, or such an
+        item's FullName or PSPath. None for any other word."""
+        parts = word.parts
+        if len(parts) == 1 and parts[0][0] in ("sub", "usub"):
+            script = parts[0][1]
+            if len(script) == 1 and len(script[0]) == 1 and isinstance(script[0][0], Command):
+                shell = self.expand(script[0][0], state.copy(), None)
+                if shell is not None and self.lister(shell):
+                    return [Value("{}", feed=shell)]
+            return None
+        key = None
+        if dialect == "posix" and len(parts) == 1 and parts[0][0] in ("var", "uvar"):
+            key = parts[0][1]
+        elif dialect == "posix" and len(parts) == 1 and parts[0][0] == "dyn":
+            key = (match[1] or match[2]) if (match := _PARAMETER.fullmatch(parts[0][1])) else None
+        elif dialect == "pwsh" and parts and parts[0][0] == "var" and (
+                len(parts) == 1 or (len(parts) == 2 and parts[1][0] == "raw" and _ITEM_PATH.fullmatch(parts[1][1]))):
+            lowered = parts[0][1].lower()
+            key = None if lowered.startswith("env:") else "pwsh:" + lowered.split(":", 1)[-1]
+        found = state.variables.get(key) if key else None
+        return [Value("{}", feed=self._fed[found[0]])] if found and len(found) == 1 and found[0] in self._fed else None
+
+    def _each_item(self, command: Command, feed: Shell | None, state: _State) -> dict[str, list[str]]:
+        """The variables a PowerShell command's script blocks see set to each file a lister finds: ForEach-Object's
+        `$_` and `$PSItem` after a lister, and the variable of `foreach ($NAME in …)` over a lister."""
+        name = (command.words[0].plain() or "").lower() if command.dialect == "pwsh" and command.words else ""
+        if name not in _FOREACH:
+            return {}
+        if (source := self.items_source(feed)) is not None:
+            return dict.fromkeys(("pwsh:_", "pwsh:psitem"), [self._sentinel(source)]) if self.lister(source) else {}
+        header = command.words[1].parts if name == "foreach" and len(command.words) == 3 else []
+        script = header[0][1] if len(header) == 1 and header[0][0] == "sub" else []
+        words = script[0][0].words if len(script) == 1 and len(script[0]) == 1 and isinstance(
+            script[0][0], Command) else []
+        if (len(words) < 3 or (words[1].plain() or "").lower() != "in" or len(words[0].parts) != 1
+                or words[0].parts[0][0] != "var" or ":" in words[0].parts[0][1]):
+            return {}
+        listed = self._handed(words[2], state, "pwsh") if len(words) == 3 else None
+        shell = listed[0].feed if listed else self.expand(Command(words[2:], [], "pwsh"), state.copy(), None)
+        if shell is None or not self.lister(shell):
+            return {}
+        return {"pwsh:" + words[0].parts[0][1].lower(): [self._sentinel(shell)]}
+
     # Shell commands.
 
     @cached_property
@@ -1524,6 +1634,8 @@ class ShellReader:
                 current, closed = scopes.enter(keyword, current, (index, position))
                 if closed is not None and closed.kind == "loop":
                     current = yield from self._repeat(script, closed, current, depth)
+                    for name in filter(None, map(_piped_read, _slice(script, closed.start, closed.body))):
+                        current.variables[name] = None  # A pipeline's loop ran in a subshell, or read failed.
                 elif closed is not None:
                     current.functions[f"posix {closed.name}"] = (_slice(script, closed.start, closed.stop),)
             if (function := scopes.unopened()) is not None:  # `name() ( … )`: a subshell is its body.
@@ -1607,13 +1719,18 @@ class ShellReader:
                 yield from self.walk(item.body, member.copy(), depth + 1)
                 feed = None
                 continue
+            each = self._each_item(item, feed, member)
             for nested in item.scripts():
                 inner = member.copy()
+                inner.variables.update(each)
                 yield from _unsure(self.walk(nested, inner, depth + 1))
                 if item.dialect == "pwsh":  # Its blocks and subexpressions run in this scope, when they run at all.
                     member.adopt(member.join(inner))
             if (function := _pwsh_function(item)) is not None:
                 member.functions[f"pwsh {function[0]}"] = (function[1],)
+            # A lone `$_` or `(Get-ChildItem …)` hands its items down the pipe; read it before the command runs.
+            lone = item.dialect == "pwsh" and len(item.words) == 1
+            handed = self._handed(item.words[0], member, "pwsh") if lone else None
             if (shell := self.expand(item, member, feed)) is None:
                 continue
             yield shell
@@ -1623,9 +1740,11 @@ class ShellReader:
                 yield from self._call(shell, member, depth)
             if member.opaque:  # Any command may be a function code the guard did not read defined.
                 member.obscure()
-            feed = shell
+            feed = handed[0].feed if handed else shell
         if member is not state:
             state.adopt(state.join(member))
+        if (name := _piped_read(pipeline)) and feed is not None and feed.feed is not None and self.lister(feed.feed):
+            state.variables[name] = [self._sentinel(feed.feed)]  # Each line the lister prints, in the loop's body.
 
     def expand(self, command: Command, state: _State, feed: Shell | None) -> Shell | None:
         """The command with its words expanded; assignments alone change `state` and run nothing."""
@@ -1669,7 +1788,8 @@ class ShellReader:
         heads: list[str | None] = []
         listed: set[int] = set()
         for word in words:
-            fields = self.fields(word, state, command.dialect)
+            items = self._handed(word, state, command.dialect) if argv else None  # An argument, not the name.
+            fields = [items] if items else self.fields(word, state, command.dialect)
             head = self._head(word, state, command.dialect) if None in fields else None
             if word.listed and fields:
                 listed.add(len(argv))
@@ -1803,6 +1923,9 @@ class ShellReader:
         return [(head + text, glob.escape(head) + text, wild(text))]
 
     def variable(self, name: str, state: _State, dialect: str) -> list[str] | None:
+        return self._plain(self._variable(name, state, dialect))
+
+    def _variable(self, name: str, state: _State, dialect: str) -> list[str] | None:
         if dialect == "pwsh":
             lowered = name.lower()
             if lowered.startswith("env:"):
@@ -1833,7 +1956,7 @@ class ShellReader:
     def _home(self, state: _State) -> str | None:
         """The folder `~` names: HOME as the command set it, or as the guard found it."""
         if "HOME" in state.variables:
-            found = state.variables["HOME"]
+            found = self._plain(state.variables["HOME"])
             return found[0] if found and len(found) == 1 else None
         return None if state.opaque else self.home
 
@@ -1841,7 +1964,8 @@ class ShellReader:
         """The value a shell passes on for a variable it exports: as it set it, in whichever dialect, or as it got
         it."""
         wanted = {name.lower(), "env:" + name.lower()} if self.nt else {name, "env:" + name.lower()}
-        found = [value for key, value in state.variables.items() if (key.lower() if self.nt else key) in wanted]
+        found = [self._plain(value) for key, value in state.variables.items()
+                 if (key.lower() if self.nt else key) in wanted]
         if found:
             return found[0] if all(value == found[0] for value in found) else None
         value = None if state.opaque else self.env.get(name.upper() if self.nt else name)
@@ -1947,12 +2071,20 @@ class ShellReader:
                 and os.path.isfile(self.path.join(self.path.dirname(folder), "pyvenv.cfg")))
 
     def _loop_values(self, shell: Shell, state: _State) -> list[str] | None:
+        """The values `for NAME in …` steps through; `for NAME` alone steps through "$@". A lister's output alone
+        sets NAME to each file it finds."""
+        if len(shell.argv) == 2:
+            found = state.variables.get("@")
+            return found if found and found[0] in self._fed else None
         if shell.text(2) != "in":
             return None
+        listed = shell.argv[3] if len(shell.argv) == 4 else None
+        if listed and (feed := listed[0].feed) is not None and all(value.feed is feed for value in listed):
+            return [self._sentinel(feed)] if self.lister(feed) else None
         values: list[str] = []
         for index in range(3, len(shell.argv)):
             found = shell.argv[index]
-            if found is None:
+            if found is None or any(value.feed is not None for value in found):
                 return None
             for value in found:
                 if value.pattern and state.cwd:
@@ -1996,7 +2128,7 @@ class ShellReader:
         if text.startswith("/") or text in (".", "..") or text.startswith(("./", "../")):
             return False
         for name in ("CDPATH", "cdpath"):
-            found = (state.variables[name] if name in state.variables else None if state.opaque
+            found = (self._plain(state.variables[name]) if name in state.variables else None if state.opaque
                      else [self.env.get(name.upper() if self.nt else name) or ""])
             if found is None or any(found):
                 return True
@@ -2065,9 +2197,10 @@ class ShellReader:
 
     def _child(self, shell: Shell, state: _State, dialect: str) -> _State:
         """A new shell's state: the folder `shell` runs in and the variables the caller exports, with the values
-        it gave them, and the functions `export -f` passes, which only bash surely reads. A value a prefix or
-        wrapper sets stays unknown; after `env -i`, sudo or code the guard did not read, so does any variable the
-        command sets no value to, and when bash first runs the file BASH_ENV names, everything."""
+        it gave them, the functions `export -f` passes, which only bash surely reads, and the parameters that
+        stand for the files a lister finds. A value a prefix or wrapper sets stays unknown; after `env -i`, sudo or
+        code the guard did not read, so does any variable the command sets no value to, and when bash first runs
+        the file BASH_ENV names, everything."""
         child = _State(shell.cwd, exported=set(shell.environment))
         for name in shell.environment - {"*"}:
             if name.startswith("function "):
@@ -2077,6 +2210,8 @@ class ShellReader:
             value = None if name in shell.prefixed else self._exported(name, state)
             child.variables[name if dialect == "posix" else "env:" + name.lower()] = value
         child.opaque = "*" in shell.environment
+        if shell.program in self.SHELLS:
+            child.variables.update(self._positional(shell))
         found = child.variables.get("BASH_ENV", [self.env.get("BASH_ENV") or ""])
         if shell.program == "bash" and (child.opaque or found is None or any(found)):
             child.obscure()
@@ -2149,23 +2284,31 @@ class ShellReader:
         return [Shell(argv, [], cwd, shell.dialect, shell.feed, environment=frozenset(environment),
                       prefixed=shell.prefixed | (environment - shell.environment))] if argv else []
 
+    def _positional(self, shell: Shell) -> dict[str, list[str]]:
+        """The parameters `sh -c SCRIPT NAME ARG…` sets to each file a lister finds: `$0` for NAME, `$1` on for
+        the arguments, one for each that find -exec or xargs fills with them, and when that one comes last, since
+        `+` and xargs hand on several, every later one and `$@` and `$*` once they hold only such files."""
+        found = _shell_operands(shell)
+        if found is None or not found[1]:
+            return {}
+        arguments = shell.argv[found[0] + 1:]  # $0 and on, after the script.
+        bound: dict[str, list[str]] = {}
+        for number, values in enumerate(arguments[:10]):
+            feed = values[0].feed if values and len(values) == 1 else None
+            if feed is not None and self.lister(feed):
+                last = number == len(arguments) - 1
+                names = [*map(str, range(number, 10 if last else number + 1)), *(("@", "*") if last and number < 2
+                                                                                   else ())]
+                bound.update(dict.fromkeys(names, [self._sentinel(feed)]))
+        return bound
+
     @staticmethod
     def _shell_script(shell: Shell) -> str | None:
         """The text `sh -c` runs, its first operand whatever options come between, or the script a shell reads
         from stdin: a here-document, or `cat` of one or `echo` of known words piped into it."""
-        index, command = 1, False
-        while index < len(shell.argv):
-            text = shell.text(index)
-            if text is None:
-                return None
-            if text == "--":
-                index += 1
-                break
-            if not text.startswith(("-", "+")) or text in ("-", "+"):
-                break
-            letters = "" if text.startswith("--") else text[1:]
-            command |= text.startswith("-") and "c" in letters
-            index += 2 if text in ("--rcfile", "--init-file") else 1 + sum(letter in "oO" for letter in letters)
+        if (found := _shell_operands(shell)) is None:
+            return None
+        index, command = found
         if command:
             return shell.text(index)
         if index < len(shell.argv):
@@ -2250,6 +2393,24 @@ def find_parts(shell: Shell) -> tuple[bool, list[list[Value] | None], int]:
         starts.append(shell.argv[index])
         index += 1
     return follow, starts, index
+
+
+def _shell_operands(shell: Shell) -> tuple[int, bool] | None:
+    """Where a shell's operands start, after its options, and whether `-c` makes the first one the script it runs;
+    None when an option is a value only the shell knows."""
+    index, command = 1, False
+    while index < len(shell.argv):
+        text = shell.text(index)
+        if text is None:
+            return None
+        if text == "--":
+            return index + 1, command
+        if not text.startswith(("-", "+")) or text in ("-", "+"):
+            break
+        letters = "" if text.startswith("--") else text[1:]
+        command |= text.startswith("-") and "c" in letters
+        index += 2 if text in ("--rcfile", "--init-file") else 1 + sum(letter in "oO" for letter in letters)
+    return index, command
 
 
 def _list_end(script: list, index: int) -> str | None:

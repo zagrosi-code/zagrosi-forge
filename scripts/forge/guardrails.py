@@ -19,7 +19,7 @@ import stat
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import cached_property
@@ -326,6 +326,9 @@ class _Context(ShellReader):
         self.inodes: dict[str, set[tuple[int, int]]] = {}
         self.identities: dict[str, tuple[frozenset[str], tuple[int, int] | None]] = {}
 
+    def items(self, feed: Shell) -> list[Target]:
+        return _piped_items(self, feed)
+
     def findings(self) -> list[Finding]:
         """Each enabled rule's findings, once each; a disabled rule is never checked. While every finding of a rule
         can be allowed, its hint names the entries all of them need."""
@@ -527,6 +530,32 @@ _GIT_COMMANDS = frozenset(
     "verify-commit version whatchanged worktree write-tree".split())
 
 
+def _negatable(*names: str) -> tuple[str, ...]:
+    """Long options with the other form Git reads for each: `--no-NAME` for NAME, and NAME for `--no-NAME`."""
+    return tuple(dict.fromkeys(form for name in names for form in (
+        name, f"--{name[5:]}" if name.startswith("--no-") else f"--no-{name[2:]}")))
+
+
+def _settled(pairs: Iterable[tuple[str | None, list[Value] | None]], aliases: Mapping[str, str] | None = None
+             ) -> dict[str, list[Value] | None]:
+    """Options as Git leaves them once it has read them all in order: a short option or another spelling counts as
+    the long name `aliases` gives it, `--no-NAME` unsets NAME, and the last of each wins. Each option left set maps
+    to its value, None for a flag."""
+    aliases = aliases or {}
+    settled: dict[str, list[Value] | None] = {}
+    for option, values in pairs:
+        if option is None:
+            continue
+        name, on = aliases.get(option, option), True
+        while name.startswith("--no-"):
+            name, on = aliases.get(f"--{name[5:]}", f"--{name[5:]}"), not on
+        if on:
+            settled[name] = values
+        else:
+            settled.pop(name, None)
+    return settled
+
+
 def _quoted(path: str) -> str:
     return f'"{path}"'
 
@@ -649,8 +678,8 @@ def _deleted(context: _Context, shell: Shell) -> list[Target]:
     pwsh = (shell.dialect == "pwsh" and not native) or name in ("remove-item", "ri")
     if name in _DELETERS and not (name == "rmdir" and native):
         forced, maybe, operands = _delete_operands(context, shell, name, pwsh)
-        if pwsh and forced and not operands and shell.feed is not None:
-            return _piped_items(context, shell.feed)  # Remove-Item deletes what its pipeline hands it.
+        if pwsh and forced and not operands and (source := context.items_source(shell.feed)) is not None:
+            return _piped_items(context, source)  # Remove-Item deletes what its pipeline hands it.
     elif name is None and shell.argv:
         forced, _, operands = _delete_operands(context, shell, None, pwsh)  # An unknown command with delete flags.
         maybe = False
@@ -665,14 +694,18 @@ def _deleted(context: _Context, shell: Shell) -> list[Target]:
 
 
 def _piped_items(context: _Context, feed: Shell) -> list[Target]:
-    """What a pipeline hands Remove-Item: the items Get-Item names, or those Get-ChildItem lists, which stand for
-    their folder as a lone `*` does unless a filter picks among them; anything else is input the guard cannot
-    resolve."""
+    """What a lister hands on, through a pipe or as the output that fills a word: what find visits, the items
+    Get-Item names, or those Get-ChildItem lists, which stand for their folder as a lone `*` does unless a filter
+    picks among them; anything else is input the guard cannot resolve."""
     name = feed.program
+    if not context.lister(feed):
+        return [Target(None, "piped input")]
+    if name == "find":
+        return context.find_targets(feed)[1]
     if name in ("get-item", "gi"):
         paths = _pwsh_sources(context, feed, _GET_ITEM, _GET_ITEM_VALUES, first=True)
         return [target for values in paths for target in context.targets(values, feed.cwd)]
-    if _lists_children(context, feed):
+    if context.lists_children(feed):
         named, _ = _pwsh_arguments(context, feed, _GET_CHILD_ITEM, _GET_CHILD_ITEM_VALUES)
         if "name" not in named:  # -Name hands over names relative to the folder it lists.
             filtered = any(key in named for key in _CHILD_FILTERS)
@@ -791,34 +824,27 @@ _PUSH_OPTIONS = ("--all", "--branches", "--mirror", "--tags", "--follow-tags", "
                  "--force", "--force-with-lease", "--force-if-includes", "--prune", "--repo", "--set-upstream",
                  "--thin", "--quiet", "--verbose", "--progress", "--receive-pack", "--exec", "--push-option",
                  "--signed", "--atomic", "--recurse-submodules", "--verify", "--ipv4", "--ipv6", "--stdin", "--remote")
-_PUSH_NAMES = (*_PUSH_OPTIONS, *(f"--no-{name[2:]}" for name in _PUSH_OPTIONS))
-_PUSH_SHORT = {"-n": "dry-run", "-f": "force", "-d": "delete", "-u": "set-upstream", "-q": "quiet", "-v": "verbose"}
+_PUSH_NAMES = _negatable(*_PUSH_OPTIONS)
+_PUSH_ALIASES = {"-n": "--dry-run", "-f": "--force", "-d": "--delete", "-u": "--set-upstream", "-q": "--quiet",
+                 "-v": "--verbose"}
 _TRUE = frozenset({"", "true", "yes", "on", "1"})
 
 
 def _push(context: _Context, call: _GitCall) -> _Push | None:
     """The destination and branches of a `git push` or `git send-pack`; None for a dry run."""
-    flags: dict[str, bool] = {}  # Each option as the last of it and its --no- form leaves it.
-    repository: str | None = None
-    explicit = False
-    operands: list[str | None] = []
-    for option, values in option_pairs(call.args, short="o", long=frozenset(
-            {"--repo", "--push-option", "--receive-pack", "--exec"}), names=_PUSH_NAMES):
-        text = values[0].text if values and len(values) == 1 and values[0].feed is None else None
-        if option is None:
-            operands.append(text)
-        elif option == "--repo":
-            repository, explicit = text, True
-        elif option in _PUSH_SHORT or option.startswith("--"):
-            name = _PUSH_SHORT.get(option, option[2:])
-            flags[name.removeprefix("no-")] = not name.startswith("no-")
-    if flags.get("dry-run"):
+    pairs = list(option_pairs(call.args, short="o", long=frozenset(
+        {"--repo", "--push-option", "--receive-pack", "--exec"}), names=_PUSH_NAMES))
+    options = _settled(pairs, _PUSH_ALIASES)
+    if "--dry-run" in options:
         return None
+    operands = [_single(values) for option, values in pairs if option is None]
+    explicit = "--repo" in options
+    repository = _single(options["--repo"]) if explicit else None
     send = call.command == "send-pack"  # Its first operand is the destination; it reads no remote settings.
-    force = any(flags.get(name) for name in ("force", "force-with-lease", "mirror", "prune"))
-    deletes = flags.get("delete", False)
-    every = any(flags.get(name) for name in ("all", "branches", "mirror", "stdin"))
-    tags = flags.get("tags", False)  # It pushes tags alone unless refspecs name more.
+    force = bool(options.keys() & {"--force", "--force-with-lease", "--mirror", "--prune"})
+    deletes = "--delete" in options
+    every = bool(options.keys() & {"--all", "--branches", "--mirror", "--stdin"})
+    tags = "--tags" in options  # It pushes tags alone unless refspecs name more.
     if operands:
         repository, explicit = operands[0], True
     push = _Push()
@@ -1284,6 +1310,8 @@ def _secret_rule(context: _Context) -> Iterator[Finding]:
                 for value in values or []:
                     if value.feed is not None and value.feed.program == "find":
                         patterns.extend(_find_patterns(value.feed))  # What find -exec or xargs reads.
+                    elif value.feed is not None:
+                        unknown = True  # Items a cmdlet hands on, which only words naming them may show.
                 for target in context.targets(values, shell.cwd):
                     if target.path is not None:
                         reads.append(target.path)
@@ -1339,15 +1367,19 @@ def _names_secrets(pattern: str) -> bool:
 _MEDIA = re.compile(r".+\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|heif|avif|mov|mp4|m4v|webm|mkv|avi)", re.IGNORECASE)
 _COMMIT_VALUES = frozenset({"--message", "--file", "--reuse-message", "--reedit-message", "--fixup", "--squash",
                             "--author", "--date", "--template", "--cleanup", "--trailer", "--pathspec-from-file"})
-_COMMIT_NAMES = (*_COMMIT_VALUES, "--all", "--include", "--only", "--dry-run", "--no-dry-run", "--patch",
-                 "--interactive", "--amend", "--no-amend", "--edit", "--no-edit", "--signoff", "--no-signoff",
-                 "--verify", "--no-verify", "--allow-empty", "--allow-empty-message", "--reset-author", "--short",
-                 "--branch", "--porcelain", "--long", "--null", "--untracked-files", "--verbose", "--quiet", "--status",
-                 "--no-status", "--gpg-sign", "--no-gpg-sign", "--no-post-rewrite", "--pathspec-file-nul")
-_ADD_NAMES = ("--all", "--no-all", "--update", "--force", "--dry-run", "--chmod", "--pathspec-from-file",
-              "--pathspec-file-nul", "--intent-to-add", "--refresh", "--ignore-errors", "--ignore-missing",
-              "--ignore-removal", "--no-ignore-removal", "--renormalize", "--sparse", "--verbose", "--patch",
-              "--interactive", "--edit", "--no-warn-embedded-repo")
+_COMMIT_NAMES = _negatable(*_COMMIT_VALUES, "--all", "--include", "--only", "--dry-run", "--patch", "--interactive",
+                           "--amend", "--edit", "--signoff", "--verify", "--allow-empty", "--allow-empty-message",
+                           "--reset-author", "--short", "--branch", "--porcelain", "--long", "--null",
+                           "--untracked-files", "--verbose", "--quiet", "--status", "--gpg-sign", "--post-rewrite",
+                           "--pathspec-file-nul")
+_COMMIT_ALIASES = {"-a": "--all", "-i": "--include", "-o": "--only", "-p": "--patch"}
+_ADD_NAMES = _negatable("--all", "--update", "--force", "--dry-run", "--chmod", "--pathspec-from-file",
+                        "--pathspec-file-nul", "--intent-to-add", "--refresh", "--ignore-errors", "--ignore-missing",
+                        "--ignore-removal", "--renormalize", "--sparse", "--verbose", "--patch", "--interactive",
+                        "--edit", "--warn-embedded-repo")
+_ADD_ALIASES = {"-n": "--dry-run", "-v": "--verbose", "-i": "--interactive", "-p": "--patch", "-e": "--edit",
+                "-f": "--force", "-u": "--update", "-N": "--intent-to-add", "-A": "--all",
+                "--ignore-removal": "--no-all"}
 _DIFF = ("--no-relative", "--no-ext-diff", "--no-textconv")  # Paths from the top; no program the config names.
 
 
@@ -1367,28 +1399,38 @@ def _git_paths(output: str) -> list[str]:
     return [path for path in output.split("\0") if path]
 
 
+def _index_of(context: _Context, call: _GitCall) -> tuple[str, ...] | None:
+    """The work tree, repository and index a Git command uses, after -C, --git-dir, --work-tree and the
+    environment; None outside Git, where the command fails on its own."""
+    query = ("rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-path", "index")
+    result = context.git(call, *query)
+    if result.returncode and b"not a git repository" in result.stderr:
+        return None
+    lines = context.git_text(call, *query).splitlines()
+    found = tuple(context.key(path) for line in lines if (path := context.resolve(line, call.cwd, follow=True)))
+    if len(lines) != 3 or len(found) != 3:
+        raise GuardError("Git did not name the work tree, repository and index a command uses")
+    return found
+
+
 def _commit_candidates(context: _Context, call: _GitCall, adds: list[tuple[_GitCall, bool]]
                        ) -> dict[str, tuple[bool, int, bool]]:
     """Each path a `git commit` would record, relative to the top: (new, size, binary). Pathspecs limit what is
-    staged to their matches unless `--include` keeps the rest; paths an earlier `git add` names always count. Where
-    an interactive add or commit picks between what is staged and what the work tree holds, or an add, with
-    whether it surely runs, may not run, either may count."""
-    every = include = picks = False
+    staged to their matches unless `--include` keeps the rest; paths an earlier `git add` into the same index names
+    always count. Where an interactive add or commit picks between what is staged and what the work tree holds, or
+    an add, with whether it surely runs, may not run, either may count."""
+    pairs = _commit_pairs(call)
+    options = _settled(pairs, _COMMIT_ALIASES)
+    if "--pathspec-from-file" in options:
+        raise GuardError("--pathspec-from-file names paths the guard does not read")
     pathspecs: list[str] = []
-    for option, values in _commit_pairs(call):
-        text = values[0].text if values and len(values) == 1 and values[0].feed is None else None
+    for option, values in pairs:
         if option is None:
-            if text is None:
+            if (text := _single(values)) is None:
                 raise GuardError("a pathspec is a value only the shell knows")
             pathspecs.append(text)
-        elif option == "--pathspec-from-file":
-            raise GuardError("--pathspec-from-file names paths the guard does not read")
-        elif option in ("-a", "--all"):
-            every = True
-        elif option in ("-i", "--include"):
-            include = True
-        elif option in ("-p", "--patch", "--interactive"):
-            picks = True
+    every, include = "--all" in options, "--include" in options
+    picks = bool(options.keys() & {"--patch", "--interactive"})
     only = ["--", *pathspecs] if pathspecs and not include else []
     found: dict[str, tuple[bool, int, bool]] = {}
     status = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--name-status", "-z",
@@ -1422,26 +1464,31 @@ def _commit_candidates(context: _Context, call: _GitCall, adds: list[tuple[_GitC
                                                                "--no-renames", *spec)), False))
         maybe.update(dict.fromkeys(_git_paths(context.git_text(
             call, "ls-files", "-z", "--others", "--full-name", "--exclude-standard", *spec)), True))
+    if (index := _index_of(context, call)) is None:
+        raise GuardError("Git finds no work tree for the commit")
     for add, sure in adds:
+        if (staging := _index_of(context, add)) is None or staging[-1] != index[-1]:
+            continue  # It fails, or stages into another index, so what this commit records stays as it is.
+        if staging != index:
+            raise GuardError("an earlier git add stages another work tree's files into this index")
         pairs = list(option_pairs(add.args, long=frozenset({"--chmod", "--pathspec-from-file"}), names=_ADD_NAMES))
-        options = {option for option, _ in pairs if option}
+        options = _settled(pairs, _ADD_ALIASES)
         operands = [values for option, values in pairs if option is None]
-        paths = [values[0].text for values in operands if values and len(values) == 1 and values[0].feed is None]
+        paths = [text for values in operands if (text := _single(values)) is not None]
         if "--pathspec-from-file" in options or len(paths) != len(operands):
             raise GuardError("an earlier git add names paths the guard cannot resolve")
-        if options & {"-n", "--dry-run", "--refresh", "--ignore-missing"} or not (
-                paths or options & {"-A", "--all", "-u", "--update"}):
+        if options.keys() & {"--dry-run", "--refresh", "--ignore-missing"} or not (
+                paths or options.keys() & {"--all", "--update"}):
             continue  # Nothing staged: a dry run, `--refresh`, which updates only the index's file stats, or
             # `--ignore-missing`, which Git refuses without --dry-run.
         add_spec = ["--", *(paths or [":/"])]
-        ignored = [] if options & {"-f", "--force"} else ["--exclude-standard"]
-        untracked = [] if options & {"-u", "--update", "--renormalize"} else _git_paths(context.git_text(
+        ignored = [] if "--force" in options else ["--exclude-standard"]
+        untracked = [] if options.keys() & {"--update", "--renormalize"} else _git_paths(context.git_text(
             add, "ls-files", "-z", "--others", "--full-name", *ignored, *add_spec))
-        if options & {"-N", "--intent-to-add"}:
+        if "--intent-to-add" in options:
             intents.extend(untracked)
             continue
-        found_by = worktree if sure and not options & {"-p", "--patch", "-i", "--interactive", "-e",
-                                                       "--edit"} else maybe
+        found_by = worktree if sure and not options.keys() & {"--patch", "--interactive", "--edit"} else maybe
         found_by.update(dict.fromkeys(_git_paths(context.git_text(add, "diff", *_DIFF, "--name-only", "-z",
                                                                   "--no-renames", *add_spec)), False))
         found_by.update(dict.fromkeys(untracked, True))
@@ -1472,8 +1519,7 @@ def _binary_rule(context: _Context) -> Iterator[Finding]:
         if call.command in ("add", "stage"):
             adds.append((call, shell.sure))
             continue
-        dry = [option == "--dry-run" for option, _ in _commit_pairs(call) if option in ("--dry-run", "--no-dry-run")]
-        if call.command != "commit" or (dry and dry[-1]):
+        if call.command != "commit" or "--dry-run" in _settled(_commit_pairs(call)):
             continue
         try:
             inside = context.git(call, "rev-parse", "--is-inside-work-tree")
@@ -1509,27 +1555,26 @@ _TAMPER_SAFE = frozenset({"cat", "bat", "batcat", "less", "more", "head", "tail"
 _SUBSCRIPTED = frozenset({"[[", "[", "test", "printf", "read", "unset", "wait", "shift"})
 _TAMPER_GIT = frozenset({"status", "diff", "log", "show", "blame", "add", "commit"})
 _WRITES = re.compile(r"&?>>?[|&!]?|<>")  # Redirections that write a file: >, >>, >|, >!, >&, &>, &>> and <>.
-_REWRITERS = {  # Per command: short options taking a value, long ones taking a value, then every long option.
+_REWRITERS = {  # Per command: short options taking a value, long ones taking a value, every other long option, and
+    # the long name of each short option the guard reads.
     "stash": ("m", ("--message", "--pathspec-from-file"), (
-        "--patch", "--staged", "--keep-index", "--no-keep-index", "--include-untracked", "--no-include-untracked",
-        "--all", "--quiet", "--pathspec-file-nul", "--index", "--only-untracked")),
+        "--patch", "--staged", "--keep-index", "--include-untracked", "--all", "--quiet", "--pathspec-file-nul",
+        "--index", "--only-untracked"), {"-u": "--include-untracked", "-a": "--all"}),
     "reset": ("", ("--pathspec-from-file",), (
-        "--hard", "--soft", "--mixed", "--merge", "--keep", "--quiet", "--no-quiet", "--recurse-submodules",
-        "--no-recurse-submodules", "--intent-to-add", "--pathspec-file-nul", "--refresh", "--no-refresh", "--patch")),
+        "--hard", "--soft", "--mixed", "--merge", "--keep", "--quiet", "--recurse-submodules", "--intent-to-add",
+        "--pathspec-file-nul", "--refresh", "--patch"), {}),
     "checkout": ("bB", ("--orphan", "--conflict", "--pathspec-from-file"), (
-        "--quiet", "--progress", "--no-progress", "--force", "--ours", "--theirs", "--track", "--no-track", "--guess",
-        "--no-guess", "--detach", "--ignore-skip-worktree-bits", "--merge", "--patch", "--ignore-other-worktrees",
-        "--overwrite-ignore", "--no-overwrite-ignore", "--recurse-submodules", "--no-recurse-submodules",
-        "--overlay", "--no-overlay", "--pathspec-file-nul")),
+        "--quiet", "--progress", "--force", "--ours", "--theirs", "--track", "--guess", "--detach",
+        "--ignore-skip-worktree-bits", "--merge", "--patch", "--ignore-other-worktrees", "--overwrite-ignore",
+        "--recurse-submodules", "--overlay", "--pathspec-file-nul"), {"-f": "--force"}),
     "switch": ("cC", ("--create", "--force-create", "--orphan", "--conflict"), (
-        "--detach", "--guess", "--no-guess", "--force", "--discard-changes", "--merge", "--quiet", "--progress",
-        "--no-progress", "--track", "--no-track", "--ignore-other-worktrees", "--recurse-submodules",
-        "--no-recurse-submodules")),
+        "--detach", "--guess", "--force", "--discard-changes", "--merge", "--quiet", "--progress", "--track",
+        "--ignore-other-worktrees", "--recurse-submodules"), {"-f": "--force"}),
     "restore": ("s", ("--source", "--conflict", "--pathspec-from-file"), (
-        "--patch", "--worktree", "--staged", "--quiet", "--progress", "--no-progress", "--ours", "--theirs",
-        "--merge", "--ignore-unmerged", "--ignore-skip-worktree-bits", "--recurse-submodules",
-        "--no-recurse-submodules", "--overlay", "--no-overlay", "--pathspec-file-nul")),
-    "clean": ("e", ("--exclude",), ("--dry-run", "--force", "--interactive", "--quiet")),
+        "--patch", "--worktree", "--staged", "--quiet", "--progress", "--ours", "--theirs", "--merge",
+        "--ignore-unmerged", "--ignore-skip-worktree-bits", "--recurse-submodules", "--overlay",
+        "--pathspec-file-nul"), {"-s": "--source", "-S": "--staged", "-W": "--worktree"}),
+    "clean": ("e", ("--exclude",), ("--dry-run", "--force", "--interactive", "--quiet"), {"-n": "--dry-run"}),
 }
 _STASH_READS = frozenset({"list", "show", "drop", "clear", "create", "store", "apply", "pop", "branch"})
 _PLAIN_VARIABLES = re.compile(r"LC_\w+|LANG|LANGUAGE|TZ|TERM|COLUMNS|LINES|NO_COLOR|CLICOLOR(?:_FORCE)?|FORCE_COLOR"
@@ -1895,23 +1940,14 @@ class _Rewrite:
     specs: list[str | None] = field(default_factory=list)
 
 
-def _split(call: _GitCall) -> tuple[set[str], dict[str, str | None], list[str | None], list[str | None]]:
-    """A rewriting command's options, the values of those that take one, its operands before `--` and the
-    pathspecs after it."""
-    short, long, flags = _REWRITERS[call.command or ""]
+def _split(call: _GitCall) -> tuple[dict[str, list[Value] | None], list[str | None], list[str | None]]:
+    """A rewriting command's options as Git settles them, its operands before `--` and the pathspecs after it."""
+    short, long, flags, aliases = _REWRITERS[call.command or ""]
     texts = call.texts()
     cut = texts.index("--") if "--" in texts else len(texts)
-    options: set[str] = set()
-    values: dict[str, str | None] = {}
-    before: list[str | None] = []
-    for option, value in option_pairs(call.args[:cut], short=short, long=long, names=(*long, *flags)):
-        if option is None:
-            before.append(_single(value))
-        else:
-            options.add(option)
-            if option[1:] in short or option in long:
-                values[option] = _single(value)
-    return options, values, before, [_single(value) for value in call.args[cut + 1:]]
+    pairs = list(option_pairs(call.args[:cut], short=short, long=long, names=_negatable(*long, *flags)))
+    return (_settled(pairs, aliases), [_single(value) for option, value in pairs if option is None],
+            [_single(value) for value in call.args[cut + 1:]])
 
 
 def _commit(context: _Context, call: _GitCall, name: str | None, kind: str = "commit") -> str | None:
@@ -1931,22 +1967,22 @@ def _commit(context: _Context, call: _GitCall, name: str | None, kind: str = "co
 
 def _rewrite(context: _Context, call: _GitCall) -> _Rewrite:
     """How a checkout, switch, restore, reset, clean or stash changes the work tree."""
-    options, values, words, after = _split(call)
+    options, words, after = _split(call)
     unread: list[str | None] = [None] if "--pathspec-from-file" in options else []  # Pathspecs from a file.
     command = call.command
     if command == "stash":
         if words[:1] and words[0] in _STASH_READS:
             return _Rewrite()  # Applying a stash refuses to overwrite changes; its content stays a known limit.
-        kinds = {"tracked"} | ({"untracked"} if options & {"-u", "--include-untracked", "-a", "--all"} else set())
-        return _Rewrite(kinds | ({"ignored"} if options & {"-a", "--all"} else set()), None,
+        kinds = {"tracked"} | ({"untracked"} if options.keys() & {"--include-untracked", "--all"} else set())
+        return _Rewrite(kinds | ({"ignored"} if "--all" in options else set()), None,
                         (words[1:] if words[:1] == ["push"] else []) + after + unread)
     if command == "reset":
-        if not options & {"--hard", "--merge", "--keep"}:
+        if not options.keys() & {"--hard", "--merge", "--keep"}:
             return _Rewrite()  # Other modes leave the work tree alone.
         revision = _commit(context, call, words[0]) if words and words[0] not in ("HEAD", "@") else None
         return _Rewrite({"tracked"}, revision)
     if command == "checkout":
-        if options & {"-b", "-B", "--orphan"}:
+        if options.keys() & {"-b", "-B", "--orphan"}:
             return _Rewrite(set(), _commit(context, call, words[0]) if words else None)  # A new branch at a start.
         if "--" in call.texts():
             revision = _commit(context, call, words[0], "tree") if words else None
@@ -1955,21 +1991,21 @@ def _rewrite(context: _Context, call: _GitCall) -> _Rewrite:
         if revision is None and words:
             return _Rewrite({"tracked"}, None, words + unread)  # Paths, checked out from the index.
         paths = words[1:] + unread
-        forced = bool(options & {"-f", "--force"})
+        forced = "--force" in options
         return _Rewrite({"tracked"} if paths or forced else set(), revision, paths)
     if command == "switch":
-        kinds = {"tracked"} if options & {"-f", "--force", "--discard-changes"} else set()
+        kinds = {"tracked"} if options.keys() & {"--force", "--discard-changes"} else set()
         if "--orphan" in options:
             return _Rewrite(kinds, "")  # An orphan branch starts with no files.
         return _Rewrite(kinds, _commit(context, call, words[0]) if words else None)
     if command == "restore":
-        if options & {"-S", "--staged"} and not options & {"-W", "--worktree"}:
+        if "--staged" in options and "--worktree" not in options:
             return _Rewrite()
-        sourced = "-s" in values or "--source" in values
-        source = values.get("-s", values.get("--source"))
+        sourced = "--source" in options
+        source = _single(options["--source"]) if sourced else None
         revision = _commit(context, call, source, "tree") if sourced else None
         return _Rewrite({"tracked"}, revision, words + after + unread)
-    if command == "clean" and not options & {"-n", "--dry-run"}:
+    if command == "clean" and "--dry-run" not in options:
         kinds = {"ignored"} if "-X" in options else {"untracked", "ignored"} if "-x" in options else {"untracked"}
         return _Rewrite(kinds, None, words + after or [call.cwd])  # Git cleans its folder and below.
     return _Rewrite()
@@ -2126,23 +2162,19 @@ _FIND_TRUE = frozenset((  # Primaries that hold for every file.
     "-true -print -print0 -printf -ls -fprint -fprint0 -fprintf -fls -prune -quit -maxdepth -mindepth -depth -d "
     "-xdev -mount -x -noleaf -follow -daystart -regextype -warn -nowarn -ignore_readdir_race "
     "-noignore_readdir_race").split())
-_CHILD_LISTERS = ("get-childitem", "gci", "dir")
 _ITEM_CHANGERS = frozenset({"remove-item", "ri", "move-item", "mi", "rename-item", "rni", "set-content", "sc",
                             "add-content", "ac", "clear-content", "clc", "clear-item", "cli", "set-item", "si"})
 _WINDOWS_CHANGERS = frozenset({"rm", "del", "erase", "rd", "rmdir", "mv", "move", "ren"})  # Aliases on Windows.
-_GIT_RM_NAMES = ("--cached", "--dry-run", "--force", "--quiet", "--ignore-unmatch", "--sparse",
-                 "--pathspec-from-file", "--pathspec-file-nul")
-
-
-def _lists_children(context: _Context, shell: Shell) -> bool:
-    """Whether a PowerShell command is Get-ChildItem, by a name or alias."""
-    return shell.program in _CHILD_LISTERS or (shell.program == "ls" and context.nt)
+_GIT_RM_NAMES = _negatable("--cached", "--dry-run", "--force", "--quiet", "--ignore-unmatch", "--sparse",
+                           "--pathspec-from-file", "--pathspec-file-nul")
+_GIT_RM_ALIASES = {"-n": "--dry-run"}
 
 
 def _changer_feed(context: _Context, shell: Shell) -> Shell | None:
-    """What a PowerShell command that changes the items a pipeline hands it reads them from, if it is one."""
+    """What a PowerShell command that changes the items a pipeline hands it reads them from, if it is one, past
+    Where-Object and Sort-Object."""
     changer = shell.program in _ITEM_CHANGERS or (context.nt and shell.program in _WINDOWS_CHANGERS)
-    return shell.feed if shell.dialect == "pwsh" and changer else None
+    return context.items_source(shell.feed) if shell.dialect == "pwsh" and changer else None
 
 
 @dataclass(frozen=True)
@@ -2203,8 +2235,8 @@ def _wild(pattern: str, texts: tuple[str, ...] | None) -> set[bool]:
 
 def _picks(values: list[Value] | None, name: str, windows: bool) -> bool:
     """Whether a pattern argument, any value it may hold, may pick a name; an unknown or escaped one may."""
-    return values is None or any("`" in value.text or (_windows_wild(value.text, name) if windows else True in _wild(
-        value.text, (name,))) for value in values)
+    return values is None or any(value.feed is not None or "`" in value.text or (
+        _windows_wild(value.text, name) if windows else True in _wild(value.text, (name,))) for value in values)
 
 
 def _windows_wild(pattern: str, name: str) -> bool:
@@ -2416,8 +2448,8 @@ def _git_removed(context: _Context, shell: Shell, files: list[str]) -> Iterator[
     if call is None or call.command != "rm" or call.cwd is None:
         return
     pairs = list(option_pairs(call.args, long=frozenset({"--pathspec-from-file"}), names=_GIT_RM_NAMES))
-    options = {option for option, _ in pairs if option}
-    if options & {"-n", "--dry-run", "--cached"}:
+    options = _settled(pairs, _GIT_RM_ALIASES)
+    if options.keys() & {"--dry-run", "--cached"}:
         return
     # A value only the shell knows names no guard file.
     texts = [value.text for option, values in pairs if option is None for value in values or [] if value.feed is None]
@@ -2448,13 +2480,17 @@ def _traversed(context: _Context, shell: Shell, files: list[str]) -> Iterator[tu
             yield from _find_reaches(context, shell, files, frozenset({"-delete"}), subtree=False)
         return
     judged: set[str] = set()  # Folders whose traversal the code below reads by its tests.
-    finds = {id(value.feed): value.feed for values in shell.argv[1:] if values for value in values
-             if value.feed is not None and value.feed.program == "find"}
-    for find in finds.values():
-        yield from _find_reaches(context, find, files, _FIND_EXECS | _FIND_OUTPUTS, subtree=True)
-        judged.update(target.path for target in context.find_targets(find)[1] if target.path)
-    if (feed := _changer_feed(context, shell)) is not None and _lists_children(context, feed):
-        yield from _listed(context, feed, files)
+    feeds = {id(value.feed): value.feed for values in shell.argv[1:] if values for value in values
+             if value.feed is not None}
+    if (piped := _changer_feed(context, shell)) is not None:
+        feeds[id(piped)] = piped
+    for feed in feeds.values():
+        if feed.program == "find" and context.lister(feed):
+            yield from _find_reaches(context, feed, files, _FIND_EXECS | _FIND_OUTPUTS, subtree=True)
+        elif context.lists_children(feed):
+            yield from _listed(context, feed, files)
+        else:
+            continue
         judged.update(target.path for target in _piped_items(context, feed) if target.path)
     yield from _deleted_by_pattern(context, shell, files)
     yield from _git_removed(context, shell, files)
