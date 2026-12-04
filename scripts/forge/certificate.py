@@ -11,7 +11,7 @@ import re
 import shlex
 
 from . import attestation, output, storage
-from .attestation_records import EvidenceError, moment
+from .attestation_records import EvidenceError, moment, reanchor_summary
 # The page's prose names the product only through PRODUCT.
 from .policy import PRODUCT
 
@@ -143,6 +143,10 @@ def _work_item(name: str, entry: dict, *, v1: bool) -> list[str]:
         f"<p>Covers {covers}; {REVIEWS.get(entry['review'], _text(entry['review']))}; recorded "
         f"{_time(entry['recorded_at'])}. Compatibility checks: {COMPATIBILITY.get(entry['compatibility'], 'not recorded')}. "
         f"User journeys: {journeys}.</p>",
+        # A re-anchor changes what the compatibility checks protect after work started; v1 defines none.
+        *(f"<p>Compatibility checks re-anchored {_time(item['reanchored_at'])} after work started, binding the "
+          f"contract as it then stood. Changed: {reanchor_summary(item, _code)}. Finding: {_text(item['reason'])}</p>"
+          for item in ([] if v1 else entry.get("reanchors", []))),
         *_red_gate(pre_gate, waiver),
         *_runs("Failing before the change:", entry["red"], None if waiver is not None else NO_RED),
         *_runs("Passing after the change:", [entry["green"]], None),

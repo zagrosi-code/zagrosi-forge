@@ -78,12 +78,27 @@ applies_when: changing sealed.py discovery or its warning about a sealed test th
 retire_when: seal compares start folders by filesystem identity and runs a spawned command through discovery
 Start folders compare by spelling after `resolve()`, so `-s Tests` on macOS or Windows is refused or warned about, never passed. The rerun warning matches a file's words and any skip in it, so it can miss a loop or flag a narrowed nested run.
 
-## Amendments at Finish come from progress events alone
-applies_when: changing `whole_change_review.amendments`, the review packet, or how `--stage amended` is saved
-retire_when: each amendment names the contract inputs it changed and status also reads the pair
-An amendment shows its section, finding and time, not which input changed, and an amended event lost from progress drops out of status and the packet while the pair still holds it.
+## Amendments and re-anchors at Finish come from progress events alone
+applies_when: changing `whole_change_review.amendments` or `whole_change_review.reanchors`, the review packet, or how `--stage amended` or `implement-reanchor` save events
+retire_when: the Finish review reads each section's pair for both, with event fields type-checked before use
+An amendment shows its section, finding and time, not which input changed, and an amended or reanchored event lost from progress drops out of the Finish review while the pair still holds it; the packet and statement read re-anchors from records. Progress validation checks only that events form a list, so joining events to pairs must check each field is a string before using it as a key: the 0.8.14 attempt did not, raised TypeError on a hand edit and was reverted.
 
 ## implement-setup --section activates before it checks context size
 applies_when: running `implement-setup --section` on a section near the context word cap
 retire_when: setup checks the context packet before it activates the compatibility pair
 A packet over the cap fails setup after activation, so trimming the section is then a contract change that needs `implement-progress --stage amended`; keep sections well under the cap.
+
+## v1 statements may carry any extra section field
+applies_when: changing attestation time checks or reading optional v2 section fields such as `reanchors`
+retire_when: the v1 section schema closes additional properties or v1 statements are no longer verified
+The v1 `section` schema leaves extra fields open, so code reading `reanchors` must check for v2 first. A 0.8.14 calendar check of `reanchored_at` read it on v1 too, raised KeyError on a crafted statement and was reverted, so re-anchor times keep only the schema's pattern check.
+
+## Re-anchor base blobs follow the work tree's attributes
+applies_when: changing how `implement-reanchor --base` reads source, or documenting it
+retire_when: the re-anchor pins attributes to the base commit, such as with `--attr-source`
+`git cat-file --filters` applies this repository's `.gitattributes` and filter config, as `git checkout <base> -- <path>` does, not what a clean clone of the base holds; an attribute changed since the base can change a hash and refuse a valid base.
+
+## A missing superseded receipt reads as a generic read error
+applies_when: changing how `attestation_records` reads re-anchor history
+retire_when: a missing superseded receipt gets the named refusal a changed one gets
+attest-build and review-packet name the archive path through `Cannot read`, not the re-anchor that needs it, and the disclosure test matches that text loosely.

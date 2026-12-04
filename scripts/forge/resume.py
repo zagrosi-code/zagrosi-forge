@@ -21,6 +21,8 @@ NEXT_ACTION = {
     "verified": "record {section}",
     "recorded": "revalidate {section} before recording completion",
     "amended": "rerun {section}'s checks, and any compatibility candidate, against its amended contract, then review it",
+    "reanchored": ("capture {section}'s compatibility baseline on its original source, then its candidate, against "
+                   "its re-anchored declaration, then review it"),
     # Saved outcomes stand until the user rules or the section is reopened, even after its inputs change.
     **dict.fromkeys(_state.UNPROVEN_OUTCOMES, (
         "stop: {section} is unproven; report unproven_sections first with their reasons and evidence, claim only "
@@ -73,7 +75,8 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
                                                section)
             except (OSError, ValueError, TypeError):
                 pair = None  # Evidence commands report a malformed pair, naming its file; resume reports progress.
-            if pair is not None and len(compatibility.step_events(section, events)) > len(pair.amendments):
+            if pair is not None and (len(compatibility.step_events(section, events))
+                                     > len(pair.superseded_steps) + len(pair.amendments)):
                 action = compatibility.UNBOUND_ACTION.format(section=section)
         return {"section": section, "stage": stage, "evidence_current": fresh,
                 "changed_inputs": changed, "command": event.get("command"), "result": event.get("result"),
