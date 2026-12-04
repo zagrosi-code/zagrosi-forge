@@ -38,11 +38,11 @@ STATUS_LINE = re.compile(r"[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?status(?:\*\*|__)?[
 DECISION_HEADING = re.compile(r"decision(?:[ \t]+outcome)?", re.IGNORECASE)
 STATUS_HEADING = re.compile("status", re.IGNORECASE)
 NUMBERING = re.compile(r"^(?:adr[-_ ]?\d+|\d+)[ \t]*[.:)-]?[ \t]*", re.IGNORECASE)
-# A rule item may sit at any depth; a list item that is no rule warns only outside the last top-level item.
+# A rule item may sit at any depth; any other list item, numbered ones included, warns unless it is nested in the
+# last top-level item.
 RULE_ITEM = re.compile(r"^[ \t]*[-*][ \t]+\*\*(?P<id>[^*\s]+)\*\*[ \t]+"
                        r"(?P<level>must[ \t]+not|must|should[ \t]+not|should)[ \t]*:[ \t]*(?P<text>\S.*)$",
                        re.IGNORECASE)
-LIST_ITEM = re.compile(r"^ {0,3}[-*+][ \t]")
 # A status may link the record that replaced it, whose title can name any state; group 1 is the link's text. No part
 # reaches past another bracket or parenthesis, so a run of unclosed ones never rescans the line.
 LINK = re.compile(r"!?\[([^\[\]\n]*)\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])")
@@ -501,11 +501,13 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
         if not in_rules:
             continue
         expanded = line.expandtabs(4)
-        nested = top is not None and _markdown.line_indent(expanded) >= top
+        indent, column = _markdown.line_indent(expanded), _markdown.list_item_content(expanded)
+        nested = top is not None and indent >= top
         match = RULE_ITEM.match(line)
-        if match or (LIST_ITEM.match(line) and not nested):
+        # The Markdown reader's list items; four columns in, a marker is code or a paragraph's text.
+        if match or (column is not None and indent <= 3 and not nested):
             if not nested:
-                top = _markdown.list_item_content(expanded)
+                top = column
             if match and ID.fullmatch(match["id"]):
                 current = {"id": match["id"], "level": " ".join(match["level"].upper().split()),
                            "title": match["text"].strip(), "text": match["text"].strip(), "source": relative,

@@ -348,8 +348,11 @@ def test_rule_file_headers_keep_quoted_hashes_and_start_comments_only_after_a_sp
 def test_rule_file_headers_keep_escaped_quotes_inside_quoted_values(forge, tmp_path):
     parsed = forge.rule_sources.parse_yaml('description: "Use \\"foo\\" # note"  # a comment\n'
                                            "summary: 'it''s # here'\n"
-                                           'tags: ["a \\", b", \'c\'\'d, e\', "f\\\\"]\n')
-    assert parsed == {"description": 'Use "foo" # note', "summary": "it's # here", "tags": ['a ", b', "c'd, e", "f\\"]}
+                                           'tags: ["a \\", b", \'c\'\'d, e\', "f\\\\"]\n'
+                                           'escaped: "a\\\\" # c\n'
+                                           "plain: plain # c\n")
+    assert parsed == {"description": 'Use "foo" # note', "summary": "it's # here", "tags": ['a ", b', "c'd, e", "f\\"],
+                      "escaped": "a\\", "plain": "plain"}
     # An escaped quote never ends a value early, so an unrelated description keeps the rules beside it.
     write(tmp_path, ".actual/rules/quoted.md", '---\ndescription: "Use \\"foo\\" # note"\nmetadata:\n  scope:\n'
           "    paths: ['src/**']\n---\n### Rules\n- **R-QUO-001** MUST: Keep it.\n")
@@ -499,6 +502,7 @@ def test_comment_and_code_span_openers_in_indented_code_are_text(forge, tmp_path
     for text in (opener + "REQ-001\n", "    <!--\n\nREQ-001\n"):
         assert forge.markdown.visible_markdown(text) == text, text
 
+
 @pytest.mark.parametrize(("example", "ids", "warnings"), [
     ("```html\n<!--\n```\n", ["R-REAL-001"], []),
     ("- **R-SPAN-001** MUST: Open a comment with `<!--` only in templates.\n", ["R-SPAN-001", "R-REAL-001"], []),
@@ -518,11 +522,26 @@ def test_comment_openers_count_only_outside_fences_and_code_spans(forge, tmp_pat
     "- ~~~html\n  <!--\n  ~~~\n",
     "- Nested:\n\n  -   Example:\n\n      ~~~html\n      <!--\n      ~~~\n",
     "-   Example:\n\n    ~~~html\n    <!--\n",
-], ids=["own-line", "ordered-without-a-blank", "on-the-marker-line", "nested", "ended-by-the-item"])
-def test_fences_in_list_items_start_at_the_item_content(forge, tmp_path, example):
+    "> ~~~html\n> <!--\n> ~~~\n",
+    "> > ~~~html\n> > <!--\n> > ~~~\n",
+], ids=["own-line", "ordered-without-a-blank", "on-the-marker-line", "nested", "ended-by-the-item", "quoted",
+        "nested-quotes"])
+def test_fences_in_list_items_and_block_quotes_hide_no_rules(forge, tmp_path, example):
     write(tmp_path, ".actual/rules/guide.md", f"{example}\n### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
     rules, warnings = forge.rule_sources.load(tmp_path)
     assert [rule["id"] for rule in rules] == ["R-REAL-001"] and warnings == [], (rules, warnings)
+
+
+@pytest.mark.parametrize("example", [
+    "-   Example:\n\n    <!--\n",
+    "> ~~~html\n> example\n<!--\n",
+], ids=["at-a-list-items-content", "after-a-quote-ends-its-fence"])
+def test_comments_these_containers_leave_outside_code_still_warn(forge, tmp_path, example):
+    # Four spaces under "-   " reach the item's text, not indented code; a line without ">" ends the quote and the
+    # fence in it.
+    write(tmp_path, ".actual/rules/guide.md", f"{example}\n### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
+    assert forge.rule_sources.load(tmp_path) == (
+        [], [".actual/rules/guide.md line 3 opens a comment that never closes, so nothing after it counts."])
 
 
 SKIPPED_ITEM = ".actual/rules/guide.md line 4 is not a `- **ID** LEVEL: statement` rule; it is skipped."
@@ -537,18 +556,15 @@ SKIPPED_ITEM = ".actual/rules/guide.md line 4 is not a `- **ID** LEVEL: statemen
     ("- **R-ONE-001** MUST: One.\n\n  - A detail.\n", [("R-ONE-001", "One.")], []),
     ("- **R-ONE-001** MUST: One.\n\nA note.\n\n  - **R-TWO-001** MUST: Two.\n",
      [("R-ONE-001", "One."), ("R-TWO-001", "Two.")], []),
-], ids=["indented", "nested", "indented-sibling-that-is-not-a-rule", "nested-after-a-blank", "after-a-paragraph"])
+    ("    - **R-ONE-001** MUST: Four spaces make code.\n", [], []),
+    ("- **R-ONE-001** MUST: One.\n1. **R-TWO-001** MUST: Numbered.\n", [("R-ONE-001", "One.")], [SKIPPED_ITEM]),
+    ("A note.\n    - continues the note.\n", [], []),
+], ids=["indented", "nested", "indented-sibling-that-is-not-a-rule", "nested-after-a-blank", "after-a-paragraph",
+        "four-spaces-make-code", "numbered-item", "four-columns-in-continue-a-paragraph"])
 def test_rule_items_may_be_indented_or_nested(forge, tmp_path, items, rules, warnings):
     write(tmp_path, ".actual/rules/guide.md", f"### Rules\n\n{items}")
     found, notes = forge.rule_sources.load(tmp_path)
     assert [(rule["id"], rule["text"]) for rule in found] == rules and notes == warnings, (found, notes)
-
-
-def test_fences_in_block_quotes_hide_no_rules(forge, tmp_path):
-    write(tmp_path, ".actual/rules/guide.md",
-          "> ~~~html\n> <!--\n> ~~~\n\n### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
-    rules, warnings = forge.rule_sources.load(tmp_path)
-    assert [rule["id"] for rule in rules] == ["R-REAL-001"] and warnings == [], (rules, warnings)
 
 
 def test_tabs_expand_to_stops_four_columns_apart(forge, tmp_path):

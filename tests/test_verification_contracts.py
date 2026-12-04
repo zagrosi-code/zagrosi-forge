@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib
+import random
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -297,6 +299,31 @@ def test_code_spans_that_close_on_their_own_line_never_scan_past_it(modules, mon
     assert len(searched) == 1, len(searched)
 
 
+def test_code_spans_end_where_reading_each_later_line_of_their_paragraph_ends_them(modules, monkeypatch):
+    # Generated texts read the same when each span checks every later line through its closing run, so the shortcut
+    # for a span that closes on its own line changes nothing.
+    markdown, links = modules.markdown, modules.context_links
+
+    def line_by_line(text, run, position, next_line):
+        close = re.compile(rf"(?<!`){run}(?!`)").search(text, position)
+        if close is None:
+            return None
+        rows, start = [], 0
+        for row in text.splitlines(keepends=True):
+            if next_line <= start <= close.start():
+                rows.append(row)
+            start += len(row)
+        ends = any(not row.strip() or markdown.markdown_fence_opening(row) or markdown.atx_heading(row) for row in rows)
+        return None if ends else close.end()
+
+    pieces = ["`", "``", "```", "x", " ", "\n", "\n\n", "# h\n", "~~~\n", "<!--", "-->", "[x](x.md)", "- ", "    "]
+    generator = random.Random(118)
+    texts = ["".join(generator.choices(pieces, k=generator.randint(1, 24))) for _ in range(3000)]
+    expected = [(markdown.visible_markdown(text), links.local_links(text)) for text in texts]
+    monkeypatch.setattr(markdown, "code_span_end", line_by_line)
+    assert [(markdown.visible_markdown(text), links.local_links(text)) for text in texts] == expected
+
+
 @pytest.mark.parametrize("text", [
     "-   Example:\n\n    ~~~\n\n    <!-- code -->\n    ~~~\n\n    <!-- note -->\n",
     "- ~~~\n  <!-- code -->\n  ~~~\n  <!-- note -->\n",
@@ -306,9 +333,10 @@ def test_code_spans_that_close_on_their_own_line_never_scan_past_it(modules, mon
     "-   Example:\n\n    ~~~\n    x\nText <!-- note -->\n\n    <!-- code -->\n",
     "-   Text\n        - ~~~\n          <!-- note -->\n\n~~~\n<!-- code -->\n~~~\n",
     "- ~~~\n  <!-- code -->\n\t ~~~\n  <!-- note -->\n",
+    "- Nested:\n  - Item:\n\n        <!-- code -->\n\n    <!-- note -->\n",
 ], ids=["closes-at-the-item-content", "on-the-marker-line", "marker-three-columns-in", "nested-marker-line",
         "ended-by-the-item", "item-ends-with-it", "marker-four-columns-in-continues-the-text",
-        "tab-indented-closing-fence"])
+        "tab-indented-closing-fence", "indented-code-in-a-nested-item"])
 def test_fences_in_list_items_open_and_close_at_the_item_content(modules, text):
     # A line less indented than the item ends the item and the fence in it, so indented code after it starts from
     # the page margin again.
