@@ -10,7 +10,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import markdown as _markdown
 from . import policy as _policy
 from . import rule_sources as _rule_sources
 
@@ -106,18 +105,19 @@ def _patterns(fields: dict[str, str]) -> list[str]:
     return [item.strip() for item in fields["paths"].split(",")] if fields.get("paths") else []
 
 
-def _entries(text: str) -> list[dict[str, Any]]:
-    """Each `## ` entry: its title, title line, text, rule fields, problems, the defects among them and warnings.
+def _entries(text: str, name: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Each `## ` entry: its title, title line, text, rule fields, problems, the defects among them and warnings; and
+    the file's own warnings.
 
     Fenced code, such as an example entry, never starts an entry or gives one a field."""
     entries: list[dict[str, Any]] = []
     owners: dict[str, str] = {}
     lines = text.split("\n")
-    visible = _markdown.markdown_unfenced_lines(lines)
+    visible, warnings = _rule_sources.unfenced(name, text)
     starts = [index for index, line in enumerate(visible) if line.startswith("## ")]
     for start, end in zip(starts, [*starts[1:], len(lines)]):
         title, rest = lines[start][3:].strip(), visible[start + 1:end]
-        fields, defects, warnings = _fields(title, rest, start + 1)
+        fields, defects, notes = _fields(title, rest, start + 1)
         if (identifier := fields.get("id")) and identifier in owners:
             defects.append(f"Lesson '{title}' repeats the id {identifier!r} of lesson '{owners[identifier]}'.")
         elif identifier:
@@ -125,8 +125,8 @@ def _entries(text: str) -> list[dict[str, Any]]:
         missing = [f"Lesson '{title}' lacks {field}." for field in FIELDS
                    if not any(re.match(rf"{field}:[ \t]*\S", line) for line in rest)]
         entries.append({"title": title, "line": start + 1, "text": "\n".join(lines[start:end])[3:].strip(),
-                        "fields": fields, "problems": missing + defects, "defects": defects, "warnings": warnings})
-    return entries
+                        "fields": fields, "problems": missing + defects, "defects": defects, "warnings": notes})
+    return entries, warnings
 
 
 def check(target_dir: Path) -> dict[str, Any] | None:
@@ -137,12 +137,12 @@ def check(target_dir: Path) -> dict[str, Any] | None:
     report, text = read
     if text is None:
         return {**report, "success": False}
-    entries = _entries(text)
+    entries, warnings = _entries(text, report["path"])
     problems = report["problems"]
     if len(entries) > MAX_ENTRIES:
         problems.append(f"{report['path']} has {len(entries)} entries; the cap is {MAX_ENTRIES}. "
                         "Retire or merge entries.")
-    warnings = [warning for entry in entries for warning in entry["warnings"]]
+    warnings += [warning for entry in entries for warning in entry["warnings"]]
     problems.extend(problem for entry in entries for problem in entry["problems"])
     return {**report, "entries": len(entries), "problems": problems, "success": not problems,
             **({"warnings": warnings} if warnings else {})}
@@ -159,8 +159,8 @@ def rules(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
     if report["bytes"] > _rule_sources.MAX_BYTES:
         return [], [f"{report['path']} is skipped: it is over {_rule_sources.MAX_BYTES // 1024} KiB."]
     found: list[dict[str, Any]] = []
-    warnings: list[str] = []
-    for entry in _entries(text):
+    entries, warnings = _entries(text, report["path"])
+    for entry in entries:
         warnings.extend(entry["warnings"])
         fields = entry["fields"]
         if entry["defects"]:

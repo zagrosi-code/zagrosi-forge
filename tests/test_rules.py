@@ -145,6 +145,16 @@ def test_fields_only_inside_a_fence_leave_a_lesson_lacking_them(forge, tmp_path)
                                                           "Lesson 'Pin the clock' lacks retire_when."]
 
 
+def test_a_fence_that_never_closes_in_lessons_warns(forge, tmp_path):
+    # Markdown renders an unclosed fence to the end of the file, so the entries after it stop counting, and say so.
+    write(tmp_path, ".nicodeen/lessons.md", PLAIN + "\n```text\nAn example.\n\n" + RULE)
+    warning = ".nicodeen/lessons.md line 5 opens a fence that never closes, so nothing after it counts."
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and report["entries"] == 1 and report["warnings"] == [warning], report
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [(None, None, ".nicodeen/lessons.md", 1, None, [])] and warnings == [warning]
+
+
 @pytest.mark.parametrize(("pattern", "matches", "misses"), [
     ("src/**", ["src/a.py", "src/jobs/b.py"], ["src", "lib/src/a.py"]),
     ("**/test_*.py", ["test_a.py", "a/b/test_c.py"], ["a/test_c.txt", "a/Test_c.py"]),
@@ -285,7 +295,8 @@ def test_rule_files_keep_ids_levels_root_and_paths(forge, tmp_path):
 ], ids=["longer-fence", "other-character", "text-after-the-marker"])
 def test_fenced_examples_in_rule_files_never_govern(forge, tmp_path, example):
     # A fence closes only at its own character, at least as long, with nothing after it.
-    write(tmp_path, ".actual/rules/guide.md", f"# Guide\n\n{example}\n### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
+    write(tmp_path, ".actual/rules/guide.md",
+          f"# Guide\n\n{example}\n### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
     rules, warnings = forge.rule_sources.load(tmp_path)
     assert [(rule["id"], rule["text"]) for rule in rules] == [("R-REAL-001", "Keep the real rule.")], rules
     assert warnings == []
@@ -299,6 +310,28 @@ def test_fenced_examples_never_set_an_adr_status_or_decision(forge, tmp_path):
     rules, warnings = forge.rule_sources.load(tmp_path)
     assert summary(rules) == [("ADR-0007", "MUST", "docs/adr/0007-use-the-outbox.md", 1, None, [])], warnings
     assert rules[0]["text"] == "Use the outbox: Write events through the outbox." and warnings == []
+
+
+def test_only_template_file_names_are_left_out_of_adr_folders(forge, tmp_path):
+    for name in ("docs/adr/template.md", "docs/adr/0000-adr-template.md",
+                 "docs/decisions/adr-template-bare-minimal.md"):
+        write(tmp_path, name, "# Title\n")
+    write(tmp_path, "docs/adr/0003-use-template-engine.md", "# 3. Use a template engine\n\nWe render with one.\n")
+    write(tmp_path, "docs/adr/0004-templates-for-mail.md", "# 4. Templates for mail\n\nMail uses them.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["ADR-0003", "ADR-0004"] and warnings == [], (rules, warnings)
+
+def test_a_fence_that_never_closes_in_a_governing_source_warns(forge, tmp_path):
+    write(tmp_path, ".actual/rules/guide.md",
+          "### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n\n```text\n- **R-LOST-001** MUST: Hidden.\n")
+    write(tmp_path, "docs/adr/0007-use-the-outbox.md", "# 7. Use the outbox\n\n```text\n## Status\n\nSuperseded\n")
+    # A fence after the status of an ADR that does not govern hides nothing that counts.
+    write(tmp_path, "docs/adr/0008-retired.md", "# 8. Retired\n\nStatus: Superseded\n\n```text\nAn example.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["R-REAL-001", "ADR-0007"], rules
+    assert warnings == [
+        ".actual/rules/guide.md line 5 opens a fence that never closes, so nothing after it counts.",
+        "docs/adr/0007-use-the-outbox.md line 3 opens a fence that never closes, so nothing after it counts."]
 
 
 @pytest.mark.parametrize(("relative", "content", "reason"), [

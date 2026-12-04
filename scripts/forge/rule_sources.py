@@ -18,6 +18,9 @@ from typing import Any
 from . import markdown as _markdown
 
 ADR_FOLDERS = ("docs/adr", "doc/adr", "docs/decisions")
+# The templates ADR tools keep beside the records, by lowercase file stem: `template`, or `adr-template` and its
+# variants such as `adr-template-minimal`, also after a zero number. A record about templates still governs.
+TEMPLATE = re.compile(r"(?:0+[-_.])?(?:template|adr[-_.]template(?:[-_.].*)?)")
 RULE_FOLDER = ".actual/rules"
 MAX_BYTES = 256 * 1024
 MAX_DEPTH = 32
@@ -295,6 +298,16 @@ def _heading(line: str) -> tuple[int, str] | None:
     return (len(match[1]), match[2].rstrip(" \t#")) if match else None
 
 
+def unfenced(source: str, text: str, offset: int = 0) -> tuple[list[str], list[str]]:
+    """`text`'s lines with fenced code blanked, so an example never counts, and a warning naming a fence that never
+    closes, as nothing after it counts; `offset` is the count of lines before `text` in `source`."""
+    lines, unclosed = _markdown.markdown_unfenced_lines(text.split("\n"))
+    if unclosed is None:
+        return lines, []
+    return lines, [f"{source} line {offset + unclosed + 1} opens a fence that never closes, "
+                   "so nothing after it counts."]
+
+
 def _section(lines: list[str], title: re.Pattern[str]) -> str:
     """The text under the first level-two heading whose title matches, up to the next heading of level one or two."""
     collected: list[str] | None = None
@@ -335,7 +348,7 @@ def _adr_status(header: dict[str, Any], lines: list[str]) -> Any:
 def _decision_record(relative: str) -> bool:
     """Whether a file in an ADR folder is a record rather than a README, index or template."""
     name = relative.rsplit("/", 1)[-1].casefold()
-    return name not in ("readme.md", "index.md") and "template" not in name
+    return name not in ("readme.md", "index.md") and not TEMPLATE.fullmatch(_stem(name))
 
 
 def _stem(relative: str) -> str:
@@ -358,15 +371,17 @@ def _adr_id(relative: str, numbered: bool) -> str:
     return f"ADR-{name}"
 
 
-def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any] | None, str | None]:
-    """One governing ADR as an unscoped MUST rule, or None with any warning its status deserves."""
+def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any] | None, list[str]]:
+    """One governing ADR as an unscoped MUST rule, or None, with the warnings its status or text deserves."""
     header, body, offset = front_matter(read_source(target_dir, relative))
     if not isinstance(header, dict):
         raise SourceError("has a YAML header that is not a mapping")
-    lines = _markdown.markdown_unfenced_lines(body.split("\n"))
+    lines, warnings = unfenced(relative, body, offset)
     governing, warning = _standing(relative, _adr_status(header, lines))
+    # A fence hiding the status leaves it missing, which governs; after a retiring status, it hides nothing that
+    # counts.
     if not governing:
-        return None, warning
+        return None, [warning] if warning else []
     stem = _stem(relative)
     found = next(((index, heading[1]) for index, line in enumerate(lines)
                   if (heading := _heading(line)) and heading[0] == 1), None)
@@ -376,7 +391,7 @@ def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any
     decision = _clip(decision, DECISION_CHARS)
     return {"id": _adr_id(relative, numbered), "level": "MUST", "title": title,
             "text": f"{title}: {decision}" if decision else title, "source": relative,
-            "line": offset + (found[0] if found else 0) + 1, "root": None, "paths": []}, None
+            "line": offset + (found[0] if found else 0) + 1, "root": None, "paths": []}, warnings
 
 
 def _root(value: Any) -> str:
@@ -418,10 +433,10 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
     if not governing:
         return [], [warning] if warning else []
     rules: list[dict[str, Any]] = []
-    warnings: list[str] = []
+    lines, warnings = unfenced(relative, body, offset)
     current: dict[str, Any] | None = None
     in_rules = False
-    for index, line in enumerate(_markdown.markdown_unfenced_lines(body.split("\n"))):
+    for index, line in enumerate(lines):
         number = offset + index + 1
         heading = _heading(line)
         if heading:
@@ -476,14 +491,13 @@ def load(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
     for relative in adrs:
         number = _number(relative)
         try:
-            rule, note = _adr(target_dir, relative, number is not None and numbers[number] == 1)
+            rule, notes = _adr(target_dir, relative, number is not None and numbers[number] == 1)
         except SourceError as error:
             warnings.append(f"{relative} is skipped: it {error}.")
             continue
         if rule is not None:
             rules.append(rule)
-        if note is not None:
-            warnings.append(note)
+        warnings.extend(notes)
     # A lesson never hides a rule from a file nicodeen only reads: on a shared id the lesson is the one skipped.
     owners: dict[str, str] = {}
     skipped: set[int] = set()

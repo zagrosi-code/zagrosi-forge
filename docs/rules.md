@@ -31,17 +31,19 @@ path, or an `id` two entries share. A rule line further down an entry, or one
 written in another case or indented, counts for nothing and warns. The 30-entry
 and 12,000-byte caps are unchanged.
 
-**ADRs.** The `*.md` files directly in `docs/adr/`, `doc/adr/` and `docs/decisions/`,
-except README, index and template files. Subfolders are not read. The status comes
-from a front-matter `status:`, else a `Status:` line before the first `##` heading
-(bulleted or bold too), else the first paragraph of a `## Status` section. An ADR
-governs when its status is missing or names accepted, active, approved or adopted,
-and none of superseded (or superceded), deprecated, rejected, withdrawn, obsolete,
-abandoned, retired, proposed or draft. A status naming one of the latter never
-governs; it warns when it also names one of the former, and so does a status naming
-neither. The text of a Markdown link in a status, such as the title of the ADR that
-replaced it, does not count, unless the status is only links, as a badge is; a
-link's address never counts.
+**ADRs.** The `*.md` files directly in `docs/adr/`, `doc/adr/` and
+`docs/decisions/`, except README and index files and templates: `template.md`, and
+`adr-template.md` and its variants such as `adr-template-minimal.md`, also after a
+zero number such as `0000-`. A record about templates still counts. Subfolders are
+not read. The status comes from a front-matter `status:`, else a `Status:` line
+before the first `##` heading (bulleted or bold too), else the first paragraph of a
+`## Status` section. An ADR governs when its status is missing or names accepted,
+active, approved or adopted, and none of superseded (or superceded), deprecated,
+rejected, withdrawn, obsolete, abandoned, retired, proposed or draft. A status
+naming one of the latter never governs; it warns when it also names one of the
+former, and so does a status naming neither. The text of a Markdown link in a
+status, such as the title of the ADR that replaced it, does not count, unless the
+status is only links, as a badge is; a link's address never counts.
 
 A governing ADR is one unscoped `MUST` rule. Its id is `ADR-` and the file name's
 leading digits (`0007-use-postgresql.md` gives `ADR-0007`). ADRs without leading
@@ -87,7 +89,9 @@ later one is skipped with a warning.
 
 In every source, fenced code, such as an example entry, is never a heading, a
 status, a rule or a rule line. A fence closes only at a line of its own character,
-at least as long as the opening, with nothing after it.
+at least as long as the opening, with nothing after it. A fence that never closes
+runs to the end of the file, as Markdown renders it, and warns, except in an ADR or
+rule file that does not govern.
 
 ## Globs
 

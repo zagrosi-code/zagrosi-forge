@@ -174,22 +174,24 @@ def markdown_fence_closes(line: str, marker: str, minimum: int) -> bool:
     return bool(re.fullmatch(rf" {{0,3}}{re.escape(marker)}{{{minimum},}}[ \t]*", line.rstrip("\r\n")))
 
 
-def markdown_unfenced_lines(lines: list[str]) -> list[str]:
-    """`lines` with fenced code and its fences blanked, one result per line, so a code sample never reads as structure.
+def markdown_unfenced_lines(lines: list[str]) -> tuple[list[str], int | None]:
+    """`lines` with fenced code and its fences blanked, one result per line, so a code sample never reads as structure,
+    and the index of the line opening a fence that never closes, which runs to the end as Markdown renders it.
 
     A fence closes only at a line of its own character, at least as long, with nothing after it."""
-    result, fence = [], None
-    for line in lines:
+    result: list[str] = []
+    fence, opened = None, 0
+    for index, line in enumerate(lines):
         if fence:
             if markdown_fence_closes(line, *fence):
                 fence = None
             result.append("")
         elif opening := markdown_fence_opening(line):
-            fence = opening[:2]
+            fence, opened = opening[:2], index
             result.append("")
         else:
             result.append(line)
-    return result
+    return result, opened if fence else None
 
 
 def markdown_h2_sections(text: str) -> list[tuple[str, str]]:
