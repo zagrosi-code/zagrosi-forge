@@ -66,6 +66,14 @@ def completed(ws):
     return ws[0].state.completed_sections(ws[1])
 
 
+def hashes(ws, monkeypatch):
+    """The calls that hash the source tree from now on."""
+    snapshot, calls = ws[0].mutable_inputs.verification_snapshot, []
+    monkeypatch.setattr(ws[0].mutable_inputs, "verification_snapshot",
+                        lambda *args, **kwargs: calls.append(args) or snapshot(*args, **kwargs))
+    return calls
+
+
 def test_green_rerunning_a_red_on_a_changed_tree_records_it(ws, capsys):
     red = verify(ws, capsys)[1]
     receipt = json.loads((ws[1] / "implementation/verification" / f"{SECTION}.json").read_text())
@@ -202,9 +210,7 @@ def test_only_the_scope_hook_leaves_the_source_tree_unhashed(ws, capsys, monkeyp
     implementation = ws[1] / "implementation"
     (implementation / "zagrosi_implement_config.json").write_text(json.dumps({"target_dir": str(ws[2])}))
     (implementation / "zagrosi_implement_state.json").write_text(json.dumps({"completed_sections": {}}))
-    snapshot, calls = ws[0].mutable_inputs.verification_snapshot, []
-    monkeypatch.setattr(ws[0].mutable_inputs, "verification_snapshot",
-                        lambda *args, **kwargs: calls.append(args) or snapshot(*args, **kwargs))
+    calls = hashes(ws, monkeypatch)
     answer = ws[0].hooks.answer("scope", {"hook_event_name": "UserPromptSubmit"}, ws[1])
     assert answer["hookSpecificOutput"]["additionalContext"].startswith(f"nicodeen scope: {SECTION} owns"), answer
     assert calls == []
@@ -520,6 +526,15 @@ def test_manual_waiver_needs_a_manual_green(ws, capsys):
     code, result = record(ws, capsys, "--red-waiver", "manual", "Visual check only", receipt=False)
     assert code == 0, result
     assert result["record"]["red_waiver"] == {"kind": "manual", "reason": "Visual check only"}
+
+
+def test_a_typed_manual_green_with_no_red_leaves_the_source_tree_unhashed(ws, capsys, monkeypatch):
+    """Recording holds the plan's state lock, and only a paired red run needs the tree a typed manual green checked,
+    so with none recording never hashes the target."""
+    calls = hashes(ws, monkeypatch)
+    code, result = record(ws, capsys, "--red-waiver", "manual", "Visual check only", receipt=False)
+    assert code == 0 and result["record"]["red_waiver"]["kind"] == "manual", result
+    assert calls == []
 
 
 def edit_record(ws, change):
