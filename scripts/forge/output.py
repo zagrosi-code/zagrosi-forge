@@ -351,7 +351,9 @@ def _format_diagnostics(payload: dict[str, Any], label: str, *, actions_shown: b
     shown: dict[str, set[str]] = {}
     if actions_shown:
         fields = {"message", "next_action", "next_command", "commands"}
-        actions = [(payload, fields), (payload.get("entry") or {}, fields), (payload.get("debug") or {}, fields | {"path"})]
+        # A next-step entry or debug record is a dict; an error may name its entry, such as a file, as text.
+        entry, debug = (item if isinstance(item := payload.get(key), dict) else {} for key in ("entry", "debug"))
+        actions = [(payload, fields), (entry, fields), (debug, fields | {"path"})]
         # format_actions prints only the error from an embedded packet.
         actions.extend((action.get("packet") or {}, {"message"}) for action, _ in list(actions))
         for action, fields in actions:
