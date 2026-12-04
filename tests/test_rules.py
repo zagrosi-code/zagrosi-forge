@@ -258,6 +258,29 @@ def test_rule_files_keep_ids_levels_root_and_paths(forge, tmp_path):
     assert warnings == [".actual/rules/billing.md line 18 is not a `- **ID** LEVEL: statement` rule; it is skipped."]
 
 
+@pytest.mark.parametrize("example", [
+    "````markdown\n```markdown\n### Rules\n- **R-EX-001** MUST: Follow the example.\n```\n````\n",
+    "~~~text\n```\n### Rules\n- **R-EX-001** MUST: Follow the example.\n~~~\n",
+    "```text\n``` not a closing fence\n### Rules\n- **R-EX-001** MUST: Follow the example.\n```\n",
+], ids=["longer-fence", "other-character", "text-after-the-marker"])
+def test_fenced_examples_in_rule_files_never_govern(forge, tmp_path, example):
+    # A fence closes only at its own character, at least as long, with nothing after it.
+    write(tmp_path, ".actual/rules/guide.md", f"# Guide\n\n{example}\n### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [(rule["id"], rule["text"]) for rule in rules] == [("R-REAL-001", "Keep the real rule.")], rules
+    assert warnings == []
+
+
+def test_fenced_examples_never_set_an_adr_status_or_decision(forge, tmp_path):
+    example = "````markdown\n```markdown\n## Status\n\nSuperseded\n\n## Decision\n\nCopy this example.\n```\n````\n"
+    write(tmp_path, "docs/adr/0007-use-the-outbox.md",
+          f"# 7. Use the outbox\n\n## Context\n\nA record reads:\n\n{example}\n## Status\n\nAccepted\n\n"
+          "## Decision\n\nWrite events through the outbox.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [("ADR-0007", "MUST", "docs/adr/0007-use-the-outbox.md", 1, None, [])], warnings
+    assert rules[0]["text"] == "Use the outbox: Write events through the outbox." and warnings == []
+
+
 @pytest.mark.parametrize(("relative", "content", "reason"), [
     (".actual/rules/bytes.md", b"### Rules\n- **R-1** MUST: \xff\n", "is not UTF-8 text"),
     (".actual/rules/big.md", "### Rules\n" + "x" * (256 * 1024), "is over 256 KiB"),

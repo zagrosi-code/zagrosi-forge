@@ -15,6 +15,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from . import markdown as _markdown
+
 ADR_FOLDERS = ("docs/adr", "doc/adr", "docs/decisions")
 RULE_FOLDER = ".actual/rules"
 MAX_BYTES = 256 * 1024
@@ -294,16 +296,17 @@ def _heading(line: str) -> tuple[int, str] | None:
 
 
 def _unfenced(lines: list[str]) -> list[str]:
-    """Lines with fenced code blanked, so a `#` comment in a code sample is never a heading."""
+    """Lines with fenced code and its fences blanked, so a `#` comment in a code sample is never a heading.
+
+    A fence closes only at a line of its own character, at least as long, with nothing after it."""
     result, fence = [], None
     for line in lines:
-        marker = re.match(r"[ \t]{0,3}(`{3,}|~{3,})", line)
-        if fence is None and marker:
-            fence = marker[1][0]
-            result.append("")
-        elif fence is not None:
-            if marker and marker[1][0] == fence:
+        if fence:
+            if _markdown.markdown_fence_closes(line, *fence):
                 fence = None
+            result.append("")
+        elif opening := _markdown.markdown_fence_opening(line):
+            fence = opening[:2]
             result.append("")
         else:
             result.append(line)
