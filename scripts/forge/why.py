@@ -210,7 +210,7 @@ class _Repository:
             for number, path in enumerate(paths):
                 if path not in self.scanned:
                     if len(self.scanned) == MAX_SCAN_FILES or self.budget <= 0:
-                        self.warnings.append(f"Searched {number} of {len(paths)} files for moved lines.")
+                        self.warnings.append(f"Searched {number} of {_output.plural(len(paths), 'file')} for moved lines.")
                         break
                     self.scanned.add(path)
                     self._scan(path)
@@ -585,7 +585,7 @@ def explain_line(repository: _Repository, sources: list[dict[str, Any]], path: s
         return {"success": True, "query": query, "provenance": "none", "blame": blame, "answers": [],
                 "message": f"no {PRODUCT} provenance (not a text file {PRODUCT} maps); plain git blame: {_plain(blame)}"}
     if not 1 <= line <= len(text.normalized):
-        raise ValueError(f"{path} has {len(text.normalized)} lines; line {line} is outside it.")
+        raise ValueError(f"{path} has {_output.plural(len(text.normalized), 'line')}; line {line} is outside it.")
     blame = _blame(repository.root, path, line)
     row = text.rows.index(line - 1) if text.normalized[line - 1] else None
     answers = [] if row is None else _line_answers(repository, sources, text, row)

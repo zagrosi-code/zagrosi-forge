@@ -204,7 +204,7 @@ def _next(planning_dir: Path, record: dict[str, Any], current: dict[str, str]) -
             return "make the change, then rerun the check as green", direct("green", "--", *source["command"])
         return ("capture a failing check as red, or a passing baseline before editing non-test files",
                 direct("red", "--", "<check>", "<argument>"))
-    if state_first.final_error(record, current) is not None:
+    if state_first.final_error(planning_dir, record, current) is not None:
         return "capture the full suite as integration", direct("integration", "--", "<full suite>", "<argument>")
     if not isinstance(record.get("review"), dict):
         return (f"review {DIFF} once in a fresh context, then record the rulings",
@@ -257,7 +257,7 @@ def postflight_report(planning_dir: Path, phase: str) -> dict[str, Any]:
                   "message": "Convert in place with direct --stage convert."})]
     if phase == "implement":
         proof = _proven(record, measured["files"])
-        final = state_first.final_error(record, current)
+        final = state_first.final_error(planning_dir, record, current)
         reviewed = isinstance(record.get("review"), dict)
         checks.extend([
             gates.direct_gate("direct-proof", proof, {"message": "Capture a failing red (or a passing baseline), make the "
@@ -435,7 +435,7 @@ def _capture(args: argparse.Namespace, planning_dir: Path, record: dict[str, Any
 def _review(args: argparse.Namespace, planning_dir: Path, record: dict[str, Any]) -> int | Callable[[], int]:
     target = state_first.target_dir(planning_dir, record)
     current = state_first.observe_tree(planning_dir, target)
-    if error := state_first.final_error(record, current):
+    if error := state_first.final_error(planning_dir, record, current):
         return state_first.failure(planning_dir, "direct-review", f"{error} The rulings follow integration on the "
                                    "current tree.")
     notes = args.notes.strip()
@@ -517,7 +517,7 @@ def _convert(planning_dir: Path, record: dict[str, Any]) -> int:
             for path in created:
                 path.unlink(missing_ok=True)
         raise
-    state_first.append_note(planning_dir, "plan", "convert", f"Converted from Direct ({len(files)} changed files). "
+    state_first.append_note(planning_dir, "plan", "convert", f"Converted from Direct ({output.plural(len(files), 'changed file')}). "
                             f"{SECTION if files else 'No section'} keeps the work done; the Direct record is in "
                             f"{ARCHIVE}. Replace TODO in {state_first.PLAN}, then rerun plan-setup --state-first."
                             + (f" {warning}" if warning else ""))

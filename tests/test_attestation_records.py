@@ -204,6 +204,13 @@ def test_schema_validator_reports_paths_and_rejects_bool_integers(runtime):
             errors("x", unsupported)
 
 
+def test_schema_validator_counts_one_in_the_singular(runtime):
+    errors = runtime.json_schema.errors
+    assert errors([], {"type": "array", "minItems": 1}) == ["/: fewer than 1 item"]
+    assert errors([], {"type": "array", "minItems": 2}) == ["/: fewer than 2 items"]
+    assert errors("", {"type": "string", "minLength": 1}) == ["/: shorter than 1 character"]
+
+
 def test_schema_file_matches_pinned_digest(runtime, monkeypatch):
     records = runtime.attestation_records
     assert hashlib.sha256(SCHEMA.read_bytes()).hexdigest() == records.SCHEMA_SHA256

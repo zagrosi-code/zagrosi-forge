@@ -10,6 +10,7 @@ from . import artifacts as _artifacts
 from . import decisions as _decisions
 from . import markdown as _markdown
 from . import models as _models
+from . import output as _output
 from . import ownership as _ownership
 from . import policy as _policy
 from . import planning_contract as _contract
@@ -529,7 +530,7 @@ def lint_evidence(args: argparse.Namespace) -> int:
             _quality.finding(
                 "medium",
                 "thin-file-evidence",
-                f"Only {len(paths)} concrete file paths found; expected at least {args.min_files}.",
+                f"Only {_output.plural(len(paths), 'concrete file path')} found; expected at least {args.min_files}.",
                 plan_path,
                 "Name inspected files, tests, config files, and implementation targets.",
             )

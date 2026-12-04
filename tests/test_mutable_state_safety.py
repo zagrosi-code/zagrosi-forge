@@ -1,11 +1,16 @@
 """Saved mutable evidence is validated before mutation and bound to its target."""
 
+import ast
 import json
+import os
+import subprocess
 
 import pytest
 
-from forge_test_helpers import run_cmd, run_raw
+from forge_test_helpers import ROOT, run_cmd, run_raw, without_user_excludes
+from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
+from test_verification_symlinks import symlink
 
 
 def setup_args(planning, target=None):
@@ -203,3 +208,151 @@ def test_status_and_next_section_use_same_target_without_saved_config(workspace,
     assert status["remaining_sections"] == [SECTION]
     assert "integration_verification" not in status
     assert state.read_bytes() == before
+
+
+# Each lock a plan takes, by the file it guards, relative to the plan's implementation folder.
+PLAN_LOCKED = (".mutable-state", "nicodeen-progress.json", "forge-progress.json", "debug.json",
+               "code_review/integrity.json", "code_review/exhibits.json", "code_review/a-review.findings.json",
+               "code_review/round-2/b-review.findings.json")
+# Every lock the runtime takes, by module and function, with the plan locks it can take. A new lock fails
+# test_every_plan_lock_is_listed until it is classified here and, when a plan takes it, in policy.PLAN_LOCKS.
+LOCK_SITES = {
+    ("debugging.py", "debug_record"): {"debug.json.lock"},
+    ("delivery.py", "edit_ledger"): set(),
+    ("exhibits.py", "record"): {"code_review/exhibits.json.lock"},
+    ("installation.py", "install_codex"): set(),
+    ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
+    ("plugin_cache.py", "materialize_plugin_cache"): set(),
+    ("review_findings.py", "_state_lock"): {".mutable-state.lock", "code_review/**/*.findings.json.lock"},
+    ("scheduling.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
+    ("usage.py", "_add"): set(),
+    ("verification.py", "_verification_lock"): {".mutable-state.lock"},
+    ("workflows.py", "_mutable_lifecycle"): {".mutable-state.lock"},
+}
+
+
+@pytest.fixture(scope="module")
+def runtime():
+    return load_runtime(ROOT / "scripts/zagrosi_skills.py")
+
+
+def lock(runtime, path):
+    with runtime.storage.file_lock(path):
+        pass
+
+
+def git_repository(path):
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=path, check=True)
+    without_user_excludes(path)
+    return path
+
+
+def staged(repo):
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    return subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=repo, check=True, capture_output=True,
+                          text=True).stdout.split()
+
+
+def lock_sites(module):
+    """(module, innermost function) for each file_lock or update_json_locked call in a runtime module."""
+    sites = set()
+
+    def visit(node, function):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Call) and getattr(child.func, "attr", getattr(child.func, "id", None)) in {
+                    "file_lock", "update_json_locked"}:
+                sites.add((module.name, function))
+            visit(child, child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function)
+
+    visit(ast.parse(module.read_text(encoding="utf-8")), None)
+    return sites
+
+
+def test_every_plan_lock_is_listed(runtime):
+    modules = sorted((ROOT / "scripts/forge").glob("*.py"))
+    sites = set().union(*(lock_sites(module) for module in modules if module.name != "storage.py"))
+    assert sites == LOCK_SITES.keys()
+    assert {".gitignore", *set().union(*LOCK_SITES.values())} == set(runtime.storage.PLAN_IGNORE_RULES)
+
+
+def test_git_add_all_leaves_out_plan_lock_files(runtime, tmp_path):
+    repo, planning = git_repository(tmp_path / "repo"), tmp_path / "repo/plans/fix"
+    (planning / "implementation").mkdir(parents=True)
+    for name in PLAN_LOCKED:
+        lock(runtime, planning / "implementation" / name)
+    (planning / "status.json").write_text("{}\n")
+    (planning / "implementation/poetry.lock").write_text("a user's file\n")
+    (planning / "implementation/code_review/a-review.findings.json").write_text("{}\n")  # a record, not a lock
+    (planning / "implementation/code_review/round-2/notes.lock").write_text("a user's file\n")
+    assert staged(repo) == ["plans/fix/implementation/code_review/a-review.findings.json",
+                            "plans/fix/implementation/code_review/round-2/notes.lock",
+                            "plans/fix/implementation/poetry.lock", "plans/fix/status.json"]
+
+
+@pytest.mark.parametrize("name", ["code_review/integrity.json", "code_review/round-2/b-review.findings.json"])
+def test_a_nested_lock_alone_writes_the_implementation_ignore_file(runtime, tmp_path, name):
+    repo, implementation = git_repository(tmp_path / "repo"), tmp_path / "repo/plan/implementation"
+    lock(runtime, implementation / name)
+    assert (implementation / ".gitignore").is_file() and not (implementation / "code_review/.gitignore").exists()
+    assert staged(repo) == []
+
+
+def test_lock_ignore_file_leaves_other_files_alone(runtime, tmp_path):
+    fresh = tmp_path / "fresh/implementation"
+    lock(runtime, fresh / ".mutable-state")
+    written = (fresh / ".gitignore").read_bytes()
+    stale = tmp_path / "stale/implementation"
+    stale.mkdir(parents=True)
+    (stale / ".gitignore").write_bytes(written.splitlines(keepends=True)[0] + b"/.mutable-state.lock\n")
+    lock(runtime, stale / "debug.json")
+    assert (stale / ".gitignore").read_bytes() == written
+    own = tmp_path / "own/implementation"
+    own.mkdir(parents=True)
+    (own / ".gitignore").write_bytes(b"*.log\n")
+    lock(runtime, own / ".mutable-state")
+    assert (own / ".gitignore").read_bytes() == b"*.log\n"
+    lock(runtime, tmp_path / "codex/config.toml")
+    lock(runtime, tmp_path / "other/implementation/notes.json")
+    lock(runtime, tmp_path / "loose/code_review/a-review.findings.json")
+    assert not (tmp_path / "codex/.gitignore").exists() and not (tmp_path / "other/implementation/.gitignore").exists()
+    assert not [*(tmp_path / "loose").rglob(".gitignore")]
+
+
+def test_lock_ignore_file_keeps_a_linked_one(runtime, tmp_path):
+    implementation = tmp_path / "plan/implementation"
+    implementation.mkdir(parents=True)
+    ignore, elsewhere = implementation / ".gitignore", tmp_path / "elsewhere"
+    owned = runtime.storage.PLAN_IGNORE_HEADER + b"/x\n"
+    elsewhere.write_bytes(owned)
+    for target in (elsewhere, tmp_path / "missing"):
+        symlink(ignore, target, directory=False)
+        lock(runtime, implementation / ".mutable-state")
+        assert ignore.is_symlink(), target
+        ignore.unlink()
+    assert elsewhere.read_bytes() == owned and not (tmp_path / "missing").exists()
+
+
+def test_plan_records_hold_only_the_ignore_file_nicodeen_wrote(runtime, tmp_path):
+    planning = tmp_path / "plan"
+    ignore = planning / "implementation/.gitignore"
+    ignore.parent.mkdir(parents=True)
+    ignore.write_bytes(b"*.lock\n")  # the user's own, as before this release: still a source input
+    assert ignore not in runtime.mutable_inputs.planning_records(planning, [])
+    ignore.unlink()
+    lock(runtime, planning / "implementation/.mutable-state")
+    assert ignore in runtime.mutable_inputs.planning_records(planning, [])
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+def test_an_unreadable_ignore_file_never_stops_a_plan_lock(runtime, tmp_path, capsys):
+    implementation = tmp_path / "plan/implementation"
+    implementation.mkdir(parents=True)
+    ignore = implementation / ".gitignore"
+    ignore.write_bytes(b"*.log\n")
+    ignore.chmod(0)
+    try:
+        lock(runtime, implementation / ".mutable-state")
+    finally:
+        ignore.chmod(0o644)
+    assert "lock ignore file skipped" in capsys.readouterr().err and ignore.read_bytes() == b"*.log\n"

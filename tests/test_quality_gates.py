@@ -268,6 +268,19 @@ def test_planning_consistency_reports_missing_late_requirement(tmp_path: Path) -
     assert "ask the user" in recommendation
 
 
+def test_lint_evidence_counts_one_path_in_the_singular(tmp_path: Path) -> None:
+    (tmp_path / "codex-plan.md").write_text("# Plan\n\nChange `src/app.py` only.\n")
+    payload = json.loads(run_raw("lint-evidence", "--planning-dir", str(tmp_path), "--min-files", "3").stdout)
+    messages = [item["message"] for item in payload["findings"]]
+    assert "Only 1 concrete file path found; expected at least 3." in messages, messages
+
+
+def test_score_counts_one_expected_path_in_the_singular(tmp_path: Path) -> None:
+    (tmp_path / "codex-plan.md").write_text("# Plan\n\nChange the parser only.\n")
+    payload = json.loads(run_raw("score", "--planning-dir", str(tmp_path), "--min-files", "1").stdout)
+    assert "Fewer than 1 concrete file path found." in json.dumps(payload), payload
+
+
 def test_strict_profile_blocks_medium_findings(tmp_path: Path) -> None:
     (tmp_path / "codex-plan.md").write_text(
         "<!-- FORGE_META\n"

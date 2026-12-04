@@ -334,7 +334,7 @@ def _verified(data: dict) -> list[str]:
         lines.append(f"- Acceptance journeys: {', '.join(map(_code, journeys))}.")
     if saved := data["map"]:
         summary, mutation, coverage = saved["summary"], saved["mutation"], saved["coverage"]["source"]
-        lines.append(f"- Review map: {summary['proven']} of {summary['measured']} changed lines proven "
+        lines.append(f"- Review map: {summary['proven']} of {_plural(summary['measured'], 'changed line')} proven "
                      + ("with no coverage" if coverage == "none" else f"by {coverage} coverage")
                      + (f"; mutants: {mutation['detected']} detected, {mutation['survived']} survived."
                         if mutation.get("loaded") else "."))
@@ -410,7 +410,7 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
             f"{_run(integration, data['target'])}" + (f" on sources `{digest[:12]}`" if digest else "")
             + ". Review map: "
             + (f"{summary['score']}% proven ({summary['proven']} proven, {summary['weak']} weak, "
-               f"{summary['unproven']} unproven lines)." if summary and summary["measured"]
+               f"{_plural(summary['unproven'], 'unproven line')})." if summary and summary["measured"]
                else "no measured lines." if summary else f"{MAP_STATES[data['map_state']]}."))
     out = ["# Review packet", "", head, "", "## Needs human eyes", "", *_needs_eyes(data, links), "",
            "## Machines verified", "", *_verified(data), "", "## Requirements", "", *_requirements(data), ""]

@@ -81,8 +81,7 @@ SQL_DDL_RE = re.compile(r"\b(?:alter|create|drop)\s+(?:table|index|column)\b|\ba
                         r"|\brename\s+(?:column|table)\b", re.I)
 
 
-def _plural(count: int, word: str) -> str:
-    return f"{count} {word}{'' if count == 1 else 's'}"
+_plural = output.plural  # review_packet and review_findings import it under this name
 
 
 def _span(start: int, end: int) -> str:

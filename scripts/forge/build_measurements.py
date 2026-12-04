@@ -9,7 +9,7 @@ import hashlib
 import json
 import math
 
-from . import output, sections, state_first, storage, verification
+from . import direct, output, sections, state_first, storage, verification
 
 
 TOKENS = ("input_tokens", "cached_input_tokens", "output_tokens")
@@ -397,20 +397,27 @@ def _read_checks(planning, names, observations):
                 # Python 3.11 to 3.13 raise RecursionError for JSON nested too deep.
                 except (UnicodeError, json.JSONDecodeError, RecursionError):
                     observations.incomplete.add(scope)
-    if state_first.active(planning):
+    if direct.active(planning):
+        record = direct.load(planning)
+        checks = [(direct.SECTION, check) for check in record["reds"]]
+        checks += [(direct.SECTION, record[key]) for key in ("baseline", "green") if key in record]
+        checks += [(INTEGRATION, record["final"])] if "final" in record else []
+    elif state_first.active(planning):
         status = state_first.load_status(planning)
-        for name, entry in status["sections"].items():
-            for key in ("baseline", "check", "candidate"):
-                if isinstance(entry.get(key), dict):
-                    observations.check(name, entry[key])
-        if isinstance(status.get("final"), dict):
-            observations.check(INTEGRATION, status["final"])
-        measurements = folder / "measurements"
-        if verification._check_managed_path(planning, measurements, directory=True):
-            for path in sorted(measurements.glob("*.json")):
-                verification._check_managed_path(planning, path, single_link=True)
-                row = storage.load_json(path)
-                observations.check(row.get("section") or INTEGRATION, row)
+        checks = [(name, entry[key]) for name, entry in status["sections"].items()
+                  for key in ("baseline", "check", "candidate") if isinstance(entry.get(key), dict)]
+        checks += [(INTEGRATION, status["final"])] if isinstance(status.get("final"), dict) else []
+    else:
+        return
+    for scope, check in checks:
+        observations.check(scope, check)
+    # Status keeps only the latest check of each kind; measurements keep the earlier runs.
+    measurements = folder / "measurements"
+    if verification._check_managed_path(planning, measurements, directory=True):
+        for path in sorted(measurements.glob("*.json")):
+            verification._check_managed_path(planning, path, single_link=True)
+            row = storage.load_json(path)
+            observations.check(row.get("section") or INTEGRATION, row)
 
 
 def _groups(files, planning, known, observations):
@@ -448,11 +455,22 @@ def _groups(files, planning, known, observations):
     return groups
 
 
+def _sections(planning):
+    """The plan's section names: a Direct record's one section, a state-first status's, or the sections index's."""
+    if direct.active(planning):
+        return {direct.SECTION}
+    if state_first.active(planning):
+        return set(state_first.load_status(planning)["sections"])
+    progress = sections.check_section_progress(planning)
+    if progress.get("state") == "invalid_index":
+        raise ValueError(f"The sections index is invalid: {'; '.join(progress['errors'])}")
+    return set(progress.get("sections", ()))
+
+
 def run(args):
     try:
         planning = Path(args.planning_dir).resolve()
-        known = (set(state_first.load_status(planning)["sections"]) if state_first.active(planning)
-                 else set(sections.check_section_progress(planning)["sections"]))
+        known = _sections(planning)
         if not known:
             raise ValueError("Select a planning directory with sections.")
         observations = Observations()
