@@ -24,3 +24,11 @@ body:
       options:
         - Claude Code
         - Codex
+        - Gemini CLI
+        - Grok Build
+        - OpenCode
+        - GitHub Copilot CLI
+        - Mistral Vibe
+        - Qwen Code
+        - Kimi Code CLI
+        - Other

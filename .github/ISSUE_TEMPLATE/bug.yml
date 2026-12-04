@@ -9,20 +9,28 @@ body:
       options:
         - Claude Code
         - Codex
+        - Gemini CLI
+        - Grok Build
+        - OpenCode
+        - GitHub Copilot CLI
+        - Mistral Vibe
+        - Qwen Code
+        - Kimi Code CLI
+        - Other
     validations:
       required: true
   - type: input
     id: host-version
     attributes:
       label: Host version
-      description: Output of `claude --version` or `codex --version`.
+      description: The host's version, such as the output of `claude --version` or `codex --version`.
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: nicodeen version
-      description: "`claude plugin details nicodeen@zagrosi` or `codex plugin list` shows it."
+      description: "`claude plugin details nicodeen@zagrosi` or `codex plugin list` shows it; elsewhere, `version` in the package's `pyproject.toml`."
     validations:
       required: true
   - type: input

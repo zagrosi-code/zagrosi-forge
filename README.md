@@ -7,7 +7,7 @@
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme-hero-mobile.svg" />
-  <img src="assets/readme-hero.svg" alt="nicodeen: lowercase pixel wordmark whose cursor is a lit cigarette. Highly habit-forming. Codex · Claude Code." width="100%" />
+  <img src="assets/readme-hero.svg" alt="nicodeen: lowercase pixel wordmark whose cursor is a lit cigarette. Highly habit-forming. Codex, Claude Code, Gemini CLI, OpenCode and more." width="100%" />
 </picture>
 </p>
 

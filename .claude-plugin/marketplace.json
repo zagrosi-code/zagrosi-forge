@@ -1,6 +1,6 @@
 {
   "name": "zagrosi",
-  "description": "Zagrosi plugins for test-first planning, implementation and cleanup in Claude Code and Codex.",
+  "description": "Zagrosi plugins for test-first planning, implementation and cleanup in Claude Code, Codex and other coding CLIs.",
   "owner": {"name": "Zagrosi"},
   "plugins": [
     {
