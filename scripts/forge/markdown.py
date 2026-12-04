@@ -496,8 +496,9 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
                     items, code = _indented_code(visible, items, after_blank, code)
                     if code:
                         code_lines.add(index)
-                    elif (column := _item_content(visible.expandtabs(4))) is not None:
-                        items.append(column)
+                    elif (column := _item_content(expanded := visible.expandtabs(4))) is not None:
+                        # The marker closes each item it is not indented into, earlier siblings included.
+                        items = [*_held(_indent(expanded), items), column]
         after_blank = not visible.strip()
         start = following
     if fence:

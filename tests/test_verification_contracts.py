@@ -314,6 +314,21 @@ def test_fences_in_list_items_open_and_close_at_the_item_content(modules, text):
     assert "<!-- code -->" in visible and "note" not in visible, visible
 
 
+def test_a_list_item_closes_its_earlier_siblings(modules, monkeypatch):
+    # The open items stay as many as the list is deep, however long it runs, so each line reads in the same time.
+    markdown, sizes = modules.markdown, []
+    held = markdown._held
+
+    def spy(indent, items):
+        sizes.append(len(items))
+        return held(indent, items)
+
+    monkeypatch.setattr(markdown, "_held", spy)
+    text = "- a\n  - b\n" * 1000 + "- c\n\n  ~~~\n  <!-- code -->\n  ~~~\n"
+    assert "<!-- code -->" in markdown.visible_markdown(text)
+    assert len(sizes) > 2000 and max(sizes) <= 2, max(sizes)
+
+
 def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp_path):
     markdown = modules.markdown
     text = f"  ## Checks\nRun the suite.\n\n   ## Regression\n{REGRESSION}"
