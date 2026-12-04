@@ -9,6 +9,12 @@
 
 No model trials were run for this release.
 
+## 0.8.13 — records hash the source tree only when a red run pairs
+
+- `implement-record-section` with a manual green typed at recording (`--verification-source attestation` or `inspection`, with no receipt) hashes the source tree only when a captured red run pairs with it, the one case the unchanged-since-red check needs that tree. It used to hash the whole target first, while holding the plan's state lock, so concurrent records in a large checkout waited behind each other's hash.
+
+No model trials were run for this release.
+
 ## 0.8.12 — helper fixes for Direct reports, lock files and wording
 
 - `build-report` reads a Direct record, where it stopped with `'sections'`: its red runs, baseline and green check count under `section-01-direct` and its final suite under `integration`.

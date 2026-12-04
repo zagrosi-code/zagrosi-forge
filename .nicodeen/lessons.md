@@ -102,3 +102,8 @@ They sit beside the state file as `.<name>.<random>`; delete them before committ
 applies_when: adding a file that taking a plan lock writes, or changing lock files under `implementation/`
 retire_when: one shared test helper defines lock machinery for every no-mutation check
 `test_team_workflows.files()` skips lock files and the lock ignore file; run tests/test_team_workflows.py in the section that changes locking, not only at Finish.
+
+## Name a mutation survivor by its receipt entry
+applies_when: proving that a test kills a mutation-gate survivor, or applying a survivor by hand
+retire_when: the mutation gate's output lists each survivor's id and mutated line
+The gate's survivor list gives only path, line and description, and one line can hold several mutants with the same description, such as two `or -> and` edits. Take the survivor's `id` and `mutated` line from the receipt's `mutants` and apply exactly that edit.

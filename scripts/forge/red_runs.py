@@ -129,7 +129,7 @@ def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = No
         if (green is None or not _passes(green) or (tree := _digest(green)) is None
                 or _moment(green.get("started_at")) is None):
             return None
-        pairing, same = _pairing(planning_dir, section, green, tree, {})[2:]
+        pairing = _pairing(planning_dir, section, green, {})[2]
         # Rerunning a green with no red run to pair records nothing, so the costly freshness check waits for a pair.
         if not pairing:
             return None
@@ -138,7 +138,7 @@ def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = No
             return "stale"
     except ValueError:  # Recording refuses the link with its own reason.
         return None
-    return "unchanged" if same else "paired"
+    return "unchanged" if _on_tree(pairing, tree) else "paired"
 
 
 def _rerun(run: dict) -> list[str]:
@@ -170,15 +170,19 @@ def _tree(planning_dir: Path, target_dir: Path, section: str, green: dict) -> st
         raise ValueError(f"Cannot read the source tree the green ran on: {exc}") from exc
 
 
-def _pairing(planning_dir: Path, section: str, green: dict, tree: str, record: dict) -> tuple[list[dict], ...]:
-    """The section's receipts up to its green, as `stored_problem` orders them, their red runs, the reds of the green's
-    check (any captured red, for a manual green) and those of them that failed on the green's own tree."""
+def _pairing(planning_dir: Path, section: str, green: dict, record: dict) -> tuple[list[dict], ...]:
+    """The section's receipts up to its green, as `stored_problem` orders them, their red runs and the reds of the
+    green's check (any captured red, for a manual green)."""
     captured = green.get("source") == "captured"
     start = _green_start(green, record)
     receipts = [data for data in _receipts(planning_dir, section) if start is None or _ends_by(data, start, captured)]
     reds = [data for data in receipts if red_problem(data) is None]
-    pairing = [red for red in reds if not captured or red["command"] == green["command"]]
-    return receipts, reds, pairing, [red for red in pairing if _digest(red) == tree]
+    return receipts, reds, [red for red in reds if not captured or red["command"] == green["command"]]
+
+
+def _on_tree(pairing: list[dict], tree: str) -> list[dict]:
+    """The paired red runs that failed on the green's own source tree."""
+    return [red for red in pairing if _digest(red) == tree]
 
 
 def _green_start(green: dict, record: dict) -> datetime | None:
@@ -198,9 +202,10 @@ def _ends_by(data: dict, start: datetime, exact: bool) -> bool:
 def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiver: list[str] | None) -> dict:
     """The record field that shows red before green: {"red_run": ...} or {"red_waiver": ...}."""
     green = record["verification_result"]
-    tree = _tree(planning_dir, target_dir, section, green)
-    receipts, reds, pairing, same = _pairing(planning_dir, section, green, tree, record)
-    if same:
+    receipts, reds, pairing = _pairing(planning_dir, section, green, record)
+    # Only a paired red run that failed on the green's own tree refuses it, so the tree waits for one: a manual green
+    # typed at recording has no receipt, so reading its tree hashes the whole target, under the plan's state lock.
+    if pairing and (same := _on_tree(pairing, _tree(planning_dir, target_dir, section, green))):
         rerun = _verify_command(planning_dir, target_dir, section, same[-1])
         raise RedRunError("unchanged-since-red", (
             f"{section}'s check failed on this same source tree at {same[-1]['finished_at']}, so no change made it "
@@ -208,7 +213,7 @@ def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiv
             "changed source tree lifts this: make the change, or make the check independent of that outside state, "
             f"then rerun {rerun} and record again."))
     if waiver is not None:
-        field = {"red_waiver": _waiver(planning_dir, record, waiver, receipts, tree)}
+        field = {"red_waiver": _waiver(planning_dir, record, waiver, receipts)}
     elif pairing:
         red = pairing[-1]
         field = {"red_run": {"command": red["command"], "exit_code": red["exit_code"],
@@ -231,7 +236,7 @@ def _missing(planning_dir: Path, target_dir: Path, section: str, receipts: list[
             f"({check}), restore the change, rerun the same argv, then record; or pass {WAIVER_HELP}.")
 
 
-def _waiver(planning_dir: Path, record: dict, waiver: list[str], receipts: list[dict], tree: str) -> dict:
+def _waiver(planning_dir: Path, record: dict, waiver: list[str], receipts: list[dict]) -> dict:
     kind, reason = waiver
     field = {"kind": kind, "reason": reason.strip()}
     if problem := _waiver_problem(field, record):
@@ -243,8 +248,8 @@ def _waiver(planning_dir: Path, record: dict, waiver: list[str], receipts: list[
         if (planning_dir / differential.PROBES).exists():
             differential.load_probes(planning_dir)  # Invalid probes are refused with their own reason.
             field["coverage"] = "differential"
-        elif green.get("source") == "captured" and any(
-                _passes(data) and data["command"] == green["command"] and _digest(data) != tree for data in receipts):
+        elif green.get("source") == "captured" and any(_passes(data) and data["command"] == green["command"]
+                                                       and _digest(data) != _digest(green) for data in receipts):
             field["coverage"] = "baseline"
         else:
             raise _refused("a refactor waiver needs coverage; capture the green check passing before the change (a "
