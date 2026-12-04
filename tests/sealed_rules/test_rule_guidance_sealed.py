@@ -219,5 +219,4 @@ def test_plan_rule_review_runs_with_an_empty_home_and_no_network_or_child_proces
 @pytest.fixture(scope="module")
 def forge_runtime():
     return load_zagrosi_module()
-# nicodeen-sealed: nicodeen-canary-d7caff715541e938630cfa104024c0fc
-# nicodeen-sealed: nicodeen-canary-772e711e45d4aa263da26d72a30789d5
+# nicodeen-sealed: nicodeen-canary-11def36640e37d49554705c2f7f484b9
