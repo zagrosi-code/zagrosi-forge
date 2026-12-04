@@ -54,8 +54,9 @@ The packet has five parts:
   [`why REQ-ID`](intent-blame.md) for a requirement's history.
 
 Paths under the checkout appear as `.`, paths under your home folder as `~`, and paths under the
-system temp folder as `$TMPDIR`, each written with either slash, also escaped, its backslashes
-doubled as a Python repr or JSON text prints them, and on Windows in any case. A temp folder right
+system temp folder as `$TMPDIR`, each written with either slash, also escaped as a Python repr or
+JSON text prints it, backslashes doubled and in JSON other letters as codes, and on Windows in any
+case. A temp folder right
 under the filesystem root, such as `/tmp`, names no account, so its paths stay as written; another
 counts only where a path starts, so `src/var/tmp` keeps its name when the temp folder is `/var/tmp`.
 Pytest's `pytest-of-<account>` folder appears as `pytest-of-$USER` wherever it is, and
@@ -97,8 +98,9 @@ severity is a tag that leads the text before or after the location, never a word
 and each summary keeps the reviewer's words after the location, without that tag. `Reviewed:` or
 `Limits:` before the first finding is skipped with its indented lines and, when only emphasis
 follows its colon, the top-level list that starts after it, up to the next blank line, such as the
-files the reviewer read; an item, numbered or bulleted, citing `path:line` with a severity tag is
-a finding all the same.
+files the reviewer read. An item citing `path:line` with a severity tag ends that list: a numbered
+one is a finding all the same, and a bulleted one, like any top-level bullet citing a location, is
+never read as a finding and counts in `unread_items`.
 After the first finding, they close the list: numbered items after them, and top-level bullets
 citing a location, are never read as findings, and the result counts them in `unread_items`; such
 a bullet or a heading ends the finding above it, so a quote under it is never that finding's.

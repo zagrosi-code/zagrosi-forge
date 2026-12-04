@@ -196,10 +196,11 @@ def test_a_temp_folder_right_under_the_filesystem_root_keeps_its_name(forge, tmp
         f"hardcodes {(top / 'tmp/cache').as_posix()}; {(top / 'tmp/pytest-of-$USER/x.py').as_posix()}")
 
 
-def test_paths_printed_escaped_are_made_private(forge, tmp_path, monkeypatch):
-    """A check may print a path escaped, its backslashes doubled, as a Python repr or JSON text shows every Windows
-    path: the home and temp folders are hidden in that spelling too."""
-    home, temp = tmp_path / "h\\ome", tmp_path / "t\\emp"  # each holds a backslash, as a Windows path does
+@pytest.mark.parametrize("names", [("h\\ome", "t\\emp"), ("j\u00fcrgen", "t\u00e9mp")], ids=["backslash", "accent"])
+def test_paths_printed_escaped_are_made_private(forge, tmp_path, monkeypatch, names):
+    """A check may print a path escaped, as a Python repr or JSON text does: backslashes doubled, as in every Windows
+    path, and in JSON other letters as codes. The home and temp folders are hidden in those spellings too."""
+    home, temp = (tmp_path / name for name in names)
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(home))
     monkeypatch.setattr(tempfile, "tempdir", str(temp))

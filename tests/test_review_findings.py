@@ -325,11 +325,20 @@ def test_runs_of_findings_alike_stay_behind_when_their_count_changes(forge, repo
     findings(forge, repo, report)
     assert confirm(forge, repo, report, "F1", *exits(1))[0] == 0
     saved = record(report)
-    saved["findings"].append({**saved["findings"][1], "id": "F3"})  # as an earlier parser might have read three
+    saved["findings"].append({**saved["findings"][0], "id": "F3"})  # as an earlier parser might have read three
     report.with_name(f"{report.stem}.findings.json").write_text(
         json.dumps(forge.review_findings._summarize(saved)), encoding="utf-8")
     code, result = findings(forge, repo, report)
     assert code == 0 and result["confirmed"] == [] and result["fix_loop"] == [], result
+
+
+def test_a_tagged_bullet_ends_a_leading_label_list_unread(forge, repo):
+    """A bullet citing a location with a severity tag ends a leading label's list, as a numbered finding does, but like
+    any bullet finding it is never read as one."""
+    report = review(repo, "Reviewed:\n- src/app.py\n- `high` `src/app.py:2`: equality.\n\n" + EQUALITY)
+    code, result = findings(forge, repo, report)
+    assert code == 0 and result["fix_loop"] == ["F1"] and result["unread_items"].startswith("Not read as findings: "
+                                                                                           "1 item "), result
 
 
 def test_bullet_findings_and_headings_end_the_finding_above(forge, repo):
