@@ -257,10 +257,11 @@ def _reanchors(records: Records, planning: Path, name: str, evidence) -> dict:
     folder = compatibility.history_folder(planning, name)
     for number, entry in enumerate(evidence.get("reanchors", []), 1):
         path = folder / f"{entry['superseded']}.json"
-        data = records.read(path)
-        if hashlib.sha256(data).hexdigest() != entry["superseded"]:
+        data = records.read(path) if os.path.lexists(path) else None
+        if data is None or hashlib.sha256(data).hexdigest() != entry["superseded"]:
+            problem = "is missing from" if data is None else "changed at"
             raise EvidenceError("invalid-record", f"{name} compatibility: the receipt that re-anchor {number} "
-                                f"superseded changed at {path}; restore it, since the pair cannot show its origin "
+                                f"superseded {problem} {path}; restore it, since the pair cannot show its origin "
                                 "without it.")
         records.keep(path, data)
     return {"reanchors": changes} if changes else {}

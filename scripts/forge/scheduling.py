@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Any, NamedTuple
 import argparse
@@ -300,10 +301,7 @@ def progress_steps(section: str, events: list, pair) -> ProgressSteps:
         if (item["compatibility"].get("from"), item["compatibility"].get("to")) != (entry["from"], entry["to"]):
             raise Refusal("amendment-conflict", f"Progress and the compatibility pair of {section} disagree on its "
                           f"amendment {number}; {_RESTORE}")
-    restored = [{"timestamp": entry["amended_at"], "section": section, "stage": "amended", "command": None,
-                 "result": None, "notes": "Saved again from the compatibility pair, which kept this amendment after "
-                 "progress lost its event.", "reason": entry["finding"],
-                 "compatibility": {key: entry[key] for key in _STEP}} for entry in chain[len(recorded):]]
+    restored = _saved_again(section, chain[len(recorded):])
     unbound = [{"from": item["compatibility"].get("from"), "to": item["compatibility"].get("to"),
                 "finding": item.get("reason"), "amended_at": item["compatibility"].get("amended_at")}
                for item in recorded[len(chain):]]
@@ -315,11 +313,39 @@ def progress_steps(section: str, events: list, pair) -> ProgressSteps:
     return ProgressSteps(len(recorded), restored, unbound, reached)
 
 
+def _saved_again(section: str, steps: list[dict]) -> list[dict[str, Any]]:
+    """Amended events for steps the compatibility pair kept after progress lost their events."""
+    return [{"timestamp": entry["amended_at"], "section": section, "stage": "amended", "command": None,
+             "result": None, "notes": "Saved again from the compatibility pair, which kept this amendment after "
+             "progress lost its event.", "reason": entry["finding"],
+             "compatibility": {key: entry[key] for key in _STEP}} for entry in steps]
+
+
+def lost_amendments(section: str, events: list, pair: dict) -> list[dict[str, Any]]:
+    """Events for the amendment steps `pair` keeps, those its re-anchors superseded first, that no saved event names. A
+    step matches one amended event of the section with the same `from`, `to` and `amended_at` as text, so an event lost
+    anywhere in the chain shows, and one a hand edit left without them names none."""
+    from . import compatibility
+
+    named = (tuple(event["compatibility"].get(key) for key in _STEP)
+             for event in compatibility.step_events(section, events))
+    saved = Counter(step for step in named if all(isinstance(value, str) for value in step))
+    lost = []
+    for entry in [*compatibility.superseded_amendments(pair), *pair.get("amendments", [])]:
+        if saved[step := tuple(entry[key] for key in _STEP)]:
+            saved[step] -= 1
+        else:
+            lost.append(entry)
+    return _saved_again(section, lost)
+
+
 def lost_reanchors(section: str, events: list, pair: dict) -> list[dict[str, Any]]:
-    """Events for the re-anchors `pair` keeps that progress lacks, each with the finding and time the pair keeps."""
-    saved = {event["compatibility"].get("superseded") for event in events
+    """Events for the re-anchors `pair` keeps that progress lacks, each with the finding and time the pair keeps. Only
+    a hand edit saves a superseded receipt that is not text; it names none."""
+    saved = {superseded for event in events
              if isinstance(event, dict) and event.get("section") == section and event.get("stage") == "reanchored"
-             and isinstance(event.get("compatibility"), dict)}
+             and isinstance(event.get("compatibility"), dict)
+             and isinstance(superseded := event["compatibility"].get("superseded"), str)}
     return [{"timestamp": entry["reanchored_at"], "section": section, "stage": "reanchored", "command": None,
              "result": None, "notes": "Saved again from the compatibility pair, which kept this re-anchor after "
              "progress lost its event.", "reason": entry["reason"],

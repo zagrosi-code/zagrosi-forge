@@ -78,11 +78,6 @@ applies_when: changing sealed.py discovery or its warning about a sealed test th
 retire_when: seal compares start folders by filesystem identity and runs a spawned command through discovery
 Start folders compare by spelling after `resolve()`, so `-s Tests` on macOS or Windows is refused or warned about, never passed. The rerun warning matches a file's words and any skip in it, so it can miss a loop or flag a narrowed nested run.
 
-## Amendments and re-anchors at Finish come from progress events alone
-applies_when: changing `whole_change_review.amendments` or `whole_change_review.reanchors`, the review packet, or how `--stage amended` or `implement-reanchor` save events
-retire_when: the Finish review reads each section's pair for both, with event fields type-checked before use
-An amendment shows its section, finding and time, not which input changed, and an amended or reanchored event lost from progress drops out of the Finish review while the pair still holds it; the packet and statement read re-anchors from records. Progress validation checks only that events form a list, so joining events to pairs must check each field is a string before using it as a key: the 0.8.14 attempt did not, raised TypeError on a hand edit and was reverted.
-
 ## implement-setup --section activates before it checks context size
 applies_when: running `implement-setup --section` on a section near the context word cap
 retire_when: setup checks the context packet before it activates the compatibility pair
@@ -126,17 +121,32 @@ Every path rule must deny what an unknown folder or value may reach: marking sta
 ## v1 statements may carry any extra section field
 applies_when: changing attestation time checks or reading optional v2 section fields such as `reanchors`
 retire_when: the v1 section schema closes additional properties or v1 statements are no longer verified
-The v1 `section` schema leaves extra fields open, so code reading `reanchors` must check for v2 first. A 0.8.14 calendar check of `reanchored_at` read it on v1 too, raised KeyError on a crafted statement and was reverted, so re-anchor times keep only the schema's pattern check.
+The v1 `section` schema leaves extra fields open, so code reading `reanchors` must check for v2 first. The calendar check of `reanchored_at` reads v2 statements only: an earlier attempt read it on v1 too and raised KeyError on a crafted statement.
 
-## Re-anchor base blobs follow the work tree's attributes
-applies_when: changing how `implement-reanchor --base` reads source, or documenting it
-retire_when: the re-anchor pins attributes to the base commit, such as with `--attr-source`
-`git cat-file --filters` applies this repository's `.gitattributes` and filter config, as `git checkout <base> -- <path>` does, not what a clean clone of the base holds; an attribute changed since the base can change a hash and refuse a valid base.
+## Re-anchor bases need Git 2.41 for --attr-source
+applies_when: changing how `implement-reanchor --base` reads a base, or the Git versions tests and CI run
+retire_when: nicodeen requires Git 2.41 or later
+Older Git refuses the global option, so `--base` is refused there, naming Git 2.41, where earlier releases read the base with the work tree's attributes on any Git. `git cat-file --batch --filters` cannot replace the checkout: its headers give unfiltered sizes.
 
-## A missing superseded receipt reads as a generic read error
-applies_when: changing how `attestation_records` reads re-anchor history
-retire_when: a missing superseded receipt gets the named refusal a changed one gets
-attest-build and review-packet name the archive path through `Cannot read`, not the re-anchor that needs it, and the disclosure test matches that text loosely.
+## Re-anchor base reads share one 60-second Git timeout
+applies_when: changing how `implement-reanchor --base` runs its checkout, or `attestation._run_git` timeouts
+retire_when: the base checkout gets a timeout that grows with its files under a fixed cap
+One `checkout-index` writes every file, so slow smudge filters over many files can time out where one `cat-file` per file did not. Scaling the timeout by file count was reverted: past about 35,000 files it overflows `poll`, and a stuck filter would hang for hours.
+
+## A re-anchor names no restore for the fresh baseline
+applies_when: changing the re-anchor's next action, or how compatibility.md says to restore original source
+retire_when: both name a restore that saves the section's work first and reads the base's attributes
+Plain `git checkout <base> -- <paths>` reads the work tree's attributes, so after an attribute change it cannot reproduce the origin; `git --attr-source=<base>` can, but any checkout overwrites uncommitted edits and keeps files added under a declared folder. Naming that command was reverted.
+
+## Finish can list a hand-edited event beside the pair's copy
+applies_when: changing the `whole_change_review` listing, or `scheduling.lost_amendments` and `lost_reanchors`
+retire_when: Finish drops only a pair copy equal to a saved row, never merging saved rows
+An event a hand edit left naming no step or receipt lists, and so does the pair's copy of that change. Merging alike rows was reverted: it can fuse two real changes saved in one second with one finding, and it hid over-listing from tests. Rows give section, finding and time, never which input an amendment changed.
+
+## The Stop hook reads hand-edited event sections as set members
+applies_when: changing `hooks.stop_check` or how it reads progress events
+retire_when: the Stop hook checks each event section is text before adding it to its set
+A progress event whose section a hand edit made a list raises TypeError there, so the hook exits 1 and never blocks; the Finish review checks the same field first.
 
 ## A singular check must not match its plural
 applies_when: a test asserts how a count reads, such as `in 1 file` or `1 requirement`

@@ -1,11 +1,20 @@
 # Releases
 
-## 0.8.16 — opt-in safety guardrails
+## 0.8.18 — opt-in safety guardrails
 
 - `hooks install --guardrails` adds a `guard` hook to Claude Code or Codex. Before a call runs, it denies recursive or forced deletes of the home folder, a root, the project or anything outside it; `git push` to a remote the allowlist doesn't name, and forcing or deleting the default branch; reads of `.env*` files, private keys and credential files; commits of new screenshots and large binaries; and agent edits to the guard's config, its install or removal, or the hosts' hook settings, including Git commands that would discard uncommitted changes to them. Plain rules decide, never a model, and each reason tells the user how to allow the call.
 - Install creates the allowlist with `origin`'s push URLs while the config is absent, and never changes an existing one. Entries for the default branch can name one destination, as in `github.com/acme/app:main`; a remote with several push URLs needs an entry matching each. The guard reads `.nicodeen/guardrails.json` on every call, and ignores an invalid file whole, so every rule stays on. Errors, unreadable input, calls it can't answer within 20 seconds and runtime files that fail their integrity check are denied; a missing helper lets calls through, so removing nicodeen never locks a project.
 - Each denial is logged, redacted, in a `guardrails/` folder in the active run's state folder or else the project's `.nicodeen/`; that folder ignores itself in Git, and receipts never read it. `hooks self-test` probes every rule through the installed entry, and `hooks uninstall --guardrails` removes only the guard.
 - The [hooks reference](../skills/nicodeen/references/hooks.md#limits) lists what the guard can't see, such as Codex Code Mode `exec` and `apply_patch` before Codex 0.123.
+
+No model trials were run for this release.
+
+## 0.8.16 — Finish lists every kept amendment and re-anchor, and re-anchor bases read their own attributes
+
+- `whole_change_review.amendments` and `whole_change_review.reanchors` list what each section's live compatibility pair keeps as well as what progress saved, so an event progress lost, anywhere in an amendment chain, no longer hides an amendment or re-anchor from the whole-change review; event fields are checked to be text before use as keys. A `reanchored` event whose `superseded` a hand edit made other than text, such as a list, names no re-anchor, where it stopped amendment and re-anchor runs with `TypeError`.
+- Attestation verify calendar-checks each v2 section's `reanchors[].reanchored_at`, reporting a date the calendar lacks as `invalid-time`; v1 statements, whose section fields stay open, are not read there.
+- `implement-reanchor --base` now needs Git 2.41 or later: it writes the base's files in one checkout from a temporary index, with `.gitattributes` read from the base commit (`git --attr-source`), so an attribute changed since the base no longer refuses a valid base. An older Git is refused naming the version. The read starts one Git process per declared source path and a few more, not one per file, and leaves no shared index file in a split-index repository. A Git failure names the command, not a global option before it.
+- attest-build and the review packet name the re-anchor whose superseded receipt is missing from history, with its path, as they do for a changed one.
 
 No model trials were run for this release.
 

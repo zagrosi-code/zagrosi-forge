@@ -137,7 +137,8 @@ def test_reanchors_are_disclosed_to_reviewers(tmp_path, monkeypatch):
     # A statement cannot be built once a superseded receipt leaves history or changes there.
     oldest = repo / next(iter(archived))
     raw = oldest.read_bytes()
-    for broken, error in ((raw + b" ", "re-anchor 1 superseded changed"), (None, "Cannot read")):
+    for broken, error in ((raw + b" ", "re-anchor 1 superseded changed at"),
+                          (None, "re-anchor 1 superseded is missing from")):
         oldest.unlink()
         if broken is not None:
             oldest.write_bytes(broken)
