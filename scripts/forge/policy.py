@@ -169,7 +169,7 @@ RISK_TERM_RE = re.compile(r"\b(?:" + "|".join(RISK_TERMS) + r")\b", re.I)
 WORKFLOW_AMBIGUITY_TERMS = ["choose", "either", "tradeoff", "unknown", "tbd"]
 
 
-LOCAL_TOOL_NAMES = ["gh", "codex", "claude", "gemini"]
+LOCAL_TOOL_NAMES = ["gh", "codex", "claude", "gemini", "grok", "opencode", "qwen", "kimi", "copilot", "vibe", "ollama", "agy"]
 
 
 LEGACY_PLAN_FILES = ("codex-plan.md", "claude-plan.md")
@@ -498,7 +498,7 @@ COMMAND_CATALOG = [
     },
     {
         "name": "provider-status", "phase": "utility",
-        "summary": "Check reviewer login.",
+        "summary": "List native and API reviewers.",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py provider-status --check-auth"],
     },
     {

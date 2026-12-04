@@ -1,6 +1,6 @@
 # Releases
 
-## 0.8.18 — opt-in safety guardrails
+## 0.8.19 — opt-in safety guardrails
 
 - `hooks install --guardrails` adds a `guard` hook to Claude Code or Codex. Before a call runs, it denies recursive or forced deletes of the home folder, a root, the project or anything outside it; `git push` to a remote the allowlist doesn't name, and forcing or deleting the default branch; reads of `.env*` files, private keys and credential files; commits of new screenshots and large binaries; and agent edits to the guard's config, its install or removal, or the hosts' hook settings, including Git commands that would discard uncommitted changes to them. Plain rules decide, never a model, and each reason tells the user how to allow the call.
 - Install creates the allowlist with `origin`'s push URLs while the config is absent, and never changes an existing one. Entries for the default branch can name one destination, as in `github.com/acme/app:main`; a remote with several push URLs needs an entry matching each. The guard reads `.nicodeen/guardrails.json` on every call, and ignores an invalid file whole, so every rule stays on. Errors, unreadable input, calls it can't answer within 20 seconds and runtime files that fail their integrity check are denied; a missing helper lets calls through, so removing nicodeen never locks a project.
@@ -8,6 +8,25 @@
 - The [hooks reference](../skills/nicodeen/references/hooks.md#limits) lists what the guard can't see, such as Codex Code Mode `exec` and `apply_patch` before Codex 0.123.
 
 No model trials were run for this release.
+
+## 0.8.18 — re-anchor bases take time by their files, a re-anchor names a restore that saves the work first, and Finish lists a hand-edited change once
+
+- `implement-reanchor --base` gives its one checkout a minute for each file it writes, up to ten minutes, where it shared the minute every other Git call gets, so a slow smudge filter gets up to ten minutes across many files, a stuck one is refused within ten minutes except on Windows, where Python waits for the pipes it holds, and no file count can overflow the timeout. [Re-anchor after review](../skills/implement/references/compatibility.md#re-anchor-after-review) says to give the command a host timeout above ten minutes or run it in the background.
+- The re-anchor's `next_action` and that guide name a restore for the fresh baseline that saves the work first: ask the user first when commits are not the agent's to make; clear the assume-unchanged or skip-worktree marks on files under the paths, whose edits a commit leaves out, though not those a sparse checkout set on files the work tree lacks; commit every uncommitted change, new files included, in a WIP commit after `git add -A --sparse`, never with a bare `git stash`, and when hooks refuse it, undo the save with `git reset` and set the marks again before asking the user; restore in the target with `git --literal-pathspecs --attr-source=<base> checkout --no-overlay <base> -- <paths>`, which reads the base's attributes, removes files the section added under a declared folder and a declared move's destination, and matches no other file; after the baseline, even a refused one, bring the work back with `git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`, undo the WIP commit with `git reset HEAD~1`, never pushing it, and set the marks again on the files HEAD holds, for the candidate. After the restore and again after the reset, `git sparse-checkout reapply` takes out the files a sparse checkout leaves out that a checkout wrote where its commit holds another version; with no sparse checkout on, `next_action` names them to mark again and delete. It names hidden files as the file system spells them, and says how to find them when Git cannot list them. Without `--base`, it names the commit activation started from. The restore needs Git 2.41 or later, as `next_action` says; the guide says when an older Git can leave out `--attr-source`.
+- An amended event carries its step's time, as an event saved again does, where it kept the time its run started, before any lock wait. `whole_change_review.amendments` and `whole_change_review.reanchors` list a change once when a hand edit left its saved event naming no step or superseded receipt: the pair's copy equal to that event's section, finding and time drops, or, once a later run saved that copy again, the saved copy, one for each such event. Other saved events never merge, so two changes saved in one second with one finding both list.
+- The Stop hook reads a progress event whose section a hand edit made a list, or anything but text, as naming no section, where it raised `TypeError` and exited without blocking.
+
+No model trials were run for this release.
+
+## 0.8.17 — run workflows and review code with more providers
+
+- Run the seven nicodeen skills in Grok Build, Gemini CLI or OpenCode. The [workflow guide](provider-workflows.md) covers setup, discovery and launching a task in a separate repository with your chosen model.
+- `provider-review` now accepts `grok`, `mistral` and `deepseek` with an exact model ID. Each sends the bounded review packet to the provider's HTTPS API. `provider-status` reports whether the corresponding credential variable is set, without contacting the service. See [API reviewers](../skills/nicodeen/references/providers.md#api-reviewers).
+- Qwen Code, Kimi Code CLI, GitHub Copilot CLI and Mistral Vibe can run workflows with their own permissions. Z.ai GLM workflows use OpenCode. See the [host guide](provider-workflows.md) for each setup.
+- Add packet reviewers for Alibaba Qwen, Moonshot Kimi and Z.ai GLM, plus [local Ollama reviews](../skills/nicodeen/references/providers.md#local-ollama-reviewer) that check the server has disabled cloud inference before transmitting a packet.
+- [Google Antigravity](provider-antigravity.md) can run a nicodeen workflow and provide an independent packet review through `agy`. Select the workflow host and reviewer separately.
+
+Grok Build 1.0.100, Gemini CLI 0.62.0 and OpenCode 1.17.3 and 2.4.4 each ran the packaged team-status helper in a disposable repository using a scripted local model. Qwen Code 0.29.4, Kimi Code CLI 2.9.0, GitHub Copilot CLI 1.0.121, Mistral Vibe 3.2.1 and OpenCode 2.4.4 with Z.ai GLM also loaded the packaged skill and ran its helper against local model fixtures. The new hosted reviewers passed local TLS protocol tests. Ollama 0.32.14 completed a review with a local model and cloud inference disabled. Antigravity CLI 1.5.24 ran the packaged helper, edited and tested a separate project, and returned a packet review using a scripted Gemini endpoint.
 
 ## 0.8.16 — Finish lists every kept amendment and re-anchor, and re-anchor bases read their own attributes
 

@@ -1,4 +1,4 @@
-"""Optional packet reviewers using native authentication; no provider SDKs or retries."""
+"""Explicit packet reviewers using native CLIs, provider APIs or custom adapters."""
 from __future__ import annotations
 
 import argparse
@@ -10,13 +10,15 @@ import shutil
 import tempfile
 import uuid
 
+from . import provider_antigravity, provider_http, provider_ollama
 from .child_process import execute
 from .output import print_json
 from .provider_preflight import check_cli
 from .provider_output import provider_error, review_output
 from .storage import write_json
 
-PROVIDERS = {"codex": ["codex", "login"], "claude": ["claude", "auth", "login"], "gemini": ["gemini"]}
+PROVIDERS = {"codex": ["codex", "login"], "claude": ["claude", "auth", "login"], "gemini": ["gemini"],
+             "antigravity": ["agy"]}
 AUTHENTICATION = re.compile(r"authenticat|not logged in|\blog ?in\b|oauth|api key|credential|unauthori[sz]ed",
                             re.IGNORECASE)
 PACKET_LIMIT = 256 * 1024
@@ -50,17 +52,22 @@ class ExecutableUnavailable(ValueError):
 def provider_status(args: argparse.Namespace) -> int:
     rows = []
     for name, login in PROVIDERS.items():
-        binary = shutil.which(name)
+        binary = shutil.which(login[0])
         row = {"provider": name, "available": bool(binary), "authentication": "unchecked", "login_argv": login}
         row["cli"] = {"status": "unchecked", "version": None}
         if getattr(args, "check_cli", False):
             if binary:
                 with tempfile.TemporaryDirectory(prefix="forge-cli-") as directory:
                     workspace = Path(directory)
-                    row["cli"] = check_cli(review_command(name, None, workspace, None), workspace, execute)
+                    try:
+                        argv = review_command(name, None, workspace, None)
+                    except ExecutableUnavailable as error:
+                        row["cli"].update(status="incompatible", reason=str(error))
+                    else:
+                        row["cli"] = check_cli(argv, workspace, execute)
             else:
                 row["cli"]["status"] = "unavailable"
-        if binary and args.check_auth and name != "gemini":
+        if binary and args.check_auth and name in {"codex", "claude"}:
             command = [binary, "login", "status"] if name == "codex" else [binary, "auth", "status", "--json"]
             with tempfile.TemporaryDirectory(prefix="forge-auth-") as directory:
                 result = execute(command, Path(directory), timeout=20)
@@ -79,8 +86,9 @@ def provider_status(args: argparse.Namespace) -> int:
                 except (ValueError, TypeError):
                     row["authentication"] = "unknown"
         rows.append(row)
-    return print_json({"success": True, "providers": rows,
-                       "note": "CLI compatibility means review arguments were accepted by help, not model access. Availability and login status do not prove model access. Gemini authentication is checked by its next request."})
+    return print_json({"success": True, "providers": rows, "api_reviewers": provider_http.status(),
+                       "local_reviewers": [provider_ollama.status()],
+                       "note": "CLI compatibility means review arguments were accepted by help, not model access. Availability and login status do not prove model access. Gemini and Antigravity authentication are checked by the next request."})
 
 
 def review_command(provider: str, model: str | None, workspace: Path, adapter: str | None) -> list[str]:
@@ -96,6 +104,8 @@ def review_command(provider: str, model: str | None, workspace: Path, adapter: s
         if model and "{model}" not in argv:
             raise ValueError("Adapter must contain a {model} argument when --model is selected")
         argv = [model if arg == "{model}" else arg for arg in argv]
+    elif provider == "antigravity":
+        argv = provider_antigravity.arguments(workspace, model)
     elif provider == "codex":
         argv = ["codex", "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--json",
                 "--sandbox", "read-only", "--skip-git-repo-check", "-c", 'web_search="disabled"']
@@ -122,12 +132,21 @@ def review_command(provider: str, model: str | None, workspace: Path, adapter: s
     binary = shutil.which(argv[0])
     if not binary:
         raise ExecutableUnavailable(f"Provider executable is unavailable: {argv[0]}")
+    if provider == "antigravity" and Path(binary).suffix.lower() in {".bat", ".cmd"}:
+        raise ExecutableUnavailable("Install the native agy executable; batch shims cannot preserve review arguments.")
     return [binary, *argv[1:]]
 
 
 def provider_review(args: argparse.Namespace) -> int:
     report = {"schema": "forge-provider-review-v1", "success": False, "provider": args.provider,
               "requested_model": args.model, "observed_models": [], "model_identity": "unreported"}
+    transport = "api" if args.provider in provider_http.ENDPOINTS else "cli"
+    if args.provider == "ollama":
+        transport = "local"
+    if args.adapter:
+        transport = "adapter"
+    client = {"local": provider_ollama, "api": provider_http}.get(transport)
+    report["transport"] = transport
     failure_kind = "invalid_request"
     recovery = "Correct the packet, output path or review options before retrying."
     try:
@@ -142,12 +161,20 @@ def provider_review(args: argparse.Namespace) -> int:
             packet = stream.read(PACKET_LIMIT + 1)
         if not packet.strip() or len(packet) > PACKET_LIMIT:
             raise ValueError(f"Supply a nonempty packet of at most {PACKET_LIMIT} bytes; split by responsibility if larger")
-        prompt = REVIEW_INSTRUCTION + packet.decode("utf-8")
+        packet_text = packet.decode("utf-8")
         report["input_sha256"] = hashlib.sha256(packet).hexdigest()
         with tempfile.TemporaryDirectory(prefix="forge-review-") as directory:
             workspace = Path(directory)
-            argv = review_command(args.provider, args.model, workspace, args.adapter)
-            result = execute(argv, workspace, prompt=prompt, timeout=args.timeout, output_limit=OUTPUT_LIMIT)
+            if client is not None:
+                result = client.request(args.provider, args.model, REVIEW_INSTRUCTION, packet_text,
+                                        workspace, args.timeout, OUTPUT_LIMIT, execute)
+            else:
+                argv = review_command(args.provider, args.model, workspace, args.adapter)
+                prompt = REVIEW_INSTRUCTION + packet_text
+                if args.provider == "antigravity":
+                    prompt = provider_antigravity.user_event(prompt)
+                result = execute(argv, workspace, prompt=prompt,
+                                 timeout=args.timeout, output_limit=OUTPUT_LIMIT)
         report["review_id"] = uuid.uuid4().hex
         report.update({key: result[key] for key in ("returncode", "seconds", "timed_out")})
         if result.get("termination_error"):
@@ -158,6 +185,8 @@ def provider_review(args: argparse.Namespace) -> int:
             failure_kind, recovery = "timeout", "Reduce the packet or explicitly choose a larger --timeout before retrying."
             raise ValueError(f"Provider review exceeded its {args.timeout:g}-second timeout (exit {result['returncode']}); no retry was attempted.")
         if result["returncode"]:
+            if client is not None:
+                raise client.failure(args.provider, result)
             failure_kind, recovery = "request_failed", "Inspect the native CLI's request settings, service status and model access before retrying."
             reported = None if result.get("stdout_truncated") else provider_error(args.provider, result["stdout"])
             if reported:
@@ -171,8 +200,13 @@ def provider_review(args: argparse.Namespace) -> int:
         if result.get("stdout_truncated") or result.get("stderr_truncated"):
             failure_kind, recovery = "output_limit", "Split the packet by responsibility to request shorter complete reviews."
             raise ValueError("Provider output exceeded the limit; incomplete reviews are rejected")
-        failure_kind, recovery = "invalid_output", "Check the native CLI or adapter's review format; partial or tool-using reviews cannot be accepted."
-        report.update(review_output(args.provider, result["stdout"]))
+        failure_kind = "invalid_output"
+        if client is not None:
+            recovery = "Check the API response format and request a complete text-only review."
+            report.update(client.review_output(args.provider, result["stdout"]))
+        else:
+            recovery = "Check the native CLI or adapter's review format; partial or tool-using reviews cannot be accepted."
+            report.update(review_output(args.provider, result["stdout"], args.model))
         models = report["observed_models"]
         if models:
             report["model_identity"] = "reported"
@@ -183,7 +217,9 @@ def provider_review(args: argparse.Namespace) -> int:
         report["success"] = True
     except (OSError, ValueError, TypeError, RecursionError) as exc:
         report["error"] = str(exc)
-        if isinstance(exc, ExecutableUnavailable):
+        if isinstance(exc, provider_http.RequestFailure):
+            failure_kind, recovery = exc.kind, exc.recovery
+        elif isinstance(exc, ExecutableUnavailable):
             failure_kind, recovery = "executable_unavailable", "Install the selected native CLI or correct the adapter executable path."
         report.update(failure_kind=failure_kind, recovery=recovery)
     try:

@@ -128,26 +128,6 @@ applies_when: changing how `implement-reanchor --base` reads a base, or the Git 
 retire_when: nicodeen requires Git 2.41 or later
 Older Git refuses the global option, so `--base` is refused there, naming Git 2.41, where earlier releases read the base with the work tree's attributes on any Git. `git cat-file --batch --filters` cannot replace the checkout: its headers give unfiltered sizes.
 
-## Re-anchor base reads share one 60-second Git timeout
-applies_when: changing how `implement-reanchor --base` runs its checkout, or `attestation._run_git` timeouts
-retire_when: the base checkout gets a timeout that grows with its files under a fixed cap
-One `checkout-index` writes every file, so slow smudge filters over many files can time out where one `cat-file` per file did not. Scaling the timeout by file count was reverted: past about 35,000 files it overflows `poll`, and a stuck filter would hang for hours.
-
-## A re-anchor names no restore for the fresh baseline
-applies_when: changing the re-anchor's next action, or how compatibility.md says to restore original source
-retire_when: both name a restore that saves the section's work first and reads the base's attributes
-Plain `git checkout <base> -- <paths>` reads the work tree's attributes, so after an attribute change it cannot reproduce the origin; `git --attr-source=<base>` can, but any checkout overwrites uncommitted edits and keeps files added under a declared folder. Naming that command was reverted.
-
-## Finish can list a hand-edited event beside the pair's copy
-applies_when: changing the `whole_change_review` listing, or `scheduling.lost_amendments` and `lost_reanchors`
-retire_when: Finish drops only a pair copy equal to a saved row, never merging saved rows
-An event a hand edit left naming no step or receipt lists, and so does the pair's copy of that change. Merging alike rows was reverted: it can fuse two real changes saved in one second with one finding, and it hid over-listing from tests. Rows give section, finding and time, never which input an amendment changed.
-
-## The Stop hook reads hand-edited event sections as set members
-applies_when: changing `hooks.stop_check` or how it reads progress events
-retire_when: the Stop hook checks each event section is text before adding it to its set
-A progress event whose section a hand edit made a list raises TypeError there, so the hook exits 1 and never blocks; the Finish review checks the same field first.
-
 ## A singular check must not match its plural
 applies_when: a test asserts how a count reads, such as `in 1 file` or `1 requirement`
 retire_when: output tests compare whole rendered lines by default
@@ -172,3 +152,23 @@ The gate's survivor list gives only path, line and description, and one line can
 applies_when: adding a call to `review_findings._state_lock` or `scheduling._save_amendment`
 retire_when: test_every_plan_lock_is_listed finds every caller of those sites itself
 Those sites lock the path their caller passes, and the guard in tests/test_mutable_state_safety.py sees only the calls its run makes, so a caller no command in plan_run_locks reaches can rename a plan lock unnoticed, as confirm and review-packet could until they joined the run.
+
+## Git timeouts stop git, not the filters it starts
+applies_when: changing `attestation._run_git`, or a Git call that runs filters, such as the re-anchor base checkout
+retire_when: `_run_git` stops the whole process tree when its timeout passes
+On timeout `subprocess.run` kills git alone; on Windows it then waits on pipes a stuck smudge filter still holds, so the base checkout can outlast its ten-minute cap there. `child_process.execute` stops the tree, but tests fake Git through `subprocess.run`.
+
+## Resume and status name no restore for a re-anchored baseline
+applies_when: changing what resume, status or the Stop hook say about a re-anchored section
+retire_when: resume or status name the save, restore and return the re-anchor's `next_action` gives
+Only `implement-reanchor` prints them, so a session resumed after the restore sees the base's source, with the work in a WIP commit at HEAD, and nothing says so.
+
+## A re-anchor's WIP commit meets the user's hooks
+applies_when: changing the restore the re-anchor's `next_action` names, or how it saves the work
+retire_when: the restore saves the work without a commit
+Hooks can refuse or reformat the WIP commit, so the work can come back reformatted; `next_action` undoes a refused commit's save and sends it to the user. A scratch index (`GIT_INDEX_FILE`, `git add -A`, `git write-tree`) would need no commit, but must keep the skip-worktree marks a sparse checkout sets on files the work tree lacks, or it saves them as deleted.
+
+## Runs save a hand-edited change's pair copy again
+applies_when: changing how `progress_steps`, `lost_amendments` or `lost_reanchors` match saved events
+retire_when: amendment chain positions admit an event that names no step
+Runs match amendment steps by chain position, counting each amended event that keeps a compatibility object. When a hand edit strips it from the last such event, a later run saves that step again, and Finish drops the saved copy by the notes runs give it; when it strips an earlier one, later amendment and re-anchor runs refuse with `amendment-conflict`. Re-anchors match by superseded receipt, so a run saves again one whose event names none.

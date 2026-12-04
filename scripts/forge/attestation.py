@@ -48,11 +48,12 @@ def statement_name(planning_path: str) -> str:
 
 
 def _run_git(target: Path, *args: str, data: bytes | None = None, literal: bool = True,
-             environment: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+             environment: dict[str, str] | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
     """Git in `target` only: no inherited repository, pathspec setting, prompt, lazy fetch, replacement, lock refresh
-    or glob. Pass `literal=False` for commands that take paths, not pathspecs, and refuse any pathspec setting, and
+    or glob. Pass `literal=False` for commands that take paths, not pathspecs, and refuse any pathspec setting,
     `environment` for variables the caller sets itself, such as a temporary `GIT_INDEX_FILE`, which win over the
-    prompt and lazy-fetch settings above them."""
+    prompt and lazy-fetch settings above them, and `timeout`, in seconds, for a command that may need more than a
+    minute."""
     env = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV and key not in PATHSPEC_ENV}
     env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
     env.update(environment or {})
@@ -60,7 +61,7 @@ def _run_git(target: Path, *args: str, data: bytes | None = None, literal: bool 
         env["GIT_LITERAL_PATHSPECS"] = "1"
     try:
         return subprocess.run(["git", "--no-optional-locks", "--no-replace-objects", *args], cwd=target,
-                              input=data, capture_output=True, timeout=60, env=env, check=False)
+                              input=data, capture_output=True, timeout=timeout, env=env, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise EvidenceError("not-git", f"Cannot run git: {exc}") from exc
 
