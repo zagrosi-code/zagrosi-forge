@@ -212,8 +212,8 @@ def test_status_and_next_section_use_same_target_without_saved_config(workspace,
 
 # Each lock a plan takes, by the file it guards, relative to the plan's implementation folder.
 PLAN_LOCKED = (".mutable-state", "nicodeen-progress.json", "forge-progress.json", "debug.json",
-               "code_review/integrity.json", "code_review/exhibits.json", "code_review/a-review.findings.json",
-               "code_review/round-2/b-review.findings.json")
+               "code_review/integrity.json", "code_review/exhibits.json", "code_review/rules.json",
+               "code_review/a-review.findings.json", "code_review/round-2/b-review.findings.json")
 # Every lock the runtime takes, by module and function, with the plan locks it can take. A new lock fails
 # test_every_plan_lock_is_listed until it is classified here and, when a plan takes it, in policy.PLAN_LOCKS.
 LOCK_SITES = {
@@ -224,6 +224,7 @@ LOCK_SITES = {
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
     ("review_findings.py", "_state_lock"): {".mutable-state.lock", "code_review/**/*.findings.json.lock"},
+    ("rules.py", "check_command"): {"code_review/rules.json.lock"},
     ("scheduling.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("scheduling.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("usage.py", "_add"): set(),
