@@ -112,3 +112,8 @@ They skip `output.plural`; proof_inputs keeps its internal `patches for files` i
 applies_when: changing the states `sections.check_section_progress` returns, or `build_measurements._sections`
 retire_when: `_sections` falls back to a sentence when an `invalid_index` state carries no errors
 Today the manifest parser always adds an error, so the KeyError cannot happen.
+
+## Name a mutation survivor by its receipt entry
+applies_when: proving that a test kills a mutation-gate survivor, or applying a survivor by hand
+retire_when: the mutation gate's output lists each survivor's id and mutated line
+The gate's survivor list gives only path, line and description, and one line can hold several mutants with the same description, such as two `or -> and` edits. Take the survivor's `id` and `mutated` line from the receipt's `mutants` and apply exactly that edit.
