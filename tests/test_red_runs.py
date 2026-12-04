@@ -227,7 +227,9 @@ def test_a_green_without_its_start_time_pairs_with_no_red(ws, capsys):
 
 
 def test_a_green_reads_stale_once_its_tree_changes(ws, capsys):
+    """A direct caller gets the freshness check by default; `check_fresh=False` is the opt-out that skips hashing."""
     red_then_green(ws, capsys)
+    assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2]) == "paired"
     (ws[2] / "check.py").write_text((ws[2] / "check.py").read_text() + "# reviewed\n")
     assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2]) == "stale"
     assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2], check_fresh=False) == "paired"
@@ -533,12 +535,24 @@ def stored_findings(ws):
     return ws[0].state.completion_evidence_findings(ws[1], SECTION, saved)
 
 
+def refused(ws, words):
+    """Completion refuses the stored record with one finding that says `words`."""
+    assert SECTION not in completed(ws)
+    assert [(finding.code, words in finding.message) for finding in stored_findings(ws)] == [
+        ("invalid-red-evidence", True)]
+
+
+def record_a_waiver(ws, capsys, *waiver):
+    """Record the section's passing check with `--red-waiver` and the given kind, reason and options."""
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    assert record(ws, capsys, "--red-waiver", *waiver)[0] == 0
+
+
 @pytest.mark.parametrize("field", ["files_changed", "test_files"])
 @pytest.mark.parametrize("files", [[None], 3, "README.md", ["README.md", 4]])
 def test_a_stored_docs_waiver_with_malformed_file_lists_is_a_finding(ws, capsys, field, files):
-    verdict(ws, 0)
-    assert verify(ws, capsys)[0] == 0
-    assert record(ws, capsys, "--red-waiver", "docs", "README wording only", "--file", "README.md")[0] == 0
+    record_a_waiver(ws, capsys, "docs", "README wording only", "--file", "README.md")
     edit_record(ws, lambda saved: saved.update({field: files}))
     findings = stored_findings(ws)
     assert [finding.code for finding in findings] == ["invalid-red-evidence"], findings
@@ -552,38 +566,26 @@ def test_a_malformed_stored_red_run_is_a_finding(ws, capsys, field, value):
     red_then_green(ws, capsys)
     assert record(ws, capsys)[0] == 0
     edit_record(ws, lambda saved: saved["red_run"].update({field: value}))
-    assert SECTION not in completed(ws)
-    assert [(finding.code, "its red run is malformed" in finding.message)
-            for finding in stored_findings(ws)] == [("invalid-red-evidence", True)]
+    refused(ws, "its red run is malformed")
 
 
 @pytest.mark.parametrize("coverage", [None, "hope"])
 def test_a_stored_refactor_waiver_names_its_coverage(ws, capsys, coverage):
     assert record_refactor_with_a_baseline(ws, capsys)[0] == 0
     edit_record(ws, lambda saved: saved["red_waiver"].update(coverage=coverage))
-    assert SECTION not in completed(ws)
-    assert [(finding.code, "names its coverage, baseline or differential" in finding.message)
-            for finding in stored_findings(ws)] == [("invalid-red-evidence", True)]
+    refused(ws, "names its coverage, baseline or differential")
 
 
 def test_a_stored_waiver_holds_only_the_keys_of_its_kind(ws, capsys):
-    verdict(ws, 0)
-    assert verify(ws, capsys)[0] == 0
-    assert record(ws, capsys, "--red-waiver", "config", "Settings only")[0] == 0
+    record_a_waiver(ws, capsys, "config", "Settings only")
     edit_record(ws, lambda saved: saved["red_waiver"].update(coverage="baseline"))  # Only a refactor names coverage.
-    assert SECTION not in completed(ws)
-    assert [(finding.code, "a config waiver holds only kind, reason" in finding.message)
-            for finding in stored_findings(ws)] == [("invalid-red-evidence", True)]
+    refused(ws, "a config waiver holds only kind, reason")
 
 
 def test_stored_proofs_are_checked_and_records_without_one_predate_the_gate(ws, capsys):
-    verdict(ws, 0)
-    assert verify(ws, capsys)[0] == 0
-    assert record(ws, capsys, "--red-waiver", "config", "Settings only")[0] == 0
+    record_a_waiver(ws, capsys, "config", "Settings only")
     edit_record(ws, lambda saved: saved["red_waiver"].update(kind="bogus"))
-    assert SECTION not in completed(ws)
-    assert [(finding.code, SECTION in finding.message) for finding in stored_findings(ws)] == [
-        ("invalid-red-evidence", True)]
+    refused(ws, SECTION)
     edit_record(ws, lambda saved: saved.pop("red_waiver"))
     assert SECTION in completed(ws)
 
