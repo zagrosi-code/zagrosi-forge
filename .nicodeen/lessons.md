@@ -47,3 +47,8 @@ pytest 8 puts a string parameter whole into the test ID, and PYTEST_CURRENT_TEST
 applies_when: a full-suite capture fails only in tests/test_team_*.py or a process-termination test, such as tests/test_mutation_gate.py::test_termination_stops_the_run_and_removes_the_copy, while another session runs its own suite on the same machine
 retire_when: those tests pass under xdist on a machine already busy with another suite
 Nineteen team tests failed at a load near 180 on 18 cores, and the termination test at a load near 100, then passed rerun alone and in the next captures; check `uptime` and capture again before suspecting the change.
+
+## Name a mutation survivor by its receipt entry
+applies_when: proving that a test kills a mutation-gate survivor, or applying a survivor by hand
+retire_when: the mutation gate's output lists each survivor's id and mutated line
+The gate's survivor list gives only path, line and description, and one line can hold several mutants with the same description, such as two `or -> and` edits. Take the survivor's `id` and `mutated` line from the receipt's `mutants` and apply exactly that edit.
