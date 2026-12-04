@@ -46,19 +46,8 @@ def reanchor(runtime, repo, reason, *args):
     assert code == 0, result
 
 
-def test_reanchors_are_disclosed_to_reviewers(tmp_path, monkeypatch):
-    runtime = forge()
-    repo = new_repository(tmp_path / "repo")
-    (repo / "tests").mkdir()
-    for name in ("callers.py", "more_callers.py"):
-        (repo / "tests" / name).write_text(CALLERS, encoding="utf-8")
-    (repo / "extra.py").write_text("label = 1\n", encoding="utf-8")
-    declare(repo, ["tests/callers.py"])
-    with monkeypatch.context() as patched:  # The base commit predates activation by more than its whole second.
-        for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
-            patched.setenv(name, f"@{int(time.time()) - 3600} +0000")
-        commit(repo, "compatibility")
-    base = git(repo, "rev-parse", "HEAD")
+def activate(runtime, repo):
+    """Setup, a baseline on the original source and a red run, then the change and its candidate."""
     code, result = run(runtime, "implement-setup", "--sections-dir", str(repo / PLAN / "sections"),
                        "--target-dir", str(repo), "--depth", "lean")
     assert code == 0, result
@@ -67,6 +56,40 @@ def test_reanchors_are_disclosed_to_reviewers(tmp_path, monkeypatch):
     declare_red(runtime, repo, "pytest tests/test_labels.py")
     (repo / "source.py").write_text("value = 2\n", encoding="utf-8")
     capture(runtime, repo, "candidate")
+
+
+def record(runtime, repo):
+    green = check(runtime, repo, 0, "--section", SECTION)
+    code, result = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"),
+                       "--target-dir", str(repo), "--section", SECTION, "--review-status", "pass", "--flight", "off",
+                       "--verification-receipt", green["receipt_path"])
+    assert code == 0, result
+
+
+def attest(runtime, repo):
+    return run(runtime, "attest-build", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
+
+
+def repository(tmp_path):
+    """A repository whose plan declares one caller check, with a second check and an extra module on disk."""
+    repo = new_repository(tmp_path / "repo")
+    (repo / "tests").mkdir()
+    for name in ("callers.py", "more_callers.py"):
+        (repo / "tests" / name).write_text(CALLERS, encoding="utf-8")
+    (repo / "extra.py").write_text("label = 1\n", encoding="utf-8")
+    declare(repo, ["tests/callers.py"])
+    return repo
+
+
+def test_reanchors_are_disclosed_to_reviewers(tmp_path, monkeypatch):
+    runtime = forge()
+    repo = repository(tmp_path)
+    with monkeypatch.context() as patched:  # The base commit predates activation by more than its whole second.
+        for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+            patched.setenv(name, f"@{int(time.time()) - 3600} +0000")
+        commit(repo, "compatibility")
+    base = git(repo, "rev-parse", "HEAD")
+    activate(runtime, repo)
     # The first re-anchor adds a source path, proven from the base commit, a check and a new provenance; the second
     # drops the check again.
     declare(repo, ["tests/callers.py", "tests/more_callers.py"], WIDE, "Public caller expectations, reviewed")
@@ -75,14 +98,10 @@ def test_reanchors_are_disclosed_to_reviewers(tmp_path, monkeypatch):
     declare(repo, ["tests/callers.py"], WIDE, "Public caller expectations, reviewed")
     reanchor(runtime, repo, FINDING)
     recapture(runtime, repo)
-    green = check(runtime, repo, 0, "--section", SECTION)
-    code, result = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"),
-                       "--target-dir", str(repo), "--section", SECTION, "--review-status", "pass", "--flight", "off",
-                       "--verification-receipt", green["receipt_path"])
-    assert code == 0, result
+    record(runtime, repo)
     finish(runtime, repo)
     commit(repo, "implementation")
-    code, built = run(runtime, "attest-build", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
+    code, built = attest(runtime, repo)
     assert code == 0, built
     predicate = json.loads((repo / STATEMENT).read_text(encoding="utf-8"))["predicate"]
     first, second = predicate["sections"][SECTION]["reanchors"]
@@ -124,3 +143,37 @@ def test_reanchors_are_disclosed_to_reviewers(tmp_path, monkeypatch):
             oldest.write_bytes(broken)
         with pytest.raises(runtime.attestation_records.EvidenceError, match=error):
             runtime.attestation_records.collect(repo / PLAN, repo)
+
+
+OUT = "Review: the label fix also needs the second caller check while it is reviewed."
+BACK = "Review: the second caller check repeats callers.py, so the pair drops it again."
+
+
+def test_a_reanchor_back_to_the_recorded_declaration_supersedes_the_record(tmp_path):
+    runtime = forge()
+    repo, planning = repository(tmp_path), tmp_path / "repo" / PLAN
+    commit(repo, "compatibility")
+    activate(runtime, repo)
+    record(runtime, repo)
+    assert SECTION in runtime.state.completed_sections(planning, target_dir=repo)
+    # Out to a wider declaration and back again: the record's pair binds the current declaration and contract once
+    # more, but it was copied from an earlier generation of the live pair, so it no longer counts.
+    declare(repo, ["tests/callers.py", "tests/more_callers.py"])
+    reanchor(runtime, repo, OUT)
+    declare(repo, ["tests/callers.py"])
+    reanchor(runtime, repo, BACK)
+    assert SECTION not in runtime.state.completed_sections(planning, target_dir=repo)
+    finish(runtime, repo)
+    commit(repo, "implementation")
+    code, built = attest(runtime, repo)
+    assert (code, built.get("error_code")) == (1, "incomplete-sections"), built
+    # Fresh captures and a new record complete the section, and the statement shows both re-anchors.
+    recapture(runtime, repo)
+    record(runtime, repo)
+    assert SECTION in runtime.state.completed_sections(planning, target_dir=repo)
+    finish(runtime, repo)
+    commit(repo, "implementation again")
+    code, built = attest(runtime, repo)
+    assert code == 0, built
+    shown = json.loads((repo / STATEMENT).read_text(encoding="utf-8"))["predicate"]["sections"][SECTION]["reanchors"]
+    assert [item["reason"] for item in shown] == [OUT, BACK]

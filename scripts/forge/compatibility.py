@@ -698,31 +698,39 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
 
 
 def evidence_error(planning: Path, target: Path, section: str, evidence) -> str | None:
-    """Validate a copied historical pair; later sections may legitimately change code."""
+    """Validate a copied historical pair; later sections may legitimately change code. Completion and attestation
+    both read records through this check."""
     try:
         declared = declaration(planning, section)
         if not declared:
             return None if evidence is None else "Legacy sections cannot claim captured compatibility without a declaration."
         if declared["mode"] == "not_required":
             return None if evidence == declared else "Compatibility not_required decision is missing or changed."
-        _validate_pair(evidence, _identity(planning, target, section, declared))
-        return _stage_error(evidence, "baseline") or _stage_error(evidence, "candidate")
-    except DeclarationChanged as exc:
-        return _superseded_record(planning, section) or str(exc)
+        try:
+            _validate_pair(evidence, _identity(planning, target, section, declared))
+        except DeclarationChanged as exc:
+            return _superseded_record(planning, section, evidence) or str(exc)
+        return (_superseded_record(planning, section, evidence) or _stage_error(evidence, "baseline")
+                or _stage_error(evidence, "candidate"))
     except (OSError, ValueError, TypeError, KeyError) as exc:
         return str(exc)
 
 
-def _superseded_record(planning: Path, section: str) -> str | None:
-    """Why a record's copied pair no longer binds a declaration its live pair was re-anchored to, if it was."""
+def _superseded_record(planning: Path, section: str, evidence: dict) -> str | None:
+    """Why a record's copied pair is superseded, if it is: it comes from another generation of the live pair.
+
+    A pair's `reanchors` is its generation: each re-anchor appends one entry naming the receipt it superseded, and
+    none is ever removed. A copy whose list differs from the live pair's was taken before a re-anchor, even when a
+    later re-anchor restored the declaration and contract it binds. Without a readable live pair, the copy stands."""
     try:
         live = _read_pair(receipt_path(planning, section))
     except (OSError, ValueError):
         return None
-    if isinstance(live, dict) and live.get("reanchors") and live.get("declaration") == declaration(planning, section):
-        return (f"{section} was re-anchored after it was recorded, so its record keeps a superseded pair: capture a "
-                "fresh baseline on its original source and a candidate, then record the section again.")
-    return None
+    if not isinstance(live, dict) or live.get("reanchors", []) == evidence.get("reanchors", []):
+        return None
+    return (f"{section} was re-anchored after it was recorded, so its record keeps a superseded pair: capture a "
+            "fresh baseline on its original source and a candidate, re-anchoring first if status asks, then record "
+            "the section again.")
 
 
 def completion_evidence(planning: Path, target: Path, section: str) -> dict | None:

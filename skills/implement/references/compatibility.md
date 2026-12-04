@@ -234,8 +234,10 @@ The superseded receipt stays byte for byte in
 baseline and candidate move to `prior_attempts`, as a capture moves them, and
 the new pair has neither, so the section needs a fresh `--stage baseline` on
 its original source, then a `--stage candidate` with the same command: a
-re-anchor closes no work, and a recorded section must be recorded again. With
-new source paths, the base commit's copy of every source path is the original
+re-anchor closes no work, and a recorded section must be recorded again. Its
+old record stays superseded, since its pair holds other re-anchors than the live
+pair, even once a later re-anchor restores the declaration it binds. With new
+source paths, the base commit's copy of every source path is the original
 source. The pair's `reanchors` keeps each re-anchor's finding, time, superseded
 receipt, the declaration and amendments it replaced and the base; the pair's
 own amendments restart from the contract the re-anchor bound. A live pair whose

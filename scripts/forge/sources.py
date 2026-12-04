@@ -130,7 +130,7 @@ TEST_MANIFEST = {
     "test_provider_recovery.py": "337f949247894e4d2c32edd1fc1377a35a5f71429dcf7cdb66569f5cc693b60f",
     "test_providers.py": "937617e1400a89957435aafe669ee1a2b39107c7abad012182df4e847b344306",
     "test_quality_gates.py": "988bd453bc898459a15960f571c8c4c30fe607d29adb7ac3122cd9003c5181eb",
-    "test_reanchor_disclosure.py": "750a697e15f2c509b381d4318d73287dee7014efafc3223c61d3ec0387883de5",
+    "test_reanchor_disclosure.py": "eb2f5f23e09d3f4b42593c997613856699a825625c7de332c16adff6a3e90de4",
     "test_red_runs.py": "ef42a448c61ae3b86eb068a3158cc685fd35766e5b02305f0c7aa21765569557",
     "test_release.py": "544ce255694af8ce624bd2ba96ab9f9cacd2507d09393047a890dcb457228935",
     "test_release_bump.py": "a00ef4639d1998c715fd8f40d80cb36b70e8c2131226506881bc1549bb93e7ac",
