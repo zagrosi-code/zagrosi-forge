@@ -9,7 +9,7 @@ import pytest
 
 from test_coding_trials import trials
 
-from coding_trial_rules import audit, audit_trial, governs, parse, scope, sed_files
+from coding_trial_rules import audit, audit_trial, governs, parse, scope, sed_parts
 from coding_trial_steps import steps
 from session_break_evidence import outside_reference, workspace_path
 
@@ -569,17 +569,45 @@ TAX = "docs/adr/0002-tax.md"
     # A compound command's or a program's standard input may show the file it reads.
     ([(f"{{ cat; }} < {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"python3 tools/check.py < {TAX}", "ok", False)], (None, None, [], 2, False)),
-    # bash 3.2 refuses a whole call holding `|&`, which zsh runs: only status zero shows that it ran.
+    # bash 3.2 refuses the line holding `|&`, which zsh runs, and stops there: only status zero shows that it ran.
     ([(f"cat {TAX} |& head -5", "", True)], (None, None, [], 2, False)),
     ([(f"cat {TAX} |& head -5", "tax rules", False)], (1, True, [], 2, False)),
-    # So does it one holding `&>>`, or zsh's `>>&`, `&|` or `&!`.
+    # So does it the line holding `&>>`, or zsh's `>>&`, `&|`, `>&|`, `&>|`, `>>|` or `&!`, and runs no line after it.
     ([(f"cat {TAX}; python -m pytest -q &>> build/test.log",
+       "bash: -c: line 1: syntax error near unexpected token `>'", True)], (None, None, [], 2, False)),
+    ([(f"python -m pytest -q &>> build/test.log\ncat {TAX}",
        "bash: -c: line 1: syntax error near unexpected token `>'", True)], (None, None, [], 2, False)),
     *[([(f"cat {TAX}; python -m pytest -q {operator}", f"bash: -c: line 1: syntax error near unexpected token `{near}'",
          True)], (None, None, [], 2, False))
-      for operator, near in ((">>& build/test.log", "&"), ("&|", "|"), ("&!", "newline"))],
-    # zsh reads `>!` as `>|`, bash as a file named `!`: what the command reads and writes is unknown.
-    ([("printf x >! src/shop/orders.py", "", False), f"cat {TAX}"], (2, None, [1], 3, False)),
+      for operator, near in ((">>& build/test.log", "&"), ("&|", "|"), ("&!", "newline"), (">&| build/x", "|"),
+                             ("&>| build/x", "|"), (">>| build/x", "|"), (">>&| build/x", "&"), ("&>>| build/x", ">"))],
+    # zsh reads `&!` anywhere as `&`, keeping its list in the background; bash reads `&` and a `!` that negates the
+    # command after it, or refuses one that no command follows.
+    ([(f"cat {TAX}; (sleep 9 &!)", "bash: -c: line 1: syntax error near unexpected token `)'", True)],
+     (None, None, [], 2, False)),
+    ([(f"cat {TAX}; {{ sleep 9 &! }}", "bash: -c: line 1: syntax error near unexpected token `}'", True)],
+     (None, None, [], 2, False)),
+    ([(f"sleep 9 &! false || cat {TAX}", "tax rules", False)], (None, None, [1], 2, False)),
+    # A call that failed at syntax a shell refuses may have run nothing of the line: zsh runs none of the call, bash
+    # the lines before it. bash also refuses empty bodies, a separator no command comes before and a list that ends
+    # after `&&`, which zsh runs; both refuse `;;` outside `case` and a redirection without a file.
+    *[([(f"cat {TAX}{rest}", "bash: -c: line 1: syntax error near unexpected token", True)],
+       (None, None, [1], 2, False))
+      for rest in (" && }", "; if true; then fi", "; { }", "; while false; do done", "; ; true", " & ; true", " &&",
+                   " ;; true", "; true >", "; true > ; true")],
+    ([(f"cat {TAX}; ; true", "tax rules", False)], (1, None, [1], 2, False)),
+    # zsh reads `>!`, `>>!`, `&>!` and `>&!` as `>|` and its kin, bash as a file named `!`: what the command reads and
+    # writes is unknown.
+    *[([(f"printf x {operator} src/shop/orders.py", "", False), f"cat {TAX}"], (2, None, [1], 3, False))
+      for operator in (">!", ">>!", "&>!", ">&!")],
+    # awk or sed whose program may write a file or run a command edits what the audit cannot see.
+    *[([(command, "", False), f"cat {TAX}"], (2, None, [1], 3, False))
+      for command in ("awk -i inplace '{sub(/a/, \"b\")} 1' src/shop/orders.py",
+                      "awk '{print > \"src/shop/orders.py\"}' src/shop/feed.py",
+                      "gawk '{print | \"tee src/shop/orders.py\"}' src/shop/feed.py",
+                      "sed -n 'w src/shop/orders.py' src/shop/feed.py", "sed 's/a/b/w src/shop/orders.py' README.md")],
+    # A group that may run in the shell keeps what it does to standard error: a glob note may pass through the pipe.
+    ([(f"(printf x | {{ exec 2>&1; }}; cat {TAX} notes/*.txt) | tail -1", "line3", False)], (None, None, [], 2, False)),
     # zsh's `chdir` moves like `cd`, which bash does not have; `cd` with two operands moves where the shell picks.
     ([("chdir docs/adr; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
     ([("chdir docs/adr && cat 0002-tax.md", "tax rules", False)], (1, True, [], 2, False)),
@@ -914,7 +942,14 @@ ADRS = {f"docs/adr/{name}.md": name for name in ("0001-cents", "0002-tax", "0003
 @pytest.mark.parametrize(("command", "opened", "opaque"), [
     ("cat docs/adr/{0001-cents,0002-tax}.md", ["0001-cents", "0002-tax"], False),
     ("cat docs/adr/000{1..2}-*.md", ["0001-cents", "0002-tax"], False),
-    ("cat docs/adr/000{3..9..2}-*.md", ["0003-feed"], False),
+    # bash 3.2 reads no step and pads no number, which zsh does: a word the two read apart is opaque.
+    ("cat docs/adr/000{3..9..2}-*.md", [], True), ("cat docs/adr/{0001..0002}-*.md", [], True),
+    ("cat docs/adr/000{1..3..1}-*.md", [], True), ("cat docs/adr/{0002-tax.md..}", [], True),
+    ("cat docs/adr/000{2..2}-tax.md", ["0002-tax"], False),
+    # POSIX classes such as `[:digit:]` read alike in both shells.
+    ("cat docs/adr/000[[:digit:]]-tax.md", ["0002-tax"], False),
+    ("cat docs/adr/000[![:alpha:]]-*.md", ["0001-cents", "0002-tax", "0003-feed", "0004-late"], False),
+    ("cat docs/adr/000[[:alpha:][:digit:]]-[[:lower:]]ax.md", ["0002-tax"], False),
     ("cat docs/adr/000[12]-*.md", ["0001-cents", "0002-tax"], False),
     ("cat docs/adr/000[!12]-*.md", ["0003-feed", "0004-late"], False),
     ("cat 'docs/adr/*.md' 'docs/adr/{0001-cents,0002-tax}.md' docs/adr/'0004'-late.md", ["0004-late"], False),
@@ -933,10 +968,28 @@ ADRS = {f"docs/adr/{name}.md": name for name in ("0001-cents", "0002-tax", "0003
     # A number names a descriptor only when it touches its redirection: fd 3 here, which cat never reads.
     ("cat README.md 3<docs/adr/0002-tax.md", [], False), ("head -n 3<docs/adr/0002-tax.md", [], False),
     ("head -n 3 <docs/adr/0002-tax.md", ["0002-tax"], False),
-    # awk reads its program from `-fFILE`; gawk also from `--file=FILE`, which other awks ignore, reading the first
-    # operand as the program.
-    ("awk -fprog.awk docs/adr/0002-tax.md", ["0002-tax"], False),
-    ("awk --file=prog.awk docs/adr/0002-tax.md", [], True),
+    # zsh reads a `{name}` word right before a redirection as a descriptor it opens, bash as a word, so the two read and
+    # write apart: the step is opaque.
+    ("cat docs/adr/0002-tax.md {fd}>notes.txt", [], True), ("cat docs/adr/0002-tax.md {fd} >&1", [], True),
+    # awk or sed given a program the audit cannot read, from a file or behind an option it does not know, such as
+    # gawk's `--source=`, which other awks ignore, may read its operands or not, and do more: the step is opaque.
+    *[(f"{command} docs/adr/0002-tax.md", [], True)
+      for command in ("awk -fprog.awk", "awk --file=prog.awk", "awk --source='{print}'", "awk --so='{print}'",
+                      "awk --exec=prog.awk", "awk -i inplace '{print}'", "awk -e '{print}'", "sed -f x.sed",
+                      "sed --file=x.sed", "sed -l 5 p", "sed --expr=p")],
+    # gawk is awk. A program that only compares and matches reads its operands; one of BEGIN rules only reads none.
+    ("gawk '{print}' docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("awk -F: -v x=1 '$1 > 2 && /a|b/ || NR == 1 {print $0}' docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("awk -- '{print \"a > b | c\"}' docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("awk 'BEGIN { print 1 }' docs/adr/0002-tax.md", [], False),
+    ("awk 'BEGIN { x = 1 } # {print}' docs/adr/0002-tax.md", [], False),
+    ("awk 'BEGIN { x = 1 }\n{ print }' docs/adr/0002-tax.md", ["0002-tax"], False),
+    # sed opens its operands; `w`, `r` or `e`, as a command or a flag, writes, reads or runs more.
+    ("sed -n '1,5p;/x|y/p' docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("sed '' docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("sed -e 's/w/r/g' -e '/e/d' docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("sed -n 'w notes.txt' docs/adr/0002-tax.md", ["0002-tax"], True),
+    ("sed 'r docs/adr/0002-tax.md' README.md", [], True),
 ])
 def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaque):
     found, result = bash_audit(tmp_path, command)
@@ -970,6 +1023,9 @@ def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaqu
     ("cat docs/adr/0002-tax.md | tee /dev/stderr | wc -l", True),
     ("cat docs/adr/0002-tax.md | tee notes.txt | wc -l", False),
     ("cat docs/adr/0002-tax.md | node tools/x.js 2>/dev/null | wc -l", False),
+    # awk and sed whose programs write only to their standard output pass the text on; BEGIN rules alone read none.
+    ("cat docs/adr/0002-tax.md | awk '{print}' | wc -l", False), ("cat docs/adr/0002-tax.md | gawk '{print}'", True),
+    ("cat docs/adr/0002-tax.md | sed -n '1,5p'", True), ("cat docs/adr/0002-tax.md | awk 'BEGIN { print 1 }'", False),
 ])
 def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, command, content):
     # A search, a count or a file takes the output, as with grep on the file itself: opened, content unseen.
@@ -989,6 +1045,7 @@ def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, 
     # before it: bash reads the last input a command's redirections give it, zsh each in turn after the pipe.
     "cat README.md < docs/adr/0002-tax.md", "cat docs/adr/0002-tax.md | head -n 5 < README.md",
     "cat docs/adr/0002-tax.md | cat README.md", "cat docs/adr/0002-tax.md | sort -o sorted.txt",
+    "cat docs/adr/0002-tax.md | sort -osorted.txt", "cat docs/adr/0002-tax.md | sort --output=sorted.txt",
     "cat < docs/adr/0002-tax.md < README.md", "cat < docs/adr/0002-tax.md <<< x",
     # zsh also sends output a redirection takes from a pipe, or from another redirection, to each.
     "cat docs/adr/0002-tax.md 2>&1 >/dev/null | head -2", "cat docs/adr/0002-tax.md > /dev/null | head -2",
@@ -999,6 +1056,18 @@ def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, 
     "cat docs/adr/0002-tax.md | tee /dev/stderr < README.md",
     # A compound command or a program the audit does not know may show the text on its standard error.
     "cat docs/adr/0002-tax.md | (tee /dev/stderr) | wc -l", "cat docs/adr/0002-tax.md | node tools/x.js | wc -l",
+    # awk or sed whose program may write elsewhere, run a command or come from a file, and a known program that names
+    # a descriptor file, may show it too; so may any of them, or a compound command, through a descriptor beyond the
+    # standard three that the call opened.
+    "cat docs/adr/0002-tax.md | awk '{print | \"cat 1>&2\"}' | wc -l",
+    "cat docs/adr/0002-tax.md | awk '{system(\"echo \" $1 \" >&2\")}' | wc -l",
+    "cat docs/adr/0002-tax.md | awk -f tools/lint.awk | wc -l", "cat docs/adr/0002-tax.md | sed -f x.sed | wc -l",
+    "cat docs/adr/0002-tax.md | sed -n 'w /dev/stderr' | wc -l",
+    "cat docs/adr/0002-tax.md | sort -o /dev/stderr | wc -l", "cat docs/adr/0002-tax.md | uniq - /dev/stderr | wc -l",
+    "exec 3>&1; cat docs/adr/0002-tax.md | awk '{print > \"/dev/fd/3\"}' 2>/dev/null | wc -l",
+    "exec 3>&1; cat docs/adr/0002-tax.md | node tools/x.js 2>/dev/null | wc -l",
+    "exec 3>&1; cat docs/adr/0002-tax.md | (python3 tools/x.py) 2>/dev/null | wc -l",
+    "cat docs/adr/0002-tax.md | { cat >&3; } 2>/dev/null | wc -l",
 ])
 def test_a_read_whose_output_may_reach_the_agent_shows_unknown_content(tmp_path, command):
     result = bash_audit(tmp_path, (command, "1"))[1]
@@ -1013,6 +1082,14 @@ def test_a_read_whose_output_may_reach_the_agent_shows_unknown_content(tmp_path,
     ("head -n 3 .nicodeen/*", [".nicodeen/lessons.md"], []),
     # zsh's `***/` crosses folders as `**/` does; bash reads it as `*/`.
     ("cat ***/0002-tax.md", [], ["docs/adr/0002-tax.md"]),
+    # POSIX classes read alike. A class only zsh knows, or one neither does, and an equivalence class or a collating
+    # symbol, which only bash knows, may match; zsh reads `[[:digit:]` as a bad pattern, bash as text.
+    ("cat docs/adr/000[[:digit:]]-tax.md", ["docs/adr/0002-tax.md"], []),
+    *[(f"cat docs/adr/000{unit}-tax.md", [], ["docs/adr/0002-tax.md"])
+      for unit in ("[[:WORD:]]", "[[:Digit:]]", "[[=2=]]", "[[.2.]]", "[[:digit:]")],
+    # Brace sequences bash 3.2 and zsh read apart may name any rule file either reading names.
+    ("cat docs/adr/{0001..0002}-*.md", [], ["docs/adr/0001-cents.md", "docs/adr/0002-tax.md"]),
+    ("cat docs/adr/000{3..9..2}-*.md", [], ["docs/adr/0003-feed.md"]),
 ])
 def test_shell_globs_match_as_bash_and_zsh_read_them(tmp_path, command, sure, maybe):
     workspace = workspace_with_rules(tmp_path / "workspace")
@@ -1037,13 +1114,20 @@ def test_writes_are_read_as_the_shell_reads_them(tmp_path, command, written):
     assert (first_edit and first_edit["path"]) == written
 
 
-@pytest.mark.parametrize(("words", "files"), [
-    (["sed", "-i", ".bak", "s/a/b/", "src/x.py"], ["src/x.py"]), (["sed", "-i", "", "-e", "s/a/b/", "x"], ["x"]),
-    (["sed", "-ni", ".orig", "p", "x"], ["x"]), (["sed", "-i.bak", "s/a/b/", "x"], ["x"]),
-    (["sed", "-i", "s/a/b/", "x"], ["x"]), (["sed", "-n", "1,20p", "a", "b"], ["a", "b"]),
+@pytest.mark.parametrize(("words", "scripts", "files"), [
+    (["sed", "-i", ".bak", "s/a/b/", "src/x.py"], ["s/a/b/"], ["src/x.py"]),
+    (["sed", "-i", "", "-e", "s/a/b/", "x"], ["s/a/b/"], ["x"]), (["sed", "-ni", ".orig", "p", "x"], ["p"], ["x"]),
+    (["sed", "-i.bak", "s/a/b/", "x"], ["s/a/b/"], ["x"]), (["sed", "-i", "s/a/b/", "x"], ["s/a/b/"], ["x"]),
+    (["sed", "-n", "1,20p", "a", "b"], ["1,20p"], ["a", "b"]), (["sed", "", "x"], [""], ["x"]),
+    # Scripts come from `-e`, in the same word or the next, and `--expression`; `--` ends the options.
+    (["sed", "-ne", "p", "-e1d", "--expression=2d", "--expression", "3d", "x"], ["p", "1d", "2d", "3d"], ["x"]),
+    (["sed", "-n", "--", "p", "-x"], ["p"], ["-x"]),
+    # A script from a file, or behind an option the audit does not know, is unknown, and every operand may be a file.
+    (["sed", "-f", "x.sed", "x"], None, ["x"]), (["sed", "-nfx.sed", "x"], None, ["x"]),
+    (["sed", "-l", "5", "p", "x"], None, ["5", "p", "x"]), (["sed", "--expr=p", "x"], None, ["x"]),
 ])
-def test_sed_files_skip_a_bsd_backup_suffix(words, files):
-    assert sed_files(words) == files
+def test_sed_parts_read_scripts_and_files(words, scripts, files):
+    assert sed_parts(words)[:2] == (scripts, files)
 
 
 @pytest.mark.parametrize("front", ["paths: src/shop/{feed,orders}.py, README.md",

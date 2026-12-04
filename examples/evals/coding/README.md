@@ -522,21 +522,27 @@ though not inside a function. Two measures read a finished Claude trial:
   place, and `|&` sends standard error where standard output goes after the
   stage's own redirections; where bash and zsh disagree, the content is unknown.
   A program the audit does not know, given a read's output through a pipe, may
-  show it or not, on its standard output or its standard error, and so may a
-  compound command, awk or sed whose own program names a descriptor file, and a
-  read that names a file or whose own redirection gives it another input, while
-  a descriptor beyond the standard three may copy the agent's output: each
-  leaves the content unknown, and `tee` shows it through /dev/stderr where it
-  reads the pipe. A redirection that gives a rule file to another program's or a
-  compound command's standard input opens it and may show it; a read shows it
-  only where it names no other file and no pipe feeds it, as bash reads only the
-  last input a command's redirections give it and zsh each in turn, after the
-  pipe. The first edit is the first write under `src/` or `tests/` the log shows
-  happened: an editing tool call whose result came back without an error, or a
-  redirect, with or without a command, `tee`, `sed -i`, `rm`, `touch`, `cp` or
-  `mv` that the Bash call's status shows succeeded; `<>` may create its file,
-  and a command may write into it through the descriptor it opens, so it is a
-  possible edit, never a seen one. A redirection without a command may show its
+  show it or not, on its standard output, its standard error or a descriptor
+  beyond the standard three that the call's redirections name, and so may a
+  compound command; so may awk or sed whose program may do more than print or
+  that the audit cannot read, a known program whose words name a descriptor file
+  or copy a descriptor, as `sort -o /dev/stderr` does, a sort that writes to a
+  file, and a read that names a file or whose own redirection gives it another
+  input, while a descriptor beyond the standard three may copy the agent's
+  output: each leaves the content unknown, and `tee` shows it through
+  /dev/stderr where it reads the pipe. awk whose rules are all BEGIN rules and
+  functions reads no input. A redirection that gives a rule file to another
+  program's or a compound command's standard input opens it and may show it; a
+  read shows it only where it names no other file and no pipe feeds it, as bash
+  reads only the last input a command's redirections give it and zsh each in
+  turn, after the pipe. The first edit is the first write under `src/` or
+  `tests/` the log shows happened: an editing tool call whose result came back
+  without an error, or a redirect, with or without a command, `tee`, `sed -i`,
+  `rm`, `touch`, `cp` or `mv` that the Bash call's status shows succeeded; `<>`
+  may create its file, and a command may write into it through the descriptor it
+  opens, so it is a possible edit, never a seen one, as is `sed -i` on each of
+  its operands where the audit cannot read its script. A redirection without a
+  command may show its
   input, as zsh runs `cat`, or a pager for a lone input, where bash only opens
   the file. A call that returned zero shows only that its last pipeline
   succeeded, unless `||` joined it, and each before it that `&&` joined, unless
@@ -566,13 +572,24 @@ though not inside a function. Two measures read a finished Claude trial:
   note, or see it only in part through a pipe, or after `set -f` or another
   command that may leave globs as written, which fails a read, may not have run,
   so a read there never counts and leaves an answer it could change unknown.
-  bash 3.2 refuses a whole call that holds `|&`, `&>>` or one of zsh's own
-  operators, such as `>>&`, `&|` or `&!` ending a line, which zsh runs, so only
-  status zero shows that any of it ran, as zsh reads it. Shell words are read
-  after quoting, brace expansion and `*`, `?` and `[...]` globs, which match no
-  leading `.` of a name, and zsh reads a word that holds `[` as a pattern,
-  unless it is `[` alone; bash reads `**` and `***` as `*`, and zsh's `**/` and
-  `***/` cross folders, so a file only one of them matches may have been read. A
+  bash 3.2 refuses the line that holds `|&`, `&>>` or one of zsh's own
+  operators, such as `>>&`, `&|` or `&!`, and runs no line after it, as it does
+  for an empty body, a separator no command comes before or a list that ends
+  after `&&` or `||`, which zsh runs; both refuse `;;` outside `case` and a
+  redirection without a file, where zsh runs none of the call. So in a call that
+  ended with another status than zero and holds such syntax, or that the audit
+  did not follow to its end, any command may not have run. zsh reads `&!`
+  anywhere as `&`, and bash as `&` and a `!` that negates the command after it.
+  Shell words are read after quoting, brace expansion and `*`, `?` and `[...]`
+  globs, which match no leading `.` of a name, and zsh reads a word that holds
+  `[` as a pattern, unless it is `[` alone; bash reads `**` and `***` as `*`,
+  and zsh's `**/` and `***/` cross folders, so a file only one of them matches
+  may have been read. bash 3.2 reads a brace sequence of two integers or two
+  letters, without a step or padding, and zsh also a step, padding and any two
+  characters, so a word the two expand apart is opaque. POSIX classes such as
+  `[:digit:]` read alike, but a class only zsh knows, such as `[:WORD:]`, one
+  neither knows, and bash's equivalence classes and collating symbols may match
+  any character, so a file such a `[...]` matches may have been read. A
   number that touches a redirection names a descriptor, as in `2>file`; zsh
   reads only one digit so, and `10>file` there is the word 10 and `>file`, so
   where that command's output goes, and whether it ran, is unknown. Quoted text
@@ -602,11 +619,15 @@ though not inside a function. Two measures read a finished Claude trial:
   substitution the shell runs (not quoted text or a quoted heredoc's body), a
   heredoc the command never ends, interpreter scripts given inline or on
   standard input, `pushd`, `popd`, `source`, `.`, `trap`, files named through a
-  variable, brace expansions too large to follow, commands in an unknown folder,
-  awk given its program through gawk's `--file=`, `--source=` or `--exec=`,
-  which other awks ignore, lines that do not parse and syntax the audit does not
-  follow, such as `case`, a function or zsh's `>!`, which bash reads as a file
-  named `!`. The audit follows nothing of a call after `eval`, `source`, `.` or
+  variable, brace expansions too large to follow or that bash 3.2 and zsh read
+  apart, commands in an unknown folder, awk or sed given its program in a file
+  or behind an option the audit does not know, such as gawk's `--source=`, which
+  other awks ignore, or whose program may write, read or run more than it prints
+  (gawk, mawk and nawk are awk, and gsed is sed), lines that do not parse and
+  syntax the audit does not follow, such as `case`, a function, zsh's `>!`,
+  which bash reads as a file named `!`, a `{name}` word before a redirection,
+  which zsh reads as a descriptor it opens, and `&!` before a command. The audit
+  follows nothing of a call after `eval`, `source`, `.` or
   `trap`, which run code it does not follow, now or on a later signal, that may
   move or end the shell or change the status it ends with, so the folder after
   it is unknown. Wrappers such as `env`, `timeout` and `uv run`, and zsh's

@@ -13,12 +13,16 @@ nothing to the agent, and output sent to standard error, or to a file such as /d
 reaches it unless that went elsewhere. zsh sends output that several redirections of one descriptor, or a redirection
 and a pipe, name to each place, and `|&` sends standard error where standard output goes after the stage's own
 redirections; where bash and zsh disagree, the content is unknown. A program the audit does not know, given a read's
-output through a pipe, may show it or not, on its standard output or its standard error, and so may a compound command,
-awk or sed whose own program names a descriptor file, and a read that names a file or whose own redirection gives it
-another input, while a descriptor beyond the standard three may copy the agent's output: each leaves the content
-unknown, and `tee` shows it through /dev/stderr where it reads the pipe. Writes are editing tools, redirects, with or
-without a command, `tee`, `sed -i`, `rm`, `touch`, `cp` and `mv`; `<>` may create its file, and a command may write into
-it through the descriptor it opens, so it is a possible write, never a seen one. A failed editing tool wrote nothing and
+output through a pipe, may show it or not, on its standard output, its standard error or a descriptor beyond the
+standard three that the call's redirections name, and so may a compound command; so may awk or sed whose program may do
+more than print or that the audit cannot read, a known program whose words name a descriptor file or copy a descriptor,
+as `sort -o /dev/stderr` does, a sort that writes to a file, and a read that names a file or whose own redirection gives
+it another input, while a descriptor beyond the standard three may copy the agent's output: each leaves the content
+unknown, and `tee` shows it through /dev/stderr where it reads the pipe. awk whose rules are all BEGIN rules and
+functions reads no input. Writes are editing tools, redirects, with or without a command, `tee`, `sed -i`, `rm`,
+`touch`, `cp` and `mv`; `<>` may create its file, and a command may write into it through the descriptor it opens, so it
+is a possible write, never a seen one, as is `sed -i` on each of its operands where the audit cannot read its script. A
+failed editing tool wrote nothing and
 a failed read tool read nothing. A redirection without a command may show its input, as zsh runs `cat`, or a pager for a
 lone input, where bash only opens the file. `exec` with a command runs that command. A Bash call's status shows only
 what ran and succeeded: with status zero, its last pipeline unless `||` joined it, and each before it that `&&` joined,
@@ -39,11 +43,18 @@ copying a descriptor beyond the standard three, or with a glob where the call's 
 or that no `]` closed one, which zsh then skips, where the CLI cut that result, or where the shell's standard error then
 went where the agent may not see the note, or see it only in part through a pipe, or after `set -f` or another command
 that may leave globs as written, which fails a read, may not have run, so a read there is one the audit cannot confirm.
-bash 3.2 refuses a whole call that holds `|&`, `&>>` or one of zsh's own operators, such as `>>&`, `&|` or `&!` ending a
-line, which zsh runs, so only status zero shows that any of it ran, as zsh reads it. Words are read as the shell reads
-them, after quoting, brace expansion and `*`, `?` and `[...]` globs, which match no leading `.` of a name, and zsh reads
-a word that holds `[` as a pattern, unless it is `[` alone; bash reads `**` and `***` as `*`, and zsh's `**/` and `***/`
-cross folders, so a file only one of them matches may have been read. A number that touches a redirection names a
+bash 3.2 refuses the line that holds `|&`, `&>>` or one of zsh's own operators, such as `>>&`, `&|` or `&!`, and runs no
+line after it, as it does for an empty body, a separator no command comes before or a list that ends after `&&` or `||`,
+which zsh runs; both refuse `;;` outside `case` and a redirection without a file, where zsh runs none of the call. So in
+a call that ended with another status than zero and holds such syntax, or that the audit did not follow to its end, any
+command may not have run. zsh reads `&!` anywhere as `&`, and bash as `&` and a `!` that negates the command after it.
+Words are read as the shell reads them, after quoting, brace expansion and `*`, `?` and `[...]` globs, which match no
+leading `.` of a name, and zsh reads a word that holds `[` as a pattern, unless it is `[` alone; bash reads `**` and
+`***` as `*`, and zsh's `**/` and `***/` cross folders, so a file only one of them matches may have been read. bash 3.2
+reads a brace sequence of two integers or two letters, without a step or padding, and zsh also a step, padding and any
+two characters, so a word the two expand apart is opaque. POSIX classes such as `[:digit:]` read alike, but a class only
+zsh knows, such as `[:WORD:]`, one neither knows, and bash's equivalence classes and collating symbols may match any
+character, so a file such a `[...]` matches may have been read. A number that touches a redirection names a
 descriptor, as in `2>file`; zsh reads only one digit so, and `10>file` there is the word 10 and `>file`, so where that
 command's output goes, and whether it ran, is unknown. Quoted text may span lines, and command, arithmetic and process
 substitution and an array's values stand for values the log does not hold. The CLI keeps the folder a Bash call's shell
@@ -59,9 +70,12 @@ which zsh and bash 3.2 read differently, zsh's `chdir` that the status does not 
 unknown until a `cd` to a known workspace folder. Steps the audit cannot follow are listed as opaque, since each may
 hide a read or a write: loops, `xargs`, `eval`, `patch`, `find -exec`, Git commands that may rewrite files, command and
 process substitution, interpreter scripts given inline or on standard input, `pushd`, `popd`, `source`, `.` and `trap`,
-files named through a variable, brace expansions too large to follow, commands run in an unknown folder, awk given its
-program through gawk's `--file=`, `--source=` or `--exec=`, which other awks ignore, lines that do not parse and syntax
-the audit does not follow, such as `case`, a function or zsh's `>!`, which bash reads as a file named `!`. The audit
+files named through a variable, brace expansions too large to follow or that bash 3.2 and zsh read apart, commands run
+in an unknown folder, awk or sed given its program in a file or behind an option the audit does not know, such as gawk's
+`--source=`, which other awks ignore, or whose program may write, read or run more than it prints (gawk, mawk and nawk
+are awk, and gsed is sed), lines that do not parse and syntax the audit does not follow, such as `case`, a function,
+zsh's `>!`, which bash reads as a file named `!`, a `{name}` word before a redirection, which zsh reads as a descriptor
+it opens, and `&!` before a command. The audit
 follows nothing of a call after `eval`, `source`, `.` or `trap`, which run code it does not follow, now or on a later
 signal, that may move or end the shell or change the status it ends with, so the folder after it is unknown. Wrappers
 such as `env`, `timeout` and `uv run`, and zsh's `noglob` and `nocorrect`, which bash does not find, are looked through;
@@ -90,7 +104,7 @@ import posixpath
 import re
 import shlex
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
@@ -107,9 +121,31 @@ SEARCH_COMMANDS = frozenset({"grep", "egrep", "fgrep", "rg", "ag"})
 FILTERS = SEARCH_COMMANDS | {"wc"}
 # Commands that pass the text piped into them on to their standard output, whole or in part.
 PASSES = READ_COMMANDS | {"tee", "sort", "uniq", "cut", "tr", "fold", "fmt", "column", "expand", "rev", "pr"}
-# Commands whose own program may also write what they read elsewhere, such as awk's `print > "/dev/stderr"` or sed's
-# `w /dev/stderr`, where a word names a descriptor file or copies a descriptor.
+# Options with which sort writes to a file instead of its standard output: `-o`, alone, in a cluster or with its file
+# in the same word, and `--output`.
+SORT_OUTPUT = re.compile(r"-[A-Za-z]*o.*|--o.*")
+# Commands whose own program may do more than print what they read, as awk's `print > "/dev/stderr"` or sed's
+# `w notes.txt` do (scripted), and words that may send a known command's output elsewhere: a descriptor file or a copy
+# of a descriptor, as in `sort -o /dev/stderr`.
 SCRIPTED, ELSEWHERE = frozenset({"awk", "sed"}), re.compile(r"/dev/|>&")
+# Other names of programs the audit knows.
+VARIANTS = {"gawk": "awk", "mawk": "awk", "nawk": "awk", "gsed": "sed"}
+# awk program text the audit skips when it looks for what the program does: strings, regular expressions where no
+# operand ends right before the `/`, which would make it a division, and comments.
+AWK_TEXT = re.compile(r'"(?:\\.|[^"\\])*"|(?:^|(?<=[^\w)\]$.\s])|(?<=[^\w)\]$.\s]\s))/(?:\\.|[^/\\\n])+/|#[^\n]*')
+# What an awk program may do besides printing: run a command, read input or a file, pipe, write to a file, change the
+# files it reads (ARGV, ARGC), or load code with one of gawk's directives.
+AWK_EFFECTS = re.compile(r"\bsystem\b|\bgetline\b|(?<!\|)\|(?!\|)|\bprintf?\b[^;{}\n]*>|\bARG[VC]\b|@")
+# The pattern of a rule that reads no input: BEGIN, or a function's head.
+AWK_BEGIN = re.compile(r"[\s;]*(?:BEGIN|func(?:tion)?\s+\w+\s*\([^()]*\))\s*")
+# sed script text the audit skips when it looks for `w`, `W`, `r`, `R` and `e`: `s` and `y` commands up to their
+# flags, and addresses.
+SED_TEXT = re.compile(r"([sy])(.)(?:\\.|(?!\2).)*\2(?:\\.|(?!\2).)*\2|/(?:\\.|[^/\\\n])*/|\\(.)(?:\\.|(?!\3).)*\3")
+# sed's options without a value, short and long; `-e` and `--expression` give a script, `-f` and `--file` a file that
+# holds one, and `-i`, `-I` and `--in-place` edit the files in place.
+SED_FLAGS, SED_LONG = frozenset("nErsuz"), frozenset({
+    "--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered", "--null-data", "--zero-terminated",
+    "--posix", "--debug", "--sandbox"})
 # Search options whose value is the next word; -e and -f also replace the leading pattern word.
 SEARCH_VALUES = frozenset({"-e", "--regexp", "-f", "--file", "-g", "--glob", "--iglob", "-t", "--type", "-T",
                            "--type-not", "-m", "--max-count", "-A", "-B", "-C", "--after-context", "--before-context",
@@ -117,8 +153,12 @@ SEARCH_VALUES = frozenset({"-e", "--regexp", "-f", "--file", "-g", "--glob", "--
                            "--threads"})
 SHORT_VALUE = re.compile(r"-[A-Za-z]*([efgtTmABCdj])(.*)")
 NO_MATCH = ("No files found", "No matches found")
+# lexed() ends each line that ends a command with NEWLINE, and shell_words() marks `&!` with BANG, as zsh reads it
+# there; no command line holds either.
+NEWLINE, BANG = "\ue004", "\ue005"
 OPERATORS = frozenset({"|", "||", "&&", ";", "&", "|&"})
-BOUNDARIES = OPERATORS | {"(", ")"}
+# Words that end a simple command: `;;`, which ends a `case` item, among them, which both shells refuse elsewhere.
+BOUNDARIES = OPERATORS | {"(", ")", ";;", NEWLINE}
 # Redirections that write their target unless it names a descriptor, on standard output unless a number before them
 # names another; FEEDS work on standard input unless one does. `<` reads its target, `<>` opens it for reading and
 # writing, and the rest feed text or copy a descriptor.
@@ -147,8 +187,8 @@ SHELL_COMMANDS = frozenset({"cd", "chdir", "exec", "exit", ":", "true", "false"}
 # Reserved words that end part of a compound command, so none starts a command.
 CLOSERS = frozenset({"then", "elif", "else", "fi", "do", "done", "esac", "}"})
 # A run of operator characters, split into the operators the shell reads there, longest first. zsh also reads those in
-# ZSH_OPERATORS, and `&!` ending a line, as the operator each stands for there; bash 3.2 refuses a whole call holding
-# one, `|&` or `&>>` (REFUSED).
+# ZSH_OPERATORS, and `&!`, as the operator each stands for there; bash 3.2 refuses the line holding one, `|&` or `&>>`
+# (REFUSED), and runs no line after it.
 OPERATOR = re.compile(r"&>>\||>>&\||&>>|>>&|<<<|&&|\|\||;;|\|&|&\||&>\||>&\||>>\||>>|<<|>\||&>|>&|<&|<>|[()<>;&|]")
 ZSH_OPERATORS = {">>&": "&>>", ">>&|": "&>>", "&>>|": "&>>", "&>|": "&>", ">&|": "&>", ">>|": ">>", "&|": "&",
                  "&!": "&"}
@@ -184,12 +224,8 @@ GIT_WRITES = frozenset({"apply", "am", "checkout", "restore", "reset", "stash", 
 # Commands that change the files they name: every operand, or for `cp` the last.
 FILE_WRITES = frozenset({"rm", "touch", "mv", "cp"})
 FILE_COMMANDS = READ_COMMANDS | SEARCH_COMMANDS | FILE_WRITES | {"tee", "git"}
-# Options of a read command whose value is the next word; awk's first operand is its program unless -f names one,
-# as in `-f prog.awk` or `-fprog.awk`. gawk also reads it from `--file=`, `--source=` or `--exec=`, or an
-# abbreviation of one, which other awks ignore, taking the first operand as the program.
-READ_VALUES = {"head": frozenset({"-n", "-c"}), "tail": frozenset({"-n", "-c", "-b"}),
-               "awk": frozenset({"-f", "-v", "-F"})}
-GAWK_PROGRAMS = ("file", "source", "exec")
+# Options of a read command whose value is the next word; awk_parts and sed_parts read awk's and sed's.
+READ_VALUES = {"head": frozenset({"-n", "-c"}), "tail": frozenset({"-n", "-c", "-b"})}
 # Commands that read only standard input, whatever their operands say: `tee` writes its files, `tr` takes sets.
 STDIN_ONLY = frozenset({"tee", "tr"})
 FIND_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
@@ -222,12 +258,22 @@ GLOB = re.compile(r"(?<!%s)[*?\[]" % ESC)
 # A live `$` that expands; inside double quotes protect() keeps the `{`, `(`, `*`, `?` or `$` after it literal.
 EXPANDS = re.compile(r"(?<!%s)\$(?:%s?[{(*?$]|[\w@#!-])" % (ESC, ESC))
 LIVE_DOLLAR = re.compile(r"(?<!%s)\$" % ESC)
-# Brace groups, innermost first; one expands when it holds an unquoted comma or is an `x..y[..step]` sequence.
+# Brace groups, innermost first; one expands when it holds an unquoted comma or is a sequence. bash 3.2 reads two
+# integers or two letters as one, without a step; zsh also reads a step after integers, and any two characters.
 BRACE = re.compile(r"(?<!%s)\{((?:%s.|[^{}%s])*)\}" % (ESC, ESC, ESC), re.DOTALL)
 COMMA = re.compile(r"(?<!%s)," % ESC)
-SEQUENCE = re.compile(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?|([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?\d+))?")
+BASH_SEQUENCE = re.compile(r"([+-]?\d+)\.\.([+-]?\d+)|([A-Za-z])\.\.([A-Za-z])")
+ZSH_SEQUENCE = re.compile(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?|([^,%s])\.\.([^,%s])" % (ESC, ESC), re.DOTALL)
 EXPANSION_LIMIT = 1024
-GLOB_TOKEN = re.compile(r"(%s.|\*\*\*/|\*\*/|\*\*|\*|\?|\[[!^]?(?:\]|[^\]/])[^\]/]*\])" % ESC, re.DOTALL)
+# A unit inside a `[...]` glob: a class such as `[:digit:]`, an equivalence class `[=a=]` or a collating symbol `[.a.]`.
+BRACKET_UNIT = r"\[(?::[A-Za-z]+:|=[^\]/]=|\.[^\]/]+\.)\]"
+UNIT = re.compile(f"({BRACKET_UNIT})")
+GLOB_TOKEN = re.compile(r"(%s.|\*\*\*/|\*\*/|\*\*|\*|\?|\[[!^]?(?:\]|%s|[^\]/])(?:%s|[^\]/])*\])"
+                        % (ESC, BRACKET_UNIT, BRACKET_UNIT), re.DOTALL)
+# The POSIX classes bash and zsh both know, as the inside of a regex set; rule files' names are ASCII.
+CLASSES = {"alpha": "A-Za-z", "digit": "0-9", "alnum": "A-Za-z0-9", "upper": "A-Z", "lower": "a-z",
+           "xdigit": "0-9A-Fa-f", "space": r" \t\n\r\f\v", "blank": r" \t", "punct": r"!-/:-@\[-`{-~", "print": " -~",
+           "graph": "!-~", "cntrl": r"\x00-\x1f\x7f"}
 # The CLI's notes on where a Bash call left the shell: moved back from outside the allowed folders, or kept where it
 # was because the command ran in the background.
 RESET = re.compile(r"(?:^|\n)Shell cwd was reset to (.+)$")
@@ -372,11 +418,13 @@ def shell_pattern(glob: str, recursive: bool) -> re.Pattern:
 
 
 def bracket(token: str) -> str:
-    """A `[...]` glob as a regex that matches one character other than `/`; one with a range the shell rejects, such
-    as `[3-1]`, matches nothing."""
-    negated = token[1] in "!^"
-    body = re.sub(r"([\\\[\]^&~|])", r"\\\1", token[1 + negated:-1])
-    part = f"[^{body}]" if negated else f"[{body}]"
+    """A `[...]` glob as a regex that matches one character other than `/`, its POSIX classes as both shells read them;
+    one with a range the shell rejects, such as `[3-1]`, matches nothing, and one bash and zsh read apart (bracket_set)
+    any character."""
+    characters = bracket_set(token)
+    if characters is None:
+        return "[^/]"
+    part = f"[^{characters}]" if token[1] in "!^" else f"[{characters}]"
     try:
         re.compile(part)
     except re.error:
@@ -384,8 +432,32 @@ def bracket(token: str) -> str:
     return "(?!/)" + part
 
 
+def bracket_set(token: str) -> str | None:
+    """A `[...]` glob's characters as the inside of a regex set, POSIX classes such as `[:digit:]` among them; None
+    when bash and zsh read it apart: it holds a class only zsh knows, such as `[:WORD:]`, or neither does, an
+    equivalence class `[=a=]` or a collating symbol `[.a.]`, which only bash knows, or a `[:` that no unit closes,
+    where zsh notes a bad pattern."""
+    found = ""
+    for index, part in enumerate(UNIT.split(token[1 + (token[1] in "!^"):-1])):
+        if index % 2 == 0:
+            if re.search(r"\[[:=.]", part):
+                return None
+            found += re.sub(r"([\\\[\]^&~|])", r"\\\1", part)
+        elif part[1] == ":" and part[2:-2] in CLASSES:
+            found += CLASSES[part[2:-2]]
+        else:
+            return None
+    return found
+
+
+def foreign(glob: str) -> bool:
+    """Whether a glob holds a `[...]` that bash and zsh read apart (bracket_set)."""
+    return any(token.startswith("[") and bracket_set(token) is None for token in GLOB_TOKEN.findall(glob))
+
+
 def governs(rule_scope: dict, path: str) -> bool:
-    return any(glob_pattern(part).fullmatch(path) for glob in rule_scope["globs"] for part in expansions(glob))
+    """Whether a rule's scope covers a path: a declared glob's brace groups expand as zsh reads them."""
+    return any(glob_pattern(part).fullmatch(path) for glob in rule_scope["globs"] for part in readings(glob, (False,)))
 
 
 def protect(text: str, live: str = "") -> str:
@@ -432,7 +504,7 @@ def substitutes(line: str) -> bool:
 def shell_words(line: str) -> tuple[list[str], list[bool]] | None:
     """A line's words and operators with quoting removed, and whether each held quoting, or None when it does not
     parse."""
-    if any(mark in line for mark in (ESC, SLOT, TABS, FD)):
+    if any(mark in line for mark in (ESC, SLOT, TABS, FD, NEWLINE, BANG)):
         return None
     quoted = []
 
@@ -440,9 +512,11 @@ def shell_words(line: str) -> tuple[list[str], list[bool]] | None:
         quoted.append(unquote(match))
         return f"{SLOT}{len(quoted) - 1}{SLOT}"
 
-    # shlex would split `<<-` into `<<` and `-`, which `<< -EOF` and `<<'-EOF'` also give, and `2>` like `2 >`.
+    # shlex would split `<<-` into `<<` and `-`, which `<< -EOF` and `<<'-EOF'` also give, `2>` like `2 >`, and `&!`,
+    # which zsh reads as `&`, like `& !`, which both read as `&` and a `!` that negates the command after it.
     skeleton = re.sub(r"(?<!<)<<-", f"<<{TABS} ", QUOTING.sub(placeholder, line))
     skeleton = re.sub(r"(?<![^\s;&|()<>])(\d+)(?=[<>])", rf"\1{FD}", skeleton)
+    skeleton = re.sub(r"(?<![&|<>])&!", f" {BANG} ", skeleton)
     lexer = shlex.shlex(skeleton, posix=True, punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters = True, ""  # parse() cuts comments; a `#` inside a word stays in it
     try:
@@ -460,36 +534,65 @@ def shell_words(line: str) -> tuple[list[str], list[bool]] | None:
             [SLOT in token for token in tokens])
 
 
-def brace_words(text: str) -> list[str] | None:
-    """The words a brace group's text stands for, or None when the group stays literal."""
-    if match := SEQUENCE.fullmatch(text):
-        number = match[1] is not None
-        first, last, step = match.group(1, 2, 3) if number else match.group(4, 5, 6)
-        start, end = (int(first), int(last)) if number else (ord(first), ord(last))
-        step = abs(int(step or 1)) or 1
-        values = range(start, end + 1, step) if start <= end else range(start, end - 1, -step)
-        if len(values) > EXPANSION_LIMIT:
-            raise ValueError(f"a brace sequence passes {EXPANSION_LIMIT} words")
-        # Bash pads every number to the wider bound when either bound starts with a zero.
-        padded = number and any(re.match(r"-?0\d", bound) for bound in (first, last))
-        width = max(len(first), len(last)) if padded else 0
-        return [f"{value:0{width}d}" if number else chr(value) for value in values]
-    return COMMA.split(text) if COMMA.search(text) else None
+def brace_words(text: str, bash: bool) -> list[str] | None:
+    """The words a brace group's text stands for as bash 3.2 (`bash`) or zsh reads it, or None when the group stays
+    literal. bash pads no number, and a backslash a letter sequence makes escapes the next character, so it drops it;
+    zsh pads each number to the wider bound when either starts with a zero, as `05` and `-0` do, and a negative step
+    turns the order around. ValueError past EXPANSION_LIMIT words, or where zsh may drop the braces of another group
+    holding `..`, as it does for `{1..}` or a step of 0, which the audit does not follow."""
+    match = (BASH_SEQUENCE if bash else ZSH_SEQUENCE).fullmatch(text)
+    if match is None:
+        if COMMA.search(text):
+            return COMMA.split(text)
+        if not bash and ".." in text:
+            raise ValueError("zsh may read a brace group holding .. apart")
+        return None
+    if match[1] is None:
+        first, last = match.group(3, 4) if bash else match.group(4, 5)
+        return ["" if bash and value == "\\" else value for value in sequence(ord(first), ord(last), 1, chr)]
+    step = 1 if bash or match[3] is None else int(match[3])
+    if step == 0:
+        raise ValueError("zsh reads a brace sequence with a step of 0 apart")
+    padded = not bash and any(re.match(r"-0|0\d", bound) for bound in match.group(1, 2))
+    width = max(len(match[1]), len(match[2])) if padded else 0
+    found = sequence(int(match[1]), int(match[2]), abs(step), lambda value: f"{value:0{width}d}")
+    return found[::-1] if step < 0 else found
 
 
-def expansions(word: str) -> list[str]:
-    """A word after brace expansion; ValueError past EXPANSION_LIMIT words."""
+def sequence(start: int, end: int, step: int, word: Callable[[int], str]) -> list[str]:
+    """A brace sequence's words, from start to end; ValueError past EXPANSION_LIMIT words."""
+    values = range(start, end + 1, step) if start <= end else range(start, end - 1, -step)
+    if len(values) > EXPANSION_LIMIT:
+        raise ValueError(f"a brace sequence passes {EXPANSION_LIMIT} words")
+    return [word(value) for value in values]
+
+
+def expansions(word: str, bash: bool) -> list[str]:
+    """A word after brace expansion as bash 3.2 (`bash`) or zsh reads it; ValueError past EXPANSION_LIMIT words or
+    where the audit does not follow the reading (brace_words)."""
     for match in BRACE.finditer(word):
-        parts = brace_words(match[1])
+        parts = brace_words(match[1], bash)
         if parts is None:
             continue
         found = []
         for part in parts:
-            found += expansions(word[:match.start()] + part + word[match.end():])
+            found += expansions(word[:match.start()] + part + word[match.end():], bash)
             if len(found) > EXPANSION_LIMIT:
                 raise ValueError(f"a brace expansion passes {EXPANSION_LIMIT} words")
         return found
     return [word]
+
+
+def readings(word: str, shells: tuple[bool, ...] = (True, False)) -> list[str]:
+    """The words a word may stand for after brace expansion, in bash 3.2's reading (True), zsh's (False) or each: the
+    word itself for a reading the audit does not follow."""
+    found = []
+    for bash in shells:
+        try:
+            found += expansions(word, bash)
+        except ValueError:
+            found.append(word)
+    return list(dict.fromkeys(found))
 
 
 def changed_folder(folder: str | None, words: list[str], workspace: Path) -> str | None:
@@ -518,7 +621,7 @@ def wrapped(words: list[str]) -> tuple[list[str], bool | None]:
     after them, which bash does not find, so it may not run."""
     inside: bool | None = True
     while words:
-        name = PurePosixPath(words[0]).name
+        name = program(words[0])
         if words[0] in MODIFIERS:
             words, inside = words[1:], both(inside, None)
             continue
@@ -587,11 +690,18 @@ def git_command(words: list[str]) -> int | None:
     return None
 
 
+def program(word: str) -> str:
+    """The program a command word names, as the audit knows it: its name past any folder, with gawk, mawk and nawk read
+    as awk and gsed as sed."""
+    name = PurePosixPath(word).name
+    return VARIANTS.get(name, name)
+
+
 def hidden(command: Command) -> bool:
-    """Whether a command runs code or writes files the audit does not follow, names a file through a variable, or reads
-    files that depend on which awk runs it (gawk_program)."""
+    """Whether a command runs code or writes files the audit does not follow, names a file through a variable, or is
+    awk or sed whose program the audit cannot read or may do more than print (scripted)."""
     words = command.words
-    name = PurePosixPath(words[0]).name
+    name = program(words[0])
     named = words[1:] if name in FILE_COMMANDS else []
     if any(EXPANDS.search(word) for word in [*named, *command.inputs, *command.outputs, *command.touched]):
         return True
@@ -600,17 +710,107 @@ def hidden(command: Command) -> bool:
     if name == "git":
         index = git_command(words)
         return index is not None and words[index] in GIT_WRITES
-    if name == "awk":
-        return any(gawk_program(word) for word in words[1:])
+    if name in SCRIPTED:
+        return scripted(words) is not False
     match = INTERPRETER.fullmatch(name)
     return name in OPAQUE_COMMANDS or bool(match and inline_script(match["name"], words[1:]))
 
 
-def gawk_program(word: str) -> bool:
-    """Whether an awk word is one of gawk's long options that give its program, or an abbreviation of one."""
-    option, given, _ = word.partition("=")
-    return given == "=" and option.startswith("--") and len(option) > 2 and any(
-        name.startswith(option[2:]) for name in GAWK_PROGRAMS)
+def scripted(words: list[str]) -> bool | None:
+    """Whether awk's or sed's program may do more than print what it reads: for awk, run a command, read input or a
+    file, pipe, write to a file or change the files it reads (AWK_EFFECTS), outside strings, regular expressions and
+    comments; for sed, write, read or run with `w`, `W`, `r`, `R` or `e`, as a command or a flag, outside its patterns
+    and replacements. None where the audit cannot read the program, and False for any other command."""
+    name = program(words[0])
+    if name == "awk":
+        text = awk_parts(words)[0]
+        return None if text is None else AWK_EFFECTS.search(AWK_TEXT.sub(" ", literal(text))) is not None
+    if name == "sed":
+        scripts = sed_parts(words)[0]
+        return None if scripts is None else any(
+            re.search(r"[wWrRe]", SED_TEXT.sub(" ", literal(script))) for script in scripts)
+    return False
+
+
+def awk_parts(words: list[str]) -> tuple[str | None, list[str]]:
+    """awk's program text and the operands it may read as files. Options end at the first operand or `--`, and `-F`
+    and `-v` take a value, in the same word or the next. The text is None where the program comes from a file (`-f`)
+    or an option the audit does not know, such as gawk's `-i` or `--source=`, which other awks may ignore: then every
+    operand may be a file."""
+    index, known = 1, True
+    while index < len(words) and words[index].startswith("-") and words[index] != "-":
+        word = words[index]
+        index += 1
+        if word == "--":
+            break
+        if word[:2] in ("-F", "-v", "-f"):
+            if len(word) == 2:
+                index += 1
+            known = known and word[:2] != "-f"
+        else:
+            known = False
+    operands = words[index:]
+    return (operands[0], operands[1:]) if known and operands else (None, operands)
+
+
+def awk_input(text: str) -> bool:
+    """Whether an awk program reads its input, as one does unless its rules are all BEGIN rules and functions."""
+    head, depth = "", 0
+    for char in AWK_TEXT.sub(" ", text):
+        if char == "{":
+            if depth == 0:
+                if not AWK_BEGIN.fullmatch(head):
+                    return True
+                head = ""
+            depth += 1
+        elif char == "}":
+            depth = max(depth - 1, 0)
+        elif depth == 0:
+            head += char
+    return bool(head.strip(" \t\n;"))
+
+
+def sed_parts(words: list[str]) -> tuple[list[str] | None, list[str], bool]:
+    """sed's scripts, the files it names and whether it edits them in place. Scripts come from `-e` and
+    `--expression`, else from the first operand; they are None where one comes from a file or an option the audit does
+    not know, and then every operand may be a file. Right after an `-i` or `-I` option, an empty word or one starting
+    with `.` is BSD sed's backup suffix."""
+    scripts, operands, known, edits, index = [], [], True, False, 1
+    while index < len(words):
+        word, index = words[index], index + 1
+        name, given, value = word.partition("=")
+        if word == "--":
+            operands += words[index:]
+            break
+        if word == "-" or not word.startswith("-"):
+            operands.append(word)
+        elif name in ("--expression", "--file"):
+            if not given:
+                value, index = words[index] if index < len(words) else "", index + 1
+            scripts.append(value)
+            known = known and name == "--expression"
+        elif name == "--in-place":
+            edits = True
+        elif word.startswith("--"):
+            known = known and word in SED_LONG
+        else:
+            for position in range(1, len(word)):
+                letter, rest = word[position], word[position + 1:]
+                if letter in "ef":
+                    if not rest:
+                        rest, index = words[index] if index < len(words) else "", index + 1
+                    scripts.append(rest)
+                    known = known and letter == "e"
+                    break
+                if letter in "iI":
+                    edits = True
+                    if not rest and index < len(words) and words[index][:1] in ("", "."):
+                        index += 1
+                    break
+                known = known and letter in SED_FLAGS
+    if not known:
+        return None, operands, edits
+    return (scripts, operands, edits) if scripts else (operands[:1], operands[1:], edits)
 
 
 def continued(line: str) -> bool:
@@ -724,9 +924,10 @@ def command_line(line: str, lines: Iterator[str]) -> tuple[str, bool, bool]:
 
 
 def lexed(script: str) -> tuple[list[tuple[str, bool]], bool, bool]:
-    """A script's words and operators, each with whether it held quoting, and a `;` closing each line that ends a
-    command; whether the shell runs commands to expand part of it; and whether the audit read all of it, which a line
-    that does not split, or a quote, expansion or heredoc body the script never ends, prevents.
+    """A script's words and operators, each with whether it held quoting, with `&!` where zsh reads it and NEWLINE
+    closing each line that ends a command; whether the shell runs commands to expand part of it; and whether the audit
+    read all of it, which a line that does not split, or a quote, expansion or heredoc body the script never ends,
+    prevents.
 
     Heredoc bodies follow their line in order. A plain body joins escaped newlines and runs command substitution; a
     body whose delimiter is quoted keeps both literal.
@@ -745,15 +946,14 @@ def lexed(script: str) -> tuple[list[tuple[str, bool]], bool, bool]:
         if not closed or (parsed := shell_words(line)) is None:
             return tokens, substituted, False
         found = [(part, quoted) for word, quoted in zip(*parsed)
-                 for part in (OPERATOR.findall(word) if word and set(word) <= set("();<>|&") else [word])]
-        if found[-2:] == [("&", False), ("!", False)]:
-            found[-2:] = [("&!", False)]
+                 for part in (OPERATOR.findall(word) if word and set(word) <= set("();<>|&") else
+                              ["&!"] if word == BANG else [word])]
         for (operator, _), (target, quoted) in zip(found, found[1:]):
             if operator in ("<<", "<<-") and target not in BOUNDARIES:
                 bodies.append((literal(target), operator == "<<-", not quoted))
         tokens += found
         if tokens and tokens[-1][0] not in ("&&", "||", "|", "|&"):
-            tokens.append((";", False))
+            tokens.append((NEWLINE, False))
     return tokens, substituted, not bodies
 
 
@@ -768,8 +968,11 @@ def merged(part: Simple | Compound) -> Simple | Compound:
 
 def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
     """A script's top-level pipelines, and whether the audit followed all of it. It stops at syntax it does not
-    follow, such as `case` or a function, and keeps the pipelines before it. `&` sends the whole and-or list before it
-    to the background, as one pipeline holding a Compound of kind `&`."""
+    follow, such as `case` or a function, at syntax bash 3.2 refuses, such as an empty body, a separator no command
+    comes before, a list that ends after `&&` or `||`, `;;` outside `case` or a redirection without a file, and at
+    `&!` before a command, which bash reads as `&` and a `!` that negates it, and keeps the pipelines before it. `&`
+    sends the whole and-or list before it to the background, as one pipeline holding a Compound of kind `&`."""
+    disowned = {index for index, (text, _) in enumerate(tokens) if text == "&!"}
     tokens, position = [(ZSH_OPERATORS.get(text, text), quoted) for text, quoted in tokens], 0
 
     def peek(*words: str) -> bool:
@@ -785,8 +988,8 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
     def series(closers: frozenset[str], found: list[Pipeline]) -> list[Pipeline]:
         op, begun = ";", len(found)
         while position < len(tokens) and not peek(*closers):
-            if peek(";"):
-                op = take()
+            if peek(NEWLINE):
+                take()
                 continue
             if op == ";":
                 begun = len(found)
@@ -794,12 +997,19 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
             if peek("&&", "||", ";"):
                 op = take()
             elif peek("&"):
+                if position in disowned and position + 1 < len(tokens) and not (
+                        tokens[position + 1][0] in (NEWLINE, ")", *CLOSERS) and not tokens[position + 1][1]):
+                    raise Lost
                 take()
                 found[begun:] = [Pipeline(";", [Compound("&", found[begun:], Simple([], [], [], []))],
                                           background=True)]
                 op = ";"
+            elif peek(NEWLINE):
+                op = ";"
             else:
-                break
+                return found
+        if op in ("&&", "||"):
+            raise Lost  # the list ends after `&&` or `||`
         return found
 
     def pipeline(op: str) -> Pipeline:
@@ -816,27 +1026,39 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
     def stage() -> Simple | Compound:
         if peek("(", "{"):
             closer = ")" if take() == "(" else "}"
-            return closed("(" if closer == ")" else "{", series(frozenset({closer}), []), closer)
+            return closed("(" if closer == ")" else "{", part(frozenset({closer})), closer)
         if peek("if"):
             take()
-            return closed("if", clauses(frozenset({"then", "elif", "else"}), "fi"), "fi")
+            body = part(frozenset({"then"}))
+            while True:
+                take()
+                body += part(frozenset({"elif", "else", "fi"}))
+                if not peek("elif"):
+                    break
+                take()
+                body += part(frozenset({"then"}))
+            if peek("else"):
+                take()
+                body += part(frozenset({"fi"}))
+            return closed("if", body, "fi")
         if peek("while", "until", "for", "select"):
+            body = []
             if take() in ("for", "select"):
                 while not peek("do"):
                     take()
-            return closed("loop", clauses(frozenset({"do"}), "done"), "done")
+            else:
+                body = part(frozenset({"do"}))
+            take()
+            return closed("loop", body + part(frozenset({"done"})), "done")
         if peek("case", "function", *CLOSERS):
             raise Lost
         return simple([])
 
-    def clauses(middles: frozenset[str], end: str) -> list[Pipeline]:
-        body = []
-        while not peek(end):
-            series(middles | {end}, body)
-            if not peek(*middles, end):
-                raise Lost
-            if not peek(end):
-                take()
+    def part(closers: frozenset[str]) -> list[Pipeline]:
+        """A list one of the closers ends, which bash refuses to find empty."""
+        body = series(closers, [])
+        if not body or not peek(*closers):
+            raise Lost
         return body
 
     def closed(kind: str, body: list[Pipeline], closer: str) -> Compound:
@@ -864,11 +1086,12 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
             if token not in REDIRECTS and token not in FEEDS:
                 words.append(token)
                 continue
-            target = None if position == len(tokens) or tokens[position][0] in BOUNDARIES else take()
-            default = "0" if token in FEEDS else "1"
+            if position == len(tokens) or tokens[position][0] in BOUNDARIES:
+                raise Lost  # a redirection without a file, which both shells refuse
+            if words and re.fullmatch(r"\{\w+\}", words[-1]):
+                raise Lost  # zsh reads `{name}` before it as a descriptor it opens, bash as a word
+            target, default = take(), "0" if token in FEEDS else "1"
             number = words.pop()[:-1] if words and words[-1].endswith(FD) else default
-            if target is None:
-                continue
             if token in REDIRECTS and target.startswith("!"):
                 raise Lost  # zsh reads `>!` as `>|`, bash a file named `!...`, so they read and write apart
             if len(number) > 1:
@@ -929,11 +1152,12 @@ class Shell:
     (None when unknown): a pipe, a compound command's redirections and `exec` with only redirections change them;
     `piped_out` and `piped_err` say whether it may pass through a pipe on the way, whose later stages may drop part of
     it. `unmatched` says the call's result notes that a glob matched no file or that no `]` closed one, or may have lost
-    that note."""
+    that note, and `extra` that its redirections name a descriptor beyond the standard three, which a program may write
+    to."""
 
     def __init__(self, folder: str | None, workspace: Path, succeeded: bool, apart: bool = False,
-                 unmatched: bool = True):
-        self.folder, self.workspace, self.apart, self.unmatched = folder, workspace, apart, unmatched
+                 unmatched: bool = True, extra: bool = False):
+        self.folder, self.workspace, self.apart, self.unmatched, self.extra = folder, workspace, apart, unmatched, extra
         self.errexit = self.noglob = self.tripped = self.stopped = self.opaque = False
         self.ended_zero, self.out, self.err = succeeded, None if apart else True, None if apart else True
         self.piped_out = self.piped_err = False
@@ -1028,13 +1252,15 @@ def proven(pipes: list[Pipeline]) -> set[int]:
 
 def command_words(words: list[str]) -> tuple[list[str], bool | None, bool]:
     """A simple command's words as it runs, after leading assignments, brace expansion and wrappers; where it runs, as
-    wrapped tells; and whether every brace expansion stayed within EXPANSION_LIMIT words."""
+    wrapped tells; and whether bash 3.2 and zsh expand its brace groups alike, as the audit follows them. Where they do
+    not, the words stay as written."""
     while words and ASSIGNMENT.fullmatch(words[0]):
         words = words[1:]
     try:
-        return *wrapped([part for word in words for part in expansions(word)]), True
+        bash, zsh = ([part for word in words for part in expansions(word, reading)] for reading in (True, False))
     except ValueError:
         return *wrapped(words), False
+    return (*wrapped(zsh), True) if bash == zsh else (*wrapped(words), False)
 
 
 def patterned(word: str) -> bool:
@@ -1056,57 +1282,62 @@ def may_skip(shell: Shell, part: Simple | Compound) -> bool:
 
 
 def read_files(words: list[str]) -> list[str]:
-    """The files a read command names, `-` for standard input among them: sed's after its script, awk's after its
-    program unless -f names that, and any other's words that are no option nor the value of one in READ_VALUES.
-    gawk's long options count as other awks read them, ignored, so the first operand stays the program; hidden() makes
-    such a step opaque."""
-    name = PurePosixPath(words[0]).name
+    """The files a read command reads, `-` for standard input, which it reads where it names none: sed's and awk's
+    operands as sed_parts and awk_parts tell them, none for awk whose rules are all BEGIN rules and functions, and any
+    other's words that are no option nor the value of one in READ_VALUES."""
+    name = program(words[0])
     if name == "sed":
-        return sed_files(words)
-    values, found, skip, program = READ_VALUES.get(name, frozenset()), [], False, name == "awk"
-    for word in words[1:]:
-        if skip:
-            skip = False
-        elif word in values:
-            skip, program = True, program and word != "-f"
-        elif not word.startswith("-") or word == "-":
-            found.append(word)
-        elif name == "awk" and word.startswith("-f"):
-            program = False
-    return found[1:] if program else found
+        files = sed_parts(words)[1]
+    elif name == "awk":
+        text, files = awk_parts(words)
+        if text is not None and not awk_input(literal(text)):
+            return []
+    else:
+        values, files, skip = READ_VALUES.get(name, frozenset()), [], False
+        for word in words[1:]:
+            if skip:
+                skip = False
+            elif word in values:
+                skip = True
+            elif not word.startswith("-") or word == "-":
+                files.append(word)
+    return files or ["-"]
 
 
 def passes(part: Simple | Compound) -> bool | None:
     """Whether a pipeline stage passes the text piped into it on to its standard output: a read, a sort or a cut does,
-    whole or in part, unless it names a file to read instead, a search or a count takes it, and what any other command
-    does with it is unknown. One whose own redirection gives it another input may not: bash reads that instead, zsh
-    the pipe and then that."""
+    whole or in part, unless it names a file to read instead or reads none, a search or a count takes it, and what any
+    other command does with it is unknown, as it is for awk or sed whose program may do more than print (scripted) and
+    for a sort that writes to a file (SORT_OUTPUT). One whose own redirection gives it another input may not: bash
+    reads that instead, zsh the pipe and then that."""
     if isinstance(part, Compound):
         return None
     words = command_words(part.words)[0]
-    name = PurePosixPath(words[0]).name if words else None
+    name = program(words[0]) if words else None
     if name in FILTERS:
         return False
-    if name not in PASSES or part.stdin != "0":
+    if name not in PASSES or part.stdin != "0" or scripted(words) is not False or name == "sort" and any(
+            SORT_OUTPUT.fullmatch(word) for word in words[1:]):
         return None
-    files = [] if name in STDIN_ONLY else read_files(words) if name in READ_COMMANDS else [
-        word for word in words[1:] if not word.startswith("-")]
-    return True if not files or "-" in files else None
+    files = ["-"] if name in STDIN_ONLY else read_files(words) if name in READ_COMMANDS else [
+        word for word in words[1:] if not word.startswith("-")] or ["-"]
+    return False if not files else True if "-" in files else None
 
 
 def copied(shell: Shell, part: Simple | Compound) -> bool | None:
     """Whether a pipeline stage also shows the text piped into it to the agent: `tee` through a file that copies its
-    standard error, or perhaps one that copies another descriptor than standard output, where it reads the pipe; and
-    perhaps a compound command, a program the audit does not know or one whose own program names a descriptor file
-    (ELSEWHERE), through its standard error."""
-    if isinstance(part, Compound):
-        return both(None, reaches(shell, part.redirect.stderr, part.redirect.errs))
-    words = command_words(part.words)[0]
-    name = PurePosixPath(words[0]).name if words else None
+    standard error, or perhaps one that copies another descriptor than standard output, where it reads the pipe;
+    perhaps awk or sed whose program may do more than print (scripted), or a known program whose words name a
+    descriptor file or copy a descriptor (ELSEWHERE); and perhaps a compound command or a program the audit does not
+    know, through its standard error or a descriptor beyond the standard three that the call opened."""
+    words = [] if isinstance(part, Compound) else command_words(part.words)[0]
+    name = program(words[0]) if words else None
+    if isinstance(part, Compound) or name is not None and name not in PASSES | FILTERS:
+        redirect = part.redirect if isinstance(part, Compound) else part
+        return None if shell.extra else both(None, reaches(shell, redirect.stderr, redirect.errs))
     if name != "tee":
-        known = name is None or name in PASSES | FILTERS and not (
-            name in SCRIPTED and any(ELSEWHERE.search(word) for word in words[1:]))
-        return False if known else both(None, reaches(shell, part.stderr, part.errs))
+        return False if name is None or scripted(words) is False and not any(
+            ELSEWHERE.search(literal(word)) for word in words[1:]) else None
     found: bool | None = False
     for word in words[1:]:
         descriptor = descriptor_file(word)
@@ -1360,23 +1591,35 @@ def follow_list(shell: Shell, pipes: list[Pipeline], context: bool | None, succe
     return status
 
 
+def extra_descriptors(tokens: list[tuple[str, bool]]) -> bool:
+    """Whether a script's redirections name a descriptor beyond the standard three: one they open, as in `3>&1`, or one
+    they copy, as in `>&3`."""
+    texts = [text for text, _ in tokens]
+    return any(text.endswith(FD) and not (text[:-1].isdigit() and int(text[:-1]) < 3)
+               or before in (">&", "<&") and text.isdigit() and int(text) > 2
+               for before, text in zip(["", *texts], texts))
+
+
 def parse(script: str, folder: str | None, workspace: Path, succeeded: bool | None = True,
           unmatched: bool = True) -> tuple[list[Command], str | None, bool]:
     """A Bash call's simple commands, the workspace folder the next call starts in, and whether part of it is opaque.
     `succeeded` says the call ended with status zero (True) or another (False), or is None when the call ran apart from
     what the log shows, so that no command in it is known to have run and a folder it may have moved to is unknown;
     `unmatched` says its result notes that a glob matched no file or that no `]` closed one, or may have lost that note.
-    bash 3.2 refuses a whole call that holds an operator in REFUSED, which zsh runs, so only status zero shows that any
-    of it ran. The CLI keeps the folder a call's shell ends in only when the call ended with status zero and no `exit`
-    or `exec` ended the shell first; otherwise the next call starts where this one did. A script the audit does not
-    follow to its end keeps its folder only when no word in it may move the shell."""
+    bash 3.2 refuses the line that holds an operator in REFUSED, which zsh runs, and runs no line after it, and syntax
+    the audit does not follow may be syntax a shell refuses, which zsh refuses in the whole call, so in a call that
+    holds either, only status zero shows that any of it ran. The CLI keeps the folder a call's shell ends in only when
+    the call ended with status zero and no `exit` or `exec` ended the shell first; otherwise the next call starts where
+    this one did. A script the audit does not follow to its end keeps its folder only when no word in it may move the
+    shell."""
     tokens, substituted, read = lexed(script)
     pipes, followed = structure(tokens)
     followed = followed and read
-    shell = Shell(folder, workspace, bool(succeeded) and followed, succeeded is None, unmatched)
+    shell = Shell(folder, workspace, bool(succeeded) and followed, succeeded is None, unmatched,
+                  extra_descriptors(tokens))
     unseen, refused = False, any((operator, False) in tokens for operator in REFUSED)
     try:
-        follow_list(shell, pipes, None if refused and not succeeded else True, shell.ended_zero)
+        follow_list(shell, pipes, None if (refused or not followed) and not succeeded else True, shell.ended_zero)
     except Lost:
         followed, unseen = False, True  # stopped at an UNFOLLOWED command, whose code may have moved the shell
     if followed:
@@ -1406,14 +1649,16 @@ def matching(argument: str, folder: str | None, workspace: Path, rules: list[str
 def shell_reads(command: Command, paths: list[str], via: str, shown: bool | None, workspace: Path,
                 rules: list[str]) -> set[tuple[str, str, bool | None, bool]]:
     """Rule files a command may read through shell words, as reads() lists them: those whose glob both bash and zsh
-    match, which it read when it ran, and those only one of them matches, which it may have."""
+    match, which it read when it ran, and those only one of them matches, or that a `[...]` they read apart (foreign)
+    may match, which it may have."""
     found = set()
     for path in paths:
         relative = resolve(path, command.folder, workspace)
         if relative is not None:
             bash, zsh = ({rule for rule in rules if shell_pattern(relative, recursive).fullmatch(rule)}
                          for recursive in (False, True))
-            found |= {(rule, via, shown, command.ran and rule in bash and rule in zsh) for rule in bash | zsh}
+            sure = command.ran and not foreign(relative)
+            found |= {(rule, via, shown, sure and rule in bash and rule in zsh) for rule in bash | zsh}
     return found
 
 
@@ -1427,11 +1672,7 @@ def named(script: str, workspace: Path, rules: list[str]) -> set[str]:
     found = set()
     for token in NAME.findall(script):
         for word in {token, *token.split(":")}:
-            try:
-                paths = expansions(word)
-            except ValueError:
-                paths = [word]
-            for path in paths:
+            for path in readings(word):
                 relative = resolve(path, None, workspace) if path.startswith("/") else None
                 if relative is not None:
                     globs = [] if relative == "." else [relative, f"{relative}/**"]
@@ -1485,33 +1726,14 @@ def search_paths(command: Command) -> list[str]:
             positional.append(word)
     if paths := (positional if pattern_given else positional[1:]) or command.inputs:
         return paths
-    recursive = PurePosixPath(command.words[0]).name in ("rg", "ag") or any(
+    recursive = program(command.words[0]) in ("rg", "ag") or any(
         re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive", word)
         for word in command.words[1:])
     return ["."] if recursive and not command.piped else []
 
 
 def in_place(words: list[str]) -> bool:
-    return PurePosixPath(words[0]).name == "sed" and any(
-        word.startswith("--in-place") or re.fullmatch(r"-[A-Za-z]*[iI]\S*", word) for word in words[1:])
-
-
-def sed_files(words: list[str]) -> list[str]:
-    """The files a sed command names, after its script. Right after an `-i` or `-I` option, an empty word or one
-    starting with `.` is BSD sed's backup suffix."""
-    positional, skip, script_given, words = [], False, False, words[1:]
-    for index, word in enumerate(words):
-        if skip:
-            skip = False
-        elif word in ("-e", "--expression", "-f", "--file"):
-            skip = script_given = True
-        elif re.fullmatch(r"-[A-Za-z]*[iI]", word):
-            skip = index + 1 < len(words) and words[index + 1][:1] in ("", ".")
-        elif word.startswith("-") or not word:
-            script_given = script_given or word.startswith(("--expression=", "--file="))
-        else:
-            positional.append(word)
-    return positional if script_given else positional[1:]
+    return program(words[0]) == "sed" and sed_parts(words)[2]
 
 
 def git_reads(command: Command, index: int, workspace: Path, rules: list[str],
@@ -1550,17 +1772,20 @@ def reads(step: dict, parsed: list[Command], workspace: Path,
         return {(rule, tool, False, True) for rule in surfaced([path], ".", workspace, rules, step["result"])}
     opened = set()
     for command in parsed:
-        name = PurePosixPath(command.words[0]).name
+        name = program(command.words[0])
         if name in READ_COMMANDS and not in_place(command.words):
-            files = read_files(command.words)
-            opened |= shell_reads(command, [path for path in files if path != "-"], name, command.shown, workspace,
-                                  rules)
-            # Standard input shows the file its last redirection gives it, to a read that names no other file and no
+            # awk or sed whose program the audit cannot read may read none of its operands, and one whose program may
+            # do more than print may show what it reads elsewhere, or nowhere.
+            files, effects = read_files(command.words), scripted(command.words)
+            shown = command.shown if effects is False else None
+            opened |= shell_reads(command if effects is not None else command._replace(ran=False),
+                                  [path for path in files if path != "-"], name, shown, workspace, rules)
+            # Standard input shows the file its last redirection gives it, to a read that takes standard input and no
             # pipe feeds: bash reads only that one, zsh each in turn after the pipe.
-            fed = command.stdin == FILE and (not files or "-" in files) and not command.piped
+            fed = command.stdin == FILE and "-" in files and not command.piped
             for index, path in enumerate(command.inputs):
-                shown = command.shown if fed and index == len(command.inputs) - 1 else both(command.shown, None)
-                opened |= shell_reads(command, [path], name, shown, workspace, rules)
+                seen = shown if fed and index == len(command.inputs) - 1 else both(shown, None)
+                opened |= shell_reads(command, [path], name, seen, workspace, rules)
             continue
         if name in SEARCH_COMMANDS and "--files" not in command.words:
             opened |= {(rule, name, False, command.ran) for rule in surfaced(search_paths(command), command.folder,
@@ -1580,17 +1805,21 @@ def edits(step: dict, parsed: list[Command], workspace: Path) -> list[tuple[str,
     if key and step["error"] is not True and isinstance(data.get(key), str):
         found.append((workspace_path(data[key], workspace), step["tool"], step["error"] is False))
     for command in parsed:
-        name = PurePosixPath(command.words[0]).name
+        name = program(command.words[0])
         operands = [word for word in command.words[1:] if not word.startswith("-")]
-        targets = [(path, "redirect") for path in command.outputs]
+        targets = [(path, "redirect", True) for path in command.outputs]
         if name == "tee":
-            targets += [(word, "tee") for word in operands]
+            targets += [(word, "tee", True) for word in operands]
         if name in FILE_WRITES:
-            targets += [(word, name) for word in (operands[-1:] if name == "cp" else operands)]
+            targets += [(word, name, True) for word in (operands[-1:] if name == "cp" else operands)]
         if in_place(command.words):
-            targets += [(word, "sed -i") for word in sed_files(command.words)]
-        found += [(resolve(literal(target), command.folder, workspace), via, command.succeeded and via != "<>")
-                  for target, via in [*targets, *((path, "<>") for path in command.touched)]]
+            # sed whose script the audit cannot read may edit any of its operands.
+            scripts, files, _ = sed_parts(command.words)
+            targets += [(word, "sed -i", scripts is not None) for word in files]
+        # `<>` opens its file for reading and writing, creating it if it is missing: a possible write.
+        targets += [(path, "<>", False) for path in command.touched]
+        found += [(resolve(literal(target), command.folder, workspace), via, command.succeeded and sure)
+                  for target, via, sure in targets]
     return [(path, via, sure) for path, via, sure in found if path and path != "."]
 
 
