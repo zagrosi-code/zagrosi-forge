@@ -20,10 +20,21 @@ targeted checks, one integration result.
 - **Behavior-preserving cleanup:** passing checks run before edits and replay unchanged after.
 - **Optional second opinions:** Codex or Claude review one packet; one agent writes.
 
+## What it looks like
+
+**A fix that passes every test**, 4 starter and 21 sealed: `return value.strip()`.
+A [first-task](examples/first-task/README.md) run's fresh review still caught that
+`isinstance` trusts `__class__`: `normalize(Mock(spec=str))` returned a Mock
+instead of raising.
+
+**After nicodeen,** the sealed tests (written before the build, hidden from the builder) pass:
+
+> **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
+
 [Evaluations](examples/evals/README.md#session-break-protocol) include
 runs where it lost. Skip it for one-line fixes.
 
-[Install](#install) · [Use](#use) · [Output](#what-it-looks-like) · [Multiple models](#multiple-models) · [Privacy](#privacy-and-data) · [Contribute](#contribute)
+[Install](#install) · [Use](#use) · [Multiple models](#multiple-models) · [Privacy](#privacy-and-data) · [Contribute](#contribute)
 
 ## Install
 
@@ -103,17 +114,6 @@ Use $nicodeen:nicodeen to add this feature and finish verification.
 
 The router picks phases (`/nicodeen:project`, `/nicodeen:plan`, `/nicodeen:implement`);
 planning-only requests stop at the plan.
-
-## What it looks like
-
-Finish's [review map](skills/implement/references/review-map.md) shows what the tests
-prove. Its PR summary, from a [test fixture](tests/test_review_map.py):
-
-> **Proof map:** 61% proven · 8 proven · 2 weak · 3 unproven of 13 changed code lines · 1 surviving mutant. Coverage: integration.
-> Look here first:
-> 1. `src/billing.py:12` unproven (money)
-> 2. `src/nocov.py:1` unproven
-> 3. `src/plain.py:2` unproven
 
 ## Multiple models
 
