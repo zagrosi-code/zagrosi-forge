@@ -79,7 +79,8 @@ the root, and with none the rule covers the whole root; `status` works as an
 ADR's. Rules are the `- **ID** LEVEL: statement` items under `### Rules`, up to
 the next heading of level three or above; an indented line continues the statement.
 The header is a YAML subset: block mappings and lists, plain or quoted values, flow
-lists and comments. Quote a path that starts with `!`.
+lists and comments. Inside double quotes `\"` stands for a quote, as `''` does
+inside single quotes, so neither ends the value. Quote a path that starts with `!`.
 
 A source that is a link or sits in a linked folder, cannot be read, is not UTF-8 or
 is over 256 KiB, has a header outside the subset or nested over 32 levels, or names

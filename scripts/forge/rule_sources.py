@@ -54,7 +54,7 @@ class SourceError(ValueError):
 
 def pattern_problem(pattern: str) -> str | None:
     """Why a `paths` entry is not a repository-relative glob, or None."""
-    body = pattern[1:] if pattern.startswith("!") else pattern
+    body = pattern.removeprefix("!")
     if not body:
         return "is a bare '!'" if pattern else "is empty"
     if "\\" in body:
@@ -171,16 +171,32 @@ def _markdown_files(target_dir: Path, folder: str) -> list[str]:
 
 # A small YAML subset --------------------------------------------------------------------------------------------
 
+def _closing_quote(text: str, start: int) -> int:
+    """The index of the quote that closes the value opened at `start`, or -1: inside double quotes a backslash
+    escapes the next character, and inside single quotes `''` stands for one quote."""
+    quote, index = text[start], start + 1
+    while index < len(text):
+        if (quote == '"' and text[index] == "\\") or (quote == "'" and text[index:index + 2] == "''"):
+            index += 2
+        elif text[index] == quote:
+            return index
+        else:
+            index += 1
+    return -1
+
+
 def _strip_comment(line: str) -> str:
-    quote = None
-    for index, char in enumerate(line):
-        if quote:
-            if char == quote:
-                quote = None
-        elif char in "\"'" and (index == 0 or line[index - 1] in " \t[,:-"):
-            quote = char
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if char in "\"'" and (index == 0 or line[index - 1] in " \t[,:-"):
+            close = _closing_quote(line, index)
+            if close < 0:
+                return line
+            index = close
         elif char == "#" and (index == 0 or line[index - 1] in " \t"):
             return line[:index]
+        index += 1
     return line
 
 
@@ -208,22 +224,20 @@ def _scalar(text: str) -> Any:
 
 
 def _flow_items(text: str) -> list[str]:
-    items, current, quote = [], "", None
-    for char in text:
-        if quote:
-            quote = None if char == quote else quote
-        elif char in "\"'":
-            quote = char
+    items, start, index = [], 0, 0
+    while index < len(text):
+        char = text[index]
+        if char in "\"'":
+            index = _closing_quote(text, index)
+            if index < 0:
+                raise SourceError("has an unterminated quoted value")
         elif char in "[]{}":
             raise SourceError("nests a flow collection")
         elif char == ",":
-            items.append(current)
-            current = ""
-            continue
-        current += char
-    if quote:
-        raise SourceError("has an unterminated quoted value")
-    items.append(current)
+            items.append(text[start:index])
+            start = index + 1
+        index += 1
+    items.append(text[start:])
     if items == [""]:
         return []
     if any(not item.strip() for item in items):

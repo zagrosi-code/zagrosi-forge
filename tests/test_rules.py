@@ -340,6 +340,18 @@ def test_rule_file_headers_keep_quoted_hashes_and_start_comments_only_after_a_sp
                                ["src/**", "notes/ #draft/**", "docs/c#2/**"])] and warnings == [], (rules, warnings)
 
 
+def test_rule_file_headers_keep_escaped_quotes_inside_quoted_values(forge, tmp_path):
+    parsed = forge.rule_sources.parse_yaml('description: "Use \\"foo\\" # note"  # a comment\n'
+                                           "summary: 'it''s # here'\n"
+                                           'tags: ["a \\", b", \'c\'\'d, e\', "f\\\\"]\n')
+    assert parsed == {"description": 'Use "foo" # note', "summary": "it's # here", "tags": ['a ", b', "c'd, e", "f\\"]}
+    # An escaped quote never ends a value early, so an unrelated description keeps the rules beside it.
+    write(tmp_path, ".actual/rules/quoted.md", '---\ndescription: "Use \\"foo\\" # note"\nmetadata:\n  scope:\n'
+          "    paths: ['src/**']\n---\n### Rules\n- **R-QUO-001** MUST: Keep it.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["R-QUO-001"] and warnings == [], (rules, warnings)
+
+
 def test_rule_file_headers_read_empty_values_and_mappings_in_lists(forge, tmp_path):
     header = ("---\nmetadata:\n  owners:\n    -\n      name: Ada\n    -\n  reviewed:\n  actual:\n"
               "    status: STATUS\n---\n### Rules\n- **R-ID-001** MUST: Keep the rule.\n")
