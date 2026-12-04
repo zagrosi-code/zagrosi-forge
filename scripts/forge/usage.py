@@ -310,8 +310,9 @@ def _state_first_stages(planning: Path, now: datetime) -> list[Stage]:
     start = _moment(status.get("created_at"))
     if start is None:
         return []
+    # A section reopened after it was done keeps its old completed_at, so its state says whether it is closed.
     closed = {name: at for name, entry in status["sections"].items()
-              if isinstance(entry, dict) and (at := _moment(entry.get("completed_at")))}
+              if isinstance(entry, dict) and entry.get("state") == "done" and (at := _moment(entry.get("completed_at")))}
     final = status.get("final")
     finish = _moment(final.get("finished_at")) if isinstance(final, dict) else None
     return _sequence(start, closed, [name for name in status["sections"] if name not in closed], finish, {}, now)

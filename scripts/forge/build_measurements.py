@@ -14,7 +14,8 @@ from . import output, sections, state_first, storage, verification
 
 TOKENS = ("input_tokens", "cached_input_tokens", "output_tokens")
 INTEGRATION = "integration"
-# Every line that carries request usage names one of these; other transcript lines are never parsed.
+# Every line that carries request usage names one of these; other transcript lines are parsed only to find
+# where a fork's copied history ends.
 REQUEST_MARKERS = {"claude": ('"usage"',), "codex": ('"token_count"', '"turn_context"', '"session_meta"')}
 CLAUDE_CACHE = ("cache_read_input_tokens", "cache_creation_input_tokens")
 
@@ -77,6 +78,8 @@ def _telemetry(path):
     messages = {}
     sequence = 0
     forked_from = None
+    copied = False  # A fork's copy of its parent's history, until the fork names itself.
+    inherited = None  # The copied totals the fork's own totals go on from.
     for event in _events(path):
         kind = event.get("type")
         payload = event.get("payload")
@@ -98,6 +101,7 @@ def _telemetry(path):
                 forked_from = payload.get("forked_from_id")
             elif kind == "session_meta" and current and current == forked_from:
                 current = None  # A forked rollout, such as a subagent's, repeats its parent's session_meta.
+                copied = True
         else:
             # Claude Code transcripts name the session in camelCase; a subagent's lines add its agentId.
             current = event.get("session_id") or event.get("sessionId")
@@ -109,10 +113,15 @@ def _telemetry(path):
             if identity is not None and current != identity:
                 raise ValueError("Supply one native session per telemetry file.")
             identity = current
+        if copied and payload.get("thread_id") == identity:
+            # Counts before the fork named itself are its parent's, which the parent's own rollout reports.
+            copied, inherited = False, totals if totals and None not in totals.values() else None
         if kind == "event_msg" and payload.get("type") == "token_count":
             info = payload.get("info")
             if isinstance(info, dict) and isinstance(info.get("total_token_usage"), dict):
                 totals = _usage("codex", info["total_token_usage"])
+                if inherited and any(value is None or value < inherited[key] for key, value in totals.items()):
+                    inherited = None  # The fork's own totals started over.
         elif kind == "event_msg" and payload.get("type") in {"task_started", "task_complete", "task_aborted"}:
             complete = payload["type"] == "task_complete"
         elif kind == "turn.started":
@@ -134,6 +143,8 @@ def _telemetry(path):
         raise ValueError("No native session or provider review identity was found.")
     if totals is None:
         totals = {key: _sum(message[key] for message in messages.values()) for key in TOKENS}
+    if inherited:
+        totals = {key: totals[key] - inherited[key] for key in TOKENS}
     return (provider, identity), totals, complete, identified
 
 
@@ -194,10 +205,14 @@ def _codex_request(event, thread):
     payload = event.get("payload")
     payload = payload if isinstance(payload, dict) else {}
     kind = event.get("type")
+    if "copied" in thread and payload.get("thread_id") == thread["id"]:
+        # The fork names itself: requests before this were its parent's, which the parent's own rollout counts.
+        del thread["copied"]
     if kind == "session_meta":
         if not isinstance(payload.get("id"), str):
             raise ValueError("unreadable session")
-        thread.setdefault("id", payload["id"])  # The first names the thread; forks repeat their parent's.
+        if thread.setdefault("id", payload["id"]) != payload["id"]:
+            thread.setdefault("copied", {})  # A fork copies its parent's history, starting with the parent's session_meta.
     elif kind == "turn_context" and isinstance(payload.get("model"), str):
         thread["model"] = payload["model"]
     elif kind == "event_msg" and payload.get("type") == "token_count":
@@ -215,7 +230,10 @@ def _codex_request(event, thread):
         thread["totals"] = totals
         delta = {name: totals[name] - previous[name] for name in TOKENS}
         if any(delta.values()):
-            return (thread.get("id"), tuple(totals.values())), Request(at, thread.get("model"), delta)
+            found = (thread.get("id"), tuple(totals.values())), Request(at, thread.get("model"), delta)
+            if "copied" not in thread:
+                return found
+            merge_requests(thread["copied"], dict([found]))  # Copied totals still set where the fork's own go on from.
     return None
 
 
@@ -225,7 +243,9 @@ def transcript_requests(path, host):
     rows, skipped, thread = {}, 0, {}
     with Path(path).open(encoding="utf-8", errors="replace") as stream:
         for line in stream:
-            if not any(marker in line for marker in REQUEST_MARKERS[host]):
+            # While a fork's copied history lasts, the first line naming the fork's own thread ends it.
+            if not any(marker in line for marker in REQUEST_MARKERS[host]) and not (
+                    "copied" in thread and thread["id"] in line):
                 continue
             try:
                 event = json.loads(line)
@@ -237,7 +257,8 @@ def transcript_requests(path, host):
                 continue
             if found:
                 merge_requests(rows, dict([found]))
-    return rows, skipped
+    # A fork that never names itself shows no end to what it copied, so those requests stay its own.
+    return merge_requests(rows, thread.get("copied", {})), skipped
 
 
 @dataclass(frozen=True)

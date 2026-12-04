@@ -62,6 +62,15 @@ def rollout(thread, *events, parent=None):
     return rows
 
 
+def forked(*own):
+    """A spawned rollout as Codex writes it: its header, its parent's copied history, a line naming it, its own work."""
+    rows = rollout(CHILD, *own, parent=THREAD)
+    copied = rollout(THREAD, ("2026-12-03T10:05:00Z", 100))[1:]  # Copied lines carry the time of the copy.
+    named = {"timestamp": "2026-12-03T10:05:00Z", "type": "event_msg",
+             "payload": {"type": "thread_settings_applied", "thread_id": CHILD}}
+    return [*rows[:2], *copied, named, *rows[2:]]
+
+
 def test_claude_requests_count_each_message_once(tmp_path):
     measurements = forge().build_measurements
     path = lines(tmp_path / "s.jsonl",
@@ -166,6 +175,18 @@ def test_build_report_reads_host_transcripts(workspace, capsys, tmp_path):
     row = result["sections"][SECTION]
     assert (row["observed_input_tokens"], row["observed_cached_input_tokens"], row["observed_output_tokens"]) == \
         (115 + 115 + 30, 100 + 100 + 15, 3 + 9 + 3)
+
+
+# A fork's own totals go on from the counts it copied, or start over as Codex's spawned threads do today.
+@pytest.mark.parametrize(("total", "observed"), [(150, (150, 75, 15)), (30, (130, 65, 13))])
+def test_build_report_leaves_copied_counts_to_the_parent(workspace, capsys, tmp_path, total, observed):
+    parent = lines(tmp_path / "parent.jsonl", *rollout(THREAD, ("2026-12-03T10:01:00.000Z", 100)))
+    child = lines(tmp_path / "child.jsonl", *forked(("2026-12-03T10:06:00.000Z", total)))
+    code, result = invoke(workspace, capsys, "build-report", "--planning-dir", str(workspace[1]),
+                          "--usage", SECTION, str(parent), "--usage", SECTION, str(child))
+    row = result["sections"][SECTION]
+    assert code == 0, result
+    assert (row["observed_input_tokens"], row["observed_cached_input_tokens"], row["observed_output_tokens"]) == observed
 
 
 # --- section-02: links, stages, lines, notes and budgets ---------------------------------------------
@@ -463,6 +484,19 @@ def test_codex_spawned_threads_need_no_link(tmp_path, monkeypatch):
     assert result["lines"][1].startswith("section-01-normalize (open): 100 in (50% cached), 10 out, ")
     # The thread it spawned and that thread's own child read as subagents; another thread's child is not counted.
     assert result["lines"][2:] == ["section-01-normalize (open) subagent: 100 in (50% cached), 10 out, 2m 00s, gpt-6.2-astra"]
+
+
+@pytest.mark.parametrize(("total", "own"), [(150, 50), (30, 30)])
+def test_forked_threads_count_only_their_own_requests(tmp_path, monkeypatch, total, own):
+    planning = plan(tmp_path / "repo", recorded=(), provenance=False)
+    link(planning, monkeypatch, tmp_path, codex=THREAD)
+    sessions = tmp_path / "codex-home/sessions/2026/12/03"
+    lines(sessions / f"rollout-2026-12-03T10-00-00-{THREAD}.jsonl", *rollout(THREAD, ("2026-12-03T10:01:00Z", 100)))
+    lines(sessions / f"rollout-2026-12-03T10-05-00-{CHILD}.jsonl", *forked(("2026-12-03T10:06:00Z", total)))
+    result = report(planning)
+    assert result["lines"][1].startswith("section-01-normalize (open): 100 in (50% cached), 10 out, ")
+    # The parent's copied request is the parent's alone; the child adds only what it asked for itself.
+    assert result["lines"][2:] == [f"section-01-normalize (open) subagent: {own} in (50% cached), {own // 10} out, 0s, gpt-6.2-astra"]
 
 
 def test_missing_partial_and_duplicated_transcripts(tmp_path, monkeypatch):
@@ -824,6 +858,33 @@ def test_state_first_and_direct_lines(tmp_path, capsys, monkeypatch):
         assert "usage" not in runtime.status.status_payload(str(path))
     # Every Finish reads transcripts after it releases the plan's state lock.
     assert locked and not any(locked)
+
+
+def test_a_reopened_state_first_section_is_open_again(tmp_path, capsys, monkeypatch):
+    runtime = forge()
+    linked(runtime, monkeypatch, tmp_path)
+
+    def call(command, *args):
+        code = runtime.entrypoint.main([command, "--full-output", *args])
+        return code, json.loads(capsys.readouterr().out)
+
+    target = tmp_path / "labels"
+    target.mkdir()
+    git_init(target)
+    write_workspace(target)
+    (target / ".nicodeen").mkdir()
+    (target / ".nicodeen/config.json").write_text(json.dumps({"budgets": {"lean": {"section_tokens": 100}}}))
+    planning = ready(call, target)
+    progress = ("implement-progress", "--planning-dir", str(planning), "--section", "section-01-trim", "--stage")
+    assert call(*progress, "done", "--notes", "Trimmed labels.")[0] == 0
+    assert call(*progress, "started")[0] == 0  # Reopened: active again, its first completion time still saved.
+    entry = json.loads((planning / "status.json").read_text())["sections"]["section-01-trim"]
+    assert entry["state"] == "active" and entry["completed_at"]
+    claude_transcript(tmp_path, assistant("r1", later(entry["updated_at"]), 20))
+    code, shown = call("status", "--path", str(planning))
+    [line] = shown["usage"]["lines"]
+    assert code == 0 and line.startswith("section-01-trim (open): 115 in (86% cached), 20 out, ")
+    assert shown["usage"]["warnings"] == ["section-01-trim (open) used 135 tokens, over the lean budget of 100 per section"]
 
 
 @DETACHED_POSIX_ONLY
