@@ -155,8 +155,10 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   path as the URI. A URL, file or config only the shell knows is denied, as in `curl "$URL"` or
   `curl -d "$DATA"`, and so are `--proto-redir` letting redirects reach `file:`, a config the guard
   can't read or that another command in the call may write, and a call that sets a variable moving
-  the default configs, such as `CURL_HOME`, `HOME` or `WGETRC`. Values that name no file pass, as in
-  `curl -H "Authorization: Bearer $TOKEN"`, `--data-raw` and `--form-string`.
+  the default configs, such as `CURL_HOME`, `HOME` or `WGETRC`. These pass: a URL starting with a
+  literal scheme, as in `curl "https://$HOST/x"`; a value set earlier in the same call, as in
+  `URL=https://example.com/x; curl "$URL"`; `--data-raw` and `--form-string`; and values whose known
+  start shows they name no file, as in `curl -H "Authorization: Bearer $TOKEN"`.
 - `guard-tamper` also judges what a command reaches below the folders it names: `find -delete`,
   recursive deletes, `rsync --delete`, `del /s`, `git rm`, and what a command does with the files
   `find`, `Get-ChildItem` or `Get-Item` hand it: through `-exec`, `xargs` or a pipe, past
