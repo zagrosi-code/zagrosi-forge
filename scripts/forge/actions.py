@@ -79,13 +79,10 @@ def whole_change_review(planning_dir: Path) -> dict:
         return {**review, "state": "unreadable", "error": str(exc), "path": str(path)}
     # An amendment or a re-anchor can loosen a contract, or what its checks protect, after its code exists, so the
     # review and the packet list each one: those progress saved, then those only a section's pair keeps, since
-    # progress lost their events. Only a hand edit saves a finding that is not text; it reads as none.
+    # progress lost their events.
     listed = [*saved_events, *_kept_changes(planning_dir, saved_events)]
     for stage, field in (("amended", "amendments"), ("reanchored", "reanchors")):
-        if changes := [{"section": event.get("section"),
-                        "finding": reason if isinstance(reason := event.get("reason"), str) else None,
-                        "timestamp": event.get("timestamp")}
-                       for event in listed if event.get("stage") == stage]:
+        if changes := [_row(event) for event in listed if event.get("stage") == stage]:
             review[field] = changes
     rulings = [event for event in events if event["notes"].startswith(WHOLE_CHANGE_RULINGS)]
     if deferred and rulings:
@@ -96,14 +93,34 @@ def whole_change_review(planning_dir: Path) -> dict:
             "notes": [event["notes"] for event in events]}
 
 
+def _row(event: dict) -> dict:
+    """An amendment or re-anchor as Finish lists it. Only a hand edit saves a finding that is not text; it reads as
+    none."""
+    return {"section": event.get("section"),
+            "finding": reason if isinstance(reason := event.get("reason"), str) else None,
+            "timestamp": event.get("timestamp")}
+
+
 def _kept_changes(planning_dir: Path, events: list[dict]) -> list[dict]:
-    """Events for the amendments and re-anchors each section's live pair keeps that progress lost."""
+    """Events for the amendments and re-anchors each section's live pair keeps that progress lost. A saved event a hand
+    edit left naming no step or receipt already lists its change, so the pair's copy equal to its row drops, one copy
+    for each such event. Saved events never merge, and one that names a step or receipt drops no copy: two changes
+    saved in one second with one finding list alike."""
     from . import compatibility, scheduling
 
     kept = []
     for section in sections.check_section_progress(planning_dir).get("sections", []):
-        if (pair := compatibility.kept_pair(planning_dir, section)) is not None:
-            kept += [*scheduling.lost_reanchors(section, events, pair), *scheduling.lost_amendments(section, events, pair)]
+        if (pair := compatibility.kept_pair(planning_dir, section)) is None:
+            continue
+        copies = [*scheduling.lost_reanchors(section, events, pair), *scheduling.lost_amendments(section, events, pair)]
+        for event in events:
+            if not scheduling.names_nothing(event, section):
+                continue
+            shown = next((index for index, copy in enumerate(copies)
+                          if copy["stage"] == event["stage"] and _row(copy) == _row(event)), None)
+            if shown is not None:
+                del copies[shown]
+        kept += copies
     return kept
 
 

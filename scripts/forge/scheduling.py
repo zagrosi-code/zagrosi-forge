@@ -267,7 +267,10 @@ def _amendment_record(section: str, events: list, event: dict[str, Any], pair) -
         if not event.get("reason"):
             raise _unexplained(section, since)
         steps.append({"from": reached, "to": pair.contract, "finding": event["reason"], "amended_at": _storage.now_iso()})
-        saved.append({**event, "compatibility": {key: steps[-1][key] for key in _STEP}})
+        # The event takes its step's time, as one saved again does, so one a hand edit leaves naming no step still
+        # reads as the pair's copy of it; the time the run started may be seconds earlier, before it waited for locks.
+        saved.append({**event, "timestamp": steps[-1]["amended_at"],
+                      "compatibility": {key: steps[-1][key] for key in _STEP}})
     elif notes:
         if event.get("reason"):
             notes.append("The contract has not changed since, so this run's --reason was not recorded.")
@@ -327,9 +330,7 @@ def lost_amendments(section: str, events: list, pair: dict) -> list[dict[str, An
     anywhere in the chain shows, and one a hand edit left without them names none."""
     from . import compatibility
 
-    named = (tuple(event["compatibility"].get(key) for key in _STEP)
-             for event in compatibility.step_events(section, events))
-    saved = Counter(step for step in named if all(isinstance(value, str) for value in step))
+    saved = Counter(step for event in events if (step := _named_step(event, section)) is not None)
     lost = []
     for entry in [*compatibility.superseded_amendments(pair), *pair.get("amendments", [])]:
         if saved[step := tuple(entry[key] for key in _STEP)]:
@@ -342,15 +343,39 @@ def lost_amendments(section: str, events: list, pair: dict) -> list[dict[str, An
 def lost_reanchors(section: str, events: list, pair: dict) -> list[dict[str, Any]]:
     """Events for the re-anchors `pair` keeps that progress lacks, each with the finding and time the pair keeps. Only
     a hand edit saves a superseded receipt that is not text; it names none."""
-    saved = {superseded for event in events
-             if isinstance(event, dict) and event.get("section") == section and event.get("stage") == "reanchored"
-             and isinstance(event.get("compatibility"), dict)
-             and isinstance(superseded := event["compatibility"].get("superseded"), str)}
+    saved = {receipt for event in events if (receipt := _named_receipt(event, section)) is not None}
     return [{"timestamp": entry["reanchored_at"], "section": section, "stage": "reanchored", "command": None,
              "result": None, "notes": "Saved again from the compatibility pair, which kept this re-anchor after "
              "progress lost its event.", "reason": entry["reason"],
              "compatibility": {"superseded": entry["superseded"]}}
             for entry in pair.get("reanchors", []) if entry["superseded"] not in saved]
+
+
+def names_nothing(event, section: str) -> bool:
+    """Whether `event` is an amended or reanchored event of the section that names no step or superseded receipt, as
+    only a hand edit leaves one, so `lost_amendments` and `lost_reanchors` match no change the pair keeps to it."""
+    return isinstance(event, dict) and event.get("section") == section and (
+        event.get("stage") == "amended" and _named_step(event, section) is None
+        or event.get("stage") == "reanchored" and _named_receipt(event, section) is None)
+
+
+def _named_step(event, section: str) -> tuple[str, ...] | None:
+    """The `from`, `to` and `amended_at` an amended event of the section names, when all are text."""
+    from . import compatibility
+
+    if not compatibility.is_step(event, section):
+        return None
+    step = tuple(event["compatibility"].get(key) for key in _STEP)
+    return step if all(isinstance(value, str) for value in step) else None
+
+
+def _named_receipt(event, section: str) -> str | None:
+    """The superseded receipt a reanchored event of the section names, when it is text."""
+    if (isinstance(event, dict) and event.get("section") == section and event.get("stage") == "reanchored"
+            and isinstance(event.get("compatibility"), dict)
+            and isinstance(superseded := event["compatibility"].get("superseded"), str)):
+        return superseded
+    return None
 
 
 def restored_notes(reanchors: list[dict[str, Any]], found: ProgressSteps) -> list[str]:

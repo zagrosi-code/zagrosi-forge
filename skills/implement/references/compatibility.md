@@ -226,7 +226,9 @@ one checkout from a temporary index, as
 read from the base commit and this repository's `info/attributes`,
 `core.attributesFile`, line-ending settings and filters, and ignores replacement
 objects and inherited repository variables; `--base` needs Git 2.41 or later,
-for `--attr-source`. A commit written, amended or rebased later could hold the
+for `--attr-source`. The checkout gets a minute for each file it writes, up to
+ten minutes: a stuck filter fails within that, and so does a base whose filters
+need longer. A commit written, amended or rebased later could hold the
 section's own edits, so it proves nothing; neither does one dated in the same
 second as the origin, since both times are whole seconds, nor one that holds a
 path as a link or submodule. Commit dates are the committer's word: name the
@@ -251,6 +253,30 @@ section record, the attestation statement, the delivery certificate and the
 review packet show each re-anchor with its finding and what it changed;
 `whole_change_review.reanchors` lists them at Finish, from each section's live
 pair as well as progress, so an event progress lost still shows.
+
+To capture the fresh baseline without losing work, commit every uncommitted
+change first, not only the section's, new files included (`git add -A`): the
+restore overwrites every tracked file under its paths, whoever changed it. A WIP
+commit will do, but never a bare `git stash`, which leaves new files behind on a
+stack every checkout of the repository shares; once the work is back,
+`git reset --soft HEAD~1` undoes a WIP commit and keeps every change. Let nothing
+edit under the paths until then. In the target, restore the original source with
+`git --literal-pathspecs --attr-source=<base> checkout --no-overlay <base> -- <paths>`,
+naming the declared source paths and each move destination the section has
+created. `--attr-source` reads the base's `.gitattributes`, where a plain
+checkout reads the work tree's and can miss the origin after an attribute
+change; `--no-overlay` removes tracked files the base lacks, such as those the
+section added under a declared folder or a move's destination, which a plain
+checkout keeps; and `--literal-pathspecs` keeps a path such as
+`app/[slug]/page.tsx` from matching other files. Ignored files stay, and so do
+the folders holding them: before the baseline, remove those the section created
+under the paths, such as `__pycache__` in a package it added. Without `--base`,
+name the commit activation started from; the baseline capture refuses any
+source but the origin. After the baseline, even a refused one, bring the work
+back with `git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`,
+which writes it in checkout form, with the section's attributes, and capture
+the candidate. The command's `next_action` names these commands with the target
+and paths filled in, and the base when `--base` proved one.
 
 Setup, capture and record refuse a changed declaration with
 `declaration-changed`, and an amendment with `amendment-refused`; each names the

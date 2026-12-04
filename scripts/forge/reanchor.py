@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 from typing import Any, NamedTuple
@@ -14,6 +15,12 @@ from typing import Any, NamedTuple
 from . import compatibility, mutable_inputs, output, state, storage
 from .scheduling import (ProgressSteps, Refusal, admitted_contract, lost_reanchors, progress_steps, refused, restore,
                          restored_notes)
+
+# One checkout writes every file of a base, so it gets the minute each file had when one `cat-file` read it, up to a
+# cap: a stuck smudge filter still fails within the cap, and no count of files reaches the timeouts CPython's `poll`
+# refuses, above about 24.8 days.
+CHECKOUT_SECONDS_PER_FILE = 60
+CHECKOUT_SECONDS_CAP = 600
 
 
 class _Found(NamedTuple):
@@ -141,9 +148,29 @@ def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason:
         "superseded_receipt": str(compatibility.history_folder(planning, section) / f"{superseded}.json"),
         "reanchor": saved["entry"], "event": saved["event"],
         **({"restored": saved["restored"], "note": " ".join(saved["notes"])} if saved["notes"] else {}),
-        "next_action": (f"restore the original source of {section}'s declared source paths, capture --stage baseline "
-                        "with its checks, then bring back the section's changes and capture --stage candidate with "
-                        "the same command; a re-anchor closes no work")})
+        "next_action": _next_action(target, commit, declared)})
+
+
+def _next_action(target: Path, commit: str | None, declared: dict[str, Any]) -> str:
+    """How to capture the fresh baseline on the original source without losing work. The restore overwrites every
+    tracked file under the paths, whoever changed it, so every change is committed first, new files included; a bare
+    stash leaves new files behind, on a stack every checkout of the repository shares. Git runs in the target, whose
+    paths the declaration lists, and reads them literally, so `app/[slug]` matches no other folder. `--attr-source`
+    reads the commit's attributes, not the work tree's, and `--no-overlay` removes tracked files the commit lacks,
+    such as a move's destination, which the paths name once the section has created it. Without --base no commit is
+    proven, so the agent names the one activation started from; the baseline capture refuses any source but the
+    origin, and the work comes back either way."""
+    moved = [path for path in declared.get("source_moves", {}).values() if os.path.lexists(target / path)]
+    name, listed = commit or "<commit>", shlex.join([*declared["source_paths"], *moved])
+    git, source = f"git -C {shlex.quote(str(target))} --literal-pathspecs", "" if commit else (
+        " from the commit activation started from")
+    return (f"commit every uncommitted change first, new files included ({git} add -A, then a commit; a WIP commit "
+            f"will do, never a bare git stash), as the restore below overwrites every tracked file under its paths, "
+            f"and let nothing edit them until the work is back; restore the original source{source} with {git} "
+            f"--attr-source={name} checkout --no-overlay {name} -- {listed}, which reads that commit's attributes and "
+            f"removes the files there it lacks; capture --stage baseline with its checks; bring the work back with "
+            f"{git} checkout --no-overlay HEAD -- {listed}, even if the baseline is refused; then capture --stage "
+            f"candidate with the same command; a re-anchor closes no work")
 
 
 def _restore(planning: Path, section: str, found: _Found) -> int:
@@ -269,7 +296,8 @@ def _base_source(target: Path, base: str, captured_at: str, recorded: dict[str, 
             _git(target, "-c", "core.splitIndex=false", "update-index", "-z", "--index-info",
                  data=b"".join(listings), environment=index)
             checkout = _run_git(target, f"--attr-source={commit}", "checkout-index", "--all",
-                                f"--prefix={copy.as_posix()}/", environment=index)
+                                f"--prefix={copy.as_posix()}/", environment=index,
+                                timeout=min(CHECKOUT_SECONDS_PER_FILE * len(files), CHECKOUT_SECONDS_CAP))
             if checkout.returncode == 129 and b"--attr-source" in checkout.stderr:  # Git names an unknown option.
                 raise Refusal("reanchor-refused", "--base needs Git 2.41 or later, whose --attr-source reads "
                               "attributes from the base commit; this Git does not know the option.")
