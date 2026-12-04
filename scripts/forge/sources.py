@@ -19,7 +19,7 @@ from . import storage as _storage
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
     "attestation_support.py": "6aa42bfc58989a03f6187cc76745c1588a4c3a49242581cec7527e3cce33fc35",
-    "conftest.py": "9f1b02cc0a03711973ecdcc58eaaea58297a617c64e271fbda994571a9ad236a",
+    "conftest.py": "d1299a2c4d781ffd8aa1547c9d384e43eb7d24295539b2c23ee7a49a3740b710",
     "detached_test_support.py": "5deabb6b1dadbc155d450981e2836e730574f41f83e3feb53d7d462681467295",
     "fault_injection_support.py": "bf24273c5df0101b18d9f4f21147fde69211da35ecda2c7830c6f8c35017bad6",
     "forge_test_helpers.py": "59362f362db9a02467d26faf07d955f857a4b778c22ae4b2c9e04184be739ea8",
@@ -137,7 +137,7 @@ TEST_MANIFEST = {
     "test_resume_guidance.py": "a1a86e029512bab2c3d88d6c1e9366fef74c92fee24b50795dad59dc3743e3cc",
     "test_retry_trial.py": "7dc38231f6157837bf5c4f6c428bb974c84971415cd55d2de751077559194a74",
     "test_review_findings.py": "c95fa786f69be94eac5e2561b1606a0e6dee751bf20f823dfc4cc332f5b5179d",
-    "test_review_map.py": "ce6a99220c30c1cdedaea386b69b63fbe0df6f1bc393730d881f05fffbb227b0",
+    "test_review_map.py": "3ad73ca47ab9b0dd11aa43dbfbd3862912f6569b8c91959761d4e4f7ca9b23ba",
     "test_review_packet.py": "ca6417690a415526f512a566915829ab67b919b092b249a1540e62be3dda1483",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
     "test_runtime_binding.py": "833ff518ccb72a12c6d18dd9b2f9c22f192e95a9110f741edc1f03b33f9b558f",
@@ -174,6 +174,7 @@ TEST_MANIFEST = {
     "test_trial_realism.py": "e883d10ef9685fdf2365b125ae5f92875027db1a43c33651b845e0f53e8ba8ad",
     "test_trial_workspaces.py": "de9d430219737d225d3510ceee690e8018742dd1e47a712c8bc7d89f2a812ca5",
     "test_typescript_contract.py": "56505d33575982a78c65601b31e2791fd744e4e3de9a5652e2f1b30390ced3dc",
+    "test_usage_lines.py": "01528a1428e253a053c544daf63653dd0cea3af5223d3c9dcf5369204080d0ba",
     "test_usertest_exhibits.py": "24a23cd9887023598ddf428663d2aa43cbfd39d1916b1f6e2dffe427ebcf3cc8",
     "test_verification_allowance.py": "122093298578cde9de99cc17ad5296cea04f7117a03f1fb469f519d43c246ee7",
     "test_verification_contracts.py": "2548cfffb72861896f2878a2a5ab30d614ccd10b488805c8a4bb039019bde833",

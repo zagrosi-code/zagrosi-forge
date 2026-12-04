@@ -27,3 +27,38 @@ retire_when: plan commands that write only review records stop waiting on a capt
 applies_when: changing how review_packet.py finds saved reviews, or where Finish saves them
 retire_when: saved reviews follow a naming rule and the packet lists each unchecked one
 A review saved under `code_review/` but never checked is not shown beside a checked one.
+
+## Codex sandboxes keep .git read-only
+applies_when: a command writes under the Git common dir, such as the usage link store or a ledger
+retire_when: Codex sandboxes allow writes under .git
+The usage link falls back to the plan's self-ignoring `implementation/verification/usage/` folder on a permission or read-only error, and readers merge both stores.
+
+## Read-only commands must not need a temporary file
+applies_when: running Git or another child process from status, next-section, Finish or another viewer
+retire_when: child_process.execute passes stdin without a temporary file
+Sandboxes can refuse the temporary directory; `provenance.git` uses pipes only. A store lookup through `team_git._run` was reverted for this.
+
+## JSON nested too deep raises RecursionError before Python 3.14
+applies_when: parsing JSON nicodeen did not write, such as transcripts, telemetry, receipts or configs
+retire_when: requires-python is 3.14 or later
+Catch it beside ValueError; Python 3.14 raises ValueError instead, so a 3.14-only run never shows the gap.
+
+## Find paths in JSON files by parsed value
+applies_when: a test looks for a path inside a JSON file
+retire_when: the suite stops running on Windows
+Windows paths are escaped in JSON text, so a raw-text search never matches there.
+
+## On Windows a replace fails while a reader holds the file
+applies_when: writing a shared JSON store that commands read without its lock, such as nicodeen-usage.json
+retire_when: readers take the store lock too
+The usage link then lands in the plan's ignored folder, which readers also read.
+
+## Sealed release tests pin a version main may take first
+applies_when: sealing tests for a requirement that names a release version
+retire_when: sealed release tests derive the version from main and the version policy
+Main took 0.8.4 and then 0.8.5 first, so this plan resealed its release test twice; the last one checks the policy, not a number.
+
+## Git before 2.31 echoes --path-format
+applies_when: running `git rev-parse` with `--path-format`, as delivery.py and tests still do
+retire_when: nicodeen requires Git 2.31 or later
+Older Git prints the unknown option ahead of its answer and exits 0. The usage store lookup asks without it and anchors a relative answer at the folder it ran in.

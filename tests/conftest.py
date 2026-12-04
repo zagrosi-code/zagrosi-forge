@@ -15,7 +15,7 @@ def isolated_native_hosts(tmp_path_factory):
     """Keep host detection and installed-plugin reads independent of the developer's agent session."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path_factory.mktemp("claude-config")))
-        for name in ("CLAUDECODE", "CODEX_THREAD_ID", "CLAUDE_CODE_PLUGIN_CACHE_DIR"):
+        for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CODE_PLUGIN_CACHE_DIR"):
             patch.delenv(name, raising=False)
         yield
 
