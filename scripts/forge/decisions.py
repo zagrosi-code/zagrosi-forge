@@ -27,8 +27,8 @@ LOG_MARKERS = frozenset({"reversibility", "decided by"})
 BLANK = {"", "-", "none", "n/a", "tbd", "todo", "pending"}
 CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
 DELIMITER_RE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?")
-# Blocks that end a table body; any other non-blank line is one more row, as GitHub renders it.
-BLOCK_START_RE = re.compile(r" {0,3}(?:#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|\d{1,9}[.)](?:\s|$)|<)")
+# Blocks that end a table body besides headings; any other non-blank line is one more row, as GitHub renders it.
+BLOCK_START_RE = re.compile(r" {0,3}(?:>|[-+*](?:\s|$)|\d{1,9}[.)](?:\s|$)|<)")
 
 
 def decision_findings(
@@ -173,7 +173,7 @@ def _tables(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
             continue
         rows = []
         for row in lines[number + 1:]:
-            if not row.strip() or BLOCK_START_RE.match(row):
+            if not row.strip() or _markdown.atx_heading(row) or BLOCK_START_RE.match(row):
                 break
             rows.append(_cells(row))
         tables.append((_cells(line), rows, slice(number - 1, number + 1 + len(rows))))

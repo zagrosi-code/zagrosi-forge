@@ -188,6 +188,23 @@ def markdown_fence_closes(line: str, marker: str, minimum: int) -> bool:
     return bool(re.fullmatch(rf" {{0,3}}{re.escape(marker)}{{{minimum},}}[ \t]*", line.rstrip("\r\n")))
 
 
+ATX_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t](.*))?")
+
+
+def atx_heading(line: str) -> tuple[int, str] | None:
+    """A heading's level and title as CommonMark reads it: up to three spaces, one to six `#`s, then a space, a tab or
+    the line's end, so four spaces make indented code. The title drops a closing run of `#`s that follows a space or
+    a tab. None for any other line."""
+    match = ATX_HEADING.fullmatch(line.rstrip("\r\n"))
+    if not match:
+        return None
+    title = (match[2] or "").strip(" \t")
+    opened = title.rstrip("#")
+    if not opened or opened[-1] in " \t":
+        title = opened.rstrip(" \t")
+    return len(match[1]), title
+
+
 def markdown_visible_lines(text: str) -> tuple[list[str], list[tuple[str, int]]]:
     """`text`'s lines with HTML comments, fenced code and indented code blanked, so neither disabled text nor an
     example forms or joins structure, and each comment or fence that never closes, as `_markdown_layout` reads
@@ -210,10 +227,9 @@ def markdown_h2_sections(text: str) -> list[tuple[str, str]]:
         if opening:
             active_fence = opening[:2]
             continue
-        heading = re.fullmatch(r"##[ \t]+(.+?)[ \t]*", line.rstrip("\r\n"))
-        if heading:
-            title = re.sub(r"[ \t]+#+[ \t]*$", "", heading.group(1)).strip()
-            headings.append((index, title))
+        heading = atx_heading(line)
+        if heading and heading[0] == 2:
+            headings.append((index, heading[1]))
 
     sections: list[tuple[str, str]] = []
     for index, (line_number, title) in enumerate(headings):
@@ -246,8 +262,8 @@ def largest_part(text: str) -> tuple[str, int] | None:
         blank = not line.strip()
         if opening := markdown_fence_opening(line):
             fence = opening[:2]
-        elif heading := re.match(r"(#{2,3})[ \t]", line):
-            starts[heading[1]].append(index)
+        elif (heading := atx_heading(line)) and heading[0] in (2, 3):
+            starts["#" * heading[0]].append(index)
     # A heading level splits the text only when it repeats; a lone `##` over several `###` would name nearly all of it.
     headings = next((level for level in (starts["##"], starts["###"]) if len(level) > 1), [])
     marks = headings or starts[""]
@@ -309,7 +325,7 @@ def passing_review(text: str, *, allow_legacy: bool = False) -> bool:
         match = re.match(r"(?i)^(verdict|reviewed):\s*(.*)$", line)
         if match:
             fields[match[1].lower()].append(match[2].strip())
-        elif line and not line.startswith("#"):
+        elif line and not atx_heading(line):
             body.append(line)
             if re.match(r"(?i)^(?:pass|fixed|blocked|fail|failed|pending|unresolved)[ \t]*[:—-]", line):
                 legacy_verdicts.append(line)
@@ -336,7 +352,7 @@ def passing_review(text: str, *, allow_legacy: bool = False) -> bool:
 
 
 def markdown_headings(text: str) -> list[str]:
-    return [line.strip("# ").strip() for line in text.splitlines() if line.startswith("#")]
+    return [heading[1] for line in text.splitlines() if (heading := atx_heading(line))]
 
 
 def test_names(text: str) -> list[str]:

@@ -151,9 +151,10 @@ def _invalid_paths(paths: list[str]) -> list[str]:
 
 def draft(spec_file: Path) -> str:
     brief = storage.read_text(spec_file)
-    heading = re.search(r"(?m)^#[ \t]+(.+?)[ \t]*$", markdown.visible_markdown(brief))
+    title = next((heading[1] for line in markdown.visible_markdown(brief).split("\n")
+                  if (heading := markdown.atx_heading(line)) and heading[0] == 1 and heading[1]), None)
     acceptance = [f"- {req_id}: TODO observable result" for req_id in markdown.requirement_ids(brief)]
-    return (f"# Plan: {heading[1] if heading else spec_file.stem}\n\n"
+    return (f"# Plan: {title or spec_file.stem}\n\n"
             f"Brief: `{spec_file.name}`. Replace every TODO, then rerun plan-setup.\n\n"
             "## Goal\nTODO: what changes and why, in one paragraph.\n\n"
             "## Acceptance\n" + "\n".join(acceptance or ["- TODO: observable result"]) + "\n\n"
@@ -220,7 +221,9 @@ def append_note(planning_dir: Path, label: str, event: str, text: str) -> None:
     if path.is_symlink():
         raise ValueError(f"{path} must be a regular file.")
     # Headings inside a note would split it when status reads the log back.
-    text = re.sub(r"(?m)^#{1,2}(?=\s)", "###", text.strip())
+    text = "\n".join(line.replace("#" * heading[0], "###", 1)
+                     if (heading := markdown.atx_heading(line)) and heading[0] <= 2 else line
+                     for line in text.strip().split("\n"))
     with path.open("a", encoding="utf-8") as handle:
         if handle.tell() == 0:
             handle.write(NOTES_HEADER)
@@ -236,15 +239,15 @@ def _clip(text: str) -> str:
 def latest_notes(planning_dir: Path) -> list[dict[str, str | None]]:
     path = planning_dir / NOTES
     text = _regular_text(path) if path.exists() or path.is_symlink() else ""
-    entries = re.split(r"(?m)^## ", text)[1:]
+    lines = text.split("\n")
+    entries = [(index, heading[1]) for index, line in enumerate(lines)
+               if (heading := markdown.atx_heading(line)) and heading[0] == 2]
     if not entries:
         body = text.replace(NOTES_HEADER, "").strip()
         return [{"heading": None, "text": _clip(body)}] if body else []
-    notes = []
-    for entry in entries[-NOTE_LIMIT:]:
-        heading, _, body = entry.partition("\n")
-        notes.append({"heading": heading.strip(), "text": _clip(body)})
-    return notes
+    ends = [*(index for index, _ in entries[1:]), len(lines)]
+    return [{"heading": heading, "text": _clip("\n".join(lines[start + 1:end]))}
+            for (start, heading), end in list(zip(entries, ends))[-NOTE_LIMIT:]]
 
 
 def _snapshot(planning_dir: Path) -> dict[str, str] | None:

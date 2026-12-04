@@ -426,6 +426,33 @@ def test_indented_code_never_counts_in_any_source(forge, tmp_path):
     assert [rule["id"] for rule in rules] == [None, "R-REAL-001", "ADR-0007"] and warnings == [], (rules, warnings)
 
 
+def test_headings_indented_up_to_three_spaces_count_in_every_source(forge, tmp_path):
+    # As CommonMark reads them: up to three spaces may precede a heading's `#`s, and four make indented code.
+    write(tmp_path, ".nicodeen/lessons.md", PLAIN + "\n  " + RULE)
+    write(tmp_path, ".actual/rules/guide.md", "   ### Rules\n\n- **R-IND-001** MUST: Keep indented headings.\n"
+          "###\n- **R-IND-002** MUST: Not a rule under an empty heading.\n")
+    write(tmp_path, "docs/adr/0001-queue.md", "# 1. Queue jobs\n\n  ## Status\n\nSuperseded\n")
+    write(tmp_path, "docs/adr/0002-cache.md", " # 2. Adopt C#\n\n    ## Status\n\nSuperseded\n")
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and report["entries"] == 2 and "warnings" not in report, report
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [(None, None, ".nicodeen/lessons.md", 1, None, []),
+                              ("retry-idempotent", "MUST NOT", ".nicodeen/lessons.md", 5, "",
+                               ["jobs/**", "!jobs/legacy/**"]),
+                              ("R-IND-001", "MUST", ".actual/rules/guide.md", 3, "", []),
+                              ("ADR-0002", "MUST", "docs/adr/0002-cache.md", 1, None, [])], (rules, warnings)
+    assert (rules[1]["title"], rules[-1]["title"], warnings) == (TITLE, "Adopt C#", [])
+
+
+@pytest.mark.parametrize(("indent", "logged"), [("   ", ["DEC-001"]), ("    ", ["DEC-001", "DEC-002"])])
+def test_a_heading_ends_a_decision_log_only_within_three_spaces(forge, tmp_path, indent, logged):
+    table = ("| ID | REQ | Decision | Reversibility | Decided by | Rationale |\n|---|---|---|---|---|---|\n"
+             '| DEC-001 | REQ-001 | Keep labels pure | costly | user | The user said "keep them pure". |\n'
+             f"{indent}## Next\n"
+             '| DEC-002 | REQ-001 | Trim once | costly | user | The user said "trim once". |\n')
+    assert list(forge.decisions.logged_rows([(tmp_path / "decisions.md", table)])) == logged
+
+
 def test_text_after_a_comment_opening_a_block_is_no_field(forge, tmp_path):
     # After a blank line, a comment opening a line starts a raw HTML block, so the rest of the line is no field;
     # after a paragraph line, only the comment is hidden and the rest still warns.
@@ -819,10 +846,11 @@ def test_touched_paths_never_leave_the_target_through_a_linked_folder(forge, cap
     assert code == 0 and payload["touched"] == ["src/alias.py"] and ids(payload) == ["everything"], payload
 
 
-def test_plan_selection_reads_section_titles_beside_owned_files(forge, capsys, tmp_path):
+@pytest.mark.parametrize("indent", ["", "   "])
+def test_plan_selection_reads_section_titles_beside_owned_files(forge, capsys, tmp_path, indent):
     target, planning = labels_target(tmp_path / "repo", repository=False), make_plan(tmp_path / "plan")
     section = planning / "sections" / f"{SECTION}.md"
-    section.write_text(section.read_text().replace(f"# {SECTION}\n", f"# {SECTION}: Ledger rounding\n", 1))
+    section.write_text(section.read_text().replace(f"# {SECTION}\n", f"{indent}# {SECTION}: Ledger rounding\n", 1))
     write(target, ".nicodeen/lessons.md", "## Ledger rounding stays exact\nid: rounding\nlevel: must\n" + WHEN)
     code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "plan")
     assert code == 0 and ids(payload) == ["rounding"], payload

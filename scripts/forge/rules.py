@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import lessons as _lessons
+from . import markdown as _markdown
 from . import output as _output
 from . import rule_sources as _rule_sources
 from . import storage as _storage
@@ -58,7 +59,6 @@ STOPWORDS = frozenset({
 LETTERS = re.compile(r"[^\W\d_]+")
 QUOTED = re.compile(r'"[^"\n]*[^\s"][^"\n]*"|“[^”\n]*[^\s”][^”\n]*”')
 # A section's title: its first level-one heading.
-TITLE = re.compile(r"#[ \t]+(.+)")
 FALLBACK = ("The change cannot be read without a recorded base and a Git work tree, so rules are selected for the "
             "plan's owned files.")
 
@@ -254,7 +254,8 @@ def _titles(sections: list[Path]) -> str:
     titles = []
     for section in sections:
         lines, _ = _rule_sources.visible_lines(section.name, _storage.read_text(section))
-        titles.append(next((match[1] for line in lines if (match := TITLE.match(line))), section.stem))
+        titles.append(next((heading[1] for line in lines if (heading := _markdown.atx_heading(line))
+                            and heading[0] == 1 and heading[1]), section.stem))
     return "\n".join(titles)
 
 
@@ -316,7 +317,6 @@ def _quotable(planning_dir: Path, target_dir: Path, stage: str, current: Scope) 
     touched files' current lines."""
     if stage == "plan":
         from . import artifacts as _artifacts
-        from . import markdown as _markdown
 
         paths = [*current.sections, planning_dir / "sections" / "index.md",
                  _artifacts.implementation_plan_path(planning_dir)]

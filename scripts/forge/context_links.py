@@ -182,12 +182,11 @@ def heading_contract(text: str, anchor: str) -> tuple[int, int]:
         if opening:
             fence = opening[:2]
             continue
-        match = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", line)
-        if match:
-            slug = re.sub(r"[^\w\s-]", "", match[2].lower()).replace(" ", "-")
+        if heading := _markdown.atx_heading(line):
+            slug = re.sub(r"[^\w\s-]", "", heading[1].lower()).replace(" ", "-")
             count = counts.get(slug, 0)
             counts[slug] = count + 1
-            headings.append((index, len(match[1]), f"{slug}-{count}" if count else slug))
+            headings.append((index, heading[0], f"{slug}-{count}" if count else slug))
     for offset, (start, level, slug) in enumerate(headings):
         if slug == anchor:
             end = next((line for line, depth, _ in headings[offset + 1:] if depth <= level), len(lines))

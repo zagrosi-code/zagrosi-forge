@@ -132,15 +132,15 @@ def context_blocks(text: str) -> list[tuple[int, str, set[str]]]:
             if "-->" in line:
                 metadata = False
             continue
-        heading = re.match(r"^(#{1,6})\s+(.*)", line) if not fence else None
+        heading = _markdown.atx_heading(line) if not fence else None
         if not fence and re.match(r"^(?:[-+*]|\d+[.)])\s", line):
             flush()
         if heading:
             flush()
-            level = len(heading[1])
+            level = heading[0]
             while headings and headings[-1][0] >= level:
                 headings.pop()
-            headings.append((level, set(_markdown.requirement_ids(heading[2]))))
+            headings.append((level, set(_markdown.requirement_ids(heading[1]))))
         if not stripped and not fence:
             flush()
             continue
@@ -245,7 +245,7 @@ def build_context(planning_dir: Path, section: str | None, max_words: int, line_
             text = _artifacts.planning_artifact_text(planning_dir, name, path)
             blocks = selected_context_blocks(text, reqs) if not section or reqs else []
             shared = bool(section and any(
-                not ids and any(line.strip() and not re.match(r"^#{1,6}\s", line) for line in block.splitlines())
+                not ids and any(line.strip() and not _markdown.atx_heading(line) for line in block.splitlines())
                 for _, block, ids in context_blocks(text)
             ))
             if blocks or shared:
@@ -292,7 +292,7 @@ def build_context(planning_dir: Path, section: str | None, max_words: int, line_
             if covered:
                 blocks = [(line, block) for line, block in blocks if not any(block.strip() in body for body in covered)]
                 shared = shared and any(
-                    not ids and block.strip() and not all(line.startswith("#") for line in block.splitlines())
+                    not ids and block.strip() and not all(_markdown.atx_heading(line) for line in block.splitlines())
                     and not any(block.strip() in body for body in covered)
                     for _, block, ids in context_blocks(_artifacts.planning_artifact_text(planning_dir, name, path))
                 )

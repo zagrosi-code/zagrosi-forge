@@ -107,8 +107,8 @@ def _patterns(fields: dict[str, str]) -> list[str]:
 
 
 def _entries(text: str, name: str) -> tuple[list[dict[str, Any]], list[str]]:
-    """Each `## ` entry: its title, title line, text, rule fields, problems, the defects among them and warnings; and
-    the file's own warnings.
+    """Each entry under a `##` heading: its title, title line, text, rule fields, problems, the defects among them
+    and warnings; and the file's own warnings.
 
     HTML comments and fenced or indented code never start an entry or give one a field; an entry's text keeps its
     code examples and leaves out comments, which hold disabled text."""
@@ -116,9 +116,10 @@ def _entries(text: str, name: str) -> tuple[list[dict[str, Any]], list[str]]:
     owners: dict[str, str] = {}
     shown = [line.rstrip() for line in _markdown.LINE_ENDING.split(_markdown.visible_markdown(text))]
     visible, warnings = _rule_sources.visible_lines(name, text)
-    starts = [index for index, line in enumerate(visible) if line.startswith("## ")]
-    for start, end in zip(starts, [*starts[1:], len(visible)]):
-        title, rest = visible[start][3:].strip(), visible[start + 1:end]
+    headings = [(index, heading[1]) for index, line in enumerate(visible)
+                if (heading := _markdown.atx_heading(line)) and heading[0] == 2]
+    for (start, title), end in zip(headings, [*(index for index, _ in headings[1:]), len(visible)]):
+        rest = visible[start + 1:end]
         fields, defects, notes = _fields(title, rest, start + 1)
         if (identifier := fields.get("id")) and identifier in owners:
             defects.append(f"Lesson '{title}' repeats the id {identifier!r} of lesson '{owners[identifier]}'.")
@@ -126,7 +127,7 @@ def _entries(text: str, name: str) -> tuple[list[dict[str, Any]], list[str]]:
             owners[identifier] = title
         missing = [f"Lesson '{title}' lacks {field}." for field in FIELDS
                    if not any(re.match(rf"{field}:[ \t]*\S", line) for line in rest)]
-        entries.append({"title": title, "line": start + 1, "text": "\n".join(shown[start:end])[3:].strip(),
+        entries.append({"title": title, "line": start + 1, "text": "\n".join([title, *shown[start + 1:end]]).strip(),
                         "fields": fields, "problems": missing + defects, "defects": defects, "warnings": notes})
     return entries, warnings
 

@@ -14,7 +14,7 @@ def modules():
     from runtime_support import load_entrypoint
     entrypoint = load_entrypoint(root / "scripts/zagrosi_skills.py")
     package = entrypoint.load_runtime()
-    return SimpleNamespace(entrypoint=entrypoint, **{name: importlib.import_module(f"{package.__name__}.{name}") for name in ("markdown", "artifacts", "scoring", "validation", "quality", "traceability", "context_links")})
+    return SimpleNamespace(entrypoint=entrypoint, **{name: importlib.import_module(f"{package.__name__}.{name}") for name in ("markdown", "artifacts", "scoring", "validation", "quality", "traceability", "context_links", "planning_contract", "state_first")})
 
 
 INSPECTION = (
@@ -263,6 +263,49 @@ def test_code_span_closing_where_a_line_starts_keeps_later_comments_hidden(modul
 ])
 def test_fence_openings_keep_valid_info_strings(modules, line, opening):
     assert modules.markdown.markdown_fence_opening(line) == opening
+
+
+@pytest.mark.parametrize(("line", "heading"), [
+    ("# Title", (1, "Title")), ("   ### Rules", (3, "Rules")), ("##\tStatus  ", (2, "Status")),
+    ("## Status\r\n", (2, "Status")), ("###### Six", (6, "Six")), ("##", (2, "")), ("### ###", (3, "")),
+    ("## Status ##", (2, "Status")), ("## Status \t#\t", (2, "Status")), ("# Adopt C#", (1, "Adopt C#")),
+    ("# Adopt \\#", (1, "Adopt \\#")), ("## a ## b", (2, "a ## b")),
+    ("    ## Status", None), ("\t## Status", None), ("####### Seven", None), ("#hashtag", None),
+    ("#5 bolt", None), ("", None), ("Text # not a heading", None),
+])
+def test_atx_headings_read_as_commonmark_does(modules, line, heading):
+    assert modules.markdown.atx_heading(line) == heading
+
+
+def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp_path):
+    markdown = modules.markdown
+    text = f"  ## Checks\nRun the suite.\n\n   ## Regression\n{REGRESSION}"
+    assert [title for title, _ in markdown.markdown_h2_sections(text)] == ["Checks", "Regression"]
+    assert markdown.markdown_headings(" # Plan\n#hashtag\n## Goal ##\n    # Code\n") == ["Plan", "Goal"]
+    assert markdown.largest_part("Intro.\n\n  ## One\nword\n\n  ## Two\nmany more words here\n") == ("`## Two`", 5)
+    assert markdown.passing_review("Verdict: pass\n#42 fixed in the retry path.\n", allow_legacy=True)
+    contract = "  ## Retry contract\nKeep retries idempotent.\n## Next\nOther.\n"
+    assert modules.context_links.heading_contract(contract, "retry-contract") == (0, 2)
+    spec = tmp_path / "codex-spec.md"
+    spec.write_text("REQ-001: trim label edges.\n\n  ## Spec deltas\n\n- REQ-001 changed: trim once.\n")
+    assert modules.planning_contract.spec_delta_requirements(tmp_path) == {"REQ-001"}
+    plan = ("## Contract\n\n   ### REQ-001\nSource: codex-spec.md#L1\nBehavior: trims label edges.\n"
+            "Expected: trimmed labels.\nCommand: `pytest -q tests/test_labels.py`\n")
+    assert modules.planning_contract.analyze_contract(spec, plan, tmp_path)["source_spans"] == {"REQ-001": (1, 1)}
+
+
+def test_state_first_notes_and_drafts_read_indented_headings(modules, tmp_path):
+    state_first = modules.state_first
+    brief = tmp_path / "brief.md"
+    brief.write_text(" # Trim labels\n\nREQ-001: trim label edges.\n")
+    assert state_first.draft(brief).startswith("# Plan: Trim labels\n")
+    state_first.append_note(tmp_path, "build", "verified", "Ran the suite.\n  ## Inner\n# Top\n### Deep\n####### Seven")
+    notes = tmp_path / state_first.NOTES
+    assert "Ran the suite.\n  ### Inner\n### Top\n### Deep\n####### Seven\n" in notes.read_text()
+    notes.write_text(notes.read_text() + "\n  ## 2026-12-04 | user | asked | host\n\nKeep edges.\n")
+    first, last = state_first.latest_notes(tmp_path)
+    assert "### Inner" in first["text"]
+    assert last == {"heading": "2026-12-04 | user | asked | host", "text": "Keep edges."}
 
 
 @pytest.mark.parametrize("depth", ["lean", "standard", "deep"])

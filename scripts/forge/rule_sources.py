@@ -34,7 +34,6 @@ RETIRED = frozenset({"superseded", "superceded", "deprecated", "rejected", "with
                      "retired", "proposed", "draft"})
 GOVERNING = frozenset({"accepted", "active", "approved", "adopted"})
 # Captures run to the end of the line and are trimmed in Python, so a long line never backtracks.
-HEADING = re.compile(r"(#{1,6})[ \t]+(.*)")
 STATUS_LINE = re.compile(r"[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?status(?:\*\*|__)?[ \t]*:(?:\*\*|__)?(.*)", re.IGNORECASE)
 DECISION_HEADING = re.compile(r"decision(?:[ \t]+outcome)?", re.IGNORECASE)
 STATUS_HEADING = re.compile("status", re.IGNORECASE)
@@ -291,12 +290,6 @@ def _standing(relative: str, status: Any) -> tuple[bool, str | None]:
     return False, f"{relative} has status {str(status).strip()!r}, {reason}; it does not govern."
 
 
-def _heading(line: str) -> tuple[int, str] | None:
-    """An ATX heading's level and title without its closing `#`s; None for any other line."""
-    match = HEADING.match(line)
-    return (len(match[1]), match[2].rstrip(" \t#")) if match else None
-
-
 def visible_lines(source: str, text: str, offset: int = 0) -> tuple[list[str], list[str]]:
     """`text`'s lines with comments, fenced code and indented code blanked, as `markdown_visible_lines` gives them,
     and a warning naming a comment or fence that never closes, as nothing after it counts; `offset` is the count of
@@ -310,7 +303,7 @@ def _section(lines: list[str], title: re.Pattern[str]) -> str:
     """The text under the first level-two heading whose title matches, up to the next heading of level one or two."""
     collected: list[str] | None = None
     for line in lines:
-        heading = _heading(line)
+        heading = _markdown.atx_heading(line)
         if heading and heading[0] <= 2:
             if collected is not None:
                 break
@@ -335,7 +328,7 @@ def _adr_status(header: dict[str, Any], lines: list[str]) -> Any:
         if key.casefold() == "status" and value is not None:
             return value
     for line in lines:
-        heading = _heading(line)
+        heading = _markdown.atx_heading(line)
         if heading and heading[0] >= 2:
             break
         if (match := STATUS_LINE.match(line)) and match[1].strip(" \t"):
@@ -398,7 +391,7 @@ def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any
         return None, [warning] if warning else []
     stem = _stem(relative)
     found = next(((index, heading[1]) for index, line in enumerate(lines)
-                  if (heading := _heading(line)) and heading[0] == 1), None)
+                  if (heading := _markdown.atx_heading(line)) and heading[0] == 1), None)
     title = NUMBERING.sub("", found[1]).strip() if found else ""
     title = title or NUMBERING.sub("", stem).replace("-", " ").replace("_", " ").strip() or stem
     decision = _section(lines, DECISION_HEADING) or "\n".join(lines[found[0] + 1:] if found else lines)
@@ -452,7 +445,7 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
     in_rules = False
     for index, line in enumerate(lines):
         number = offset + index + 1
-        heading = _heading(line)
+        heading = _markdown.atx_heading(line)
         if heading:
             current = None
             if heading[0] <= 3:
