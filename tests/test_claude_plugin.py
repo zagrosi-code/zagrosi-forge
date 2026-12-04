@@ -185,7 +185,7 @@ def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, dep
     assert pair["baseline"]["protected_source"] != pair["candidate"]["protected_source"]
     if sealing:
         # Finish order: reveal, sealed run, integration capture, then the mutation gate.
-        assert forge("sealed-tests reveal")["files"] == ["tests/sealed/test_labels_sealed.py"]
+        assert forge("sealed-tests reveal")["files"] == ["tests/sealed/__init__.py", "tests/sealed/test_labels_sealed.py"]
         assert forge("sealed-tests run")["outcome"] == "passed"
         assert forge("implement-verify", "--", *test_argv)["outcome"] == "passed"
         mutation = forge("mutation-gate", "--", *test_argv)

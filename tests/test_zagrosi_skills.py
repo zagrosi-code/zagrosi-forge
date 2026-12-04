@@ -488,8 +488,9 @@ def test_implement_captures_a_red_run_before_each_change() -> None:
         assert text in red, text
     # State-first plans refuse section captures and keep their red checkpoint.
     fix = " ".join((ROOT / "skills/debug/references/fix-to-spec.md").read_text().split())
-    assert ("When a section of an ordinary plan owns the check, also capture it failing with "
-            "`implement-verify --section`; a state-first plan saves `implement-progress --stage red`.") in fix
+    assert ("When a section of an ordinary plan owns the check, activate it with `implement-setup --section`, then "
+            "capture it failing with `implement-verify --section`; a state-first plan saves "
+            "`implement-progress --stage red`.") in fix
     debug = " ".join((ROOT / "skills/debug/SKILL.md").read_text().split())
     assert "with `implement-verify --section` (state-first: `implement-progress --stage red`)." in debug
 

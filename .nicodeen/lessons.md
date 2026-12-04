@@ -72,3 +72,18 @@ pytest 8 puts a string parameter whole into the test ID, and PYTEST_CURRENT_TEST
 applies_when: a full-suite capture fails only in tests/test_team_*.py or a process-termination test, such as tests/test_mutation_gate.py::test_termination_stops_the_run_and_removes_the_copy, while another session runs its own suite on the same machine
 retire_when: those tests pass under xdist on a machine already busy with another suite
 Nineteen team tests failed at a load near 180 on 18 cores, and the termination test at a load near 100, then passed rerun alone and in the next captures; check `uptime` and capture again before suspecting the change.
+
+## Sealed checks match unittest runs by spelling and words
+applies_when: changing sealed.py discovery or its warning about a sealed test that starts the project's command again
+retire_when: seal compares start folders by filesystem identity and runs a spawned command through discovery
+Start folders compare by spelling after `resolve()`, so `-s Tests` on macOS or Windows is refused or warned about, never passed. The rerun warning matches a file's words and any skip in it, so it can miss a loop or flag a narrowed nested run.
+
+## Amendments at Finish come from progress events alone
+applies_when: changing `whole_change_review.amendments`, the review packet, or how `--stage amended` is saved
+retire_when: each amendment names the contract inputs it changed and status also reads the pair
+An amendment shows its section, finding and time, not which input changed, and an amended event lost from progress drops out of status and the packet while the pair still holds it.
+
+## implement-setup --section activates before it checks context size
+applies_when: running `implement-setup --section` on a section near the context word cap
+retire_when: setup checks the context packet before it activates the compatibility pair
+A packet over the cap fails setup after activation, so trimming the section is then a contract change that needs `implement-progress --stage amended`; keep sections well under the cap.

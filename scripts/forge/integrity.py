@@ -512,15 +512,14 @@ def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str, every
     """Git's environment over a scratch copy of the index that reads hidden entries again and holds the untracked
     files Git does not ignore, added with `add` options: the code, test and config files the scan reads, or with
     `every_file` all of them, each at most `max_file_bytes` when given. The real index stays untouched."""
-    from .mutable_inputs import _IGNORED_SOURCE_DIRECTORIES
+    from .mutable_inputs import in_tool_folder
 
     listed = _checked(_git(target_dir, "ls-files", "-z", "--others", "--exclude-standard"), "list the change")
     # Like receipts, skip dependency and tool folders such as an unignored `venv/`, and nested repositories, which
     # Git lists as folders.
     untracked = [name for name in listed.stdout.split(b"\0") if name and not name.endswith(b"/")
                  and not (text := name.decode("utf-8", "replace")).startswith(excluded)
-                 and (every_file or _file_class(text))
-                 and _IGNORED_SOURCE_DIRECTORIES.isdisjoint(text.split("/")[:-1])
+                 and (every_file or _file_class(text)) and not in_tool_folder(text)
                  and (max_file_bytes is None or _size(target_dir / os.fsdecode(name)) <= max_file_bytes)]
     with ExitStack() as stack:
         with _refuse("integrity-git-failed"):
