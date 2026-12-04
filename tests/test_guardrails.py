@@ -853,7 +853,8 @@ def test_guard_reads_echo_and_printf_text_only_where_it_feeds_a_shell(guard, tre
     "case x in y) cd sub;; esac; rm -rf ../victim", "case x in a) cd sub;; b) rm -rf ../victim;; esac",
     "case x in a) cd sub;& b) rm -rf ../victim;; esac", "case x in a) cd sub;;& b) rm -rf ../victim;; esac",
     "f() { cd sub; }; rm -rf ../victim", "function f { cd sub; }; rm -rf ../victim", "cd sub | true; rm -rf ../victim",
-    "cd sub & rm -rf ../victim", "X=~; false && X=build; rm -rf $X", "X=build; true || X=~; rm -rf $X",
+    "cd sub & rm -rf ../victim", "coproc cd sub && rm -rf ../victim", "X=~; false && X=build; rm -rf $X",
+    "X=build; true || X=~; rm -rf $X",
     "X=build; if a; then X=~; fi; rm -rf $X", 'cmd /c "(if exist x cd ..) & rd /s /q victim"',
     'cmd /c "if exist x cd .. & rd /s /q victim"', 'cmd /c "for %f in (a) do cd .. & rd /s /q victim"',
     'cmd /c "if exist x (echo) else if exist y (cd ..)\nrd /s /q victim"',
@@ -1398,7 +1399,7 @@ def feature(repo):
     ("git checkout @{-1} && git push -f origin HEAD", "which the guard cannot rule out."),
     ('git symbolic-ref HEAD "$(cat name)" && git push -f',
      'if git symbolic-ref moves HEAD to "main", which the guard cannot rule out.'),
-    ("git checkout --track origin/main && git push -f origin", "which the guard cannot rule out."),
+    ("git checkout --track origin/main && git push -f origin", 'if git checkout moves HEAD to "main".'),
     ("git bisect reset && git push -f origin", 'if git bisect moves HEAD to "main", which the guard cannot rule out.'),
 ])
 def test_force_push_default_follows_branch_changes_earlier_in_the_call(guard, feature, command, moved):
@@ -1447,6 +1448,88 @@ def test_force_push_default_reads_a_stopped_rebase_and_push_default(guard, featu
     git(feature, "config", "branch.feature.pushRemote", "fork")  # A branch it cannot name may reach either remote.
     assert "the remote depends on the branch git switch moves HEAD to" in denied(guard, feature, bash(
         "git switch - && git push", feature), host="claude")
+
+
+def test_force_push_default_reads_a_move_the_push_needs(guard, feature):
+    """A push that runs only once a move to a named branch succeeds reads HEAD there alone."""
+    git(feature, "switch", "-q", "main")
+    for command in ("git switch feature2 && git push --force origin",  # feature2 tracks its own upstream.
+                    "git switch feature2 && git status && git push --force-with-lease origin",
+                    "git switch -c fresh && git push --force origin", "git checkout feature2 -- && git push -f origin",
+                    "(git switch feature2 && git push -f origin)", "sh -c 'git switch feature2 && git push -f origin'"):
+        assert guard.decide(bash(command, feature), feature, host="claude") is None, command
+    for command in ("git switch feature2; git push --force origin",
+                    "git switch feature2 || true; git push --force origin",
+                    "git switch main && git push --force origin",
+                    "echo $(git switch feature2) && git push -f origin",
+                    "true || git switch feature2 && git push -f origin", "! git switch feature2 && git push -f origin",
+                    "git switch feature2 | cat && git push -f origin",
+                    "coproc git switch feature2 && git push -f origin",
+                    "if true; then :; fi || git switch feature2 && git push -f origin",
+                    "git checkout feature2 && git push -f origin",  # One name without --: maybe a file of it.
+                    "git checkout README.md && git push -f origin"):
+        assert '"main", the default branch of origin' in denied(guard, feature, bash(command, feature),
+                                                                host="claude"), command
+    assert "coproc runs a compound command" in denied(guard, feature, bash("coproc w { rm -rf ~; }", feature),
+                                                       host="claude")
+
+
+def test_force_push_default_reads_a_move_another_shell_in_the_call_makes(guard, feature):
+    """A PowerShell or cmd script the call runs moves HEAD in the same repository as the call's own commands."""
+    for command in ('pwsh -Command "git switch main"; git push --force origin',
+                    'powershell -c "git checkout main --"; git push -f origin',
+                    'cmd /c "git switch main" ; git push -f origin'):
+        assert '"main", the default branch of origin' in denied(guard, feature, bash(command, feature),
+                                                                host="claude"), command
+
+
+def test_force_push_default_reads_upstreams_set_earlier_in_the_call(guard, feature):
+    """Under push.default=upstream an implicit push reaches the upstream a command before it may set."""
+    git(feature, "config", "push.default", "upstream")
+    git(feature, "branch", "-q", "tracking", "main")
+    git(feature, "config", "branch.tracking.remote", "origin")
+    git(feature, "config", "branch.tracking.merge", "refs/heads/main")
+    created = 'and the upstream git switch may give "x", if git switch moves HEAD to "x".'
+    for command, why in (
+            ("git switch -c x origin/main && git push --force origin", created),
+            ("git checkout -b x -t origin/main && git push -f origin", 'the upstream git checkout may give "x"'),
+            ("git -c branch.autoSetupMerge=always switch -c x main && git push -f origin", created),
+            ("git -c branch.autoSetupMerge=inherit switch -c x tracking && git push -f origin", created),
+            ("git switch -c x --track=inherit tracking && git push -f origin", created),
+            ("git branch -u origin/main && git push --force", 'and the upstream git branch may give "feature".'),
+            ("git branch --set-upstream-to origin/main; git push --force", 'git branch may give "feature".'),
+            ("git branch -u origin/main feature2 && git switch feature2 && git push -f origin",
+             'git branch may give "feature2", if git switch moves HEAD to "feature2".'),
+            ("git switch tracking && git branch -m x && git push -f origin",
+             'and the upstream git branch may give "x", if git branch moves HEAD to "x".'),
+            ("git branch -c tracking x && git switch x && git push -f origin", 'git branch may give "x"'),
+            ("git push -u origin feature:main && git push --force", 'and the upstream git push may give "feature".')):
+        text = denied(guard, feature, bash(command, feature), host="claude")
+        assert rules_of(text) == ["force-push-default"] and '"main", the default branch of origin' in text, command
+        assert why in text, command
+    for command in ("git switch -c x --no-track origin/main && git push --force origin",
+                    "git -c branch.autoSetupMerge=false switch -c x origin/main && git push -f origin",
+                    "git -c branch.autoSetupMerge=simple switch -c x origin/main && git push -f origin",
+                    "git switch -c x main && git push -f origin",  # The default tracks no local branch.
+                    "git switch -c x origin/main; git push --force origin x",  # A refspec names where it goes.
+                    "git branch -u origin/feature2 && git push --force origin",
+                    "git push -u --dry-run origin feature:main && git push --force"):
+        assert guard.decide(bash(command, feature), feature, host="claude") is None, command
+    git(feature, "config", "push.default", "simple")  # Git refuses to push x to main, whose name differs.
+    assert guard.decide(bash("git switch -c x origin/main && git push --force origin", feature), feature,
+                        host="claude") is None
+
+
+def test_push_remote_reads_the_remote_a_new_branch_tracks(guard, feature):
+    """`git switch NAME` creates a branch tracking the remote that has NAME, which a fetch may bring to any."""
+    assert guard.decide(bash("git switch topic && git push", feature), feature, host="claude") is None
+    git(feature, "remote", "add", "fork", "git@github.com:acme/fork.git")
+    git(feature, "update-ref", "refs/remotes/fork/topic", "HEAD")
+    text = denied(guard, feature, bash("git switch topic && git push", feature), host="claude")
+    assert rules_of(text) == ["push-remote"] and "the upstream a Git command earlier in the call may set" in text
+    assert guard.decide(bash("git switch feature2 && git push", feature), feature, host="claude") is None
+    assert "the upstream a Git command earlier in the call may set" in denied(guard, feature, bash(
+        "git branch -D feature2; git switch feature2 && git push", feature), host="claude")
 
 
 # Rule secret-read.
@@ -1695,6 +1778,18 @@ def test_binary_commit_keeps_a_staged_binary_an_add_may_leave(guard, repo, comma
         assert "Git could not list what it commits" in denied(guard, repo, bash(nested, repo), host="codex")
 
 
+def test_binary_commit_reads_each_reading_of_the_call_apart(guard, repo, monkeypatch):
+    """Codex reads a Bash call on Windows as a POSIX shell and as PowerShell, and an add one reading runs never
+    counts for a commit in the other. Both readings are forced here, so this holds on every system."""
+    (repo / "data.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "add", "data.bin")
+    (repo / "data.bin").write_text("small\n", encoding="utf-8")
+    monkeypatch.setattr(guard._Context, "dialects", property(lambda self: ("posix", "pwsh")))
+    # PowerShell reads `{ … }` as a script block it never runs, so there the commit takes the staged binary.
+    assert "data.bin" in denied(guard, repo, bash("{ git add data.bin; } && git commit -m x", repo))
+    assert guard.decide(bash("git add data.bin; git commit -m x", repo), repo) is None
+
+
 @pytest.mark.parametrize("on, off", [
     ("--dry-run", "--no-dry-run"), ("-n", "--no-dry"), ("-nv", "--no-dry-run"), ("--refresh", "--no-refresh"),
     ("-N", "--no-intent-to-add"), ("--intent-to-add", "--no-intent"), ("-u", "--no-update"),
@@ -1906,18 +2001,25 @@ def test_binary_commit_denies_a_staged_size_git_cannot_read(guard, repo, monkeyp
     assert 'Git could not read the size of "data.bin"' in denied(guard, repo, bash("git commit -m x", repo))
 
 
-def test_binary_commit_denies_a_large_staged_object_git_cannot_read(guard, repo, monkeypatch):
-    """The guard reads the start of each staged object at or above max_bytes; reading less than that denies."""
+@pytest.mark.parametrize("failure", ["short", "empty", "missing"])
+def test_binary_commit_denies_a_large_staged_object_git_cannot_read(guard, repo, monkeypatch, failure):
+    """The guard reads the start of each staged object at or above max_bytes; a read that returns less, fails or
+    cannot start denies, in every reading of the call."""
     (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
     git(repo, "add", "big.bin")
     popen = subprocess.Popen
 
-    def short(argv, **options):
-        cut = "cat-file" in argv and "blob" in argv
-        return popen([sys.executable, "-c", "print('x')"] if cut else argv, **options)
+    def broken(argv, **options):
+        if not ("cat-file" in argv and "blob" in argv):
+            return popen(argv, **options)
+        if failure == "missing":
+            raise OSError("git is missing")
+        return popen([sys.executable, "-c", "print('x')" if failure == "short" else "raise SystemExit(1)"], **options)
 
-    monkeypatch.setattr(subprocess, "Popen", short)
-    assert "Git could not read the object" in denied(guard, repo, bash("git commit -m x", repo))
+    monkeypatch.setattr(subprocess, "Popen", broken)
+    for dialects in (("posix",), ("posix", "pwsh")):
+        monkeypatch.setattr(guard._Context, "dialects", property(lambda self, found=dialects: found))
+        assert "Git could not" in denied(guard, repo, bash("git commit -m x", repo)), dialects
 
 
 def test_binary_commit_reads_earlier_adds_through_the_commit_pathspecs(guard, repo):

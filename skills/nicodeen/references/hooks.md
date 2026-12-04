@@ -128,7 +128,18 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   it is when the call starts and, since a move may fail or not run, also where each `git switch`,
   `checkout`, `symbolic-ref HEAD`, `branch -m`, `rebase` with a branch, `rebase --continue`,
   `--skip` or `--abort`, `stash branch` or `bisect reset` before it in the same repository may
-  move HEAD. A branch it can't name, as after `git switch -`, counts as the default branch.
+  move HEAD. A push that runs only once such a move succeeds, joined to it by `&&`, reads the
+  branch the move names instead of the starting one, so from `main`,
+  `git switch feature && git push --force origin` reads `feature` alone. A one-word
+  `git checkout`, which may name a file, and `branch -m` with two names, which may rename another
+  branch, still add their branch. A branch it can't name, as after `git switch -`, counts as the
+  default branch.
+- `force-push-default` and `push-remote` also read the upstreams Git commands earlier in the call
+  set: a branch that `switch -c`, `checkout -b` or `branch` creates from a start point, as
+  `--track`, `--no-track` and `branch.autoSetupMerge` decide; one that `switch` or `checkout`
+  creates from a remote branch of the same name; `branch -u`, `--unset-upstream`, `-m` and `-c`;
+  and `push -u`. So under `push.default=upstream`, `git switch -c x origin/main && git push
+  --force origin` is denied. A push whose remote depends on such an upstream is denied.
 - `guard-tamper` also judges what a command reaches below the folders it names: `find -delete`,
   recursive deletes, `rsync --delete`, `del /s`, `git rm`, and what a command does with the files
   `find`, `Get-ChildItem` or `Get-Item` hand it: through `-exec`, `xargs` or a pipe, past
@@ -149,8 +160,10 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
 - On Windows, paths compare without case across drive letters, UNC shares, both separators, MSYS
   `/c/…`, `%VAR%` and `$env:` variables, trailing dots and `:stream` suffixes. `PowerShell` calls
   read as PowerShell. Codex `Bash` calls read as both a POSIX shell and PowerShell; Claude Code's
-  run Git Bash, so they read as a POSIX shell only. A `bash` that PowerShell starts may be Git
-  Bash's or WSL's, so the folder its script runs in stays unknown.
+  run Git Bash, so they read as a POSIX shell only. Each reading is judged on its own: a
+  `git add` or `git switch` one reading runs doesn't count for a commit or push in the other. A
+  `bash` that PowerShell starts may be Git Bash's or WSL's, so the folder its script runs in stays
+  unknown.
 
 ### Config
 
@@ -283,12 +296,12 @@ The guard is best effort. It never gives full protection:
 - In cmd and PowerShell a bare command name can run a batch file or script found on `PATH`, which
   can change the folder. The guard reads only names ending in `.bat`, `.cmd` or `.ps1`, and cmd
   `call`, that way.
-- A few denials reach past what the shell does: `coproc cd ~` counts as moving the folder, though a
-  coprocess runs apart, and `cd .claude || true; echo x > settings.json` is denied whether or not
-  the `cd` succeeded, which is right when it did.
-- A `trap`, an `alias`, a name reference (`declare -n`), `enable`, `mapfile -C` and zsh `TRAP…`
-  functions make the guard deny the call: they change what later commands run in ways it doesn't
-  follow.
+- A few denials reach past what the shell does: `cd .claude || true; echo x > settings.json` is
+  denied whether or not the `cd` succeeded, which is right when it did.
+- A `trap`, an `alias`, a name reference (`declare -n`), `enable`, `mapfile -C`, zsh `TRAP…`
+  functions and a `coproc` of a compound command, such as `coproc { … }`, make the guard deny the
+  call: they change what later commands run in ways it doesn't follow. A `coproc` of one command
+  runs apart, so a folder or variable it sets doesn't count for later commands.
 - The guard doesn't read shell startup files, so a `cd` that a profile function or a tool such as
   zoxide wraps, zsh's `AUTO_CD`, `AUTO_PUSHD` or `cdable_vars`, and a `CDPATH` set only there can change
   folders without it knowing. It judges paths as they stand when the call starts, so a link or
@@ -297,11 +310,10 @@ The guard is best effort. It never gives full protection:
   command in the same call writes and index changes made by Git commands other than `git add`.
 - A recursive read, such as `grep -r key .` or `tar -czf all.tgz .`, passes unless the folder
   itself is a secret folder such as `~/.ssh`, even when files inside hold secrets.
-- Git configuration the agent changes, such as a remote URL, an alias, the upstream that
-  `git branch -u` or a new branch's start point sets, or the default branch that
-  `git remote set-head` records, counts from the next call. So does a branch change that a program
-  other than Git makes, such as `make`: in `make && git push --force-with-lease`, the guard reads
-  HEAD where it is when the call starts.
+- Git configuration the agent changes with `git config` or `git remote`, such as a remote URL, an
+  alias, `push.default` or the default branch that `git remote set-head` records, counts from the
+  next call. So does a branch change that a program other than Git makes, such as `make`: in
+  `make && git push --force-with-lease`, the guard reads HEAD where it is when the call starts.
   The install that creates the config trusts `origin` as it stands, so check the `push_allow` it
   reports.
 - A Git alias that runs a shell command, one starting with `!`, is denied, since the guard doesn't

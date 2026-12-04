@@ -112,22 +112,24 @@ class Pipeline(list):
     succeeds or fails, `&`, which runs it in the background, or None. `keywords` are the POSIX words read before
     it that open, split or close a compound command whose body may not run, such as `then`, `do` or `}`; a `)`
     starts a case branch and `;;`, `;&` or `;;&` ends one. `certain` is False for text no parser read, whose
-    operators stay unknown, and `negated` True when `!` inverts its status."""
+    operators stay unknown, `negated` True when `!` inverts its status, and `coprocess` True when `coproc` runs it
+    beside the shell, which goes on at once with status 0."""
 
     def __init__(self, commands: Iterable = (), operator: str | None = None, keywords: Iterable[str] = (),
-                 certain: bool = True, negated: bool = False):
+                 certain: bool = True, negated: bool = False, coprocess: bool = False):
         super().__init__(commands)
         self.operator, self.keywords, self.certain, self.negated = operator, tuple(keywords), certain, negated
+        self.coprocess = coprocess
 
     @property
     def chained(self) -> bool:
-        """`&&` follows and no `!` inverts it, so the commands after it run only if it succeeds."""
-        return self.operator == "&&" and not self.negated
+        """`&&` follows and neither `!` nor `coproc` cuts it off, so the commands after it run only if it succeeds."""
+        return self.operator == "&&" and not self.negated and not self.coprocess
 
     def __eq__(self, other: object) -> bool:
         return (isinstance(other, Pipeline) and list.__eq__(self, other) is True
-                and (self.operator, self.keywords, self.certain, self.negated)
-                == (other.operator, other.keywords, other.certain, other.negated))
+                and (self.operator, self.keywords, self.certain, self.negated, self.coprocess)
+                == (other.operator, other.keywords, other.certain, other.negated, other.coprocess))
 
 
 @dataclass
@@ -234,6 +236,9 @@ class _Posix(_Parser):
                          "function", "coproc"})
     REDIRECT = re.compile(r"(?:\d+|&)?(?:<<<|<<-|<<|<>|<&|>>!|>>|>&|>\||>!|>|<)")  # zsh's >! and >>! clobber.
     OPERATORS = ("&&", "||", ";;&", ";;", ";&", "|&", ";", "&", "|")
+    # A compound command after `coproc`, perhaps after the name bash then gives the coprocess.
+    COPROCESS = re.compile(r"[ \t]*(?:\w+[ \t]*)?"
+                           r"(?:\(|(?:\{|\[\[)(?=\s)|(?:if|while|until|for|case|select)(?![^\s;&|()<>]))")
 
     def __init__(self, text: str, depth: int, spans: bool = False, start: int = 0):
         super().__init__(text, depth, spans, start)
@@ -246,7 +251,7 @@ class _Posix(_Parser):
         command = Command([], [], self.dialect)
         cases, patterns, skipped = 0, False, ""  # Open `case`s, a case pattern being read, the keyword just skipped.
         keywords: list[str] = []  # Compound keywords read since the last pipeline.
-        negated = False  # A `!` starts the pipeline.
+        negated = coprocess = False  # A `!` or `coproc` starts the pipeline.
 
         def end_command() -> None:
             nonlocal command
@@ -255,12 +260,12 @@ class _Posix(_Parser):
             command = Command([], [], self.dialect)
 
         def end_pipeline(operator: str | None = None) -> None:
-            nonlocal pipeline, negated
+            nonlocal pipeline, negated, coprocess
             end_command()
             if pipeline:
-                pipelines.append(Pipeline(pipeline, operator, keywords, negated=negated))
+                pipelines.append(Pipeline(pipeline, operator, keywords, negated=negated, coprocess=coprocess))
                 keywords.clear()
-            pipeline, negated = [], False
+            pipeline, negated, coprocess = [], False, False
 
         def finish() -> list:
             end_pipeline()
@@ -340,6 +345,10 @@ class _Posix(_Parser):
                 if plain in self.SKIPPED or (skipped == "time" and plain == "-p"):
                     skipped = plain or ""
                     negated ^= plain == "!"
+                    if plain == "coproc":
+                        if self.COPROCESS.match(text, self.pos):  # Its body would run beside the shell.
+                            raise GuardError("coproc runs a compound command, which the guard does not follow")
+                        coprocess = True
                     if plain in _SCOPE_WORDS:
                         keywords.append(plain)
                     continue
@@ -910,6 +919,14 @@ class Shell:
     # It runs whenever the call does: not after `&&` or `||`, in a branch, loop, function, block, substitution or
     # background list, and not as what find or xargs runs.
     sure: bool = True
+    # The pipeline whose status is its own, when it is that pipeline's one command, and the pipelines that must
+    # succeed before it runs, as `a && b` runs b only after a succeeds: see `walk`.
+    step: object | None = None
+    needs: frozenset[object] = frozenset()
+    # The dialect of the reading of the call it belongs to, nested commands included: a Codex Bash call on Windows
+    # is read once as a POSIX shell and once as PowerShell, and what one reading's commands do never holds in the
+    # other.
+    reading: str = ""
 
     @property
     def program(self) -> str | None:
@@ -1094,7 +1111,8 @@ def _slice(script: list, start: tuple[int, int], stop: tuple[int, int]) -> list:
         raise GuardError("a compound command the guard cannot follow")
     if first == last:
         return [Pipeline((), None, head.keywords[offset:position])]
-    return [Pipeline(head, head.operator, head.keywords[offset:], head.certain, head.negated), *script[first + 1:last],
+    return [Pipeline(head, head.operator, head.keywords[offset:], head.certain, head.negated, head.coprocess),
+            *script[first + 1:last],
             Pipeline((), None, tail.keywords[:position])]
 
 
@@ -1684,15 +1702,22 @@ class ShellReader:
 
     @cached_property
     def commands(self) -> list[Shell]:
-        """Every simple command the shell call runs, read in each dialect the host may use."""
+        """Every simple command the shell call runs, read in each dialect the host may use, each marked with the
+        reading it belongs to."""
         command = self.data.get("command")
         if isinstance(command, list) and command and all(isinstance(word, str) for word in command):
             argv = [Word([("lit", word)]) for word in command]
-            return list(self.walk([[Command(argv, [], "posix")]], _State(self.cwd, pwd=self.pwd)))
-        if not isinstance(command, str):
+            readings: Iterable[tuple[str, list]] = [("posix", [[Command(argv, [], "posix")]])]
+        elif isinstance(command, str):
+            readings = ((dialect, parse(command, dialect, 0, spans=True)) for dialect in self.dialects)
+        else:
             raise GuardError("tool_input.command is not a string or a list of strings")
-        return [shell for dialect in self.dialects
-                for shell in self.walk(parse(command, dialect, 0, spans=True), _State(self.cwd, pwd=self.pwd))]
+        found = []
+        for dialect, script in readings:
+            for shell in self.walk(script, _State(self.cwd, pwd=self.pwd)):
+                shell.reading = dialect
+                found.append(shell)
+        return found
 
     @property
     def dialects(self) -> tuple[str, ...]:
@@ -1710,11 +1735,14 @@ class ShellReader:
         """Every simple command in order, nested ones included, with the folder and variables it sees; `state` ends
         as the script leaves it. What a command that may not run or may fail changes, after `&&` or `||`, in a
         compound command's body or in text no parser read, leaves only what both outcomes agree on; a list run in
-        the background changes nothing."""
+        the background, or by `coproc`, changes nothing. Each command learns the pipelines `&&` makes it wait for:
+        those joined to it by `&&` alone, with no keyword between, back to the start of its list or the pipeline
+        after a `||`, each of one command whose status shows it ran and succeeded."""
         if depth > NESTING_LIMIT:
             raise GuardError(f"commands nest deeper than {NESTING_LIMIT} levels")
         scopes, current, before = _Scopes(), state, None  # `before`: the operator before this pipeline.
         start = succeeded = failed = current  # The state its list started from, and where the list stands so far.
+        chain: frozenset[object] = frozenset()  # The steps the next pipeline needs, if `&&` joins it to this one.
         for index, pipeline in enumerate(script):
             operator, keywords, certain = ((pipeline.operator, pipeline.keywords, pipeline.certain)
                                            if isinstance(pipeline, Pipeline) else (None, (), True))
@@ -1737,10 +1765,15 @@ class ShellReader:
             if not member:
                 start = current.copy()
             prior = current.copy()
-            sure = (not member and certain and all(scope.kind == "{" for scope in scopes)
+            coprocess = isinstance(pipeline, Pipeline) and pipeline.coprocess  # It runs in a subshell of its own.
+            sure = (not member and certain and not coprocess and all(scope.kind == "{" for scope in scopes)
                     and _list_end(script, index) != "&")
-            for shell in self._pipeline(pipeline, current, depth):
+            needs = chain if before == "&&" and not keywords and certain else frozenset()
+            step = object() if _stepped(pipeline, before) else None
+            chain = needs | {step} if step else needs
+            for shell in self._pipeline(pipeline, current.copy() if coprocess else current, depth, step):
                 shell.sure &= sure
+                shell.needs |= needs
                 yield shell
             if not certain:
                 current = start.join(current)
@@ -1799,9 +1832,10 @@ class ShellReader:
         if ends:
             state.adopt(ends[0].join(*ends[1:]))
 
-    def _pipeline(self, pipeline: list, state: _State, depth: int) -> Iterator[Shell]:
-        """The commands of one pipeline, changing `state`. In a longer pipeline each command runs in a subshell, but
-        zsh runs the last in the shell itself, so what that one changes may last."""
+    def _pipeline(self, pipeline: list, state: _State, depth: int, step: object | None = None) -> Iterator[Shell]:
+        """The commands of one pipeline, changing `state`, its one command marked with `step`. In a longer pipeline
+        each command runs in a subshell, but zsh runs the last in the shell itself, so what that one changes may
+        last."""
         feed, member = None, state
         chained = isinstance(pipeline, Pipeline) and pipeline.chained
         for position, item in enumerate(pipeline):
@@ -1824,6 +1858,7 @@ class ShellReader:
             handed = self._handed(item.words[0], member, "pwsh") if lone else None
             if (shell := self.expand(item, member, feed)) is None:
                 continue
+            shell.step = step
             yield shell
             yield from self.unwrap(shell, depth + 1, member)
             if not _value(item):
@@ -2821,6 +2856,15 @@ def _list_end(script: list, index: int) -> str | None:
         if operator not in ("&&", "||"):
             return operator
     return None
+
+
+def _stepped(pipeline: list, before: str | None) -> bool:
+    """Whether a pipeline's success shows that its one command ran and succeeded, so the commands `&&` joins after
+    it need it: no `!`, `coproc` or text no parser read stands between, no `||` comes before it, and it follows no
+    keyword closing a compound command, whose operator the parser drops."""
+    return (isinstance(pipeline, Pipeline) and len(pipeline) == 1 and not isinstance(pipeline[0], Group)
+            and pipeline.certain and not pipeline.negated and not pipeline.coprocess and before != "||"
+            and not _CLOSERS.keys() & set(pipeline.keywords))
 
 
 def _unsure(shells: Iterable[Shell]) -> Iterator[Shell]:
