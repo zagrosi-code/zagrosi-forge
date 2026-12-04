@@ -26,6 +26,7 @@ APP = [
     "    return min(amount, limit)",
 ]
 LIMITS = "- Reviewed: src/app.py and its callers.\n- Limits: none.\n"
+DEEP = "[" * 100000 + "]" * 100000  # JSON nested too deep: Python 3.11 to 3.13 raise RecursionError reading it
 
 
 @pytest.fixture(scope="module")
@@ -177,16 +178,18 @@ def test_check_accepts_captured_receipts_only(forge, repo):
     (repo / "fake.json").write_text(json.dumps(run_record), encoding="utf-8")
     (repo / folder / "manual.json").write_text(json.dumps({**run_record, "source": "attestation"}), encoding="utf-8")
     (repo / folder / "allowance.json").write_text(json.dumps({"version": 1, "limit_seconds": 60}), encoding="utf-8")
+    (repo / folder / "deep.json").write_text(DEEP, encoding="utf-8")
     report = review(repo, (
         f"1. `high` `src/app.py:2`: the suite fails here.\n   - Receipt: `{receipt}`\n"
         "2. `high` `src/app.py:2`: a receipt outside the plan's verification folder.\n   - Receipt: `fake.json`\n"
         f"3. `high` `src/app.py:2`: manual evidence in the folder.\n   - Receipt: `{folder}/manual.json`\n"
         f"4. `high` `src/app.py:2`: a record that is no run.\n   - Receipt: `{folder}/allowance.json`\n"
+        f"5. `high` `src/app.py:2`: a receipt nested too deep.\n   - Receipt: `{folder}/deep.json`\n"
         + LIMITS))
     result = findings(forge, repo, report)[1]
     assert result["fix_loop"] == ["F1"]
     assert unsupported(result) == [("F2", ["invalid-receipt"]), ("F3", ["invalid-receipt"]),
-                                   ("F4", ["invalid-receipt"])]
+                                   ("F4", ["invalid-receipt"]), ("F5", ["invalid-receipt"])]
     assert record(report)["findings"][0]["receipts"] == [receipt]
 
 
@@ -209,6 +212,7 @@ def test_check_reads_a_saved_provider_review(forge, repo):
     (json.dumps({"success": False, "review": "1. `high` `src/app.py:2`: x.\n   - Quote: `if amount < limit:`\n"}),
      "codex-review.json", "invalid-report"),
     ("link", "linked.md", "report-outside-records"),  # resolved, it leaves the folder
+    (DEEP, "codex-review.json", "unparsed-report"),
 ])
 def test_check_refuses_reports_it_cannot_read_as_findings(forge, repo, text, name, error):
     folder = repo / PLAN / "implementation/code_review"
@@ -264,6 +268,7 @@ UNTAGGED = "1. src/app.py has no test.\n\n"  # numbered, citing no line: a findi
 
 @pytest.mark.parametrize("text, count, fix_loop", [
     ("Reviewed:\n- src/app.py\n\nNo findings.\n", 0, []),
+    ("Reviewed:\n- src/app.py:1-4\n\nNo findings.\n", 0, []),  # a bullet, like an item, needs a severity tag
     ("Reviewed:\n1. src/app.py\n   - and its callers\n\n" + EQUALITY, 1, ["F1"]),
     ("**Limits:**\n1. no coverage\n2. packet only\n\n" + EQUALITY, 1, ["F1"]),
     ("**Limits:**\n\n1. no coverage\n2. packet only\n\n" + EQUALITY, 1, ["F1"]),  # the list may follow a blank line
@@ -293,6 +298,38 @@ def test_runs_stay_with_the_finding_they_confirmed(forge, repo):
         json.dumps(forge.review_findings._summarize(saved)), encoding="utf-8")
     code, result = findings(forge, repo, report)
     assert code == 0 and result["confirmed"] == ["F2"] and result["fix_loop"] == ["F1", "F2"], result
+
+
+LONG = "the check shows nothing about the code it names, " * 7  # past the 300 characters a record keeps
+
+
+@pytest.mark.parametrize("tails", [("one", "two"), ("one", "one")], ids=["cut-alike", "identical"])
+@pytest.mark.parametrize("ran", ["F1", "F2"])
+def test_findings_alike_in_summary_and_place_keep_their_own_runs(forge, repo, tails, ran):
+    """Two findings saved with one summary and place, as a record cuts summaries to 300 characters, keep their own
+    runs when the unchanged report is checked again: one finding's run never confirms the other."""
+    report = review(repo, "".join(f"{number}. `high` `src/app.py:2`: {LONG}{tail}.\n"
+                                  for number, tail in enumerate(tails, start=1)) + LIMITS)
+    assert findings(forge, repo, report)[1]["fix_loop"] == []  # no evidence, so both unsupported
+    first, second = record(report)["findings"]
+    assert (first["summary"], first["location"]) == (second["summary"], second["location"])
+    assert confirm(forge, repo, report, ran, *exits(1))[0] == 0
+    code, result = findings(forge, repo, report)
+    assert code == 0 and result["confirmed"] == [ran] and result["fix_loop"] == [ran], result
+
+
+def test_runs_of_findings_alike_stay_behind_when_their_count_changes(forge, repo):
+    """Had an earlier parser read another finding alike in summary and place, which run was whose is unknown: none
+    of them is carried over."""
+    report = review(repo, f"1. `high` `src/app.py:2`: {LONG}.\n2. `high` `src/app.py:2`: {LONG}.\n" + LIMITS)
+    findings(forge, repo, report)
+    assert confirm(forge, repo, report, "F1", *exits(1))[0] == 0
+    saved = record(report)
+    saved["findings"].append({**saved["findings"][1], "id": "F3"})  # as an earlier parser might have read three
+    report.with_name(f"{report.stem}.findings.json").write_text(
+        json.dumps(forge.review_findings._summarize(saved)), encoding="utf-8")
+    code, result = findings(forge, repo, report)
+    assert code == 0 and result["confirmed"] == [] and result["fix_loop"] == [], result
 
 
 def test_bullet_findings_and_headings_end_the_finding_above(forge, repo):
@@ -441,7 +478,7 @@ MALFORMED = {  # a saved run whose output tail is not text, a report outside the
     ("checked", "F1", (), "missing-command"),
     ("checked", "F1", None, "missing-command"),
     ("timeout", "F1", exits(1), "invalid-timeout"),
-    *((name, "F1", exits(1), "invalid-record") for name in (*MALFORMED, "unplaced")),
+    *((name, "F1", exits(1), "invalid-record") for name in (*MALFORMED, "unplaced", "deep")),
 ])
 def test_confirm_refuses_without_a_current_record_or_a_command(forge, repo, prepare, finding, argv, error):
     report = review(repo, "1. `high` `src/app.py:2`: x.\n   - Quote: `if amount <= limit:`\n" + LIMITS)
@@ -456,6 +493,8 @@ def test_confirm_refuses_without_a_current_record_or_a_command(forge, repo, prep
         if prepare == "unplaced":  # a finding saved with no place at all, not even none, as a hand edit might
             del saved["findings"][0]["location"]
         report.with_name(f"{report.stem}.findings.json").write_text(json.dumps(saved), encoding="utf-8")
+    if prepare == "deep":
+        report.with_name(f"{report.stem}.findings.json").write_text(DEEP, encoding="utf-8")
     if argv is None:  # the check given without --, as implement-verify refuses it too
         status, result = run(forge, "review-findings", "confirm", "--report", str(report), "--planning-dir",
                              str(repo / PLAN), "--target-dir", str(repo), "--finding", finding, *exits(1))
@@ -591,6 +630,8 @@ CHANGED = "1. `high` `src/app.py:4`: compute.\n   - Quote: `total = compute(amou
 # Two findings alike but for their place, and two alike but for their summary.
 TWINS = EQUALITY + "2. `high` `src/app.py:5`: equality.\n   - Quote: `return limit`\n" + LIMITS
 NEIGHBOURS = EQUALITY + "2. `high` `src/app.py:2`: the bound.\n   - Quote: `if amount < limit:`\n" + LIMITS
+LIMIT = "`high` `src/app.py:5`: the limit.\n   - Quote: `return limit`\n"
+ALIKE = EQUALITY + f"2. {LIMIT}3. {LIMIT}" + LIMITS  # two findings alike in summary and place
 
 
 @pytest.mark.parametrize("text, finding, during, code, saved", [
@@ -603,8 +644,9 @@ NEIGHBOURS = EQUALITY + "2. `high` `src/app.py:2`: the bound.\n   - Quote: `if a
     (TWO, "F2", "renumber", 1, [("the limit.", [], []), ("equality.", [], [])]),
     (TWINS, "F2", "renumber", 1, [("equality.", [], []), ("equality.", [], [])]),
     (NEIGHBOURS, "F2", "renumber", 1, [("the bound.", [], []), ("equality.", [], [])]),
+    (ALIKE, "F2", "drop", 1, [("the limit.", [], []), ("the limit.", [], [])]),
 ], ids=["unchanged", "changed", "emptied", "deleted", "edited", "saved-again", "renumbered", "renumbered-twins",
-        "renumbered-neighbours"])
+        "renumbered-neighbours", "renumbered-alike"])
 def test_confirm_saves_its_run_only_to_the_report_it_ran_for(forge, repo, monkeypatch, no_lock_wait, text, finding,
                                                               during, code, saved):
     """A check can save the record while confirm's check runs. The run is saved to the record read again, and only
@@ -618,11 +660,14 @@ def test_confirm_saves_its_run_only_to_the_report_it_ran_for(forge, repo, monkey
             report.unlink()
         elif during == "edit":  # no check saved the record again
             report.write_bytes(report.read_bytes() + b"\n")
-        elif during in ("unsupport", "renumber"):  # as a check by another runtime might save it
+        elif during in ("unsupport", "renumber", "drop"):  # as a check by another runtime might save it
             kept = record(report)
             first = kept["findings"][0]
             if during == "unsupport":
                 first.update(status="unsupported", reasons=["quote-not-found"])
+            elif during == "drop":  # its first finding unread, so the second of two alike is now F2
+                kept["findings"] = [{**item, "id": f"F{number}"}
+                                    for number, item in enumerate(kept["findings"][1:], start=1)]
             else:
                 second = kept["findings"][1]
                 first["id"], second["id"] = "F2", "F1"

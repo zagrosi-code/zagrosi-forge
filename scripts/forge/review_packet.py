@@ -430,10 +430,11 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
 
 
 def _temp_folders() -> list[Path]:
-    """The system temp folder, as named and resolved."""
+    """The system temp folder, as named and resolved, unless it sits right under the filesystem root, as `/tmp` does:
+    such a shared folder names no account, and a path in it means the same on every machine."""
     try:
         temp = Path(tempfile.gettempdir())
-        return [temp, temp.resolve()]
+        return [] if temp.parent.parent == temp.parent else [temp, temp.resolve()]
     except (OSError, RuntimeError):  # No usable temp folder.
         return []
 
@@ -450,8 +451,8 @@ def _pytest_account(text: str, flags: int) -> str:
 
 def _private(text: str, target: Path) -> str:
     """Name no path under the checkout, the home folder or the system temp folder, no account in pytest's folders, and
-    no secret: the packet may be committed or shared. A root matches with either slash, and on Windows in any case;
-    the temp folder only where a path starts."""
+    no secret: the packet may be committed or shared. A root matches with either slash, escaped as a Python repr or
+    JSON text prints a backslash, and on Windows in any case; the temp folder only where a path starts."""
     roots = {**dict.fromkeys(_temp_folders(), (TEMP, _PATH_START)), target: (".", "")}
     try:
         home = Path.home()
@@ -460,7 +461,7 @@ def _private(text: str, target: Path) -> str:
         pass
     # A filesystem root is its own parent: never a bare `/` or `C:\`, but a home such as `/root` all the same.
     spellings = {spelling: mapping for root, mapping in roots.items() if root.parent != root
-                 for spelling in (str(root), root.as_posix())}
+                 for plain in (str(root), root.as_posix()) for spelling in (plain, plain.replace("\\", "\\\\"))}
     flags = re.IGNORECASE if os.name == "nt" else 0
     for root, (alias, start) in sorted(spellings.items(), key=lambda item: len(item[0]), reverse=True):
         # Only where a path ends, never inside a longer name such as `repo2`.

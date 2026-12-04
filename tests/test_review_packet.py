@@ -174,15 +174,39 @@ def test_the_temp_folder_and_pytest_account_folder_are_made_private(forge, tmp_p
 
 
 def test_the_temp_folder_is_made_private_only_where_a_path_starts(forge, monkeypatch):
-    """A short temp folder such as `/tmp` also ends folders named `tmp` elsewhere, which keep their names."""
+    """A short temp folder such as `/var/tmp` also ends other folders, such as `~/var/tmp`, which keep their names."""
     top = Path(os.path.abspath(os.sep))
-    monkeypatch.setattr(tempfile, "tempdir", str(top / "tmp"))
+    monkeypatch.setattr(tempfile, "tempdir", str(top / "var/tmp"))
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(top / "home/u"))
-    text = " ".join(path.as_posix() for path in (top / "home/u/tmp/a.py", Path("src/tmp/b.py"), top / "tmp/c.py",
-                                                 top / "home/u/repo/tmp/d.py"))
+    text = " ".join(path.as_posix() for path in (top / "home/u/var/tmp/a.py", Path("src/var/tmp/b.py"),
+                                                 top / "var/tmp/c.py", top / "home/u/repo/var/tmp/d.py"))
     assert forge.review_packet._private(text, top / "home/u/repo") == (
-        "~/tmp/a.py src/tmp/b.py $TMPDIR/c.py ./tmp/d.py")
+        "~/var/tmp/a.py src/var/tmp/b.py $TMPDIR/c.py ./var/tmp/d.py")
+
+
+def test_a_temp_folder_right_under_the_filesystem_root_keeps_its_name(forge, tmp_path, monkeypatch):
+    """A shared temp folder such as `/tmp` names no account, and a path in it means the same on every machine, so it
+    stays as written; pytest's folder in it still names no account."""
+    top = Path(os.path.abspath(os.sep))
+    monkeypatch.setattr(tempfile, "tempdir", str(top / "tmp"))
+    monkeypatch.setattr(getpass, "getuser", lambda: "alice")
+    text = f"hardcodes {(top / 'tmp/cache').as_posix()}; {(top / 'tmp/pytest-of-alice/x.py').as_posix()}"
+    assert forge.review_packet._private(text, tmp_path / "repo") == (
+        f"hardcodes {(top / 'tmp/cache').as_posix()}; {(top / 'tmp/pytest-of-$USER/x.py').as_posix()}")
+
+
+def test_paths_printed_escaped_are_made_private(forge, tmp_path, monkeypatch):
+    """A check may print a path escaped, its backslashes doubled, as a Python repr or JSON text shows every Windows
+    path: the home and temp folders are hidden in that spelling too."""
+    home, temp = tmp_path / "h\\ome", tmp_path / "t\\emp"  # each holds a backslash, as a Windows path does
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    printed = f"No such file: {str(home / 'a.py')!r}, {json.dumps(str(temp / 'b.py'))}"
+    shown = "~" + str(home / "a.py")[len(str(home)):], forge.review_packet.TEMP + str(temp / "b.py")[len(str(temp)):]
+    assert forge.review_packet._private(printed, tmp_path / "repo") == (
+        f"No such file: {shown[0]!r}, {json.dumps(shown[1])}")
 
 
 def test_a_pytest_folder_anywhere_names_no_account(forge, tmp_path, monkeypatch):
@@ -395,8 +419,9 @@ def test_saved_reviews_never_checked_are_listed(forge, tmp_path):
     folder.mkdir(parents=True, exist_ok=True)
     for name, data in (("codex-review.json", '{"success": false, "review": "x"}'),
                        ("section-01-review.md", "No findings.\n"), ("Upper-Review.JSON", "{}"),
-                       ("x-review", "No findings.\n"), ("x-review.md", "No findings.\n"), ("notes.md", "No findings.\n"),
-                       ("broken-review.md", "No findings.\n"), ("broken-review.findings.json", "{")):
+                       ("x-review", "No findings.\n"), ("x-review.md", "No findings.\n"),
+                       ("notes.md", "No findings.\n"), ("broken-review.md", "No findings.\n"),
+                       ("broken-review.findings.json", "{")):
         (folder / name).write_text(data, encoding="utf-8")
     review = ("--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
     assert run(forge, "review-findings", "check", "--report", str(folder / "x-review"), *review)[0] == 0

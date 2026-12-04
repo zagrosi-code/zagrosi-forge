@@ -54,9 +54,11 @@ The packet has five parts:
   [`why REQ-ID`](intent-blame.md) for a requirement's history.
 
 Paths under the checkout appear as `.`, paths under your home folder as `~`, and paths under the
-system temp folder as `$TMPDIR`, each written with either slash, and on Windows in any case; the
-temp folder counts only where a path starts, so `src/tmp` keeps its name when the temp folder is
-`/tmp`. Pytest's `pytest-of-<account>` folder appears as `pytest-of-$USER` wherever it is, and
+system temp folder as `$TMPDIR`, each written with either slash, also escaped, its backslashes
+doubled as a Python repr or JSON text prints them, and on Windows in any case. A temp folder right
+under the filesystem root, such as `/tmp`, names no account, so its paths stay as written; another
+counts only where a path starts, so `src/var/tmp` keeps its name when the temp folder is `/var/tmp`.
+Pytest's `pytest-of-<account>` folder appears as `pytest-of-$USER` wherever it is, and
 secrets the captured-output filter knows are redacted, line by line, so the packet can be committed
 or shared. Free text from records, such as finding summaries and rulings, appears as code, so no
 link, image or HTML in it renders, and commands appear quoted as a shell takes them, with only a
@@ -95,7 +97,8 @@ severity is a tag that leads the text before or after the location, never a word
 and each summary keeps the reviewer's words after the location, without that tag. `Reviewed:` or
 `Limits:` before the first finding is skipped with its indented lines and, when only emphasis
 follows its colon, the top-level list that starts after it, up to the next blank line, such as the
-files the reviewer read; an item citing `path:line` with a severity tag is a finding all the same.
+files the reviewer read; an item, numbered or bulleted, citing `path:line` with a severity tag is
+a finding all the same.
 After the first finding, they close the list: numbered items after them, and top-level bullets
 citing a location, are never read as findings, and the result counts them in `unread_items`; such
 a bullet or a heading ends the finding above it, so a quote under it is never that finding's.
@@ -133,7 +136,8 @@ failure, such as a usage or import error or a missing tool, disputed. Each run i
 code, timeout and redacted output tails; a run that confirms nothing exits 1 as `not-confirmed`.
 The latest run for a finding decides, so a later run that confirms nothing withdraws an earlier
 confirmation: run the right check to replace a wrong one. Checking an unchanged report again keeps
-the runs. Confirm refuses `missing-command` (also a check given without `--`), `invalid-timeout`,
+each run with its finding, matched by summary and place rather than number, and among findings
+alike in both by their order; when their count changes, none of their runs is kept. Confirm refuses `missing-command` (also a check given without `--`), `invalid-timeout`,
 `unchecked-report`, `invalid-record` (check the report again), `unknown-finding`, and
 `changed-report` until a changed report is checked again, or when the report, or the finding the
 ID names, changed during the run, whose result it then shows but does not save. A check script

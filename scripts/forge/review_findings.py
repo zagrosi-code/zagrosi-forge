@@ -98,12 +98,12 @@ def _bullet_finding(line: str) -> bool:
 
 
 def _reads_as_finding(line: str) -> bool:
-    """A top-level item that reads as a finding: a bullet finding, or a numbered item citing a location with a
-    severity tag, as check reads them."""
-    if item := _ITEM.match(line):
+    """A top-level item that reads as a finding: a numbered item or a bullet finding, citing a location with a
+    severity tag."""
+    if item := _ITEM.match(line) or (_BULLET.match(line) if _bullet_finding(line) else None):
         cited, _, severity = _tagged(item["text"])
         return bool(cited and severity)
-    return _bullet_finding(line)
+    return False
 
 
 def parse(text: str) -> tuple[list[Parsed], bool, int]:
@@ -239,7 +239,7 @@ def _saved_run(path: Path):
         if not path.is_file() or path.stat().st_size > MAX_BYTES:
             return None
         return json.loads(path.read_bytes())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # Python 3.11 to 3.13 raise RecursionError for JSON nested too deep
         return None
 
 
@@ -348,7 +348,10 @@ def _report_ok(value) -> bool:
 
 def load_record(path: Path) -> dict:
     """A saved findings record; ValueError when it is malformed."""
-    record = json.loads(path.read_bytes())
+    try:
+        record = json.loads(path.read_bytes())
+    except RecursionError:  # Python 3.11 to 3.13 raise it for JSON nested too deep
+        raise ValueError(f"Malformed findings record: {path}") from None
     if not (isinstance(record, dict) and record.get("version") == 1 and record.get("kind") == KIND
             and _report_ok(record.get("report")) and isinstance(record.get("report_sha256"), str)
             and isinstance(record.get("findings"), list)
@@ -397,7 +400,7 @@ def _report(report: Path) -> tuple[str, str]:
     if report.suffix.lower() == ".json":
         try:
             saved = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):  # Python 3.11 to 3.13 raise RecursionError for JSON nested too deep
             saved = None
         if isinstance(saved, dict) and isinstance(saved.get("review"), str):
             if saved.get("success") is not True:
@@ -441,9 +444,22 @@ def _refuse(exc: Exception) -> int:
 
 
 def _confirmed_finding(item: dict) -> tuple:
-    """What a confirming run was about: the finding's summary and place, whatever its number."""
+    """A finding's summary and place, whatever its number."""
     place = item["location"] or {}
     return item["summary"], place.get("path"), place.get("start"), place.get("end")
+
+
+def _identities(findings: list[dict]) -> list[tuple]:
+    """What a confirming run of each finding is about: its summary and place, whatever its number, and for findings
+    alike in both, as summaries are cut to 300 characters, which of how many it is. A run never moves to another
+    finding alike: when their count changes, no run of theirs carries over."""
+    keys = [_confirmed_finding(item) for item in findings]
+    return [(*key, keys[:number].count(key), keys.count(key)) for number, key in enumerate(keys)]
+
+
+def _about(record: dict, finding: dict) -> tuple:
+    """What a confirming run of `finding`, one of the record's findings, is about."""
+    return next(about for item, about in zip(record["findings"], _identities(record["findings"])) if item is finding)
 
 
 def _still_current(path: Path, report: Path, finding: str, sha: str, about: tuple) -> tuple[dict, dict]:
@@ -458,7 +474,7 @@ def _still_current(path: Path, report: Path, finding: str, sha: str, about: tupl
     except (OSError, ValueError) as exc:  # the record or the report is gone or no longer readable
         raise changed from exc
     item = next((item for item in record["findings"] if item["id"] == finding), None)
-    if record["report_sha256"] != sha or current != sha or item is None or _confirmed_finding(item) != about:
+    if record["report_sha256"] != sha or current != sha or item is None or _about(record, item) != about:
         raise changed
     return record, item
 
@@ -483,13 +499,13 @@ def check(args) -> int:
             except ValueError:
                 previous = None  # a malformed record is replaced, never trusted
             # A run stays with the finding it confirmed, which a parser change can number differently.
-            kept = ({_confirmed_finding(item): item["confirmations"] for item in previous["findings"]}
-                    if previous and previous["report_sha256"] == sha else {})
+            before = previous["findings"] if previous and previous["report_sha256"] == sha else []
+            kept = dict(zip(_identities(before), (item["confirmations"] for item in before)))
             plan = mutable_inputs.plan_scope(planning, target)
             findings = [check_finding(planning, target, plan, item, number)
                         for number, item in enumerate(items, start=1)]
-            for item in findings:
-                item["confirmations"] = kept.get(_confirmed_finding(item), [])
+            for item, about in zip(findings, _identities(findings)):
+                item["confirmations"] = kept.get(about, [])
                 if confirmed(item):
                     item["status"] = "confirmed"
             record = _summarize({"version": 1, "kind": KIND, "report": report.relative_to(planning).as_posix(),
@@ -543,7 +559,7 @@ def confirm(args) -> int:
         with verification._verification_lock(planning):
             with _state_lock(planning, path):  # never read while a check replaces it
                 record, finding = _current(path, report, args.finding)
-            sha, about = record["report_sha256"], _confirmed_finding(finding)
+            sha, about = record["report_sha256"], _about(record, finding)
             allowance = verification_allowance.Allowance(planning, target, args.allowance_seconds)
             timeout = allowance.reserve(args.timeout)  # at most what the allowance has left
             with allowance.preparation():
