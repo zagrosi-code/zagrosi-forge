@@ -53,8 +53,8 @@ Paths under the checkout appear as `.` and paths under your home folder as `~` (
 either slash, and on Windows in any case), and secrets the captured-output filter knows are
 redacted, line by line, so the packet can be committed or shared. Free text from
 records, such as finding summaries and rulings, appears as code, so no link, image or HTML in it
-renders, and commands appear quoted as a shell takes them; long ones are cut short. A command recorded with another absolute path appears as recorded: capture with relative
-argv. Machine-verified lines restate receipts: they show which recorded commands exited how on which
+renders, and commands appear quoted as a shell takes them; long ones are cut short. A command
+recorded with another absolute path appears as recorded: capture with relative argv. Machine-verified lines restate receipts: they show which recorded commands exited how on which
 sources, not that the tests are good ([what a statement proves](attestations.md#what-a-statement-proves)).
 
 ## Findings that carry evidence
@@ -150,6 +150,7 @@ Kinds follow the suffix: screenshots (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`),
 `.webm`, `.mov`), transcripts (`.txt`, `.md`, `.log`) and responses (`.json`, `.html`, `.xml`).
 Recording refuses `not-a-folder`, `evidence-inside-target` (a folder inside the repository that
 holds the target), `not-a-file` (links, hard links, pipes, folders and names that leave the folder),
+`invalid-name` (a name readers refuse, such as one holding a backslash, which Windows reads as a folder),
 `unsupported-exhibit`, `exhibit-too-large` (over 64 MiB), `unknown-requirement` and
 `unknown-commit`. Transcripts and responses must be UTF-8 (`not-utf8`) and are scanned with the
 filter that redacts captured output: `exhibit-secret` names up to five lines that look like secrets,

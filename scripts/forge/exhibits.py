@@ -231,6 +231,9 @@ def record(args) -> int:
                          if (item["evidence_dir"], item["name"]) == (entry["evidence_dir"], entry["name"])), None)
             entry = {"id": same["id"] if same else f"E{1 + max((int(item['id'][1:]) for item in exhibits), default=0)}",
                      **entry}
+            if not _well_formed(entry):  # saved, it would make every reader refuse the whole record
+                raise EvidenceError("invalid-name", f"{entry['name']} is a name readers refuse: a backslash reads as a "
+                                                    "folder on Windows. Rename the file and record it again.")
             saved["exhibits"] = [entry if item is same else item for item in exhibits] + ([] if same else [entry])
 
         # Its own lock, not the plan's verification lock: a long capture never holds up recording.

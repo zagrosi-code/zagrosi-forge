@@ -42,7 +42,7 @@ def finished(forge, tmp_path: Path, *, second: bool = False, extra=None, rulings
                        "--target-dir", str(repo), "--depth", "lean")
     assert code == 0, result
     (repo / "src").mkdir()
-    (repo / "src/labels.py").write_text(LABELS)
+    (repo / "src/labels.py").write_text(LABELS, encoding="utf-8")
     if extra:
         extra(repo)
     record_section(forge, repo, red=red)
@@ -58,7 +58,7 @@ def packet(forge, repo: Path, *args: str) -> tuple[int, dict]:
 
 
 def body(repo: Path) -> str:
-    return (repo / RECORDS / "review-packet.md").read_text()
+    return (repo / RECORDS / "review-packet.md").read_text(encoding="utf-8")
 
 
 def part(text: str, heading: str) -> list[str]:
@@ -133,6 +133,26 @@ def test_packet_names_no_checkout_home_or_secret_and_renders_no_record_markup(fo
     assert line.endswith(" then [docs](https://example.test) <b>now</b>.`"), line  # a code span: nothing renders
 
 
+def test_commands_are_made_private_before_they_are_quoted(forge, tmp_path, monkeypatch):
+    """Quoting turns a `'` into `'"'"'`, which no path matches, so each argument is made private first; a home path
+    keeps its bare `~`. Forward slashes, so Windows spells the paths the same way."""
+    home, checkout = tmp_path / "o'brien", tmp_path / "bob's app"
+    for variable in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(variable, str(home))
+    argv = [(home / "bin/check").as_posix(), "--root", (checkout / "src").as_posix(), (home / "my dir/x").as_posix(),
+            "it's"]
+    assert forge.review_packet._command(argv, checkout) == "`~/bin/check --root ./src ~/'my dir/x' 'it'\"'\"'s'`"
+
+
+def test_a_home_or_checkout_one_folder_below_the_root_is_made_private(forge, monkeypatch):
+    """A home such as `/root`, or a checkout right under the filesystem root, is hidden; the root itself never is."""
+    top = Path(os.path.abspath(os.sep))
+    for variable in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(variable, str(top / "solohome"))
+    text = " ".join((top / name).as_posix() for name in ("solohome/notes.txt", "solorepo/src", "etc/hosts"))
+    assert forge.review_packet._private(text, top / "solorepo") == f"~/notes.txt ./src {(top / 'etc/hosts').as_posix()}"
+
+
 def test_packet_is_stable_across_the_statement_that_covers_it(forge, tmp_path):
     repo = finished(forge, tmp_path)
     assert packet(forge, repo)[0] == 0
@@ -144,7 +164,7 @@ def test_packet_is_stable_across_the_statement_that_covers_it(forge, tmp_path):
     assert git(repo, "status", "--porcelain") == ""  # building again after the statement changes nothing
     code, result = run(forge, "attest-verify", "--target-dir", str(repo), "--statement", str(repo / STATEMENT))
     assert code == 0, result
-    (repo / "src/labels.py").write_text(LABELS + "# edited\n")
+    (repo / "src/labels.py").write_text(LABELS + "# edited\n", encoding="utf-8")
     code, result = packet(forge, repo)
     assert code == 1 and result["error_code"] == "stale-integration", result
 
@@ -153,7 +173,7 @@ def test_packet_refuses_without_an_integration_run_or_readable_records(forge, tm
     bare = new_repository(tmp_path / "bare")
     code, result = packet(forge, bare)
     assert code == 1 and result["error_code"] == "no-integration", result
-    (bare / PLAN / "status.json").write_text(json.dumps({"mode": "state-first"}))
+    (bare / PLAN / "status.json").write_text(json.dumps({"mode": "state-first"}), encoding="utf-8")
     code, result = packet(forge, bare)
     assert code == 1 and result["error_code"] == "state-first", result
     repo = finished(forge, tmp_path)
@@ -164,7 +184,7 @@ def test_packet_refuses_without_an_integration_run_or_readable_records(forge, tm
     saved = repo / RECORDS / "exhibits.json"
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text(json.dumps({"version": 1, "kind": "nicodeen-runtime-exhibits",
-                                 "exhibits": [{"name": "../x.png"}]}))
+                                 "exhibits": [{"name": "../x.png"}]}), encoding="utf-8")
     code, result = packet(forge, repo)
     assert code == 1 and result["error_code"] == "invalid-record" and "exhibit record" in result["error"], result
     assert not (repo / RECORDS / "review-packet.md").exists()
@@ -173,7 +193,8 @@ def test_packet_refuses_without_an_integration_run_or_readable_records(forge, tm
 def test_a_record_that_no_longer_holds_is_not_counted(forge, tmp_path):
     repo = finished(forge, tmp_path)
     contract = repo / PLAN / "sections" / f"{SECTION}.md"
-    contract.write_text(contract.read_text() + "\nLabels keep inner spaces.\n")  # changed after the section's record
+    # Changed after the section's record.
+    contract.write_text(contract.read_text(encoding="utf-8") + "\nLabels keep inner spaces.\n", encoding="utf-8")
     check(forge, repo, 0)  # integration again, so only the record is out of date
     assert packet(forge, repo)[0] == 0
     text = body(repo)
@@ -201,11 +222,11 @@ def test_a_capture_that_is_no_verdict_is_no_failing_run(forge, tmp_path):
 def test_needs_human_eyes_puts_unproven_lines_first(forge, tmp_path):
     def skipped_test(repo):
         (repo / "tests").mkdir()
-        (repo / "tests/test_labels.py").write_text(SKIPPED)
+        (repo / "tests/test_labels.py").write_text(SKIPPED, encoding="utf-8")
 
     repo = finished(forge, tmp_path, second=True, extra=skipped_test)
     planning = repo / PLAN
-    (tmp_path / "lcov.info").write_text(LCOV)
+    (tmp_path / "lcov.info").write_text(LCOV, encoding="utf-8")
     base = git(repo, "rev-list", "--max-parents=0", "HEAD")
     code, result = run(forge, "review-map", "--planning-dir", str(planning), "--target-dir", str(repo), "--base", base,
                        "--coverage", str(tmp_path / "lcov.info"))
@@ -217,7 +238,7 @@ def test_needs_human_eyes_puts_unproven_lines_first(forge, tmp_path):
     assert code == 0, result
     report = repo / RECORDS / "whole-change-review.md"
     report.write_text("1. `high` `src/labels.py:3`: returns  upper case.\n   - Quote: `return value.upper()`\n"
-                      "- Reviewed: all.\n")
+                      "- Reviewed: all.\n", encoding="utf-8")
     run(forge, "review-findings", "check", "--report", str(report), "--planning-dir", str(planning),
         "--target-dir", str(repo))
     code, result = packet(forge, repo)
@@ -230,7 +251,7 @@ def test_needs_human_eyes_puts_unproven_lines_first(forge, tmp_path):
     assert ("- Integrity flag `test-skip` at `tests/test_labels.py:4`: justified: "
             "`The fixture skips it on purpose`") in eyes
     assert "- section-02-consumer has no captured failing run before its passing run." in eyes and NO_REVIEW not in eyes
-    saved = json.loads((repo / RECORDS / "review-map.json").read_text())
+    saved = json.loads((repo / RECORDS / "review-map.json").read_text(encoding="utf-8"))
     summary = saved["summary"]
     verified = part(text, "Machines verified")
     assert verified[1:] == [
@@ -258,7 +279,7 @@ def test_needs_human_eyes_puts_unproven_lines_first(forge, tmp_path):
     assert line.endswith(" -c 'print(21 * 2); raise SystemExit(3)'`, which exited 3 after printing `42`: "
                          "`returns  upper case.`"), line  # quoted as a shell takes it, with what the check printed
     assert "- Review findings as checked: 0 supported, 0 unsupported, 1 confirmed across 1 checked review." in text
-    report.write_text(report.read_text() + "\n")
+    report.write_text(report.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     assert packet(forge, repo)[0] == 0
     text = body(repo)
     eyes = part(text, "Needs human eyes")
@@ -271,7 +292,7 @@ def test_exhibits_are_listed_apart_and_verify_nothing(forge, tmp_path):
     repo = finished(forge, tmp_path)
     evidence = evidence_folder(tmp_path, {"home.png": PNG, "run.log": b"Opened the page.\n", "gone.png": PNG})
     record_exhibits(forge, repo, evidence, "home.png", "run.log", "gone.png")
-    (evidence / "run.log").write_text("Edited later.\n")
+    (evidence / "run.log").write_text("Edited later.\n", encoding="utf-8")
     (evidence / "gone.png").unlink()
     code, result = packet(forge, repo)
     assert code == 0 and result["exhibits_not_here"] == ["E2 run.log (changed)", "E3 gone.png (missing)"], result
@@ -302,13 +323,13 @@ def test_exhibit_sources_say_what_was_compared(forge, tmp_path):
     code, result = run(forge, "usertest-exhibit", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo),
                        "--evidence-dir", str(evidence), "--file", "old.png", "--req", "REQ-001", "--commit", first)
     assert code == 0, result
-    (repo / "src/labels.py").write_text(LABELS + "# tried\n")
+    (repo / "src/labels.py").write_text(LABELS + "# tried\n", encoding="utf-8")
     record_exhibits(forge, repo, evidence, "edited.png")
-    (repo / "src/labels.py").write_text(LABELS)  # restored, so integration still holds
+    (repo / "src/labels.py").write_text(LABELS, encoding="utf-8")  # restored, so integration still holds
     saved = repo / RECORDS / "exhibits.json"
-    data = json.loads(saved.read_text())
+    data = json.loads(saved.read_text(encoding="utf-8"))
     data["exhibits"].append({**data["exhibits"][0], "id": "E3", "name": "far.png", "evidence_dir": "D:\\evidence"})
-    saved.write_text(json.dumps(data))
+    saved.write_text(json.dumps(data), encoding="utf-8")
     code, result = packet(forge, repo)
     assert code == 0 and result["exhibits_not_here"] == ["E3 far.png (missing)"], result
     rows = part(body(repo), "Runtime exhibits (non-verifying)")
@@ -332,8 +353,8 @@ def test_bundle_copies_checked_exhibits_outside_the_repository(forge, tmp_path):
     assert result["bundle"]["unscanned"] == ["E1 home.png", "E3 my shot (1).png"]
     assert "Unscanned: E1 home.png, E3 my shot (1).png\nNothing was uploaded" in forge.output.format_pretty(result)
     assert (share / copies[0]).read_bytes() == PNG == (share / copies[2]).read_bytes()
-    assert (share / copies[1]).read_text() == "Opened the page.\n"
-    shared = (share / "review-packet.md").read_text()
+    assert (share / copies[1]).read_text(encoding="utf-8") == "Opened the page.\n"
+    shared = (share / "review-packet.md").read_text(encoding="utf-8")
     assert re.findall(r"\]\(([^)]+)\)", shared) == copies and str(tmp_path) not in shared
     if os.name == "posix":  # the copies are as private as the records they come from
         modes = {path.relative_to(share).as_posix(): path.stat().st_mode & 0o777 for path in [share, *share.rglob("*")]}
@@ -350,12 +371,12 @@ def test_bundle_copies_checked_exhibits_outside_the_repository(forge, tmp_path):
         code, result = packet(forge, repo, "--bundle", str(folder))
         assert code == 1 and result["error_code"] == "invalid-bundle" and reason in result["error"], (folder, result)
     assert not (repo / "share").exists() and not any((tmp_path / "empty").iterdir())
-    (evidence / "run.log").write_text("Edited later.\n")
+    (evidence / "run.log").write_text("Edited later.\n", encoding="utf-8")
     code, result = packet(forge, repo, "--bundle", str(tmp_path / "changed"))
     assert code == 0 and result["exhibits_not_here"] == ["E2 run.log (changed)"], result
     copied = sorted(path.name for path in (tmp_path / "changed/exhibits").iterdir())
     assert copied == ["E1-home.png", "E3-my-shot-1-.png"]
-    assert "| scanned | changed |" in (tmp_path / "changed/review-packet.md").read_text()
+    assert "| scanned | changed |" in (tmp_path / "changed/review-packet.md").read_text(encoding="utf-8")
 
 
 def test_bundle_refusals_and_failures_leave_nothing_behind(forge, tmp_path, monkeypatch):
@@ -364,7 +385,7 @@ def test_bundle_refusals_and_failures_leave_nothing_behind(forge, tmp_path, monk
     record_exhibits(forge, repo, evidence, "home.png", "run.log")
     with monkeypatch.context() as patch:  # an exhibit recorded before the scan knew this kind of secret
         patch.setattr(forge.exhibits, "secret_lines", lambda _: [])
-        (evidence / "token.log").write_text(f"GET /api\n{TOKEN}\n")
+        (evidence / "token.log").write_text(f"GET /api\n{TOKEN}\n", encoding="utf-8")
         record_exhibits(forge, repo, evidence, "token.log")
     code, result = packet(forge, repo, "--bundle", str(tmp_path / "new/nested/secret"))
     assert code == 1 and result["error_code"] == "exhibit-secret" and TOKEN not in json.dumps(result), result
@@ -375,7 +396,7 @@ def test_bundle_refusals_and_failures_leave_nothing_behind(forge, tmp_path, monk
 
     def edited_while_bundled(*args):
         data = gather(*args)
-        (evidence / "run.log").write_text("Edited while bundled.\n")
+        (evidence / "run.log").write_text("Edited while bundled.\n", encoding="utf-8")
         return data
 
     with monkeypatch.context() as patch:
@@ -427,7 +448,7 @@ def test_a_folder_that_cannot_be_replaced_is_swapped_or_kept(forge, tmp_path, mo
 
 
 def test_finish_checks_findings_then_builds_the_packet(forge):
-    text = (ROOT / "skills/implement/references/finish-review.md").read_text()
+    text = (ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8")
     flat = " ".join(text.split())
     assert "review-findings check" in flat and "review-findings confirm" in flat and "disputed as unsupported" in flat
     assert text.index("## Review map") < text.index("## Review packet") < text.index("## Attest")
@@ -437,7 +458,7 @@ def test_finish_checks_findings_then_builds_the_packet(forge):
 
 
 def test_guide_documents_each_command_refusal_and_limit(forge):
-    text = GUIDE.read_text()
+    text = GUIDE.read_text(encoding="utf-8")
     flat = " ".join(text.split())
     parser = forge.cli.build_parser()
     commands = [shlex.split(command) for command in
@@ -446,7 +467,7 @@ def test_guide_documents_each_command_refusal_and_limit(forge):
         "review-packet", "review-findings check", "review-findings confirm", "usertest-exhibit"}
     assert [parser.parse_args(argv).bundle for argv in commands if argv[0] == "review-packet"] == [
         None, "~/review-bundles/feature"]
-    sources = "".join((ROOT / "scripts/forge" / name).read_text()
+    sources = "".join((ROOT / "scripts/forge" / name).read_text(encoding="utf-8")
                       for name in ("review_findings.py", "exhibits.py", "review_packet.py"))
     # Beside the refusals these modules raise: the codes they return or pass through from the records they read.
     codes = {*re.findall(r'EvidenceError\("([a-z0-9-]+)"', sources), "invalid-record", "not-confirmed",
@@ -457,6 +478,7 @@ def test_guide_documents_each_command_refusal_and_limit(forge):
                    "`output_tail`", "`unread_items`", "The latest run for a finding decides"):
         assert phrase in flat, phrase
     readme, card = ROOT / "README.md", ROOT / "skills/nicodeen/references/lean-route.md"
-    assert "](docs/review-packet.md)" in readme.read_text() and "](../../../docs/review-packet.md)" in card.read_text()
+    assert "](docs/review-packet.md)" in readme.read_text(encoding="utf-8")
+    assert "](../../../docs/review-packet.md)" in card.read_text(encoding="utf-8")
     for doc in (GUIDE, readme, card):
         assert broken_links(doc) == [], doc.name

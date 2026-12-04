@@ -1,12 +1,7 @@
-## Redact each argument before quoting a command
-applies_when: changing how review_packet.py renders commands or hides home, checkout or temp paths
-retire_when: `_command` runs `_private` on each argv item before `shlex.join`, tested with a home path holding `'` and a forward-slash Windows path
-`shlex.join` rewrites `'` as `'"'"'`, so a literal path match no longer finds a home or checkout path with an apostrophe in it.
-
-## Exhibit records accept names their readers refuse
+## Windows readers join drive-rooted exhibit names outside the folder
 applies_when: changing how exhibits.py names, records or reads exhibits
-retire_when: `add` checks the new entry with the reader's rules before writing, and readers refuse drive-anchored names
-A POSIX file name holding `\` is recorded, then every reader refuses the record. A drive-anchor check on names was reverted: it refused valid POSIX names such as `a:b.png`.
+retire_when: readers refuse a name Windows reads as rooted (`PureWindowsPath(name).root`), such as `C:/x.png`, while `a:b.png` still records
+A record made on POSIX can name `C:/x.png`; Windows joins it as an absolute path, and only the digest check limits what a reader takes. A check on every drive anchor was reverted: it refused `a:b.png`.
 
 ## Leading Reviewed or Limits lists read as findings
 applies_when: changing how review_findings.py parses reports, or the report format agents/reviewer.md asks for

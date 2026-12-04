@@ -36,7 +36,7 @@ def forge():
 def repo(tmp_path):
     repo = new_repository(tmp_path / "repo")
     (repo / "src").mkdir()
-    (repo / "src/app.py").write_text("\n".join(APP) + "\n")
+    (repo / "src/app.py").write_text("\n".join(APP) + "\n", encoding="utf-8")
     commit(repo, "app")
     return repo
 
@@ -44,7 +44,7 @@ def repo(tmp_path):
 def review(repo: Path, text: str, name: str = "whole-change-review.md") -> Path:
     folder = repo / PLAN / "implementation/code_review"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / name).write_text(text)
+    (folder / name).write_text(text, encoding="utf-8")
     return folder / name
 
 
@@ -59,7 +59,7 @@ def confirm(forge, repo: Path, report: Path, finding: str, *argv: str, timeout: 
 
 
 def record(report: Path) -> dict:
-    return json.loads(report.with_name(f"{report.stem}.findings.json").read_text())
+    return json.loads(report.with_name(f"{report.stem}.findings.json").read_text(encoding="utf-8"))
 
 
 def exits(code: int) -> tuple[str, ...]:
@@ -106,7 +106,7 @@ def test_check_supports_quotes_on_or_near_the_cited_lines(forge, repo):
 def test_check_reads_locations_in_any_path_and_skips_placeholder_bullets(forge, repo):
     for name in ("app/(auth)/page.tsx", "routes/[slug]/+page.svelte"):
         (repo / name).parent.mkdir(parents=True)
-        (repo / name).write_text("export const limit = amount;\n")
+        (repo / name).write_text("export const limit = amount;\n", encoding="utf-8")
     report = review(repo, (
         "1. `high` `app/(auth)/page.tsx:1`: brackets and parentheses stay in the path.\n"
         "   - Quote: `export const limit = amount;`\n   - Receipt: none\n   - Receipt: none (the quote suffices)\n"
@@ -151,7 +151,7 @@ def test_check_reads_locations_in_any_path_and_skips_placeholder_bullets(forge, 
                    "   - Quote: `cites itself.`\n")),
 ])
 def test_check_marks_findings_without_matching_evidence_unsupported(forge, repo, reason, finding):
-    (repo.parent / "outside.py").write_text("\n".join(APP) + "\n")
+    (repo.parent / "outside.py").write_text("\n".join(APP) + "\n", encoding="utf-8")
     if "src/link.py" in finding:
         try:
             (repo / "src/link.py").symlink_to(repo.parent / "outside.py")
@@ -173,9 +173,9 @@ def test_check_accepts_captured_receipts_only(forge, repo):
     folder = f"{PLAN}/implementation/verification"
     receipt = f"{folder}/{SECTION}.json"
     run_record = {"version": 1, "source": "captured", "outcome": "failed", "command": ["x"], "exit_code": 1}
-    (repo / "fake.json").write_text(json.dumps(run_record))
-    (repo / folder / "manual.json").write_text(json.dumps({**run_record, "source": "attestation"}))
-    (repo / folder / "allowance.json").write_text(json.dumps({"version": 1, "limit_seconds": 60}))
+    (repo / "fake.json").write_text(json.dumps(run_record), encoding="utf-8")
+    (repo / folder / "manual.json").write_text(json.dumps({**run_record, "source": "attestation"}), encoding="utf-8")
+    (repo / folder / "allowance.json").write_text(json.dumps({"version": 1, "limit_seconds": 60}), encoding="utf-8")
     report = review(repo, (
         f"1. `high` `src/app.py:2`: the suite fails here.\n   - Receipt: `{receipt}`\n"
         "2. `high` `src/app.py:2`: a receipt outside the plan's verification folder.\n   - Receipt: `fake.json`\n"
@@ -214,13 +214,14 @@ def test_check_refuses_reports_it_cannot_read_as_findings(forge, repo, text, nam
     folder.mkdir(parents=True, exist_ok=True)
     report = folder / name
     if text == "link":
-        (repo.parent / "review.md").write_text("1. `high` `src/app.py:2`: x.\n   - Quote: `if amount < limit:`\n")
+        (repo.parent / "review.md").write_text("1. `high` `src/app.py:2`: x.\n   - Quote: `if amount < limit:`\n",
+                                               encoding="utf-8")
         try:
             report.symlink_to(repo.parent / "review.md")
         except OSError as exc:
             pytest.skip(f"Host cannot create this link: {exc}")
     elif text is not None:
-        report.write_text(text)
+        report.write_text(text, encoding="utf-8")
     code, result = findings(forge, repo, report)
     assert code == 1 and result["error_code"] == error, result
     assert not [path for path in folder.glob("*.findings.json") if path != report]
@@ -257,7 +258,7 @@ def test_a_summary_before_the_findings_is_skipped(forge, repo, text):
 
 
 def test_bullet_findings_and_headings_end_the_finding_above(forge, repo):
-    (repo / "src/other.py").write_text("value = compute(5)\n")
+    (repo / "src/other.py").write_text("value = compute(5)\n", encoding="utf-8")
     report = review(repo, (
         "1. `high` `src/app.py:2`: equality.\n   - Quote: `if amount < limit:`\n"
         "- `low` `src/other.py:1`: a finding in another format.\n   - Quote: `value = compute(5)`\n"
@@ -296,7 +297,7 @@ def test_a_plan_at_the_repository_root_checks_the_code_beside_it(forge, repo):
     report = folder / "whole-change-review.md"
     report.write_text("1. `high` `src/app.py:2`: equality.\n   - Quote: `if amount < limit:`\n"
                       "2. `high` `sections/index.md:1`: the plan proves nothing.\n   - Quote: `cites the plan.`\n"
-                      + LIMITS)
+                      + LIMITS, encoding="utf-8")
     args = ("--report", str(report), "--planning-dir", str(repo), "--target-dir", str(repo))
     code, result = run(forge, "review-findings", "check", *args)
     assert code == 0 and result["fix_loop"] == ["F1"] and unsupported(result) == [("F2", ["plan-file"])], result
@@ -321,7 +322,7 @@ def test_confirm_needs_the_check_to_fail_on_its_own(forge, repo):
     assert finding["reasons"] == ["quote-not-found"]  # the check's reasons stay beside the confirmation
     result = findings(forge, repo, report)[1]  # an unchanged report keeps its confirmations
     assert result["fix_loop"] == ["F1"] and result["confirmed"] == ["F1"], result
-    report.write_text(report.read_text() + "\n")
+    report.write_text(report.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     assert findings(forge, repo, report)[1]["fix_loop"] == []  # a changed report starts over
 
 
@@ -409,7 +410,7 @@ def test_confirm_refuses_without_a_current_record_or_a_command(forge, repo, prep
     if prepare != "none":
         findings(forge, repo, report)
     if prepare == "changed":
-        report.write_text(report.read_text() + "\n")
+        report.write_text(report.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     if prepare in MALFORMED:
         saved = record(report)
         change = MALFORMED[prepare]
@@ -417,7 +418,7 @@ def test_confirm_refuses_without_a_current_record_or_a_command(forge, repo, prep
             saved.update(change)
         else:
             saved["findings"][0].update(change)
-        report.with_name(f"{report.stem}.findings.json").write_text(json.dumps(saved))
+        report.with_name(f"{report.stem}.findings.json").write_text(json.dumps(saved), encoding="utf-8")
     if argv is None:  # the check given without --, as implement-verify refuses it too
         status, result = run(forge, "review-findings", "confirm", "--report", str(report), "--planning-dir",
                              str(repo / PLAN), "--target-dir", str(repo), "--finding", finding, *exits(1))
@@ -427,11 +428,11 @@ def test_confirm_refuses_without_a_current_record_or_a_command(forge, repo, prep
 
 
 def test_reviewer_and_provider_guide_send_findings_through_the_check(forge):
-    reviewer = " ".join((ROOT / "agents/reviewer.md").read_text().split())
+    reviewer = " ".join((ROOT / "agents/reviewer.md").read_text(encoding="utf-8").split())
     assert "- Quote:" in reviewer and "- Receipt:" in reviewer and "unsupported" in reviewer
     for instruction in (reviewer, forge.providers.REVIEW_INSTRUCTION):  # both reviewers quote the file, not a diff
         assert "without diff markers" in instruction and "nearest line that remains" in instruction, instruction
-    guide = (ROOT / "skills/nicodeen/references/providers.md").read_text()
+    guide = (ROOT / "skills/nicodeen/references/providers.md").read_text(encoding="utf-8")
     text = " ".join(guide.split())
     assert "fix_loop" in text and "disputed as unsupported" in text and "never fix it unless" in text
     commands = re.findall(r'zagrosi_skills\.py" (review-findings [^\n]+)', guide)
@@ -446,6 +447,6 @@ def test_guides_dispute_only_reviews_that_cannot_be_read(forge):
     where and as the error says."""
     for name in ("skills/implement/references/finish-review.md", "skills/nicodeen/references/providers.md",
                  "docs/review-packet.md"):
-        text = " ".join((ROOT / name).read_text().split())
+        text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
         assert "`unparsed-report`" in text and "provider review that did not succeed" in text, name
         assert "save the review where and as the error says and check it again" in text, name

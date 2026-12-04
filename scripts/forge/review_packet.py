@@ -176,8 +176,15 @@ def _summary(text: str, target: Path, limit: int = SUMMARY) -> str:
 
 
 def _command(argv: list[str], target: Path) -> str:
-    """A recorded command quoted as a shell takes it."""
-    return _shorten(shlex.join(argv), target, SUMMARY)
+    """A recorded command quoted as a shell takes it. Each argument is made private before quoting, which would turn a
+    `'` in a path into `'"'"'` the path filter never matches; a leading `~` stays bare, still naming the home folder."""
+    def quoted(argument: str) -> str:
+        argument = _private(argument, target)
+        home = next((head for head in ("~/", "~\\") if argument.startswith(head)), "~" if argument == "~" else "")
+        rest = argument[len(home):]
+        return home + (shlex.quote(rest) if rest or not home else "")
+
+    return _shorten(" ".join(map(quoted, argv)), target, SUMMARY)
 
 
 def _confirmed_by(item: dict, target: Path) -> str:
@@ -390,7 +397,8 @@ def _private(text: str, target: Path) -> str:
         roots.update({home: "~", home.resolve(): "~"})
     except (OSError, RuntimeError):  # No home folder is known.
         pass
-    spellings = {spelling: alias for root, alias in roots.items() if len(root.parts) > 2  # never a bare `/` or `C:\`
+    # A filesystem root is its own parent: never a bare `/` or `C:\`, but a home such as `/root` all the same.
+    spellings = {spelling: alias for root, alias in roots.items() if root.parent != root
                  for spelling in (str(root), root.as_posix())}
     flags = re.IGNORECASE if os.name == "nt" else 0
     for root, alias in sorted(spellings.items(), key=lambda item: len(item[0]), reverse=True):

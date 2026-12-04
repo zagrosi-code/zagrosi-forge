@@ -48,7 +48,8 @@ def exhibit(forge, repo: Path, evidence: Path, name: str, *requirements: str, co
 
 
 def saved(repo: Path) -> list[dict]:
-    return json.loads((repo / PLAN / "implementation/code_review/exhibits.json").read_text())["exhibits"]
+    path = repo / PLAN / "implementation/code_review/exhibits.json"
+    return json.loads(path.read_text(encoding="utf-8"))["exhibits"]
 
 
 def test_record_binds_a_screenshot_to_requirements_and_the_tested_sources(forge, repo, evidence, monkeypatch):
@@ -61,7 +62,7 @@ def test_record_binds_a_screenshot_to_requirements_and_the_tested_sources(forge,
     before = forge.attestation_records.collect(planning, repo)
     code, result = exhibit(forge, repo, evidence, "home.png", "REQ-001")
     assert code == 0, result
-    receipt = json.loads((planning / "implementation/verification/integration.json").read_text())
+    receipt = json.loads((planning / "implementation/verification/integration.json").read_text(encoding="utf-8"))
     (entry,) = saved(repo)
     assert {key: value for key, value in entry.items() if key != "recorded_at"} == {
         "id": "E1", "name": "home.png", "kind": "screenshot", "bytes": len(PNG),
@@ -82,12 +83,12 @@ def test_commits_dirty_trees_and_replacement(forge, repo, evidence):
     assert code == 0, result
     assert result["exhibit"]["commit"] == git(repo, "rev-parse", "HEAD~1")
     assert result["exhibit"]["dirty"] is None and result["exhibit"]["source_digest"] is None
-    (repo / "source.py").write_text("value = 2\n")
+    (repo / "source.py").write_text("value = 2\n", encoding="utf-8")
     (evidence / "home.png").write_bytes(PNG + b"later")
     code, result = exhibit(forge, repo, evidence, "home.png", "REQ-001")
     assert code == 0 and result["exhibit"]["id"] == "E1" and result["exhibit"]["dirty"] is True, result
     assert result["exhibit"]["sha256"] == hashlib.sha256(PNG + b"later").hexdigest()
-    (evidence / "run.log").write_text("Opened the home page.\nSaw the label.\n")
+    (evidence / "run.log").write_text("Opened the home page.\nSaw the label.\n", encoding="utf-8")
     code, result = exhibit(forge, repo, evidence, "run.log", "REQ-001")
     assert code == 0 and result["exhibit"]["id"] == "E2" and result["exhibit"]["scanned"] is True, result
     assert [item["id"] for item in saved(repo)] == ["E1", "E2"] and len(saved(repo)) == 2
@@ -105,11 +106,11 @@ def test_a_clean_head_stays_clean_whatever_the_plan_and_its_records_add(forge, r
         commit(repo, "plan at the root")
     for name in (".nicodeen/lessons.md", STATEMENT):  # Finish adds lessons and the statement after testing
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text("{}\n")
+        (repo / name).write_text("{}\n", encoding="utf-8")
     for _ in range(2):  # the second record also sees the first one's exhibits.json and its lock
         code, result = exhibit(forge, repo, evidence, "home.png", "REQ-001", planning=planning)
         assert code == 0 and result["exhibit"]["dirty"] is False, result
-    (repo / "source.py").write_text("value = 3\n")
+    (repo / "source.py").write_text("value = 3\n", encoding="utf-8")
     code, result = exhibit(forge, repo, evidence, "home.png", "REQ-001", planning=planning)
     assert code == 0 and result["exhibit"]["dirty"] is True, result
 
@@ -140,9 +141,21 @@ def test_a_filesystem_root_home_keeps_the_folder_in_full(forge, repo, evidence, 
     assert code == 0 and result["exhibit"]["evidence_dir"] == str(evidence.resolve()), result
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows reads a backslash in a file name as a folder")
+def test_a_name_readers_refuse_is_never_saved(forge, repo, evidence):
+    """A backslash is part of a file name on POSIX but a folder on Windows, so readers refuse such a name: recording
+    refuses it before saving, and the record stays readable."""
+    (evidence / "screen\\shot.png").write_bytes(PNG)
+    assert exhibit(forge, repo, evidence, "home.png", "REQ-001")[0] == 0
+    code, result = exhibit(forge, repo, evidence, "screen\\shot.png", "REQ-001")
+    assert code == 1 and result["error_code"] == "invalid-name" and "Rename the file" in result["error"], result
+    assert [item["name"] for item in forge.exhibits.load(repo / PLAN)] == ["home.png"]
+
+
 def test_a_mistyped_plan_folder_is_refused_before_anything_is_written(forge, repo, evidence):
     code, result = exhibit(forge, repo, evidence, "home.png", "REQ-001", planning=repo / "planning/feautre")
-    assert code == 1 and result["error_code"] == "missing-plan" and "planning/feautre" in result["error"], result
+    assert code == 1 and result["error_code"] == "missing-plan", result
+    assert str(Path("planning/feautre")) in result["error"], result  # in the system's own separators
     assert not (repo / "planning/feautre").exists()
 
 
@@ -166,7 +179,8 @@ def test_evidence_in_the_repository_outside_the_target_is_refused(forge, repo):
 def test_malformed_exhibit_records_are_refused(forge, repo, change):
     path = repo / PLAN / "implementation/code_review/exhibits.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"version": 1, "kind": forge.exhibits.KIND, "exhibits": [{**GOOD, **change}]}))
+    path.write_text(json.dumps({"version": 1, "kind": forge.exhibits.KIND, "exhibits": [{**GOOD, **change}]}),
+                    encoding="utf-8")
     with pytest.raises(ValueError):
         forge.exhibits.load(repo / PLAN)
 
@@ -175,7 +189,8 @@ def test_a_record_written_on_another_system_reads(forge, repo):
     path = repo / PLAN / "implementation/code_review/exhibits.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     folders = [{**GOOD, "id": "E2", "evidence_dir": "D:\\evidence"}, {**GOOD, "id": "E3", "evidence_dir": "/Volumes/x"}]
-    path.write_text(json.dumps({"version": 1, "kind": forge.exhibits.KIND, "exhibits": [GOOD, *folders]}))
+    path.write_text(json.dumps({"version": 1, "kind": forge.exhibits.KIND, "exhibits": [GOOD, *folders]}),
+                    encoding="utf-8")
     assert forge.exhibits.load(repo / PLAN) == [GOOD, *folders]
 
 
@@ -195,10 +210,11 @@ def test_duplicate_exhibits_are_refused(forge, repo):
     path = repo / PLAN / "implementation/code_review/exhibits.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     for second in ({**GOOD, "name": "other.png"}, {**GOOD, "id": "E2"}):
-        path.write_text(json.dumps({"version": 1, "kind": forge.exhibits.KIND, "exhibits": [GOOD, second]}))
+        path.write_text(json.dumps({"version": 1, "kind": forge.exhibits.KIND, "exhibits": [GOOD, second]}),
+                        encoding="utf-8")
         with pytest.raises(ValueError):
             forge.exhibits.load(repo / PLAN)
-    path.write_text(json.dumps({"version": 1, "kind": forge.exhibits.KIND, "exhibits": [GOOD]}))
+    path.write_text(json.dumps({"version": 1, "kind": forge.exhibits.KIND, "exhibits": [GOOD]}), encoding="utf-8")
     assert forge.exhibits.load(repo / PLAN) == [GOOD]
 
 
@@ -211,15 +227,15 @@ def test_the_size_limit_admits_its_own_size(forge, repo, evidence, monkeypatch):
 
 
 def test_secret_refusals_stay_short_name_the_marker_and_find_key_blocks(forge, repo, evidence):
-    (evidence / "run.log").write_text(f"{TOKEN}\n" * 3000)
+    (evidence / "run.log").write_text(f"{TOKEN}\n" * 3000, encoding="utf-8")
     code, result = exhibit(forge, repo, evidence, "run.log", "REQ-001")
     assert code == 1 and result["error_code"] == "exhibit-secret", result
     assert "and 2995 more" in result["error"] and "[REDACTED]" in result["error"] and len(result["error"]) < 300, result
     key = "-----BEGIN PRIVATE KEY-----\n" + "A" * 64 + "\n" + "B" * 64 + "\n-----END PRIVATE KEY-----\n"
-    (evidence / "run.log").write_text(f"Opened the page.\nSaw the key:\n{key}")
+    (evidence / "run.log").write_text(f"Opened the page.\nSaw the key:\n{key}", encoding="utf-8")
     code, result = exhibit(forge, repo, evidence, "run.log", "REQ-001")
     assert code == 1 and "on line 3;" in result["error"] and "AAAAAAAA" not in json.dumps(result), result
-    (evidence / "run.log").write_text("GET /api\nAuthorization: Bearer [REDACTED]\n")
+    (evidence / "run.log").write_text("GET /api\nAuthorization: Bearer [REDACTED]\n", encoding="utf-8")
     assert exhibit(forge, repo, evidence, "run.log", "REQ-001")[0] == 0
 
 
@@ -270,14 +286,14 @@ def test_refusals_record_nothing(forge, repo, evidence, monkeypatch, case, error
         os.mkfifo(evidence / name)
     elif case == "har":
         name = "session.har"
-        (evidence / name).write_text("{}")
+        (evidence / name).write_text("{}", encoding="utf-8")
     elif case == "large":
         monkeypatch.setattr(forge.exhibits, "MAX_BYTES", 16)
     elif case == "requirement":
         requirement = "REQ-999"
     elif case == "secret":
         name = "run.log"
-        (evidence / name).write_text(f"GET /api\n{TOKEN}\n")
+        (evidence / name).write_text(f"GET /api\n{TOKEN}\n", encoding="utf-8")
     elif case == "binary":
         name = "run.log"
         (evidence / name).write_bytes(b"\xff\xfe broken")
@@ -290,7 +306,7 @@ def test_refusals_record_nothing(forge, repo, evidence, monkeypatch, case, error
 
 def test_usertest_skill_records_exhibits_that_verify_nothing():
     path = ROOT / "skills/usertest/SKILL.md"
-    text = " ".join(path.read_text().split())
+    text = " ".join(path.read_text(encoding="utf-8").split())
     assert "Never record it as delivery `acceptance` or as verification evidence" in text
     assert "usertest-exhibit" in text and "verify nothing" in text
     assert "`--req`" in text and "`--commit`" in text  # a test that ran before a fix names its own commit
