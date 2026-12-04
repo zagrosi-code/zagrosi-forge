@@ -36,8 +36,9 @@ NUMBERING = re.compile(r"^(?:adr[-_ ]?\d+|\d+)[ \t]*[.:)-]?[ \t]*", re.IGNORECAS
 RULE_ITEM = re.compile(r"^[-*][ \t]+\*\*(?P<id>[^*\s]+)\*\*[ \t]+(?P<level>must[ \t]+not|must|should[ \t]+not|should)"
                        r"[ \t]*:[ \t]*(?P<text>\S.*)$", re.IGNORECASE)
 LIST_ITEM = re.compile(r"^[-*+][ \t]")
-# A status may link the record that replaced it, whose title can name any state.
-LINK = re.compile(r"!?\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])")
+# A status may link the record that replaced it, whose title can name any state; group 1 is the link's text. No part
+# reaches past another bracket or parenthesis, so a run of unclosed ones never rescans the line.
+LINK = re.compile(r"!?\[([^\[\]\n]*)\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])")
 
 
 class SourceError(ValueError):
@@ -266,13 +267,18 @@ def front_matter(text: str) -> tuple[Any, str, int]:
 
 # Sources ----------------------------------------------------------------------------------------------------------
 
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", text.casefold()))
+
+
 def _standing(relative: str, status: Any) -> tuple[bool, str | None]:
     """Whether a status lets its file govern, with a warning when it does not and is not plainly retired: a missing
     status counts as active, and one naming a retired state never governs. Only the status's own words count, never
-    those of a link in it."""
+    those of a link in it, unless it has no words but links, as a badge has: then their text states it."""
     if status is None or not str(status).strip():
         return True, None
-    words = set(re.findall(r"[a-z]+", LINK.sub(" ", str(status)).casefold()))
+    text = str(status)
+    words = _words(LINK.sub(" ", text)) or _words(" ".join(LINK.findall(text)))
     if words & GOVERNING and not words & RETIRED:
         return True, None
     if words & RETIRED and not words & GOVERNING:

@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import math
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
@@ -520,7 +521,7 @@ def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str, every
                  and not (text := name.decode("utf-8", "replace")).startswith(excluded)
                  and (every_file or _file_class(text))
                  and _IGNORED_SOURCE_DIRECTORIES.isdisjoint(text.split("/")[:-1])
-                 and (max_file_bytes is None or _size(target_dir / text) <= max_file_bytes)]
+                 and (max_file_bytes is None or _size(target_dir / os.fsdecode(name)) <= max_file_bytes)]
     with ExitStack() as stack:
         with _refuse("integrity-git-failed"):
             revealed = stack.enter_context(_diffs.revealed_index(target_dir))
@@ -536,16 +537,28 @@ def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str, every
 def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = (), *, every_file: bool = False,
                     max_file_bytes: int | None = None) -> list[FileChange]:
     """Changes from base, a commit or setup's snapshot tree, to the working tree; untracked files Git does not ignore
-    count as added: those the scan reads, or with `every_file` all of them. Git diffs a file over `max_file_bytes` as
-    binary, so it keeps its path but no lines."""
+    count as added: those the scan reads, or with `every_file` all of them, but none under `excluded`, whose tracked
+    files callers leave out. Git diffs a file over `max_file_bytes` as binary, so it keeps its path but no lines."""
     limit = ("-c", f"core.bigFileThreshold={max_file_bytes}") if max_file_bytes is not None else ()
     # Intent-to-add entries let rename detection pair files moved without `git add`.
     with _scratch_index(target_dir, excluded, "--intent-to-add", every_file=every_file) as env:
         diff = _checked(_git(target_dir, *limit, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=1",
                              "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/",
-                             "--relative", base, "--", env=env), "diff the change")
-    return [change for change in parse_diff(diff.stdout.decode("utf-8", "replace"))
-            if not change.path.startswith(excluded)]
+                             "--submodule=short", "--relative", base, "--", env=env), "diff the change")
+    return parse_diff(diff.stdout.decode("utf-8", "replace"))
+
+
+def outside(change: FileChange, inside: Callable[[str], bool]) -> FileChange | None:
+    """`change` without the paths `inside` holds: None when they hold its file, and a rename across their edge as the
+    side left outside, an added or a deleted file with that side's lines only."""
+    new, old = not inside(change.path), change.old_path is not None and not inside(change.old_path)
+    if change.old_path is None or new == old:
+        return change if new else None
+    if new:
+        return replace(change, status="A", old_path=None,
+                       hunks=[replace(hunk, removed=[], old_side={}) for hunk in change.hunks])
+    return replace(change, path=change.old_path, status="D", old_path=None,
+                   hunks=[replace(hunk, added=[], new_side={}) for hunk in change.hunks])
 
 
 def start_snapshot(planning_dir: Path, target_dir: Path, every_file: bool = False,
@@ -625,7 +638,8 @@ def _flags(planning_dir: Path, target_dir: Path, setup: SetupStart, base: str) -
         hidden = hidden_checks(target_dir, excluded)
     flags.extend(_flag("hidden-index-state", path, None, f"Git skips reading this {flag} file until you run: {command}",
                        identity=flag) for path, flag, command in hidden)
-    return _identify(flags) + scan(collect_changes(target_dir, source, excluded))
+    return _identify(flags) + scan([change for change in collect_changes(target_dir, source, excluded)
+                                    if not change.path.startswith(excluded)])
 
 
 def _report(planning_dir: Path, base: str, flags: list[dict[str, Any]], record: dict[str, Any]) -> dict[str, Any]:
@@ -657,15 +671,17 @@ def _recorded_base(planning_dir: Path, target_dir: Path,
 
 def current_change(planning_dir: Path, target_dir: Path,
                    max_file_bytes: int) -> tuple[str, list[FileChange]] | None:
-    """The scan's base and the change of files of every kind, read from setup's every-file snapshot, a file over
-    `max_file_bytes` without lines; None when no base was ever recorded. Raises IntegrityError when Git cannot read
-    the change."""
+    """The scan's base and the change of files of every kind outside the plan's records, read from setup's every-file
+    snapshot, a file over `max_file_bytes` without lines; None when no base was ever recorded. Raises IntegrityError
+    when Git cannot read the change."""
     if (recorded := _recorded_base(planning_dir, target_dir, every_file=True)) is None:
         return None
     _, setup, base = recorded
     source, _ = _start(target_dir, setup, base)
-    return base, collect_changes(target_dir, source, _excluded(planning_dir, target_dir), every_file=True,
-                                 max_file_bytes=max_file_bytes)
+    excluded = _excluded(planning_dir, target_dir)
+    changes = collect_changes(target_dir, source, excluded, every_file=True, max_file_bytes=max_file_bytes)
+    return base, [kept for change in changes
+                  if (kept := outside(change, lambda path: path.startswith(excluded))) is not None]
 
 
 def postflight_report(planning_dir: Path, target_dir: Path) -> dict[str, Any] | None:

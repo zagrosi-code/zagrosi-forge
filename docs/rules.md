@@ -40,7 +40,8 @@ and none of superseded (or superceded), deprecated, rejected, withdrawn, obsolet
 abandoned, retired, proposed or draft. A status naming one of the latter never
 governs; it warns when it also names one of the former, and so does a status naming
 neither. The text of a Markdown link in a status, such as the title of the ADR that
-replaced it, does not count.
+replaced it, does not count, unless the status is only links, as a badge is; a
+link's address never counts.
 
 A governing ADR is one unscoped `MUST` rule. Its id is `ADR-` and the file name's
 leading digits (`0007-use-postgresql.md` gives `ADR-0007`). ADRs without leading
@@ -101,17 +102,18 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" rules select --planning-dir "{
 
 `--touched` names a file and is repeatable; a folder matches only patterns that
 cover the whole folder, such as `src/**` or `src/jobs/**` for `src/jobs`, with a
-warning, and a path that leaves the target, by name or through a linked folder, is
-refused. With a planning directory, `--stage plan` adds every section's owned files
-and `--stage finish` the change since implement setup: both sides of a rename and
-untracked files Git does not ignore, but not edits or files already there at setup,
-which setup snapshots, the lessons file, the plan's own files when the plan sits at
-the target root, or nested repositories and the commits they record. Once
-`integrity-scan --base` saves another base, as after a rebase, the change runs from
-that commit instead. A file over 256 KiB counts by its path, without lines to quote;
-setup leaves untracked ones out of its snapshot, so one already there counts as added.
-When the change cannot be read, without a recorded base or Git, Finish uses the
-owned files and warns why.
+warning, and a path that leaves the target, by name or through a linked folder, or
+runs through a link that loops, is refused. With a planning directory, `--stage plan`
+adds every section's owned files and `--stage finish` the change since implement
+setup: both sides of a rename, or only the side outside the plan when a file moves
+into or out of it, and untracked files Git does not ignore, but not edits or files
+already there at setup, which setup snapshots, the lessons file, the plan's own
+files when the plan sits at the target root, or nested repositories and the commits
+they record. Once `integrity-scan --base` saves another base, as after a rebase, the
+change runs from that commit instead. A file over 256 KiB counts by its path,
+without lines to quote; setup leaves untracked ones out of its snapshot, so one
+already there counts as added. When the change cannot be read, without a recorded
+base or Git, Finish uses the owned files and warns why.
 
 A rule with a root or paths covers a touched file under its root that one of its
 paths matches and no `!` path does. Roots and excludes are hard limits. Its depth is

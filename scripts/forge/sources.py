@@ -140,7 +140,7 @@ TEST_MANIFEST = {
     "test_review_map.py": "3ad73ca47ab9b0dd11aa43dbfbd3862912f6569b8c91959761d4e4f7ca9b23ba",
     "test_review_packet.py": "ca6417690a415526f512a566915829ab67b919b092b249a1540e62be3dda1483",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
-    "test_rules.py": "29d5ae583f0d08f746469767d6c0582350546d28bfc49dbe1b17b20d1f050636",
+    "test_rules.py": "2d41db36ae6c4fe03fe946ff57abaf234cca03ea046027c4bd93cfd52c2f2606",
     "test_runtime_binding.py": "833ff518ccb72a12c6d18dd9b2f9c22f192e95a9110f741edc1f03b33f9b558f",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
     "test_runtime_loading.py": "53d1f1f6cdb337940edc868015ff13eefd1fb0a65633bae9761f7b073404f05c",
@@ -189,7 +189,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "7092e8d7388bcbf2570d7c56d87ad09c3546b7e53972d3f9a4d28494cd5d672c",
     "test_workflow_sequences.py": "47e7edfd4b22ec21f967eac961f124e9f827ae835ef7ea7676f5dd341cf76b08",
-    "test_zagrosi_skills.py": "3b296cce4aad0cf08ecc27f47fe016e9968ad549cd3853bf72878db9516f28ab"
+    "test_zagrosi_skills.py": "7b36a88b946ed105425036ecef1957ffaa4749a9a8d6d3e520bd217f8311ec2c"
 }
 # END TEST MANIFEST
 

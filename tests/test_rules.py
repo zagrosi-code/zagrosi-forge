@@ -209,6 +209,16 @@ def test_superseded_adrs_never_govern_through_the_link_to_their_successor(forge,
     assert [rule["id"] for rule in rules] == ["ADR-0006"] and warnings == [], (summary(rules), warnings)
 
 
+def test_link_only_statuses_state_themselves_in_the_link_text(forge, tmp_path):
+    # A status that is only a link or a badge names its state in the link's text, never in its address.
+    write(tmp_path, "docs/adr/0001-pages.md", NYGARD.replace("Accepted", "[Accepted](https://example.com/superseded)"))
+    write(tmp_path, "docs/adr/0002-badge.md", NYGARD.replace(
+        "Accepted", "![Accepted](https://img.shields.io/badge/status-accepted-green)"))
+    write(tmp_path, "docs/adr/0003-old.md", NYGARD.replace("Accepted", "[Superseded](0004-new.md)"))
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["ADR-0001", "ADR-0002"] and warnings == [], (summary(rules), warnings)
+
+
 def test_adrs_without_a_title_or_decision_use_the_file_name_and_body(forge, tmp_path):
     write(tmp_path, "docs/adr/0008-cache-tokens.md", "Status: accepted\n\nCache tokens for an hour.\n")
     [rule], _ = forge.rule_sources.load(tmp_path)
@@ -311,6 +321,15 @@ def test_long_lines_never_stall_reading(forge, tmp_path):
     forge.lessons.check(tmp_path)
     rules, _ = forge.rule_sources.load(tmp_path)
     assert [rule["id"] for rule in rules] == [None, "ADR-0001"] and time.monotonic() - start < 5
+
+
+def test_unclosed_links_in_a_status_never_stall_reading(forge, tmp_path):
+    # Anyone who can edit an ADR writes its status, so unclosed brackets and link targets must still read at once.
+    write(tmp_path, "docs/adr/0001-brackets.md", NYGARD.replace("Accepted", "Accepted " + "[" * 200_000))
+    write(tmp_path, "docs/adr/0002-targets.md", NYGARD.replace("Accepted", "Accepted " + "[a](" * 50_000))
+    start = time.monotonic()
+    rules, _ = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["ADR-0001", "ADR-0002"] and time.monotonic() - start < 2
 
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions and a non-root user")
@@ -490,6 +509,10 @@ def test_touched_paths_never_leave_the_target_through_a_linked_folder(forge, cap
         pytest.skip("This system cannot create symbolic links.")
     code, payload = select(forge, capsys, target, "--touched", "loop/x.md")
     assert code == 1 and payload["error_code"] == "rules-path-outside", payload
+    # Python 3.13 and later leave a looping link unresolved where earlier versions raise; both refuse it.
+    code, payload = invoke(forge, capsys, "rules", "check", "--planning-dir", str(make_plan(tmp_path / "plan")),
+                           "--target-dir", str(target), "--stage", "plan", "--verdicts", str(target / "loop/v.json"))
+    assert code == 1 and payload["error_code"] == "rules-bad-verdicts", payload
     for value in ("linked/secret.md", str(target / "linked/secret.md")):
         code, payload = select(forge, capsys, target, "--touched", value)
         assert code == 1 and payload["error_code"] == "rules-path-outside", (value, payload)
@@ -550,8 +573,11 @@ def test_finish_selection_reads_the_change_or_falls_back_to_owned_files(forge, c
     assert code == 0 and payload["touched"] == ["src/labels.py", "tests/test_labels.py"] and payload["warnings"] == []
 
 
-def test_finish_change_leaves_out_nested_repository_commits(forge, capsys, tmp_path):
+@pytest.mark.parametrize("submodule_format", [None, "diff", "log"])
+def test_finish_change_leaves_out_nested_repository_commits(forge, capsys, tmp_path, submodule_format):
     target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    if submodule_format:  # a user setting that prints a nested repository's own files or log in its place
+        git(target, "config", "diff.submodule", submodule_format)
     labels_target(target / "vendor/tool")
     git(target, "add", "vendor/tool")  # the outer repository records only the nested one's commit
     git(target, "commit", "-qm", "vendor")
@@ -606,6 +632,21 @@ def test_setup_snapshot_leaves_out_untracked_files_over_the_source_cap(forge, ca
     # Read by its path only, it counts as added, like one the work wrote.
     code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "finish")
     assert code == 0 and payload["touched"] == ["data/big.bin"], payload
+
+
+def test_setup_snapshot_keeps_untracked_files_named_in_another_encoding(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    write(target, "notes/todo.md", "# Written before the work\n")
+    try:  # Linux takes any bytes in a name; macOS and Windows refuse ones that are not UTF-8.
+        write(target, os.fsdecode(b"notes/caf\xe9.md"), "# Written before the work\n")
+    except OSError as error:
+        pytest.skip(f"This filesystem refuses names that are not UTF-8: {error}")
+    setup(forge, capsys, planning, target)
+    config = json.loads((planning / "implementation/zagrosi_implement_config.json").read_text())
+    listed = git(target, "ls-tree", "-r", "-z", "--name-only", config[forge.integrity.CHANGE_TREE]).stdout.split(b"\0")
+    assert b"notes/caf\xe9.md" in listed, listed
+    code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 0 and payload["touched"] == [], payload
 
 
 def test_finish_change_reads_files_over_the_source_cap_as_paths_only(forge, capsys, tmp_path):
@@ -809,6 +850,23 @@ def test_root_plans_keep_verdicts_and_plan_files_out_of_the_change(forge, capsys
         "labels-pure: the quote is not within one line of an added or removed line of the change"], payload
     code, payload = select(forge, capsys, target, "--planning-dir", str(target), "--stage", "finish")
     assert code == 0 and payload["touched"] == ["src/labels.py"], payload
+
+
+def test_renames_across_the_plan_edge_count_the_side_outside_it(forge, capsys, tmp_path):
+    # Git pairs a file moved into or out of a plan kept inside the target; the side outside the plan is the change.
+    target = labels_target(tmp_path / "repo")
+    planning = make_plan(target / "plan")
+    write(planning, "notes.md", "# Notes\n\nKeep the guide short.\n")
+    write(target, "docs/guide.md", "# Guide\n\nRead the labels module first.\n")
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "plan and guide")
+    write(target, ".nicodeen/lessons.md", lesson("Docs stay short", "docs-short", "docs/**"))
+    setup(forge, capsys, planning, target)
+    git(target, "mv", "plan/notes.md", "docs/notes.md")
+    git(target, "mv", "docs/guide.md", "plan/guide.md")
+    code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 0 and payload["touched"] == ["docs/guide.md", "docs/notes.md"], payload
+    assert [rule["id"] for rule in payload["rules"]] == ["docs-short"], payload
 
 
 def test_check_orders_statuses_caps_rules_and_holds_rulings_to_the_decision_log_check(forge, capsys, tmp_path):

@@ -707,7 +707,8 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
                  "then run the rules check again"):
         assert rule in learn, rule
     standard = " ".join((ROOT / "skills/implement/references/engineering.md").read_text().split())
-    assert "and each `rules select` MUST or MUST NOT rule, as evidence" in standard
+    # Every rule selected for the files a build changes binds there, SHOULD rules too, each at its own level.
+    assert "and each `rules select` rule for changed files at its level, as evidence" in standard
     # Only a change to existing behavior needs compatibility checks; a new feature does not.
     assert "A refactor or change to existing behavior needs [compatibility checks](compatibility.md)" in standard
     reviewer = " ".join((ROOT / "agents/reviewer.md").read_text().split())
@@ -715,6 +716,12 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
                  "cannot be read", "with the conflict, also reported as a finding",
                  "Report rules you could not check as not checked, apart from conforming ones."):
         assert rule in reviewer, rule
+
+
+def test_finish_reports_the_final_postflight_warnings() -> None:
+    # A passing gate can still warn, as when a blocking rule verdict drops without the user's ruling.
+    implement = " ".join((ROOT / "skills/implement/SKILL.md").read_text(encoding="utf-8").split())
+    assert "Require success; report changes, verification, `usage` lines, `warnings`, residual risks" in implement
 
 
 def test_lean_route_cites_selected_rules_before_the_plan_postflight() -> None:

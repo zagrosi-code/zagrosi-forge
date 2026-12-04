@@ -198,11 +198,16 @@ def _limit(value: str) -> int:
     return int(text)
 
 
-def _resolved(path: Path, value: str) -> Path:
+def _resolved(path: Path, value: str, code: str = "rules-path-outside") -> Path:
+    """`path` with its links followed, refused under `code` when one loops."""
     try:
-        return path.resolve()
-    except (OSError, RuntimeError) as exc:  # a link that loops
-        raise RuleError("rules-path-outside", f"{value} cannot be resolved: {exc}") from exc
+        resolved = path.resolve()
+        looped = any(part.is_symlink() for part in (resolved, *resolved.parents))
+    except (OSError, RuntimeError) as exc:  # a link that loops, before Python 3.13
+        raise RuleError(code, f"{value} cannot be resolved: {exc}") from exc
+    if looped:  # Python 3.13 and later leave a looping link unresolved instead
+        raise RuleError(code, f"{value} cannot be resolved: a link in it loops.")
+    return resolved
 
 
 def _inside(target_dir: Path, value: str) -> str:
@@ -269,19 +274,20 @@ def scope(planning_dir: Path | None, target_dir: Path, stage: str | None, text: 
         result.context = f"{text}\n{_titles(result.sections)}"
         change = _change(planning_dir, target_dir) if stage == "finish" else None
         if isinstance(change, tuple):
+            from .integrity import outside
             from .mutable_inputs import covered, plan_scope
 
             root = target_dir.resolve()
             plan = plan_scope(planning_dir.resolve(), root)
 
-            def counted(path: str | None) -> bool:
+            def uncounted(path: str) -> bool:
                 # Learn may write the lessons file after the check, as receipts allow, and a plan at the target root
                 # keeps its own files beside the code; neither is part of the change.
-                return path is None or (path not in _lessons.PATHS and not covered(root / path, plan))
+                return path in _lessons.PATHS or covered(root / path, plan)
 
             # A nested repository's commit has no line of its own to quote.
-            result.base, result.changes = change[0], [item for item in change[1] if not item.gitlink
-                                                      and counted(item.path) and counted(item.old_path)]
+            result.base, result.changes = change[0], [kept for item in change[1] if not item.gitlink
+                                                      and (kept := outside(item, uncounted)) is not None]
             found.update(path for item in result.changes for path in (item.path, item.old_path) if path)
         else:
             found.update(_owned(result.sections))
@@ -364,7 +370,7 @@ def _read_verdicts(value: str, target_dir: Path, planning_dir: Path) -> list[dic
     from .integrity import _excluded
 
     path = Path(value).expanduser().absolute()
-    located, root = path.resolve(), target_dir.resolve()
+    located, root = _resolved(path, value, "rules-bad-verdicts"), target_dir.resolve()
     if located == (planning_dir / RECORD).resolve():
         raise RuleError("rules-bad-verdicts", f"{value} is the record the check writes; save the verdicts as "
                                               f"{VERDICTS_PATH.name} beside it.")
