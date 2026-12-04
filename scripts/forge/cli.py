@@ -802,11 +802,13 @@ def build_parser() -> argparse.ArgumentParser:
     add_debug_commands(sub)
     add_utility_commands(sub)
     from .hooks import add_commands as add_hook_commands
+    from .rules import add_commands as add_rule_commands
     from .section_groups import add_commands as add_section_groups
     add_delivery_commands(sub, invoke_command)
     add_team_commands(sub, invoke_command)
     add_section_groups(sub, invoke_command)
     add_hook_commands(sub, invoke_command)
+    add_rule_commands(sub, invoke_command)
     return parser
 
 

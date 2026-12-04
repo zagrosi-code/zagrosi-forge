@@ -294,7 +294,7 @@ def implement_postflight_report(
 def _implement_postflight_report(
     planning_dir: Path, args: argparse.Namespace, *, candidate_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    from . import integrity, lessons, mutable_inputs, verification
+    from . import integrity, lessons, mutable_inputs, rules, verification
 
     mode = _gates.effective_flight_mode(args)
     if mode == "off":
@@ -360,6 +360,7 @@ def _implement_postflight_report(
         jobs.append(("report", ["report", "--planning-dir", str(planning_dir), "--depth", depth, "--profile", profile], False))
     gates = [*_run_plan_gates(planning_dir, plan_args, jobs), *progress_gates]
     integration = None
+    skipped: list[str] = []
     if final and final_state_gates:
         integration = verification.integration_report(planning_dir, target_dir)
         gates.append(_gates.direct_gate("integration-verification", integration["success"], integration))
@@ -386,6 +387,11 @@ def _implement_postflight_report(
                                        differential.gate(planning_dir, target_dir)) if gate)
         if (lessons_report := lessons.check(target_dir)) is not None:
             gates.append(_gates.direct_gate("lessons", lessons_report["success"], lessons_report))
+        rules_report = rules.gate_report(planning_dir, target_dir)
+        gates.append(_gates.direct_gate("rules", rules_report["success"], rules_report))
+        # A passing gate keeps only its state, so these gates' warnings, such as a skipped source or a lesson
+        # waiting for the next run, are reported beside them.
+        skipped = [*(lessons_report or {}).get("warnings", []), *rules_report.get("warnings", [])]
     if final and recording_status["pending_sections"]:
         gates.append(_gates.direct_gate("pending-completion", False, {
             "pending_sections": recording_status["pending_sections"],
@@ -408,7 +414,8 @@ def _implement_postflight_report(
         mode=mode,
         gates=gates,
         extras={"planning_dir": str(planning_dir), "target_dir": str(target_dir), **recording_status,
-                "integration_verification": integration},
+                "integration_verification": integration,
+                **({"warnings": list(dict.fromkeys(skipped))} if skipped else {})},
     )
 
 

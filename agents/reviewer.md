@@ -37,6 +37,12 @@ If an input is missing, review what you can and name the gap under Limits.
   error reports that hide the real cause.
 - Security and integrity: validation, authorization, path and command handling,
   secrets and rollback.
+- Rules: given selected rules, exactly one verdict per MUST or MUST NOT rule:
+  `followed` with the added or removed line that shows it, or a touched file's
+  current line when the change cannot be read; `not_applicable` with the
+  reason; or `conflicting` or `requires_decision` with the conflict, also
+  reported as a finding. Report rules you could not check as not checked, apart
+  from conforming ones.
 - Tests: whether each assertion fails for a plausible wrong implementation, and
   which changed behavior no test exercises. For each integrity-scan flag you
   are given, rule whether the request needs that loosening; if not, report it.
@@ -83,6 +89,8 @@ unsupported and is never fixed unless a fresh check confirms it.
 Then:
 
 - Reviewed: the contract, files and callers you read.
+- Rules: when given selected rules, each MUST or MUST NOT rule's id and verdict
+  with its quote or reason, then the rules you could not check.
 - Limits: what you could not verify, including anything you needed but did not
   receive. Each finding stays a prediction until the writer reproduces it.
 

@@ -96,10 +96,7 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
                 )
             )
 
-    # Decision logs cite requirements, so an ID that only the source spec's logs name is unknown.
-    logged = _decisions.logged_only_requirements(_storage.read_text(spec_path)) if spec_path else set()
-    records = _decision_records(planning_dir, _artifacts.configured_source_spec(planning_dir), spec_path, plan_path)
-    findings.extend(_decisions.decision_findings(records, set(spec_ids) - logged if spec_ids else None))
+    findings.extend(_decisions.decision_findings(decision_records(planning_dir), decision_requirement_ids(planning_dir)))
 
     if not tdd_path:
         tdd_words = 0
@@ -168,8 +165,20 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
     }
 
 
-def _decision_records(planning_dir: Path, *paths: Path | None) -> list[tuple[Path, str]]:
-    """Each record that may own decisions, once: the given specs and plan, then the sections."""
+def decision_requirement_ids(planning_dir: Path) -> set[str] | None:
+    """The requirement IDs a decision-log row may link, or None when the contract declares none. Decision logs cite
+    requirements, so an ID that only the source spec's logs name is unknown."""
+    spec_path = _artifacts.requirement_source_spec(planning_dir)
+    spec_ids = _contract.requirements(planning_dir)[0] if spec_path else []
+    if not spec_ids:
+        return None
+    return set(spec_ids) - _decisions.logged_only_requirements(_storage.read_text(spec_path))
+
+
+def decision_records(planning_dir: Path) -> list[tuple[Path, str]]:
+    """Each record that may own decisions, once: the source and requirement specs and the plan, then the sections."""
+    paths = (_artifacts.configured_source_spec(planning_dir), _artifacts.requirement_source_spec(planning_dir),
+             _artifacts.implementation_plan_path(planning_dir))
     sections = (planning_dir / "sections" / f"{name}.md" for name in _sections.check_section_progress(planning_dir).get("sections", []))
     records = {path.resolve(): path for path in (*paths, *sections) if path and path.is_file()}
     return [(path, _storage.read_text(path)) for path in records.values()]

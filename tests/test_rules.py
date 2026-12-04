@@ -1,0 +1,1115 @@
+"""Path-scoped rules: lesson rule fields, the ADR and `.actual/rules` sources read beside them, `rules select`,
+`rules check` and the final postflight's `rules` gate."""
+
+from __future__ import annotations
+
+import codecs
+import json
+import os
+import socket
+import subprocess
+import time
+
+import pytest
+
+from forge_test_helpers import load_zagrosi_module
+from test_compact_plan import SECTION, make_plan
+
+TITLE = "Retry jobs must be idempotent"
+WHEN = ("applies_when: changing jobs/ or the retry queue\n"
+        "retire_when: the queue deduplicates deliveries itself\n")
+PLAIN = "## Pin the clock in tests\napplies_when: a test reads the time\nretire_when: the suite freezes time\n"
+RULE = f"## {TITLE}\nid: retry-idempotent\nlevel: must not\npaths: jobs/**, !jobs/legacy/**\n{WHEN}"
+NYGARD = ("# 1. Record architecture decisions\n\nDate: 2026-01-02\n\n## Status\n\nAccepted\n\n## Context\n\n"
+          "We need records.\n\n## Decision\n\nWe will keep decision records.\n\n## Consequences\n\nNone.\n")
+MADR2 = ("# Use PostgreSQL for persistence\n\n* Status: accepted\n* Deciders: the team\n\n"
+         "## Context and Problem Statement\n\nWhich database?\n\n## Decision Outcome\n\n"
+         "Chosen option: \"PostgreSQL\", because it is proven.\n")
+MADR3 = "---\nstatus: STATUS\ndate: 2026-01-03\n---\n# Queue jobs through the outbox\n\n## Decision Outcome\n\nOutbox.\n"
+RULE_FILE = ("---\nmetadata:\n  scope:\n    root: services/billing  # the service\n    paths:\n      - 'src/**'\n"
+             "      - '!src/legacy/**'\n  actual:\n    status: active\n---\n# Billing\n\n### Rules\n\n"
+             "- **R-BIL-001** MUST: Charge through the ledger\n  service only.\n"
+             "- **R-BIL-002** should not: Log card numbers.\n- a stray note\n\n### Notes\n\n"
+             "- **R-BIL-003** MUST: Not a rule outside the Rules list.\n")
+
+
+@pytest.fixture(scope="module")
+def forge():
+    return load_zagrosi_module()
+
+
+def write(root, relative, content):
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content if isinstance(content, bytes) else content.encode())
+    return path
+
+
+def summary(rules):
+    return [(rule["id"], rule["level"], rule["source"], rule["line"], rule["root"], rule["paths"]) for rule in rules]
+
+
+# Lesson fields ------------------------------------------------------------------------------------------------------
+
+def test_lesson_rule_fields_keep_todays_report(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", PLAIN + RULE)
+    assert forge.lessons.check(tmp_path) == {"path": ".nicodeen/lessons.md", "entries": 2,
+                                             "bytes": len((PLAIN + RULE).encode()), "problems": [], "success": True}
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert warnings == []
+    assert summary(rules) == [(None, None, ".nicodeen/lessons.md", 1, None, []),
+                              ("retry-idempotent", "MUST NOT", ".nicodeen/lessons.md", 4, "",
+                               ["jobs/**", "!jobs/legacy/**"])]
+    assert rules[1]["title"] == TITLE
+
+
+@pytest.mark.parametrize(("fields", "named"), [
+    ("id: a\nid: b\n", "id"), ("id:\n", "id"), ("id: -bad\n", "id"), (f"id: {'x' * 65}\n", "id"),
+    ("id: x\nlevel: may\n", "level"), ("level: must\n", "level"), ("id: x\nlevel:\n", "level"),
+    ("id: x\npaths: /abs/**\n", "paths"), ("id: x\npaths: C:/repo/**\n", "paths"), ("id: x\npaths: ~/repo\n", "paths"),
+    ("id: x\npaths: src\\jobs\n", "paths"), ("id: x\npaths: src//jobs\n", "paths"),
+    ("id: x\npaths: src/../jobs\n", "paths"), ("id: x\npaths: ./src\n", "paths"), ("id: x\npaths: src, !\n", "paths"),
+    ("superseded_by:\n", "superseded_by"),
+])
+def test_each_malformed_field_is_one_problem_and_skips_the_rule(forge, tmp_path, fields, named):
+    write(tmp_path, ".nicodeen/lessons.md", f"## {TITLE}\n{fields}{WHEN}")
+    report = forge.lessons.check(tmp_path)
+    assert not report["success"] and len(report["problems"]) == 1, report
+    assert report["problems"][0].startswith(f"Lesson '{TITLE}' ") and named in report["problems"][0], report
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert rules == [] and len(warnings) == 1 and ".nicodeen/lessons.md" in warnings[0], warnings
+
+
+def test_shared_ids_fail_and_late_fields_only_warn(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", RULE + RULE.replace(TITLE, "Retry once"))
+    assert forge.lessons.check(tmp_path)["problems"] == [
+        "Lesson 'Retry once' repeats the id 'retry-idempotent' of lesson 'Retry jobs must be idempotent'."]
+
+    write(tmp_path, ".nicodeen/lessons.md", PLAIN + "\nlevel: must\n")
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and len(report["warnings"]) == 1 and "level" in report["warnings"][0], report
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [(None, None, ".nicodeen/lessons.md", 1, None, [])] and warnings == report["warnings"]
+
+
+def test_rule_fields_written_another_way_only_warn(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", f"## {TITLE}\nID: retry\n  level: must\n{WHEN}")
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and report["warnings"] == [
+        f"Lesson '{TITLE}' has ID: on line 2, which does not count; write id: in lowercase at the start of the line.",
+        f"Lesson '{TITLE}' has level: on line 3, which does not count; write level: in lowercase at the start of the "
+        "line."]
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [(None, None, ".nicodeen/lessons.md", 1, None, [])] and warnings == report["warnings"]
+
+
+def test_ids_of_64_characters_are_accepted(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", f"## {TITLE}\nid: {'x' * 64}\nlevel: Should\n{WHEN}")
+    assert forge.lessons.check(tmp_path)["success"]
+    assert summary(forge.rule_sources.load(tmp_path)[0]) == [("x" * 64, "SHOULD", ".nicodeen/lessons.md", 1, None, [])]
+
+
+@pytest.mark.parametrize(("content", "warning"), [
+    (RULE.encode() + b"\xff\n", ".nicodeen/lessons.md is skipped: .nicodeen/lessons.md is not UTF-8 text."),
+    ((RULE + "x" * (256 * 1024)).encode(), ".nicodeen/lessons.md is skipped: it is over 256 KiB."),
+])
+def test_unusable_lessons_files_are_skipped_with_a_warning(forge, tmp_path, content, warning):
+    write(tmp_path, ".nicodeen/lessons.md", content)
+    assert not forge.lessons.check(tmp_path)["success"]
+    assert forge.rule_sources.load(tmp_path) == ([], [warning])
+
+
+def test_superseded_lessons_stop_governing(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", RULE.replace("id: ", "superseded_by: ADR-0009\nid: ") + PLAIN)
+    assert forge.lessons.check(tmp_path)["success"]
+    assert summary(forge.rule_sources.load(tmp_path)[0]) == [(None, None, ".nicodeen/lessons.md", 8, None, [])]
+
+
+@pytest.mark.parametrize(("pattern", "matches", "misses"), [
+    ("src/**", ["src/a.py", "src/jobs/b.py"], ["src", "lib/src/a.py"]),
+    ("**/test_*.py", ["test_a.py", "a/b/test_c.py"], ["a/test_c.txt", "a/Test_c.py"]),
+    ("src/*.py", ["src/a.py"], ["src/jobs/a.py"]),
+    ("jobs", ["jobs", "jobs/a/b.py"], ["jobsx", "a/jobs"]),
+    ("a/**/b", ["a/b", "a/x/y/b"], ["a/b/c"]),
+    ("src/?.py", ["src/a.py"], ["src/ab.py", "src//.py"]),
+    ("**", ["a", "a/b"], []),
+    ("src/**/*.py", ["src/a.py", "src/x/y/a.py"], ["src/a.txt", "lib/a.py"]),
+    ("a/[x]/*", ["a/[x]/b"], ["a/x/b"]),
+])
+def test_globs_stay_within_segments_and_literals_cover_subtrees(forge, pattern, matches, misses):
+    assert all(forge.rule_sources.glob_match(pattern, path) for path in matches)
+    assert not any(forge.rule_sources.glob_match(pattern, path) for path in misses)
+
+
+def test_globs_never_backtrack_exponentially(forge):
+    # Anyone who can edit a rule source writes these patterns, so a hostile one must still answer at once.
+    start = time.monotonic()
+    assert not forge.rule_sources.glob_match("a/" + "*" * 30 + "z", "a/" + "b" * 40)
+    assert not forge.rule_sources.glob_match("*a" * 30 + "b", "a" * 60)
+    assert not forge.rule_sources.glob_match("**/*/" * 12 + "z", "/".join(["d"] * 40))
+    assert time.monotonic() - start < 2
+
+
+# ADRs and rule files ------------------------------------------------------------------------------------------------
+
+def test_adr_layouts_govern_only_when_accepted_active_or_without_status(forge, tmp_path):
+    write(tmp_path, "docs/adr/0001-record-architecture-decisions.md", NYGARD)
+    write(tmp_path, "docs/adr/0002-old.md", NYGARD.replace("Accepted", "Superseded by [3](0003-new.md)"))
+    write(tmp_path, "docs/adr/0003-review.md", NYGARD.replace("Accepted", "Under review"))
+    write(tmp_path, "docs/adr/0004-no-status.md", "# 4. Pin tool versions\n\nWe pin them.\n")
+    write(tmp_path, "docs/adr/README.md", "# Decisions\n")
+    write(tmp_path, "docs/adr/index.md", "# Index\n")
+    write(tmp_path, "docs/adr/adr-template.md", "# Title\n")
+    write(tmp_path, "docs/adr/nested/0009-deeper.md", NYGARD)
+    write(tmp_path, "doc/adr/0005-outbox.md", MADR3.replace("STATUS", "accepted"))
+    write(tmp_path, "doc/adr/0006-draft.md", MADR3.replace("STATUS", "proposed"))
+    write(tmp_path, "docs/decisions/0007-use-postgresql.md", MADR2)
+    write(tmp_path, "docs/decisions/use-ruff.md", MADR2.replace("accepted", "Approved"))
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [("ADR-0001", "MUST", "docs/adr/0001-record-architecture-decisions.md", 1, None, []),
+                              ("ADR-0004", "MUST", "docs/adr/0004-no-status.md", 1, None, []),
+                              ("ADR-0005", "MUST", "doc/adr/0005-outbox.md", 5, None, []),
+                              ("ADR-0007", "MUST", "docs/decisions/0007-use-postgresql.md", 1, None, []),
+                              ("ADR-use-ruff", "MUST", "docs/decisions/use-ruff.md", 1, None, [])]
+    assert warnings == ["docs/adr/0003-review.md has status 'Under review', neither accepted nor active; "
+                        "it does not govern."]
+    assert [rule["title"] for rule in rules[:2]] == ["Record architecture decisions", "Pin tool versions"]
+    assert rules[0]["text"] == "Record architecture decisions: We will keep decision records."
+    assert rules[3]["text"] == 'Use PostgreSQL for persistence: Chosen option: "PostgreSQL", because it is proven.'
+
+
+def test_adr_text_is_capped_near_500_characters(forge, tmp_path):
+    write(tmp_path, "docs/adr/0001-long.md", NYGARD.replace("We will keep decision records.", "word " * 400))
+    rule = forge.rule_sources.load(tmp_path)[0][0]
+    decision = rule["text"].removeprefix("Record architecture decisions: ")
+    assert decision.endswith("…") and 490 <= len(decision) <= 501 and rule["source"] == "docs/adr/0001-long.md"
+
+
+def test_adr_statuses_naming_both_kinds_warn_and_the_first_status_found_counts(forge, tmp_path):
+    write(tmp_path, "docs/adr/0001-mixed.md", NYGARD.replace("Accepted", "Proposed, then Accepted"))
+    write(tmp_path, "docs/adr/0002-front.md", MADR3.replace("status: STATUS", "Status: superseded"))
+    write(tmp_path, "docs/adr/0003-bold.md", MADR2.replace("* Status: accepted", "**Status:** Accepted"))
+    write(tmp_path, "docs/adr/0004-header-first.md", "---\nstatus: rejected\n---\n# X\n\nStatus: accepted\n")
+    write(tmp_path, "docs/adr/0005-line-first.md", "# Y\n\nStatus: deprecated\n\n## Status\n\nAccepted\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["ADR-0003"]
+    assert warnings == ["docs/adr/0001-mixed.md has status 'Proposed, then Accepted', which names a retired state "
+                        "beside an accepted one; it does not govern."]
+
+
+def test_superseded_adrs_never_govern_through_the_link_to_their_successor(forge, tmp_path):
+    # adr-tools spells it "Superceded" and links the successor, whose title may name a governing state.
+    write(tmp_path, "doc/adr/0002-run-replication.md", NYGARD.replace(
+        "Accepted", "Superceded by [3. Run active-active replication](0003-run-active-active-replication.md)"))
+    write(tmp_path, "doc/adr/0004-queue.md", MADR3.replace(
+        "STATUS", "superseded by [ADR-0005 Adopted outbox](0005-adopted-outbox.md)"))
+    write(tmp_path, "doc/adr/0006-backups.md", NYGARD.replace(
+        "Accepted", "Accepted, amended by [7. Drop old backups](0007-drop-old-backups.md)"))
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["ADR-0006"] and warnings == [], (summary(rules), warnings)
+
+
+def test_adrs_without_a_title_or_decision_use_the_file_name_and_body(forge, tmp_path):
+    write(tmp_path, "docs/adr/0008-cache-tokens.md", "Status: accepted\n\nCache tokens for an hour.\n")
+    [rule], _ = forge.rule_sources.load(tmp_path)
+    assert (rule["title"], rule["line"]) == ("cache tokens", 1)
+    assert rule["text"] == "cache tokens: Status: accepted Cache tokens for an hour."
+
+
+def test_adrs_sharing_a_number_take_their_names_as_ids(forge, tmp_path):
+    for name in ("0002-only.md", "20240115-use-postgres.md", "20240115-use-redis.md", "2024-02-01-pin tools é.md",
+                 "2024-03-09-use-ruff.md"):
+        write(tmp_path, f"docs/adr/{name}", MADR2)
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["ADR-0002", "ADR-2024-02-01-pin-tools", "ADR-2024-03-09-use-ruff",
+                                              "ADR-20240115-use-postgres", "ADR-20240115-use-redis"]
+    assert warnings == [] and all(forge.rule_sources.ID.fullmatch(rule["id"]) for rule in rules)
+
+
+def test_byte_order_marks_and_crlf_endings_read_alike(forge, tmp_path):
+    for root, encode in ((tmp_path / "lf", str.encode),
+                         (tmp_path / "crlf", lambda text: codecs.BOM_UTF8 + text.replace("\n", "\r\n").encode())):
+        write(root, "docs/adr/0001-x.md", encode(NYGARD))
+        write(root, ".actual/rules/b.md", encode(RULE_FILE))
+    assert forge.rule_sources.load(tmp_path / "crlf") == forge.rule_sources.load(tmp_path / "lf")
+
+
+def test_rule_files_keep_ids_levels_root_and_paths(forge, tmp_path):
+    write(tmp_path, ".actual/rules/billing.md", RULE_FILE)
+    write(tmp_path, ".actual/rules/draft.md", RULE_FILE.replace("status: active", "status: draft"))
+    write(tmp_path, ".actual/rules/plain.md", "### Rules\n- **R-ALL-001** MUST NOT: Commit secrets.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [("R-BIL-001", "MUST", ".actual/rules/billing.md", 15, "services/billing",
+                               ["src/**", "!src/legacy/**"]),
+                              ("R-BIL-002", "SHOULD NOT", ".actual/rules/billing.md", 17, "services/billing",
+                               ["src/**", "!src/legacy/**"]),
+                              ("R-ALL-001", "MUST NOT", ".actual/rules/plain.md", 2, "", [])]
+    assert rules[0]["text"] == "Charge through the ledger service only."
+    assert warnings == [".actual/rules/billing.md line 18 is not a `- **ID** LEVEL: statement` rule; it is skipped."]
+
+
+@pytest.mark.parametrize(("relative", "content", "reason"), [
+    (".actual/rules/bytes.md", b"### Rules\n- **R-1** MUST: \xff\n", "is not UTF-8 text"),
+    (".actual/rules/big.md", "### Rules\n" + "x" * (256 * 1024), "is over 256 KiB"),
+    (".actual/rules/flow.md", "---\nmetadata: {scope: x}\n---\n", "header subset"),
+    (".actual/rules/root.md", "---\nmetadata:\n  scope:\n    root: ../outside\n---\n", "metadata.scope.root"),
+    (".actual/rules/paths.md", "---\nmetadata:\n  scope:\n    paths: [/abs]\n---\n", "is absolute"),
+    ("docs/adr/0001-open.md", "---\nstatus: accepted\n# never closed\n", "never closes"),
+    (".actual/rules/tab.md", "---\nmetadata:\n\tscope: x\n---\n", "with a tab"),
+    (".actual/rules/twice.md", "---\nmetadata: 1\nmetadata: 2\n---\n", "repeats the key metadata"),
+    (".actual/rules/indent.md", "---\nmetadata:\n    scope:\n  actual:\n---\n", "inconsistent indentation"),
+    (".actual/rules/list.md", "---\nmetadata:\n  - scope: x\n---\n", "puts a mapping in a list"),
+    (".actual/rules/quote.md", "---\nmetadata: 'open\n---\n", "unterminated quoted value"),
+    (".actual/rules/nest.md", "---\nmetadata: [a, [b]]\n---\n", "nests a flow collection"),
+    (".actual/rules/deep.md", "---\nmetadata:\n" + "".join(f"{'  ' * (depth + 1)}k{depth}:\n" for depth in range(40))
+     + "---\n", "nests deeper than 32 levels"),
+])
+def test_unreadable_sources_are_skipped_with_a_warning(forge, tmp_path, relative, content, reason):
+    write(tmp_path, relative, content)
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert rules == [] and len(warnings) == 1 and warnings[0].startswith(f"{relative} is skipped: it ") and \
+        reason in warnings[0], warnings
+
+
+@pytest.mark.parametrize("link", [".actual/rules/linked.md", ".actual/rules", "docs/adr"])
+def test_linked_sources_are_skipped(forge, tmp_path, link):
+    outside, target = tmp_path / "outside", tmp_path / "target"
+    write(outside, "linked.md", "### Rules\n- **R-1** MUST: Stay inside.\n")
+    write(outside, "0001-x.md", "# X\n")
+    (target / link).parent.mkdir(parents=True)
+    try:
+        (target / link).symlink_to(outside / "linked.md" if link.endswith(".md") else outside)
+    except OSError as error:
+        pytest.skip(f"symlinks unavailable: {error}")
+    rules, warnings = forge.rule_sources.load(target)
+    assert rules == [] and warnings and all("is skipped: it is reached through a symbolic link." in item
+                                            for item in warnings), warnings
+
+
+def test_repeated_ids_keep_the_read_only_source(forge, tmp_path):
+    # Agents write lessons, so a lesson never hides a rule from a file nicodeen only reads.
+    write(tmp_path, ".nicodeen/lessons.md", RULE.replace("retry-idempotent", "R-1")
+          + "## Postgres notes\nid: ADR-0007\napplies_when: tuning queries\nretire_when: never\n")
+    write(tmp_path, ".actual/rules/a.md", "### Rules\n- **R-1** MUST: Second.\n")
+    write(tmp_path, ".actual/rules/b.md", "### Rules\n- **R-1** MUST: Third.\n")
+    write(tmp_path, "docs/decisions/0007-use-postgresql.md", MADR2)
+    assert forge.lessons.check(tmp_path)["success"]
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert summary(rules) == [("R-1", "MUST", ".actual/rules/a.md", 2, "", []),
+                              ("ADR-0007", "MUST", "docs/decisions/0007-use-postgresql.md", 1, None, [])]
+    assert warnings == [".actual/rules/b.md line 2 repeats the id R-1 of .actual/rules/a.md; it is skipped.",
+                        ".nicodeen/lessons.md line 1 repeats the id R-1 of .actual/rules/a.md; it is skipped.",
+                        ".nicodeen/lessons.md line 7 repeats the id ADR-0007 of docs/decisions/0007-use-postgresql.md; "
+                        "it is skipped."]
+
+
+def test_long_lines_never_stall_reading(forge, tmp_path):
+    spaces = " " * 100_000
+    write(tmp_path, "docs/adr/0001-long.md", f"# a{spaces}b\n\nStatus: accepted{spaces}x\n")
+    write(tmp_path, ".nicodeen/lessons.md", f"{PLAIN}note: a{spaces}b\n")
+    start = time.monotonic()
+    forge.lessons.check(tmp_path)
+    rules, _ = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == [None, "ADR-0001"] and time.monotonic() - start < 5
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions and a non-root user")
+def test_unlistable_folders_are_skipped_with_a_warning(forge, tmp_path):
+    write(tmp_path, "docs/adr/0001-x.md", NYGARD)
+    write(tmp_path, ".actual/rules/a.md", "### Rules\n- **R-1** MUST: Keep.\n")
+    folder = tmp_path / "docs/adr"
+    folder.chmod(0)
+    try:
+        rules, warnings = forge.rule_sources.load(tmp_path)
+    finally:
+        folder.chmod(0o755)
+    assert [rule["id"] for rule in rules] == ["R-1"]
+    assert warnings == ["docs/adr is skipped: it cannot be read: Permission denied."]
+
+
+def test_reading_sources_changes_no_byte_or_time(forge, tmp_path):
+    paths = [write(tmp_path, ".nicodeen/lessons.md", PLAIN + RULE), write(tmp_path, ".actual/rules/b.md", RULE_FILE),
+             write(tmp_path, "docs/adr/0001-x.md", NYGARD)]
+    before = [(path.read_bytes(), path.stat().st_mtime_ns) for path in paths]
+    forge.rule_sources.load(tmp_path)
+    assert [(path.read_bytes(), path.stat().st_mtime_ns) for path in paths] == before
+
+
+# Selection ----------------------------------------------------------------------------------------------------------
+
+def invoke(forge, capsys, *args):
+    code = forge.entrypoint.main(list(args))
+    return code, json.loads(capsys.readouterr().out)
+
+
+def select(forge, capsys, target, *args):
+    return invoke(forge, capsys, "rules", "select", "--target-dir", str(target), *args)
+
+
+def lesson(title, identifier, paths, level="must"):
+    return f"## {title}\nid: {identifier}\nlevel: {level}\npaths: {paths}\n{WHEN}"
+
+
+def ids(payload, key="rules"):
+    return [rule["id"] for rule in payload[key]]
+
+
+def test_deeper_paths_rank_first_and_roots_and_excludes_are_hard_limits(forge, capsys, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", lesson("Wide", "wide", "src/**") + lesson("Jobs", "jobs", "src/jobs/**")
+          + lesson("Keep legacy", "not-legacy", "src/**, !src/jobs/legacy/**"))
+    write(tmp_path, ".actual/rules/billing.md", RULE_FILE)
+    code, payload = select(forge, capsys, tmp_path, "--touched", "src/jobs/a.py")
+    assert code == 0 and payload["status"] == "selected" and ids(payload) == ["jobs", "wide", "not-legacy"], payload
+    assert payload["rules"][0]["match"] == {"by": "path", "pattern": "src/jobs/**", "file": "src/jobs/a.py", "depth": 2}
+    assert payload["rules"][0]["verdict_required"] and payload["touched"] == ["src/jobs/a.py"]
+
+    assert ids(select(forge, capsys, tmp_path, "--touched", "src/jobs/legacy/b.py")[1]) == ["jobs", "wide"]
+    code, payload = select(forge, capsys, tmp_path, "--touched", "services/billing/src/pay.py", "--touched", "src/x.md")
+    assert ids(payload) == ["R-BIL-001", "wide", "not-legacy", "R-BIL-002"], payload
+    assert payload["rules"][0]["match"]["depth"] == 3 and not payload["rules"][-1]["verdict_required"]
+    code, payload = select(forge, capsys, tmp_path, "--touched", "services/billing/src/legacy/old.py",
+                           "--touched", "services/other/src/pay.py")
+    assert code == 0 and payload["status"] == "none" and payload["rules"] == [] and payload["reason"], payload
+
+
+def test_unscoped_rules_match_two_title_words_without_stopwords(forge, capsys, tmp_path):
+    write(tmp_path, "docs/adr/0001-use-postgresql.md", MADR2)
+    for args, selected in ((("--words", "use for the"), False), (("--words", "postgresql"), False),
+                           (("--words", "persistence"), False), (("--words", "sql persistence"), False),
+                           (("--words", "PostgreSQL persistence"), True), (("--words", "postgres persistence"), True),
+                           (("--touched", "db/postgresql/persistence.py"), True)):
+        code, payload = select(forge, capsys, tmp_path, *args)
+        assert code == 0 and ids(payload) == (["ADR-0001"] if selected else []), (args, payload)
+    assert payload["rules"][0]["match"] == {"by": "title", "words": ["persistence", "postgresql"]}
+
+
+def test_title_words_are_whole_runs_keep_short_plurals_and_may_be_single(forge, capsys, tmp_path):
+    write(tmp_path, "docs/adr/0002-graphql.md", "# GraphQL\n\n## Decision\n\nServe one schema.\n")
+    write(tmp_path, "docs/adr/0003-actions.md", "# Migrate to GitHub Actions\n\n## Decision\n\nMove CI.\n")
+    write(tmp_path, ".nicodeen/lessons.md", "## Pin TLS versions\nid: pin-tls\nlevel: must\n" + WHEN
+          + "## Jobs shall retry\nid: jobs-retry\nlevel: must\n" + WHEN)
+    for text, expected in (("GraphQL", ["ADR-0002"]), ("graphql", ["ADR-0002"]), ("query", []),
+                           ("github actions", ["ADR-0003"]), ("tls version", ["pin-tls"]), ("tl version", []),
+                           ("shall retry", []), ("job retry", ["jobs-retry"])):
+        code, payload = select(forge, capsys, tmp_path, "--words", text)
+        assert code == 0 and ids(payload) == expected, (text, payload)
+    assert forge.rules.words("TLS logs class userProfile") == {"tls", "log", "class", "userprofile", "user", "profile"}
+    assert forge.rules.words("userProfile", parts=False) == {"userprofile"}
+
+
+def test_rank_puts_binding_rules_first_then_paths_levels_and_sources(forge, capsys, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", lesson("Keep payments atomic", "must", "src/**")
+          + lesson("Never block payments", "must-not", "src/**", "must not")
+          + lesson("Prefer small payments", "should", "src/**", "should")
+          + lesson("Avoid payment retries", "should-not", "src/**", "should not")
+          + "## Ledger entries balance\nid: ledger\nlevel: must\n" + WHEN
+          + "## Advise on payments\nid: advice\npaths: src/**\n" + WHEN)
+    write(tmp_path, ".actual/rules/pay.md", "---\nmetadata:\n  scope:\n    paths: src/**\n  actual:\n    status: active\n"
+          "---\n# Payments\n\n### Rules\n\n- **R-PAY-001** MUST: Charge once.\n")
+    write(tmp_path, "docs/adr/0001-ledger.md", "# Ledger entries balance\n\n## Decision\n\nBalance them.\n")
+    code, payload = select(forge, capsys, tmp_path, "--touched", "src/pay.py", "--words", "ledger entries")
+    assert code == 0 and ids(payload) == ["must-not", "must", "R-PAY-001", "ledger", "ADR-0001", "should-not", "should",
+                                          "advice"], payload
+    assert [rule["verdict_required"] for rule in payload["rules"]] == [True] * 5 + [False] * 3
+
+
+def test_the_cap_moves_the_rest_to_omitted_and_runs_offline_identically(forge, capsys, tmp_path, monkeypatch):
+    write(tmp_path, ".nicodeen/lessons.md", "".join(lesson(f"Rule {n}", f"r{n}", "src/**") for n in range(9)))
+
+    def offline(*args, **kwargs):
+        raise OSError("network disabled in this test")
+
+    monkeypatch.setattr(socket, "socket", offline)
+    first = select(forge, capsys, tmp_path, "--touched", "src/a.py", "--limit", "2")
+    assert first == select(forge, capsys, tmp_path, "--touched", "src/a.py", "--limit", "2")
+    assert ids(first[1]) == ["r0", "r1"] and ids(first[1], "omitted") == [f"r{n}" for n in range(2, 9)]
+
+
+@pytest.mark.parametrize(("args", "error"), [
+    (("--touched", "../outside.py"), "rules-path-outside"), (("--touched", "src/../.."), "rules-path-outside"),
+    (("--limit", "0"), "rules-bad-limit"), (("--limit", "51"), "rules-bad-limit"), (("--limit", "two"), "rules-bad-limit"),
+    (("--stage", "plan"), "rules-bad-arguments"),
+])
+def test_select_refusals(forge, capsys, tmp_path, args, error):
+    code, payload = select(forge, capsys, tmp_path, *args)
+    assert code == 1 and not payload["success"] and payload["error_code"] == error, payload
+
+
+def test_select_refuses_a_plan_without_a_section_index(forge, capsys, tmp_path):
+    (tmp_path / "plan").mkdir()
+    code, payload = select(forge, capsys, tmp_path, "--planning-dir", str(tmp_path / "plan"), "--stage", "plan")
+    assert code == 1 and payload["error_code"] == "rules-no-plan", payload
+
+
+def test_select_refuses_a_missing_target_or_an_unreadable_plan_config(forge, capsys, tmp_path):
+    code, payload = select(forge, capsys, tmp_path / "missing")
+    assert code == 1 and payload["error_code"] == "rules-bad-arguments", payload
+    planning = make_plan(tmp_path / "plan")
+    write(planning, "implementation/zagrosi_implement_config.json", json.dumps({"target_dir": 5}))
+    code, payload = invoke(forge, capsys, "rules", "select", "--planning-dir", str(planning), "--stage", "plan")
+    assert code == 1 and payload["error_code"] == "rules-bad-config", payload
+
+
+def test_touched_paths_resolve_inside_the_target_and_folders_warn(forge, capsys, tmp_path):
+    target = labels_target(tmp_path / "repo", repository=False)
+    write(target, ".nicodeen/lessons.md", lesson("Labels", "labels", "src/**"))
+    code, payload = select(forge, capsys, target, "--touched", str(target / "src/labels.py"))
+    assert code == 0 and payload["touched"] == ["src/labels.py"] and ids(payload) == ["labels"], payload
+    assert payload["warnings"] == []
+    code, payload = select(forge, capsys, target, "--touched", "src")
+    assert code == 0 and ids(payload) == ["labels"] and payload["warnings"] == [
+        "Rules match files, so these folders match only patterns that cover the whole folder: src; name the files "
+        "under them with --touched."], payload
+    for value in (".", str(tmp_path / "elsewhere.py")):
+        code, payload = select(forge, capsys, target, "--touched", value)
+        assert code == 1 and payload["error_code"] == "rules-path-outside", (value, payload)
+
+
+def test_touched_folders_match_the_patterns_that_cover_the_whole_folder(forge, capsys, tmp_path):
+    (tmp_path / "src/jobs").mkdir(parents=True)
+    write(tmp_path, ".nicodeen/lessons.md", lesson("Wide", "wide", "src/**", "should") + lesson("Jobs", "jobs", "src/jobs/**")
+          + lesson("Not jobs", "not-jobs", "src/**, !src/jobs/**") + lesson("Python", "python", "src/jobs/*.py"))
+    code, payload = select(forge, capsys, tmp_path, "--touched", "src/jobs")
+    assert code == 0 and ids(payload) == ["jobs", "wide"], payload
+    assert payload["rules"][0]["match"] == {"by": "path", "pattern": "src/jobs/**", "file": "src/jobs", "depth": 2}
+    # A file is never a folder, even one named like it.
+    write(tmp_path, "lib/jobs", "not a folder\n")
+    write(tmp_path, ".nicodeen/lessons.md", lesson("Lib jobs", "lib-jobs", "lib/jobs/**"))
+    assert ids(select(forge, capsys, tmp_path, "--touched", "lib/jobs")[1]) == []
+
+
+def test_touched_paths_never_leave_the_target_through_a_linked_folder(forge, capsys, tmp_path):
+    target = labels_target(tmp_path / "repo", repository=False)
+    write(tmp_path, "outside/secret.md", "# Secret\n")
+    write(target, ".nicodeen/lessons.md", lesson("Everything", "everything", "**"))
+    try:
+        (target / "linked").symlink_to(tmp_path / "outside", target_is_directory=True)
+        (target / "src/alias.py").symlink_to(target / "src/labels.py")
+        (target / "loop").symlink_to(target / "loop")
+    except OSError:
+        pytest.skip("This system cannot create symbolic links.")
+    code, payload = select(forge, capsys, target, "--touched", "loop/x.md")
+    assert code == 1 and payload["error_code"] == "rules-path-outside", payload
+    for value in ("linked/secret.md", str(target / "linked/secret.md")):
+        code, payload = select(forge, capsys, target, "--touched", value)
+        assert code == 1 and payload["error_code"] == "rules-path-outside", (value, payload)
+        assert payload["error"] == f"{value} leads outside the target {target.resolve()} through a link.", payload
+    # A linked file is still a path of its own: only the folders it lies in decide where it is.
+    code, payload = select(forge, capsys, target, "--touched", "src/alias.py")
+    assert code == 0 and payload["touched"] == ["src/alias.py"] and ids(payload) == ["everything"], payload
+
+
+def test_plan_selection_reads_section_titles_beside_owned_files(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo", repository=False), make_plan(tmp_path / "plan")
+    section = planning / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text().replace(f"# {SECTION}\n", f"# {SECTION}: Ledger rounding\n", 1))
+    write(target, ".nicodeen/lessons.md", "## Ledger rounding stays exact\nid: rounding\nlevel: must\n" + WHEN)
+    code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "plan")
+    assert code == 0 and ids(payload) == ["rounding"], payload
+    assert payload["rules"][0]["match"] == {"by": "title", "words": ["ledger", "rounding"]}
+
+
+def git(path, *args):
+    return subprocess.run(["git", "-C", str(path), "-c", "user.name=nicodeen", "-c", "user.email=n@example.invalid",
+                           "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, timeout=30)
+
+
+def labels_target(path, repository=True):
+    write(path, "src/labels.py", "def normalize(value):\n    return value.strip()\n")
+    write(path, "tests/test_labels.py", "def test_trim_edges():\n    assert True\n")
+    if repository:
+        git(path, "init", "-q")
+        git(path, "add", "-A")
+        git(path, "commit", "-qm", "initial")
+    return path
+
+
+def setup(forge, capsys, planning, target):
+    code, payload = invoke(forge, capsys, "implement-setup", "--sections-dir", str(planning / "sections"),
+                           "--target-dir", str(target), "--flight", "off")
+    assert code == 0, payload
+
+
+def test_finish_selection_reads_the_change_or_falls_back_to_owned_files(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    setup(forge, capsys, planning, target)
+    (target / "src/labels.py").rename(target / "src/names.py")
+    write(target, "docs/new.md", "# New\n")
+    (target / "vendor/tool").mkdir(parents=True)
+    git(target / "vendor/tool", "init", "-q")  # a nested repository Git lists as a folder
+    write(target, ".nicodeen/lessons.md", PLAIN)
+    code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 0 and payload["touched"] == ["docs/new.md", "src/labels.py", "src/names.py"], payload
+    assert payload["warnings"] == []
+
+    plain, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plain-plan")
+    code, payload = select(forge, capsys, plain, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 0 and payload["touched"] == ["src/labels.py", "tests/test_labels.py"], payload
+    assert payload["warnings"] == [forge.rules.FALLBACK]
+    code, payload = select(forge, capsys, plain, "--planning-dir", str(planning), "--stage", "plan")
+    assert code == 0 and payload["touched"] == ["src/labels.py", "tests/test_labels.py"] and payload["warnings"] == []
+
+
+def test_finish_change_leaves_out_nested_repository_commits(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    labels_target(target / "vendor/tool")
+    git(target, "add", "vendor/tool")  # the outer repository records only the nested one's commit
+    git(target, "commit", "-qm", "vendor")
+    setup(forge, capsys, planning, target)
+    write(target, "vendor/tool/src/labels.py", "def normalize(value):\n    return value\n")
+    git(target / "vendor/tool", "commit", "-qam", "bump")
+    write(target, "src/labels.py", "def normalize(value):\n    return value.lower()\n")
+    write(target, ".nicodeen/lessons.md", lesson("Labels stay pure", "labels-pure", "src/**"))
+    code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 0 and payload["touched"] == ["src/labels.py"] and payload["warnings"] == [], payload
+    head = git(target / "vendor/tool", "rev-parse", "HEAD").stdout.decode().strip()
+    code, payload = check(forge, capsys, planning, target, "finish",
+                          [verdict("labels-pure", "followed", f"Subproject commit {head}")])
+    assert code == 1 and payload["status"] == "blocked", payload
+
+
+def test_finish_selection_names_why_it_falls_back_and_passes_integrity_refusals(forge, capsys, tmp_path):
+    plain, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    record = write(planning, "implementation/code_review/integrity.json",
+                   json.dumps({"version": 1, "base": "a" * 40, "justifications": {}}))
+    code, payload = select(forge, capsys, plain, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 0 and payload["touched"] == ["src/labels.py", "tests/test_labels.py"], payload
+    (warning,) = payload["warnings"]
+    assert warning.startswith(f"{forge.rules.FALLBACK} ") and "needs a Git work tree" in warning, warning
+    record.write_text("{")
+    code, payload = select(forge, capsys, plain, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 1 and payload["error_code"] == "integrity-invalid-record", payload
+
+
+def test_finish_change_leaves_out_files_already_untracked_before_setup(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    write(target, "notes/todo.md", "# Written before the work\n")
+    setup(forge, capsys, planning, target)
+    config = json.loads((planning / "implementation/zagrosi_implement_config.json").read_text())
+    assert config[forge.integrity.CHANGE_TREE] and "base_tree" not in config, config
+    write(target, "docs/new.md", "# New\n")
+    code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 0 and payload["touched"] == ["docs/new.md"], payload
+    setup(forge, capsys, planning, target)  # a resumed setup keeps the saved snapshot
+    resumed = json.loads((planning / "implementation/zagrosi_implement_config.json").read_text())
+    assert resumed[forge.integrity.CHANGE_TREE] == config[forge.integrity.CHANGE_TREE]
+
+
+def test_setup_snapshot_leaves_out_untracked_files_over_the_source_cap(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    write(target, "notes/todo.md", "# Written before the work\n")
+    write(target, "data/big.bin", b"\0" * (forge.rule_sources.MAX_BYTES + 1))
+    setup(forge, capsys, planning, target)
+    config = json.loads((planning / "implementation/zagrosi_implement_config.json").read_text())
+    listed = git(target, "ls-tree", "-r", "--name-only", config[forge.integrity.CHANGE_TREE]).stdout.decode().split("\n")
+    assert "notes/todo.md" in listed and "data/big.bin" not in listed, listed
+    # Read by its path only, it counts as added, like one the work wrote.
+    code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 0 and payload["touched"] == ["data/big.bin"], payload
+
+
+def test_finish_change_reads_files_over_the_source_cap_as_paths_only(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", lesson("Data stays sorted", "sorted-data", "data/**"))
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "rules")
+    setup(forge, capsys, planning, target)
+    rows = "".join(f"row {index:07d}\n" for index in range(forge.rule_sources.MAX_BYTES // 12 + 1))
+    write(target, "data/big.csv", rows)
+    write(target, "data/small.csv", "row 0000001\n")
+    code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "finish")
+    assert code == 0 and payload["touched"] == ["data/big.csv", "data/small.csv"], payload
+    code, payload = check(forge, capsys, planning, target, "finish", [verdict("sorted-data", "followed", "row 0000002")])
+    assert code == 1 and payload["problems"] == [
+        "sorted-data: the quote is not within one line of an added or removed line of the change"], payload
+    code, payload = check(forge, capsys, planning, target, "finish", [verdict("sorted-data", "followed", "row 0000001")])
+    assert code == 0 and payload["status"] == "conforming", payload
+
+
+# Verdicts -----------------------------------------------------------------------------------------------------------
+
+PLAN_LINE = "to return `value.strip()`"
+RULES = (lesson("Labels stay pure", "labels-pure", "src/**") + lesson("Tests never sleep", "no-sleep", "tests/**", "must not")
+         + "## Prefer small helpers\napplies_when: always\nretire_when: never\n")
+RULING = ("\n| ID | REQ | Decision | Reversibility | Decided by | Rationale |\n|---|---|---|---|---|---|\n"
+          "| DEC-002 | REQ-001 | Supersede labels-pure for this section | costly | DECIDER | RATIONALE |\n")
+
+
+def check(forge, capsys, planning, target, stage, verdicts, *args):
+    path = planning.parent / f"verdicts-{stage}.json"
+    path.write_text(json.dumps({"verdicts": verdicts}))
+    return invoke(forge, capsys, "rules", "check", "--planning-dir", str(planning), "--target-dir", str(target),
+                  "--stage", stage, "--verdicts", str(path), *args)
+
+
+def verdict(identifier, kind, evidence, **extra):
+    return {"id": identifier, "verdict": kind, "evidence": evidence, **extra}
+
+
+def test_plan_check_reaches_each_status(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo", repository=False), make_plan(tmp_path / "plan")
+    code, payload = check(forge, capsys, planning, target, "plan", [])
+    assert code == 0 and payload["status"] == "no_rules" and payload["summary"] == "no rules apply", payload
+
+    write(target, ".nicodeen/lessons.md", RULES)
+    code, payload = check(forge, capsys, planning, target, "plan", [])
+    assert code == 1 and payload["status"] == "not_checked" and payload["advisory"] == [], payload
+    assert [item["problem"] for item in payload["results"]] == ["no verdict", "no verdict"]
+    followed = verdict("labels-pure", "followed", PLAN_LINE)
+    unrelated = verdict("no-sleep", "not_applicable", "The plan adds no test that waits.")
+    code, payload = check(forge, capsys, planning, target, "plan", [followed, unrelated])
+    assert code == 0 and payload["status"] == "conforming", payload
+    assert payload["summary"] == "conforming: 2 MUST rules checked" and payload["problems"] == []
+    assert not (planning / "implementation/code_review/rules.json").exists()
+
+    for wrong in (verdict("labels-pure", "followed", "return value.lower()"), verdict("labels-pure", "followed", "strip"),
+                  verdict("labels-pure", "not_applicable", "n/a"), verdict("labels-pure", "conflicting", PLAN_LINE)):
+        code, payload = check(forge, capsys, planning, target, "plan", [wrong, unrelated])
+        assert code == 1 and payload["status"] == "blocked" and payload["problems"][0].startswith("labels-pure: "), wrong
+
+    section = planning / "sections" / f"{SECTION}.md"
+    original = section.read_text()
+    ruled = verdict("labels-pure", "requires_decision", "The user chose to supersede it.", ruling="DEC-002")
+    for decider, rationale, status in (("default", 'They said "supersede labels-pure".', "blocked"),
+                                       ("user", "They agreed to supersede labels-pure.", "blocked"),
+                                       ("user", 'They said "go ahead".', "blocked"),
+                                       ("user", 'The user said "supersede labels-pure here".', "ruled")):
+        section.write_text(original + RULING.replace("DECIDER", decider).replace("RATIONALE", rationale)
+                           .replace("Supersede labels-pure for this section", "Supersede the rule"))
+        code, payload = check(forge, capsys, planning, target, "plan", [ruled, unrelated])
+        assert payload["status"] == status and code == (0 if status == "ruled" else 1), (decider, rationale, payload)
+    assert payload["summary"].startswith("ruled: 2 MUST rules checked")
+
+
+def test_check_refuses_malformed_verdicts_and_unknown_rules(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    for verdicts, error in (([verdict("labels-pure", "maybe", "x")], "rules-bad-verdicts"),
+                            ([{"id": "labels-pure", "verdict": "followed"}], "rules-bad-verdicts"),
+                            ([verdict("labels-pure", "followed", "x", extra="y")], "rules-bad-verdicts"),
+                            ([verdict("labels-pure", "followed", "x")] * 2, "rules-bad-verdicts"),
+                            ([verdict("missing", "followed", "x")], "rules-unknown-rule")):
+        code, payload = check(forge, capsys, planning, target, "plan", verdicts)
+        assert code == 1 and payload["error_code"] == error, (verdicts, payload)
+    (tmp_path / "plan/verdicts-plan.json").write_text('{"verdicts": [], "more": 1}')
+    code, payload = invoke(forge, capsys, "rules", "check", "--planning-dir", str(planning), "--target-dir", str(target),
+                           "--stage", "plan", "--verdicts", str(tmp_path / "plan/verdicts-plan.json"))
+    assert code == 1 and payload["error_code"] == "rules-bad-verdicts"
+
+
+def test_finish_check_quotes_the_change_and_writes_the_record(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "rules")
+    setup(forge, capsys, planning, target)
+    write(target, "src/labels.py", "def normalize(value):\n    return value.strip()  # trims both edges\n")
+    followed = verdict("labels-pure", "followed", "return value.strip()  # trims both edges")
+    code, payload = check(forge, capsys, planning, target, "finish", [followed])
+    assert code == 0 and payload["status"] == "conforming" and payload["summary"] == "conforming: 1 MUST rule checked"
+    record = json.loads((planning / "implementation/code_review/rules.json").read_text())
+    assert record["version"] == 1 and record["stage"] == "finish" and record["verdicts"] == [followed]
+    assert record["known"] == ["labels-pure", "no-sleep"] and record["limit"] == 8 and record["words"] == ""
+    assert record["base"] == git(target, "rev-parse", "HEAD").stdout.decode().strip() and record["checked_at"]
+    collapsed = verdict("labels-pure", "followed", "return value.strip() # trims both edges")
+    assert check(forge, capsys, planning, target, "finish", [collapsed])[1]["status"] == "conforming"
+
+    unchanged = verdict("labels-pure", "followed", "def normalize(value):")
+    code, payload = check(forge, capsys, planning, target, "finish", [unchanged])
+    assert code == 1 and payload["status"] == "blocked", payload
+
+
+def tree(path):
+    return sorted(item.relative_to(path).as_posix() for item in path.rglob("*"))
+
+
+def test_plan_quotes_are_visible_single_lines_never_the_rule_and_plan_checks_write_nothing(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    section = planning / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text() + "\nLesson labels-pure: Labels stay pure.\n"
+                       "<!-- normalize keeps every label pure -->\n")
+    unrelated = verdict("no-sleep", "not_applicable", "The plan adds no test that waits.")
+    before = tree(planning)
+    for evidence, problem in (("Labels stay pure", "repeats the rule's own words"),
+                              ("Lesson labels-pure: Labels stay pure.", "repeats the rule's own words"),
+                              ("normalize keeps every label pure", "not within one line of the plan"),
+                              ("Implementation contract Modify", "not within one line of the plan")):
+        code, payload = check(forge, capsys, planning, target, "plan",
+                              [verdict("labels-pure", "followed", evidence), unrelated])
+        assert code == 1 and payload["status"] == "blocked" and problem in payload["problems"][0], (evidence, payload)
+    padded = verdict("labels-pure", "followed", f' " {PLAN_LINE} " ')
+    code, payload = check(forge, capsys, planning, target, "plan", [padded, unrelated])
+    assert code == 0 and payload["status"] == "conforming", payload
+    assert tree(planning) == before
+
+
+def test_check_reads_verdicts_strictly_and_never_from_the_change(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo", repository=False), make_plan(tmp_path / "repo/docs/plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    good = {"verdicts": [verdict("labels-pure", "followed", PLAN_LINE),
+                         verdict("no-sleep", "not_applicable", "The plan adds no test that waits.")]}
+
+    def run(path):
+        return invoke(forge, capsys, "rules", "check", "--planning-dir", str(planning), "--target-dir", str(target),
+                      "--stage", "plan", "--verdicts", str(path))
+
+    code, payload = run(write(target, "verdicts.json", json.dumps(good)))
+    assert code == 1 and payload["error_code"] == "rules-bad-verdicts" and "inside the target" in payload["error"]
+    assert run(write(planning, "verdicts.json", json.dumps(good)))[1]["status"] == "conforming"
+    item = json.dumps(good["verdicts"][0])
+    for content in ('{"verdicts": [], "verdicts": []}', '{"verdicts": [' + item[:-1] + ', "verdict": "conflicting"}]}',
+                    '{"verdicts": ' + "[" * 5000 + "]" * 5000 + "}", "{", b"\xff\xfe{}",
+                    '{"verdicts": [{"id": "labels-pure", "verdict": "followed", "evidence": 5}]}',
+                    " " * (forge.rules.MAX_VERDICT_BYTES + 1)):
+        code, payload = run(write(tmp_path, "bad.json", content))
+        assert code == 1 and payload["error_code"] == "rules-bad-verdicts", (content[:40], payload)
+    if hasattr(os, "mkfifo"):  # a pipe would block a reader forever
+        os.mkfifo(tmp_path / "pipe.json")
+        code, payload = run(tmp_path / "pipe.json")
+        assert code == 1 and payload["error_code"] == "rules-bad-verdicts", payload
+
+
+def test_check_never_reads_verdicts_from_the_record_it_writes(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    record = write(planning, forge.rules.RECORD, json.dumps({"verdicts": []}))
+    code, payload = invoke(forge, capsys, "rules", "check", "--planning-dir", str(planning), "--target-dir",
+                           str(target), "--stage", "finish", "--verdicts", str(record))
+    assert code == 1 and payload["error_code"] == "rules-bad-verdicts", payload
+    assert payload["error"] == (f"{record} is the record the check writes; save the verdicts as "
+                                f"{forge.rules.VERDICTS_PATH.name} beside it."), payload
+    assert json.loads(record.read_text()) == {"verdicts": []}
+    good = write(planning, forge.rules.VERDICTS_PATH, json.dumps({"verdicts": []}))
+    code, payload = invoke(forge, capsys, "rules", "check", "--planning-dir", str(planning), "--target-dir",
+                           str(target), "--stage", "finish", "--verdicts", str(good))
+    assert code == 1 and payload["status"] == "not_checked" and json.loads(record.read_text())["verdicts"] == []
+
+
+def test_root_plans_keep_verdicts_and_plan_files_out_of_the_change(forge, capsys, tmp_path):
+    target = labels_target(make_plan(tmp_path / "repo"))
+    write(target, ".nicodeen/lessons.md", RULES)
+    setup(forge, capsys, target, target)
+    write(target, "src/labels.py", "def normalize(value):\n    return value.lower()\n")
+    quote = verdict("labels-pure", "followed", "strip only the edge spaces here")
+
+    def run(path):
+        write(path.parent, path.name, json.dumps({"verdicts": [quote]}, indent=1))
+        return invoke(forge, capsys, "rules", "check", "--planning-dir", str(target), "--target-dir", str(target),
+                      "--stage", "finish", "--verdicts", str(path))
+
+    code, payload = run(target / "verdicts.json")
+    assert code == 1 and payload["error_code"] == "rules-bad-verdicts" and "inside the target" in payload["error"]
+    (target / "verdicts.json").unlink()
+    # The plan's own files are no code, so a line added to its brief is no evidence either.
+    with (target / "spec.md").open("a") as spec:
+        spec.write("Labels strip only the edge spaces here.\n")
+    code, payload = run(target / forge.rules.VERDICTS_PATH)
+    assert code == 1 and payload["problems"] == [
+        "labels-pure: the quote is not within one line of an added or removed line of the change"], payload
+    code, payload = select(forge, capsys, target, "--planning-dir", str(target), "--stage", "finish")
+    assert code == 0 and payload["touched"] == ["src/labels.py"], payload
+
+
+def test_check_orders_statuses_caps_rules_and_holds_rulings_to_the_decision_log_check(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", "## Advise on labels\nid: advice\npaths: src/**\n" + WHEN)
+    code, payload = check(forge, capsys, planning, target, "plan", [])
+    assert code == 0 and payload["summary"] == "no MUST rules apply; 1 advisory" and payload["advisory"] == ["advice"]
+
+    write(target, ".nicodeen/lessons.md", RULES)
+    section = planning / "sections" / f"{SECTION}.md"
+    base = section.read_text()
+    table = "\n| ID | REQ | Decision | Reversibility | Decided by | Rationale |\n|---|---|---|---|---|---|\n"
+    row = '| DEC-002 | REQ-001 | Supersede labels-pure | costly | user | The user said "supersede labels-pure here". |\n'
+    section.write_text(base + table + row)
+    ruled = verdict("labels-pure", "requires_decision", "The user chose to supersede it.", ruling="DEC-002")
+    unrelated = verdict("no-sleep", "not_applicable", "The plan adds no test that waits.")
+    code, payload = check(forge, capsys, planning, target, "plan", [verdict("labels-pure", "followed", "value.lower()!")])
+    assert code == 1 and payload["status"] == "blocked", payload  # a failing verdict outranks a missing one
+    code, payload = check(forge, capsys, planning, target, "plan", [ruled])
+    assert code == 1 and payload["summary"] == "not checked: no verdict for no-sleep (1 of 2 MUST rules)", payload
+    code, payload = check(forge, capsys, planning, target, "plan", [ruled, unrelated], "--limit", "1")
+    assert code == 1 and payload["summary"] == "not checked: labels-pure past --limit 1 (1 of 2 MUST rules)", payload
+    assert payload["unchecked"] == ["labels-pure"] and payload["ignored"] == ["labels-pure"]
+    assert payload["warnings"] == ["labels-pure is not among the rules checked here, so its requires_decision verdict "
+                                   "is ignored."]
+    for rows, problem in ((row.replace("costly", "maybe"), "Reversibility must be"),
+                          (row + row.replace("Supersede", "Keep"), "names two different decisions")):
+        section.write_text(base + table + rows)
+        code, payload = check(forge, capsys, planning, target, "plan", [ruled, unrelated])
+        assert code == 1 and payload["status"] == "blocked" and problem in payload["problems"][0], payload
+
+
+def test_finish_check_without_git_quotes_the_touched_files_and_records_every_status(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    unrelated = verdict("no-sleep", "not_applicable", "No test in this change waits.")
+    followed = verdict("labels-pure", "followed", "return value.strip()")
+    code, payload = check(forge, capsys, planning, target, "finish", [followed, unrelated])
+    assert code == 0 and payload["status"] == "conforming" and payload["warnings"] == [forge.rules.FALLBACK], payload
+    code, payload = check(forge, capsys, planning, target, "finish",
+                          [verdict("labels-pure", "followed", "return value.upper()"), unrelated])
+    assert payload["problems"] == ["labels-pure: the quote is not within one line of the touched files"], payload
+    code, payload = check(forge, capsys, planning, target, "finish", [unrelated])
+    record = json.loads((planning / "implementation/code_review/rules.json").read_text())
+    assert code == 1 and payload["status"] == "not_checked" and record["verdicts"] == [unrelated], payload
+    section = planning / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text() + RULING.replace("DECIDER", "user")
+                       .replace("RATIONALE", 'The user said "supersede labels-pure here".'))
+    ruled = verdict("labels-pure", "requires_decision", "The user chose to supersede it.", ruling="DEC-002")
+    code, payload = check(forge, capsys, planning, target, "finish", [ruled, unrelated])
+    assert code == 0 and payload["status"] == "ruled", payload
+
+
+def test_finish_rulings_come_from_the_rulings_log_and_link_declared_requirements(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    unrelated = verdict("no-sleep", "not_applicable", "No test in this change waits.")
+    ruled = verdict("labels-pure", "requires_decision", "The user chose to supersede it.", ruling="DEC-002")
+    row = RULING.replace("DECIDER", "user").replace("RATIONALE", 'The user said "supersede labels-pure here".')
+    log = write(planning, forge.rules.RULINGS_LOG, row)
+    code, payload = check(forge, capsys, planning, target, "finish", [ruled, unrelated])
+    assert code == 0 and payload["status"] == "ruled", payload
+    # A ruling's row links a requirement the plan declares, as the plan's own decision logs must.
+    log.write_text(row.replace("REQ-001", "REQ-404"))
+    code, payload = check(forge, capsys, planning, target, "finish", [ruled, unrelated])
+    assert code == 1 and payload["problems"] == ["labels-pure: names ruling DEC-002, which the decision-log check "
+                                                 "rejects: DEC-002 links unknown requirements: REQ-404."], payload
+    log.unlink()
+    code, payload = check(forge, capsys, planning, target, "finish", [ruled, unrelated])
+    assert code == 1 and payload["problems"] == [
+        "labels-pure: names ruling DEC-002, which neither the plan's decision logs nor "
+        f"{forge.rules.RULINGS_LOG.name} holds"], payload
+    log.mkdir()
+    code, payload = check(forge, capsys, planning, target, "finish", [ruled, unrelated])
+    assert code == 1 and payload["error_code"] == "rules-bad-rulings", payload
+
+
+# The final gate -----------------------------------------------------------------------------------------------------
+
+def finish(forge, capsys, planning, target):
+    sections = str(planning / "sections")
+    for args in (("implement-record-section", "--sections-dir", sections, "--target-dir", str(target), "--section",
+                  SECTION, "--review-status", "pass", "--flight", "off", "--verification-source", "attestation",
+                  "--verification-outcome", "passed", "--verification", "Targeted checks passed"),
+                 ("implement-verify", "--planning-dir", str(planning), "--target-dir", str(target), "--source",
+                  "attestation", "--outcome", "passed", "--evidence", "Full suite passed")):
+        code, payload = invoke(forge, capsys, *args)
+        assert code == 0, payload
+    return postflight(forge, capsys, planning, target)
+
+
+def postflight(forge, capsys, planning, target):
+    return invoke(forge, capsys, "postflight", "--phase", "implement", "--planning-dir", str(planning),
+                  "--sections-dir", str(planning / "sections"), "--target-dir", str(target), "--depth", "lean",
+                  "--flight", "strict")
+
+
+def rules_gate(payload):
+    names = [gate["name"] for gate in payload["gates"]]
+    return names, next(gate for gate in payload["gates"] if gate["name"] == "rules")
+
+
+def test_gate_reads_no_change_without_binding_rules(forge, capsys, tmp_path, monkeypatch):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    setup(forge, capsys, planning, target)
+    write(target, "src/labels.py", "def normalize(value):\n    return value.strip().lower()\n")
+    names, gate = rules_gate(finish(forge, capsys, planning, target)[1])
+    assert gate["required"] and gate["payload"]["state"] == "no rules apply", gate
+
+    # The whole postflight starts as many child processes with the rules gate as without it.
+    gate_report, run, children = forge.rules.gate_report, subprocess.run, []
+
+    def counted(*args, **kwargs):
+        children.append(args)
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", counted)
+    counts = []
+    for report in (gate_report, lambda *args: {"success": True, "state": "no rules apply"}):
+        monkeypatch.setattr(forge.rules, "gate_report", report)
+        children.clear()
+        postflight(forge, capsys, planning, target)
+        counts.append(len(children))
+    assert counts[0] == counts[1] > 0, counts
+
+    def no_child(*args, **kwargs):
+        raise AssertionError("the rules gate ran a child process")
+
+    monkeypatch.setattr(subprocess, "run", no_child)
+    assert gate_report(planning, target) == {"success": True, "state": "no rules apply", "warnings": []}
+    write(target, ".nicodeen/lessons.md", PLAIN)  # advisory lessons need no verdict either
+    assert gate_report(planning, target) == {"success": True, "state": "no rules apply", "warnings": []}
+
+
+def test_gate_enforces_the_recorded_verdicts(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    setup(forge, capsys, planning, target)
+    code, payload = finish(forge, capsys, planning, target)
+    names, gate = rules_gate(payload)
+    assert code == 1 and payload["blocking_gates"] == ["rules"] and names.index("rules") == names.index("lessons") + 1
+    assert gate["payload"]["state"] == "not checked: no verdict for no-sleep, labels-pure (2 of 2 MUST rules)"
+    assert gate["payload"]["next_action"] == "Record verdicts with rules check --stage finish."
+
+    followed = verdict("labels-pure", "followed", "return value.strip()")
+    unrelated = verdict("no-sleep", "not_applicable", "No test in this change waits.")
+    assert check(forge, capsys, planning, target, "finish", [followed, unrelated])[0] == 0
+    code, payload = postflight(forge, capsys, planning, target)
+    assert code == 0 and rules_gate(payload)[1]["payload"]["state"] == "conforming: 2 MUST rules checked"
+
+    # Learn's new lesson waits for the next run; the old ones still hold. A new rule file governs at once.
+    write(target, ".nicodeen/lessons.md", RULES + lesson("Labels log nothing", "labels-quiet", "src/**"))
+    code, payload = postflight(forge, capsys, planning, target)
+    waits = "labels-quiet written after the check waits for the next run"
+    unread = ("The change cannot be read without a recorded base and a Git work tree, so rules are selected for the "
+              "plan's owned files.")
+    assert code == 0 and rules_gate(payload)[1]["payload"]["state"] == "conforming: 2 MUST rules checked"
+    assert payload["warnings"] == [waits, unread]
+    write(target, ".actual/rules/plain.md", "### Rules\n- **R-ALL-001** MUST NOT: Commit secrets.\n")
+    code, payload = postflight(forge, capsys, planning, target)
+    gate = rules_gate(payload)[1]["payload"]
+    assert code == 1 and gate["state"] == "not checked: no verdict for R-ALL-001 (1 of 3 MUST rules)"
+    assert gate["next_action"] == "Fix each problem or record new verdicts, then run rules check --stage finish again."
+    assert gate["warnings"] == [waits, unread] and payload["warnings"] == [waits, unread]
+    (target / ".actual/rules/plain.md").unlink()
+
+    write(target, "src/labels.py", "def normalize(value):\n    return value.lower()\n")
+    code, payload = postflight(forge, capsys, planning, target)
+    assert code == 1 and rules_gate(payload)[1]["payload"]["status"] == "blocked", payload["blocking_gates"]
+    assert rules_gate(payload)[1]["payload"]["next_action"] == "Fix each problem or record new verdicts, then run rules check --stage finish again."
+
+
+def test_gate_warns_pre_gate_runs_and_refuses_a_bad_record(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    setup(forge, capsys, planning, target)
+    config_path = planning / "implementation/zagrosi_implement_config.json"
+    config = json.loads(config_path.read_text())
+    assert config[forge.rules.CONFIG_KEY] == 1
+    setup(forge, capsys, planning, target)
+    assert json.loads(config_path.read_text())[forge.rules.CONFIG_KEY] == 1
+    del config[forge.rules.CONFIG_KEY]
+    config_path.write_text(json.dumps(config))
+    setup(forge, capsys, planning, target)  # a resumed setup keeps the saved config's value
+    assert forge.rules.CONFIG_KEY not in json.loads(config_path.read_text())
+    code, payload = finish(forge, capsys, planning, target)
+    pre = "pre-gate: 2 MUST rules not checked; this run started before the rules gate"
+    assert code == 0 and rules_gate(payload)[1]["payload"]["state"] == pre and pre in payload["warnings"], payload
+
+    write(planning, "implementation/code_review/rules.json", '{"version": 2}')
+    code, payload = postflight(forge, capsys, planning, target)
+    assert code == 1 and rules_gate(payload)[1]["payload"]["error_code"] == "rules-bad-record"
+    good = {"version": 1, "stage": "finish", "base": None, "words": "", "limit": 8, "touched": [], "verdicts": [],
+            "known": ["labels-pure", "no-sleep"], "quoted": {}, "checked_at": "2026-12-04T00:00:00+00:00"}
+    for bad in ({**good, "version": True}, {**good, "quoted": {"labels-pure": "sideways"}}, {**good, "touched": [1]},
+                {**good, "quoted": {"labels-pure": []}}, {**good, "seen": 1}, {**good, "verdicts": {}}):
+        write(planning, "implementation/code_review/rules.json", json.dumps(bad))
+        assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record", bad
+    for bad in ('{"version": 1, "version": 1}', "[" * 100_000):
+        write(planning, "implementation/code_review/rules.json", bad)
+        assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record", bad[:30]
+    write(planning, "implementation/code_review/rules.json", json.dumps(good))
+    assert forge.rules.gate_report(planning, target)["state"] == (
+        "not checked: no verdict for no-sleep, labels-pure (2 of 2 MUST rules)")
+    record = write(planning, "implementation/code_review/rules.json",
+                   json.dumps({**good, "words": "x" * (4 * forge.rules.MAX_VERDICT_BYTES)}))
+    assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record"
+    if hasattr(os, "mkfifo"):  # a pipe would block a reader forever
+        record.unlink()
+        os.mkfifo(record)
+        assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record"
+
+
+def test_gate_reports_rulings_and_refuses_verdicts_given_against_another_base(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    setup(forge, capsys, planning, target)
+    section = planning / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text() + RULING.replace("DECIDER", "user")
+                       .replace("RATIONALE", 'The user said "supersede labels-pure here".'))
+    ruled = verdict("labels-pure", "requires_decision", "The user chose to supersede it.", ruling="DEC-002")
+    unrelated = verdict("no-sleep", "not_applicable", "No test in this change waits.")
+    assert check(forge, capsys, planning, target, "finish", [ruled, unrelated])[0] == 0
+    code, payload = finish(forge, capsys, planning, target)
+    assert code == 0 and rules_gate(payload)[1]["payload"]["state"] == (
+        "ruled: 2 MUST rules checked, 1 by user ruling (labels-pure)"), payload["blocking_gates"]
+
+    path = planning / "implementation/code_review/rules.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "base": "0" * 40}))
+    report = forge.rules.gate_report(planning, target)
+    assert report["state"] == "not checked: no verdict for no-sleep, labels-pure (2 of 2 MUST rules)"
+    assert report["next_action"] == ("The check read the change from another base: run rules check --stage finish "
+                                     "again.")
+
+
+def test_gate_names_a_blocking_verdict_whose_rule_stopped_binding_without_a_ruling(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    setup(forge, capsys, planning, target)
+    section = planning / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text() + RULING.replace("DECIDER", "user")
+                       .replace("RATIONALE", 'The user said "supersede labels-pure here".'))
+    ruled = verdict("labels-pure", "requires_decision", "The user chose to supersede it.", ruling="DEC-002")
+    conflict = verdict("no-sleep", "conflicting", "The new retry test waits one second.")
+    code, payload = check(forge, capsys, planning, target, "finish", [ruled, conflict])
+    assert code == 1 and payload["status"] == "blocked", payload
+    # Learn retires the rule the change conflicts with, though the user never ruled on it.
+    dropped = "no-sleep no longer binds, so its conflicting verdict is dropped without the user's ruling."
+    write(target, ".nicodeen/lessons.md", RULES.replace("id: no-sleep", "superseded_by: nothing\nid: no-sleep"))
+    report = forge.rules.gate_report(planning, target)
+    assert report["state"] == "ruled: 1 MUST rule checked, 1 by user ruling (labels-pure)", report
+    assert dropped in report["warnings"], report
+    # With no MUST rule left the gate reads no change, yet still names the dropped conflict.
+    write(target, ".nicodeen/lessons.md", RULES.replace("\nid: ", "\nsuperseded_by: nothing\nid: "))
+    assert forge.rules.gate_report(planning, target) == {"success": True, "state": "no rules apply",
+                                                         "warnings": [dropped]}
+
+
+def test_gate_holds_each_quote_to_the_side_the_check_found_it_on(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    setup(forge, capsys, planning, target)
+    write(target, "src/labels.py", "def normalize(value):\n    return value.lower()\n")
+    write(target, "src/trim.py", "def trim(value):\n    return value.strip()  # edges only\n")
+    followed = verdict("labels-pure", "followed", "return value.strip()")
+    code, payload = check(forge, capsys, planning, target, "finish", [followed])
+    record = json.loads((planning / "implementation/code_review/rules.json").read_text())
+    assert code == 0 and record["quoted"] == {"labels-pure": "added"}, payload
+    assert forge.rules.gate_report(planning, target)["state"] == "conforming: 1 MUST rule checked"
+
+    # The quote now lies only on the line the change removes from src/labels.py.
+    (target / "src/trim.py").unlink()
+    report = forge.rules.gate_report(planning, target)
+    assert report["status"] == "blocked" and report["problems"] == [
+        "labels-pure: the quote no longer lies within an added line of the change, where the check found it"]
+
+
+def test_check_takes_touched_paths_and_the_gate_replays_them(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES + lesson("Notes stay short", "short-notes", "notes/**"))
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "rules")
+    setup(forge, capsys, planning, target)
+    write(target, "src/labels.py", "def normalize(value):\n    return value.strip()  # trims both edges\n")
+    followed = verdict("labels-pure", "followed", "return value.strip()  # trims both edges")
+    notes = verdict("short-notes", "not_applicable", "The change writes no notes at all.")
+    code, payload = check(forge, capsys, planning, target, "finish", [followed, notes], "--touched", "notes/plan.md")
+    assert code == 0 and payload["summary"] == "conforming: 2 MUST rules checked", payload
+    assert json.loads((planning / forge.rules.RECORD).read_text())["touched"] == ["notes/plan.md"]
+    assert forge.rules.gate_report(planning, target)["state"] == "conforming: 2 MUST rules checked"
+
+
+def test_postflight_reports_what_the_rule_and_lesson_gates_skipped(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".actual/rules/broken.md", b"\xff\xfe not text")
+    write(target, ".nicodeen/lessons.md", PLAIN.replace("applies_when", "Level: must\napplies_when"))
+    setup(forge, capsys, planning, target)
+    code, payload = finish(forge, capsys, planning, target)
+    names, gate = rules_gate(payload)
+    assert code == 0 and gate["payload"] == {"state": forge.rules.NO_RULES}, payload
+    lessons_warnings = forge.lessons.check(target)["warnings"]
+    rules_warnings = forge.rules.gate_report(planning, target)["warnings"]
+    assert lessons_warnings and ".actual/rules/broken.md is skipped: it is not UTF-8 text." in rules_warnings
+    assert payload["warnings"] == list(dict.fromkeys([*lessons_warnings, *rules_warnings])), payload

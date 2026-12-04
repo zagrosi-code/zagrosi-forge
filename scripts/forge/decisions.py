@@ -48,8 +48,7 @@ def decision_findings(
     seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
         for names, rows, _ in _logs(_unfenced_lines(text)):
-            columns = {name: next((index for index, cell in enumerate(names) if cell in aliases), -1)
-                       for name, aliases in COLUMNS.items()}
+            columns = _columns(names)
             missing = [name for name, index in columns.items() if index < 0]
             if missing:
                 findings.append(_quality.finding(
@@ -58,13 +57,34 @@ def decision_findings(
                     f"Use the decision log from the {_policy.PRODUCT} elicitation reference.",
                 ))
             for row in rows:
-                cells = {name: _clean(row[index]) if 0 <= index < len(row) else "" for name, index in columns.items()}
+                cells = _row_cells(row, columns)
                 if missing:
                     # A malformed log still surfaces its costly defaults but claims no IDs.
                     findings.extend(item for item in _row_findings(path, cells, {}, requirement_ids) if item.severity == "high")
                 else:
                     findings.extend(_row_findings(path, cells, seen, requirement_ids))
     return findings
+
+
+def logged_rows(records: Iterable[tuple[Path, str]], requirement_ids: Collection[str] | None = None,
+                ) -> dict[str, tuple[dict[str, str], list[str]]]:
+    """Each DEC-* ID's first logged row by column name, with what the decision-log check reports on any of its rows:
+    a log lacking a column, a malformed row, one ID naming two decisions, or, given `requirement_ids`, a row linking
+    none of them or another requirement."""
+    logged: dict[str, tuple[dict[str, str], list[str]]] = {}
+    seen: dict[str, set[tuple[str, ...]]] = {}
+    for path, text in records:
+        for names, rows, _ in _logs(_unfenced_lines(text)):
+            columns = _columns(names)
+            missing = [name for name, index in columns.items() if index < 0]
+            for row in rows:
+                cells = _row_cells(row, columns)
+                if not DECISION_ID_RE.fullmatch(cells["ID"]):
+                    continue
+                problems = ([f"{path.name} decision log lacks the columns {', '.join(missing)}."] if missing
+                            else [finding.message for finding in _row_findings(path, cells, seen, requirement_ids)])
+                logged.setdefault(cells["ID"], (cells, []))[1].extend(problems)
+    return logged
 
 
 def logged_only_requirements(text: str) -> set[str]:
@@ -118,6 +138,16 @@ def _row_findings(
     if cells["Decision"].lower() in BLANK or cells["Rationale"].lower() in BLANK:
         findings.append(_quality.finding("medium", "invalid-decision-row", f"{label} needs a Decision and a Rationale.", path))
     return findings
+
+
+def _columns(names: list[str]) -> dict[str, int]:
+    """Each column's index in a log's normalized header, or -1 when the header lacks it."""
+    return {name: next((index for index, cell in enumerate(names) if cell in aliases), -1)
+            for name, aliases in COLUMNS.items()}
+
+
+def _row_cells(row: list[str], columns: dict[str, int]) -> dict[str, str]:
+    return {name: _clean(row[index]) if 0 <= index < len(row) else "" for name, index in columns.items()}
 
 
 def _logs(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:

@@ -33,7 +33,7 @@ TEST_MANIFEST = {
     "test_cache_publication.py": "218df403a40b42fe170ee816d0dd5de2df7f58106ac79e7d4dd55983f0698aff",
     "test_capabilities.py": "b44acf631723c9f7f526576978f00f88751a042fb58d8e140eb478b348ed0de1",
     "test_certificates.py": "e50ba7215c1eb94e9fb0dec3b5cf6112ad551feb5fe4fe8a740e9502a094ec53",
-    "test_ci_coverage.py": "37853b7c1c2d9e07556f38fbab01f5175ab8fca92660e4e8cc7a5fa054919bb6",
+    "test_ci_coverage.py": "a7b80fe7503c91893f87ec2f185b32b29f6c07f8c432b604e7c66b9c4bcc1d30",
     "test_claude_plugin.py": "225532444c17ab0d44f4ba5b953fa73ba5cfd61c742cc05c04c4a3175e3dbc09",
     "test_cli_helper_timeouts.py": "410b8559e77456c2c296cadd7074b905792199c3f5547c58dab7ce90520d2153",
     "test_coding_trials.py": "287d4f8f9db65113e0ca76f04637283109a1b350e8bef26151cbd8b735f787e4",
@@ -140,6 +140,7 @@ TEST_MANIFEST = {
     "test_review_map.py": "3ad73ca47ab9b0dd11aa43dbfbd3862912f6569b8c91959761d4e4f7ca9b23ba",
     "test_review_packet.py": "ca6417690a415526f512a566915829ab67b919b092b249a1540e62be3dda1483",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
+    "test_rules.py": "29d5ae583f0d08f746469767d6c0582350546d28bfc49dbe1b17b20d1f050636",
     "test_runtime_binding.py": "833ff518ccb72a12c6d18dd9b2f9c22f192e95a9110f741edc1f03b33f9b558f",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
     "test_runtime_loading.py": "53d1f1f6cdb337940edc868015ff13eefd1fb0a65633bae9761f7b073404f05c",
@@ -188,7 +189,7 @@ TEST_MANIFEST = {
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "7092e8d7388bcbf2570d7c56d87ad09c3546b7e53972d3f9a4d28494cd5d672c",
     "test_workflow_sequences.py": "47e7edfd4b22ec21f967eac961f124e9f827ae835ef7ea7676f5dd341cf76b08",
-    "test_zagrosi_skills.py": "c2fb6b08a19116e7aa10f41d6d6c8310e3ad51e0a855aa7a05208669bc0ccbf6"
+    "test_zagrosi_skills.py": "3b296cce4aad0cf08ecc27f47fe016e9968ad549cd3853bf72878db9516f28ab"
 }
 # END TEST MANIFEST
 
