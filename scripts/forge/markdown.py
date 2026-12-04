@@ -597,7 +597,7 @@ def verification_gaps(text: str) -> list[str]:
     heading = ""
     for line in plain_lines:
         line = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", line).replace("**", "")
-        if re.match(r"#{1,6}\s", line):
+        if atx_heading(line):
             heading = line.strip()
         match = re.fullmatch(r"\s*([\w ]+):[ \t]*(.*)", line)
         if not match:

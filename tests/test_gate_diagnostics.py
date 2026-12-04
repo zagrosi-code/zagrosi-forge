@@ -449,6 +449,11 @@ def test_repeated_label_names_its_case_and_heading(forge):
      ["`Command:` appears twice in one case", "started by its `Behavior:` line: "], ["under ``"]),
     ("### REQ-001\nBehavior: Trim.\nExpected: a.\nCommand: pytest a\n### REQ-002\nExpected: b.\nCommand: pytest b\n",
      ["If `### REQ-002` starts a case, give it its own `Case:` or `Behavior:` line"], []),
+    # A heading may sit up to three spaces in, as CommonMark reads it; four make indented code.
+    ("### REQ-001\nBehavior: Trim.\nExpected: a.\nCommand: pytest a\n   ### REQ-002\nExpected: b.\nCommand: pytest b\n",
+     ["If `### REQ-002` starts a case, give it its own `Case:` or `Behavior:` line"], []),
+    ("### REQ-001\nBehavior: Trim.\nExpected: a.\nCommand: pytest a\n\n    ### REQ-002\n\nExpected: b.\n"
+     "Command: pytest b\n", ["Both belong to case"], ["REQ-002"]),
     ("Case: `test_a` runs.\nExpected: a.\nCommand: pytest a\nCase: `test_a` runs.\nExpected: b.\n",
      ["A `Case:` line with the same text as case `test_a` continues that case"], ["start the next case"]),
 ])
