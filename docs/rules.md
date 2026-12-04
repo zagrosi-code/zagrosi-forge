@@ -86,25 +86,29 @@ inside single quotes, so neither ends the value. Quote a path that starts with `
 A source that is a link or sits in a linked folder, cannot be read, is not UTF-8 or
 is over 256 KiB, has a header outside the subset or nested over 32 levels, or names
 a bad root or path is skipped with a warning naming it, as is an ADR or rules folder
-that is a link or cannot be listed, and each list item under `### Rules` that is not
-a rule, unless it is nested in another item. When rules share an id, the first of
-rule files, then ADRs, then lessons keeps it, so a lesson never hides a rule
-nicodeen only reads; each later one is skipped with a warning.
+that is a link or cannot be listed, each list item under `### Rules` that is not a
+rule, unless it is nested in another item, and each one in a block quote. When
+rules share an id, the first of rule files, then ADRs, then lessons keeps it, so a
+lesson never hides a rule nicodeen only reads; each later one is skipped with a
+warning.
 
 Headings are read as CommonMark reads them: up to three spaces may come before the
 `#`s, which a space, a tab or the line's end must follow, and closing `#`s are not
 part of the title. In every source, HTML comments, fenced code and indented code,
 such as an example entry, are never a heading, a status, a rule or a rule line, and
-a lesson's text leaves out its comments. Indented code starts after a blank line,
-four columns past the margin or past the content of an open list item. A fence in a
-list item, even one on the item's marker line, is measured from the item's content
-as others are from the margin, and a line indented less ends the item and the fence
-with it. A fence in a block quote is read inside its `>` markers, and a line without
-them ends the quote and the fence with it. A fence closes only at a line of its own
-character, at least as long as the opening, with nothing after it, a code span never
-runs past a blank line, a heading or a fence opener, and nothing in code opens a
-comment. A comment or fence that never closes runs to the end of the file, as
-Markdown renders it, and warns, except in an ADR or rule file that does not govern.
+a lesson's text leaves out its comments. Each line is read inside the block quotes
+and list items open around it, nested in either order: past each `>` marker and the
+space after it, and past each item's content column. Fences, indented code, blank
+lines and comments are measured there as others are from the margin, even on the
+line that opens the quote or item. Indented code starts four columns in, after a
+blank line or where its quote or item opens. A line that leaves a quote or item, by
+a missing `>` or an indent short of the item's content, ends the code or fence open
+inside it; only a paragraph's text runs on past it. A fence closes only at a line of
+its own character, at least as long as the opening, with nothing after it, a code
+span never runs past a blank line, a heading or a fence opener, and nothing in code
+opens a comment. A comment or fence that never closes runs to the end of the file,
+as Markdown renders it, and warns, except in an ADR or rule file that does not
+govern.
 
 ## Globs
 
@@ -228,10 +232,20 @@ fails as not checked when a MUST rule is selected; a run set up before this gate
 existed passes with a `pre-gate:` warning instead. Otherwise the gate's state is
 the check's summary, and a failing gate's `next_action` says to run
 `rules check --stage finish`. When no MUST or MUST NOT rule governs, the gate
-passes as `no rules apply` without reading the change, so it runs no Git. A
+passes as `no rules apply` without reading the change, so it runs no Git.
+
+Text a rule file or ADR holds but nicodeen could not read may hold a rule, so the
+gate fails closed on it: a rule file, ADR or folder skipped, a comment or fence that
+never closes in one that governs, a list item under `### Rules` that is no rule, or
+a rule skipped for a repeated id. Its state starts `blocked: N rule source
+warnings may hide rules`, `unread` lists those warnings, and `next_action` says to
+tell the user which file to fix, as nicodeen never edits one. A lesson's warnings
+never block it, so no lessons file written before rule fields starts failing it, and
+neither do a status that does not govern or a template's name, which are read
+rather than missed; a run set up before this gate passes with the warnings. A
 passing gate shows only its state, so the postflight lists the `lessons` and
-`rules` gates' warnings, such as a skipped source or a waiting lesson, under
-`warnings`.
+`rules` gates' warnings, such as a lesson's field that does not count or a waiting
+lesson, under `warnings`.
 
 Learn never edits an ADR or rule file. When the user accepts a supersession, Learn
 retires the lesson or marks it `superseded_by:` and names each ADR or rule file the

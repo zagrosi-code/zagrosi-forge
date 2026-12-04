@@ -197,7 +197,8 @@ capture. Ask them, log their ruling in
 `Decided by: user` and quotes their words, name its id in `ruling`, and check
 again; a standing delegation or another agent's message never rules. The final
 postflight's `rules` gate checks the recorded verdicts against the change it
-then reads.
+then reads, and fails while a rule file or ADR holds text nicodeen could not read:
+ask the user to fix each file its `unread` warnings name, as nicodeen never edits one.
 
 After the fix wave's last capture, if any, save the rulings once under the last
 section, with the reviewer's model as [model tiers](../../nicodeen/references/providers.md#model-tiers) records it:

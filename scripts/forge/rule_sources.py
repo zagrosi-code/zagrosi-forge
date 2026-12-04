@@ -472,7 +472,8 @@ def _paths(value: Any) -> list[str]:
     return [item.strip() for item in items]
 
 
-def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], list[str]]:
+def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]] | None, list[str]]:
+    """A rule file's rules, or None when its status does not let it govern, with the warnings it deserves."""
     header, body, offset = front_matter(read_source(target_dir, relative))
     metadata = header.get("metadata") if isinstance(header, dict) else None
     if not isinstance(header, dict) or not isinstance(metadata or {}, dict):
@@ -484,7 +485,7 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
     root, paths = _root(scope.get("root")), _paths(scope.get("paths"))
     governing, warning = _standing(relative, actual.get("status"))
     if not governing:
-        return [], [warning] if warning else []
+        return None, [warning] if warning else []
     rules: list[dict[str, Any]] = []
     lines, warnings = visible_lines(relative, body, offset)
     current: dict[str, Any] | None = None
@@ -503,7 +504,7 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
         expanded = line.expandtabs(4)
         indent, column = _markdown.line_indent(expanded), _markdown.list_item_content(expanded)
         nested = top is not None and indent >= top
-        match = RULE_ITEM.match(line)
+        match, quoted = RULE_ITEM.match(line), _markdown.opened_containers(expanded)[0]
         # The Markdown reader's list items; four columns in, a marker is code or a paragraph's text.
         if match or (column is not None and indent <= 3 and not nested):
             if not nested:
@@ -516,6 +517,10 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
             else:
                 current = None
                 warnings.append(f"{relative} line {number} is not a `- **ID** LEVEL: statement` rule; it is skipped.")
+        elif not nested and quoted[:1] == [0] and any(quoted):
+            current = top = None  # a block quote ends the list, and an item quoted in it is no rule
+            warnings.append(f"{relative} line {number} is a list item in a block quote, so it is no rule; it is "
+                            "skipped.")
         elif current is not None and line[:1] in " \t" and line.strip():
             current["text"] = current["title"] = f"{current['text']} {line.strip()}"
         else:
@@ -525,28 +530,41 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
     return rules, warnings
 
 
-def load(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    """Governing rules in source order (lessons, rule files, ADRs) and why any source or rule was skipped."""
+def scan(target_dir: Path) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+    """Governing rules in source order (lessons, rule files, ADRs), why any source or rule was skipped, and those
+    warnings that name text which may hold a rule but was not read: a rule file, ADR or folder that cannot be read,
+    a comment or fence in one that never closes, a list item under Rules that yields no rule, or a rule skipped for
+    a repeated id. A status that does not govern and a template's name are read, not missed, and the lessons
+    reader's warnings stay out, as no lessons file written before rule fields may start failing the rules gate."""
     from . import lessons
 
     rules, warnings = lessons.rules(target_dir)
     lesson_count = len(rules)
+    unread: list[str] = []
+
+    def skip(*notes: str) -> None:
+        warnings.extend(notes)
+        unread.extend(notes)
 
     def listed(folder: str) -> list[str]:
         try:
             return _markdown_files(target_dir, folder)
         except SourceError as error:
-            warnings.append(f"{folder} is skipped: it {error}.")
+            skip(f"{folder} is skipped: it {error}.")
             return []
 
     for relative in listed(RULE_FOLDER):
         try:
             found, notes = _rule_file(target_dir, relative)
         except SourceError as error:
-            warnings.append(f"{relative} is skipped: it {error}.")
+            skip(f"{relative} is skipped: it {error}.")
             continue
-        rules.extend(found)
-        warnings.extend(notes)
+        # A file whose status does not let it govern is read no further, so its note drops nothing.
+        if found is None:
+            warnings.extend(notes)
+        else:
+            rules.extend(found)
+            skip(*notes)
     records = [relative for folder in ADR_FOLDERS for relative in listed(folder) if _decision_record(relative)]
     templates = [relative for relative in records if _template(relative)]
     adrs = [relative for relative in records if relative not in templates]
@@ -558,11 +576,13 @@ def load(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
         try:
             rule, notes = _adr(target_dir, relative, number is not None and numbers[number] == 1)
         except SourceError as error:
-            warnings.append(f"{relative} is skipped: it {error}.")
+            skip(f"{relative} is skipped: it {error}.")
             continue
-        if rule is not None:
+        if rule is None:
+            warnings.extend(notes)
+        else:
             rules.append(rule)
-        warnings.extend(notes)
+            skip(*notes)
     # A lesson never hides a rule from a file nicodeen only reads: on a shared id the lesson is the one skipped.
     owners: dict[str, str] = {}
     skipped: set[int] = set()
@@ -572,8 +592,14 @@ def load(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
             continue
         if rule["id"] in owners:
             skipped.add(index)
-            warnings.append(f"{rule['source']} line {rule['line']} repeats the id {rule['id']} of "
-                            f"{owners[rule['id']]}; it is skipped.")
+            skip(f"{rule['source']} line {rule['line']} repeats the id {rule['id']} of {owners[rule['id']]}; it is "
+                 "skipped.")
         else:
             owners[rule["id"]] = rule["source"]
-    return [rule for index, rule in enumerate(rules) if index not in skipped], warnings
+    return [rule for index, rule in enumerate(rules) if index not in skipped], warnings, unread
+
+
+def load(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """Governing rules in source order (lessons, rule files, ADRs) and why any source or rule was skipped."""
+    rules, warnings, _ = scan(target_dir)
+    return rules, warnings

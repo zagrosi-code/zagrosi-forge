@@ -304,19 +304,19 @@ def test_code_spans_end_where_reading_each_later_line_of_their_paragraph_ends_th
     # for a span that closes on its own line changes nothing.
     markdown, links = modules.markdown, modules.context_links
 
-    def line_by_line(text, run, position, next_line):
+    def line_by_line(text, run, position, next_line, containers=()):
         close = re.compile(rf"(?<!`){run}(?!`)").search(text, position)
         if close is None:
             return None
         rows, start = [], 0
         for row in text.splitlines(keepends=True):
             if next_line <= start <= close.start():
-                rows.append(row)
+                rows.append(markdown._continued(row.expandtabs(4), containers)[1])
             start += len(row)
         ends = any(not row.strip() or markdown.markdown_fence_opening(row) or markdown.atx_heading(row) for row in rows)
         return None if ends else close.end()
 
-    pieces = ["`", "``", "```", "x", " ", "\n", "\n\n", "# h\n", "~~~\n", "<!--", "-->", "[x](x.md)", "- ", "    "]
+    pieces = ["`", "``", "```", "x", " ", "\n", "\n\n", "# h\n", "~~~\n", "<!--", "-->", "[x](x.md)", "- ", "    ", "> "]
     generator = random.Random(118)
     texts = ["".join(generator.choices(pieces, k=generator.randint(1, 24))) for _ in range(3000)]
     expected = [(markdown.visible_markdown(text), links.local_links(text)) for text in texts]
@@ -347,13 +347,13 @@ def test_fences_in_list_items_open_and_close_at_the_item_content(modules, text):
 def test_a_list_item_closes_its_earlier_siblings(modules, monkeypatch):
     # The open items stay as many as the list is deep, however long it runs, so each line reads in the same time.
     markdown, sizes = modules.markdown, []
-    held = markdown._held
+    continued = markdown._continued
 
-    def spy(indent, items):
-        sizes.append(len(items))
-        return held(indent, items)
+    def spy(expanded, containers):
+        sizes.append(len(containers))
+        return continued(expanded, containers)
 
-    monkeypatch.setattr(markdown, "_held", spy)
+    monkeypatch.setattr(markdown, "_continued", spy)
     text = "- a\n  - b\n" * 1000 + "- c\n\n  ~~~\n  <!-- code -->\n  ~~~\n"
     assert "<!-- code -->" in markdown.visible_markdown(text)
     assert len(sizes) > 2000 and max(sizes) <= 2, max(sizes)
@@ -381,6 +381,43 @@ def test_a_code_span_never_closes_past_its_paragraph(modules, text):
 def test_fences_in_block_quotes_open_and_close_inside_the_quote(modules, text):
     visible = modules.markdown.visible_markdown(text)
     assert "<!-- code -->" in visible and "note" not in visible, visible
+
+
+# How a container's first line, the lines that continue it and a blank line in it start.
+CONTAINERS = {
+    "list-item": ("- ", "  ", ""),
+    "block-quote": ("> ", "> ", ">"),
+    "quote-in-a-list-item": ("- > ", "  > ", "  >"),
+    "list-item-in-a-quote": ("> - ", ">   ", ">"),
+    "nested-quotes": ("> > ", "> > ", "> >"),
+}
+# Each block as lines that open the container, continue it, are blank in it or sit outside it.
+BLOCKS = {
+    "backtick-fence": [("open", "```"), ("in", "<!-- code -->"), ("in", "```"), ("in", "<!-- note -->")],
+    "tilde-fence": [("open", "~~~"), ("in", "<!-- code -->"), ("in", "~~~"), ("in", "<!-- note -->")],
+    "fence-with-a-blank-line": [("open", "~~~"), ("blank", ""), ("in", "<!-- code -->"), ("in", "~~~"),
+                                ("in", "<!-- note -->")],
+    "fence-ended-by-a-line-outside": [("open", "~~~"), ("in", "<!-- code -->"), ("out", "<!-- note -->")],
+    "indented-code": [("open", "Example:"), ("blank", ""), ("in", "    <!-- code -->"), ("blank", ""),
+                      ("in", "<!-- note -->")],
+    "indented-code-opening-the-container": [("open", "    <!-- code -->"), ("in", "<!-- note -->")],
+    "indented-code-ended-by-a-line-outside": [("open", "Example:"), ("blank", ""), ("in", "    <!-- code -->"),
+                                              ("out", "<!-- note -->")],
+    "code-span": [("open", "`<!-- code -->` and <!-- note -->")],
+    "lazy-paragraph": [("open", "Text `<!-- code -->`"), ("out", "continues lazily"), ("in", "    <!-- note -->")],
+}
+
+
+@pytest.mark.parametrize("block", BLOCKS)
+@pytest.mark.parametrize("container", CONTAINERS)
+def test_every_block_reads_the_same_inside_every_container(modules, container, block):
+    # Each line is read inside its containers first, so code there keeps a comment opener as text, a blank line in a
+    # container stays in it, a line outside ends a fence or code with the container, and a paragraph runs on lazily.
+    opener, inside, blank = CONTAINERS[container]
+    starts = {"open": opener, "in": inside, "blank": blank, "out": ""}
+    text = "".join(f"{starts[where]}{line}\n" for where, line in BLOCKS[block])
+    visible, unclosed = modules.markdown.visible_markdown(text), modules.markdown.markdown_visible_lines(text)[1]
+    assert "<!-- code -->" in visible and "note" not in visible and unclosed == [], (text, visible, unclosed)
 
 
 def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp_path):

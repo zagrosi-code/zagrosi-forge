@@ -524,9 +524,10 @@ def test_comment_openers_count_only_outside_fences_and_code_spans(forge, tmp_pat
     "-   Example:\n\n    ~~~html\n    <!--\n",
     "> ~~~html\n> <!--\n> ~~~\n",
     "> > ~~~html\n> > <!--\n> > ~~~\n",
+    ">     <!--\n",
 ], ids=["own-line", "ordered-without-a-blank", "on-the-marker-line", "nested", "ended-by-the-item", "quoted",
-        "nested-quotes"])
-def test_fences_in_list_items_and_block_quotes_hide_no_rules(forge, tmp_path, example):
+        "nested-quotes", "indented-code-opening-a-quote"])
+def test_code_in_list_items_and_block_quotes_hides_no_rules(forge, tmp_path, example):
     write(tmp_path, ".actual/rules/guide.md", f"{example}\n### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
     rules, warnings = forge.rule_sources.load(tmp_path)
     assert [rule["id"] for rule in rules] == ["R-REAL-001"] and warnings == [], (rules, warnings)
@@ -693,6 +694,7 @@ def test_linked_sources_are_skipped(forge, tmp_path, link):
     rules, warnings = forge.rule_sources.load(target)
     assert rules == [] and warnings and all("is skipped: it is reached through a symbolic link." in item
                                             for item in warnings), warnings
+    assert forge.rule_sources.scan(target)[1:] == (warnings, warnings)  # none of it was read
 
 
 def test_repeated_ids_keep_the_read_only_source(forge, tmp_path):
@@ -1415,14 +1417,20 @@ def test_finish_rulings_come_from_the_rulings_log_and_link_declared_requirements
 # The final gate -----------------------------------------------------------------------------------------------------
 
 def finish(forge, capsys, planning, target):
-    sections = str(planning / "sections")
-    for args in (("implement-record-section", "--sections-dir", sections, "--target-dir", str(target), "--section",
-                  SECTION, "--review-status", "pass", "--flight", "off", "--verification-source", "attestation",
-                  "--verification-outcome", "passed", "--verification", "Targeted checks passed", *MANUAL_WAIVER),
-                 ("implement-verify", "--planning-dir", str(planning), "--target-dir", str(target), "--source",
-                  "attestation", "--outcome", "passed", "--evidence", "Full suite passed")):
-        code, payload = invoke(forge, capsys, *args)
-        assert code == 0, payload
+    code, payload = invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
+                           "--target-dir", str(target), "--section", SECTION, "--review-status", "pass", "--flight",
+                           "off", "--verification-source", "attestation", "--verification-outcome", "passed",
+                           "--verification", "Targeted checks passed", *MANUAL_WAIVER)
+    assert code == 0, payload
+    return verified_postflight(forge, capsys, planning, target)
+
+
+def verified_postflight(forge, capsys, planning, target):
+    """The final postflight after a full-suite receipt for the tree as it now reads."""
+    code, payload = invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning), "--target-dir",
+                           str(target), "--source", "attestation", "--outcome", "passed", "--evidence",
+                           "Full suite passed")
+    assert code == 0, payload
     return postflight(forge, capsys, planning, target)
 
 
@@ -1688,15 +1696,128 @@ def test_check_takes_touched_paths_and_the_gate_replays_them(forge, capsys, tmp_
     assert forge.rules.gate_report(planning, target)["state"] == "conforming: 2 MUST rules checked"
 
 
-def test_postflight_reports_what_the_rule_and_lesson_gates_skipped(forge, capsys, tmp_path):
+def test_postflight_blocks_on_unread_rule_sources_and_reports_what_the_gates_skipped(forge, capsys, tmp_path):
     target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
     write(target, ".actual/rules/broken.md", b"\xff\xfe not text")
     write(target, ".nicodeen/lessons.md", PLAIN.replace("applies_when", "Level: must\napplies_when"))
+    write(target, "docs/adr/0001-pin.md", "# 1. Pin the clock\n\nStatus: Implemented\n")
     setup(forge, capsys, planning, target)
     code, payload = finish(forge, capsys, planning, target)
     _, gate = rules_gate(payload)
-    assert code == 0 and gate["payload"] == {"state": forge.rules.NO_RULES}, payload
+    broken = ".actual/rules/broken.md is skipped: it is not UTF-8 text."
+    assert code == 1 and payload["blocking_gates"] == ["rules"], payload
+    assert gate["payload"]["state"] == "blocked: 1 rule source warning may hide rules", gate
+    assert gate["payload"]["next_action"] == forge.rules.UNREAD_HINT and gate["payload"]["unread"] == [broken]
     lessons_warnings = forge.lessons.check(target)["warnings"]
     rules_warnings = forge.rules.gate_report(planning, target)["warnings"]
-    assert lessons_warnings and ".actual/rules/broken.md is skipped: it is not UTF-8 text." in rules_warnings
+    status = "docs/adr/0001-pin.md has status 'Implemented', neither accepted nor active; it does not govern."
+    assert lessons_warnings and rules_warnings == [*lessons_warnings, broken, status], rules_warnings
     assert payload["warnings"] == list(dict.fromkeys([*lessons_warnings, *rules_warnings])), payload
+
+    # A lesson's warning and a status that does not govern drop nothing a source's layout counts.
+    (target / ".actual/rules/broken.md").unlink()
+    code, payload = verified_postflight(forge, capsys, planning, target)
+    assert code == 0 and rules_gate(payload)[1]["payload"] == {"state": forge.rules.NO_RULES}, payload
+    assert payload["warnings"] == [*lessons_warnings, status], payload
+
+
+UNREAD = {
+    "unreadable-rule-file": ({".actual/rules/broken.md": b"\xff\xfe not text"},
+                             ".actual/rules/broken.md is skipped: it is not UTF-8 text."),
+    "rule-file-without-metadata": ({".actual/rules/guide.md": "---\nmetadata: [1]\n---\n### Rules\n"},
+                                   ".actual/rules/guide.md is skipped: it has a header without a metadata mapping."),
+    "unclosed-comment": ({".actual/rules/guide.md": "### Rules\n<!-- draft\n- **R-ALL-001** MUST: Keep it.\n"},
+                         (".actual/rules/guide.md line 2 opens a comment that never closes, so nothing after it "
+                          "counts.")),
+    "item-that-is-no-rule": ({".actual/rules/guide.md": "### Rules\n1. **R-ALL-001** MUST: Keep it.\n"},
+                             ".actual/rules/guide.md line 2 is not a `- **ID** LEVEL: statement` rule; it is skipped."),
+    "quoted-item": ({".actual/rules/guide.md": "### Rules\n> - **R-ALL-001** MUST: Keep it.\n"},
+                    ".actual/rules/guide.md line 2 is a list item in a block quote, so it is no rule; it is skipped."),
+    "repeated-id": ({".actual/rules/a.md": "### Rules\n- **R-ALL-001** SHOULD: Keep it.\n",
+                     ".actual/rules/b.md": "### Rules\n- **R-ALL-001** SHOULD: Keep it too.\n"},
+                    ".actual/rules/b.md line 2 repeats the id R-ALL-001 of .actual/rules/a.md; it is skipped."),
+    "adr-with-an-unclosed-header": ({"docs/adr/0001-pin.md": "---\nstatus: accepted\n# Pin\n"},
+                                    "docs/adr/0001-pin.md is skipped: it opens a YAML header it never closes."),
+}
+
+
+@pytest.mark.parametrize("files, warning", UNREAD.values(), ids=UNREAD.keys())
+def test_gate_fails_closed_on_rule_source_text_it_did_not_read(forge, capsys, tmp_path, files, warning):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    for relative, content in files.items():
+        write(target, relative, content)
+    setup(forge, capsys, planning, target)
+    assert forge.rule_sources.scan(target)[1:] == ([warning], [warning])
+    assert forge.rules.gate_report(planning, target) == {
+        "success": False, "state": "blocked: 1 rule source warning may hide rules",
+        "next_action": forge.rules.UNREAD_HINT, "unread": [warning], "warnings": [warning]}
+
+    # A run set up before the rules gate keeps passing with the warning.
+    config_path = planning / "implementation/zagrosi_implement_config.json"
+    config = json.loads(config_path.read_text())
+    del config[forge.rules.CONFIG_KEY]
+    config_path.write_text(json.dumps(config))
+    assert forge.rules.gate_report(planning, target) == {"success": True, "state": forge.rules.NO_RULES,
+                                                         "warnings": [warning]}
+    write(target, ".nicodeen/lessons.md", RULES)
+    pre = "pre-gate: 2 MUST rules not checked; this run started before the rules gate"
+    report = forge.rules.gate_report(planning, target)
+    assert (report["success"], report["state"], "unread" in report) == (True, pre, False), report
+    assert warning in report["warnings"] and pre in report["warnings"], report
+
+
+def test_unread_text_blocks_the_gate_beside_what_the_check_found(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    setup(forge, capsys, planning, target)
+    followed = verdict("labels-pure", "followed", "return value.strip()")
+    unrelated = verdict("no-sleep", "not_applicable", "No test in this change waits.")
+    assert check(forge, capsys, planning, target, "finish", [followed, unrelated])[0] == 0
+    quoted = ".actual/rules/guide.md line 2 is a list item in a block quote, so it is no rule; it is skipped."
+    unread = "blocked: 1 rule source warning may hide rules"
+    write(target, ".actual/rules/guide.md", "### Rules\n> - **R-ALL-001** MUST: Keep it.\n"
+                                            "- **R-ALL-002** MUST: Keep this too.\n")
+    code, payload = finish(forge, capsys, planning, target)
+    gate = rules_gate(payload)[1]["payload"]
+    assert code == 1 and gate["state"] == "not checked: no verdict for R-ALL-002 (1 of 3 MUST rules)", gate
+    redo = "Fix each problem or record new verdicts, then run rules check --stage finish again."
+    assert gate["next_action"] == f"{redo} {forge.rules.UNREAD_HINT}" and gate["unread"] == [quoted], gate
+    write(target, ".actual/rules/guide.md", "### Rules\n> - **R-ALL-001** MUST: Keep it.\n")
+    code, payload = verified_postflight(forge, capsys, planning, target)
+    gate = rules_gate(payload)[1]["payload"]
+    assert code == 1 and gate["state"] == f"{unread}; conforming: 2 MUST rules checked", gate
+    assert gate["next_action"] == forge.rules.UNREAD_HINT and gate["unread"] == [quoted], gate
+    (target / ".actual/rules/guide.md").unlink()
+    code, payload = verified_postflight(forge, capsys, planning, target)
+    assert code == 0 and rules_gate(payload)[1]["payload"] == {"state": "conforming: 2 MUST rules checked"}
+
+    # A governing ADR's fence that never closes hides the rest of it; a retired ADR's hides nothing that counts.
+    write(target, "docs/adr/0002-old.md", "# 2. Old\n\nStatus: Superseded\n\n```\nx\n")
+    assert verified_postflight(forge, capsys, planning, target)[0] == 0
+    write(target, "docs/adr/0001-pin.md", "# 1. Pin\n\nStatus: Accepted\n\n```\nx\n")
+    fence = "docs/adr/0001-pin.md line 5 opens a fence that never closes, so nothing after it counts."
+    report = forge.rules.gate_report(planning, target)
+    assert (report["success"], report["state"], report["next_action"], report["unread"]) == (
+        False, f"{unread}; conforming: 2 MUST rules checked", forge.rules.UNREAD_HINT, [fence]), report
+
+
+def test_warnings_on_text_the_sources_read_or_a_lesson_never_block_the_gate(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    # No lessons file written before rule fields may start failing the rules gate, so a lesson's warnings only warn.
+    write(target, ".nicodeen/lessons.md", PLAIN.replace("applies_when", "Paths: src/**\napplies_when") + "<!-- x\n")
+    write(target, "docs/adr/template.md", "# Title\n\nStatus: Accepted\n")
+    write(target, "docs/adr/0001-pin.md", "# 1. Pin\n\nStatus: Accepted, then superseded\n")
+    write(target, ".actual/rules/old.md", "---\nmetadata:\n  actual:\n    status: in review\n---\n### Rules\n"
+                                          "<!-- x\n")
+    setup(forge, capsys, planning, target)
+    warnings = [".nicodeen/lessons.md line 5 opens a comment that never closes, so nothing after it counts.",
+                ("Lesson 'Pin the clock in tests' has Paths: on line 2, which does not count; write paths: in "
+                 "lowercase at the start of the line."),
+                ".actual/rules/old.md has status 'in review', neither accepted nor active; it does not govern.",
+                ("docs/adr/template.md is named as a template, so it is skipped, though its status 'Accepted' would "
+                 "let it govern; rename it if it is a record."),
+                ("docs/adr/0001-pin.md has status 'Accepted, then superseded', which names a retired state beside an "
+                 "accepted one; it does not govern.")]
+    assert forge.rule_sources.scan(target)[1:] == (warnings, [])
+    assert forge.rules.gate_report(planning, target) == {"success": True, "state": forge.rules.NO_RULES,
+                                                         "warnings": warnings}

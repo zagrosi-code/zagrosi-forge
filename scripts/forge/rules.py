@@ -629,18 +629,41 @@ def _dropped(planning_dir: Path, record: dict[str, Any], binding: set[str]) -> l
             and _ruling_problem(item["id"], item.get("ruling"), rows()) is not None]
 
 
-def gate_report(planning_dir: Path, target_dir: Path) -> dict[str, Any]:
-    """The final postflight's check of Finish's recorded verdicts against the change as it now reads."""
+def _started_before(planning_dir: Path) -> bool:
+    """Whether this run was set up before the rules gate, which its implementation config shows."""
     from .state import load_implementation_config
 
     try:
+        return not load_implementation_config(planning_dir).get(CONFIG_KEY)
+    except (OSError, ValueError) as exc:
+        raise RuleError("rules-bad-config", f"The implementation config cannot be read: {exc}") from exc
+
+
+def _unread(count: int) -> str:
+    return f"blocked: {count} rule source warning{'' if count == 1 else 's'} may hide rules"
+
+
+UNREAD_HINT = ("Tell the user which rule file or ADR to fix for each warning under unread, as nicodeen never edits "
+               "them, then run rules check --stage finish again.")
+
+
+def gate_report(planning_dir: Path, target_dir: Path) -> dict[str, Any]:
+    """The final postflight's check of Finish's recorded verdicts against the change as it now reads. Rule file or
+    ADR text that was not read may hold a rule, so the gate fails closed on it, except in runs set up before the
+    gate."""
+    try:
         record = _record(planning_dir)
-        rules, warnings = _rule_sources.load(target_dir)
+        rules, warnings, unread = _rule_sources.scan(target_dir)
+        # Read only when needed: a run set up before the gate passes what the gate would hold it to.
+        pre_gate = functools.cache(lambda: record is None and _started_before(planning_dir))
         binding = {rule["id"] for rule in rules if rule["level"] in BINDING}
         if record is not None:
             warnings.extend(_dropped(planning_dir, record, binding))
         if not binding:
             # Advisory rules need no verdict, so the gate reads no change for them.
+            if unread and not pre_gate():
+                return {"success": False, "state": _unread(len(unread)), "next_action": UNREAD_HINT,
+                        "unread": unread, "warnings": warnings}
             return {"success": True, "state": NO_RULES, "warnings": warnings}
         verdicts, text, limit, touched, sides, waiting = [], "", DEFAULT_LIMIT, [], {}, {}
         if record is not None:
@@ -657,23 +680,24 @@ def gate_report(planning_dir: Path, target_dir: Path) -> dict[str, Any]:
         moved = record is not None and record["base"] != current.base
         result = evaluate(planning_dir, target_dir, "finish", current, rules, [] if moved else verdicts, limit,
                           sides)
-        success, hint = result["status"] in PASSING, None
-        if not success and record is None:
-            try:
-                started_before = not load_implementation_config(planning_dir).get(CONFIG_KEY)
-            except (OSError, ValueError) as exc:
-                raise RuleError("rules-bad-config", f"The implementation config cannot be read: {exc}") from exc
-            if started_before:
-                missing = len(result["problems"]) + len(result["unchecked"])
-                success, result["summary"] = True, (f"pre-gate: {_must(missing)} not checked; this run started before "
-                                                    "the rules gate")
-                warnings.append(result["summary"])
-            else:
-                hint = "Record verdicts with rules check --stage finish."
+        success, hint, state = result["status"] in PASSING, None, result["summary"]
+        if not success and pre_gate():
+            missing = len(result["problems"]) + len(result["unchecked"])
+            success, result["summary"] = True, (f"pre-gate: {_must(missing)} not checked; this run started before "
+                                                "the rules gate")
+            state = result["summary"]
+            warnings.append(result["summary"])
+        elif not success and record is None:
+            hint = "Record verdicts with rules check --stage finish."
         elif moved and not success:
             hint = "The check read the change from another base: run rules check --stage finish again."
         elif not success:
             hint = "Fix each problem or record new verdicts, then run rules check --stage finish again."
+        blocked = bool(unread) and not pre_gate()
+        if blocked:
+            if success:
+                state = f"{_unread(len(unread))}; {state}"
+            success, hint = False, " ".join(filter(None, (hint, UNREAD_HINT)))
         # The state stays the check's own summary; what the gate adds goes beside it.
         held = [identifier for identifier, level in waiting.items() if level in BINDING]
         if held:
@@ -681,8 +705,8 @@ def gate_report(planning_dir: Path, target_dir: Path) -> dict[str, Any]:
                             "next run")
     except RuleError as exc:
         return {"success": False, "error_code": exc.code, "error": str(exc)}
-    return {"success": success, "state": result["summary"], **result, **({"next_action": hint} if hint else {}),
-            "warnings": [*warnings, *current.warnings, *result["warnings"]]}
+    return {"success": success, "state": state, **result, **({"next_action": hint} if hint else {}),
+            **({"unread": unread} if blocked else {}), "warnings": [*warnings, *current.warnings, *result["warnings"]]}
 
 
 def add_commands(sub: Any, invoke_command: Any) -> None:
