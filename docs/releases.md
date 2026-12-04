@@ -7,6 +7,15 @@
 - Each denial is logged, redacted, in a `guardrails/` folder in the active run's state folder or else the project's `.nicodeen/`; that folder ignores itself in Git, and receipts never read it. `hooks self-test` probes every rule through the installed entry, and `hooks uninstall --guardrails` removes only the guard.
 - The [hooks reference](../skills/nicodeen/references/hooks.md#limits) lists what the guard can't see, such as Codex Code Mode `exec` and `apply_patch` before Codex 0.123.
 
+## 0.8.12 — helper fixes for Direct reports, lock files and wording
+
+- `build-report` reads a Direct record, where it stopped with `'sections'`: its red runs, baseline and green check count under `section-01-direct` and its final suite under `integration`.
+- When files change after a passing final suite, the message for a state-first plan or Direct record names up to ten of them, with how many more, from the tree saved with the status; once the status has moved on it only says files changed.
+- A plan's lock files stay out of commits: taking one writes `implementation/.gitignore`, which names only nicodeen's lock files, findings records' locks under `code_review/` included, and itself under a header line, so `git add -A` leaves them out. A `.gitignore` there without that header is never changed and still counts as source; delete the header line to keep your own rules. A file nicodeen cannot keep only warns: the lock still guards the plan.
+- More counts of one read in the singular, such as `in 1 file`, `1 requirement` and `fewer than 1 item`, through the shared `output.plural`.
+- Failure summaries are saved as `nicodeen-report-*.json` in the temporary folder.
+- `--version` prints `nicodeen` and the version in `pyproject.toml`, which both plugin manifests copy; a missing or invalid version exits 1 with the reason on stderr.
+
 No model trials were run for this release.
 
 ## 0.8.11 — contract amendments, clearer plan gates and sealed tests under unittest discovery

@@ -96,10 +96,6 @@ def _time(value: str | None) -> str:
     return f"{at.year:04d}-{at.month:02d}-{at.day:02d} {at.hour:02d}:{at.minute:02d}:{at.second:02d} UTC"
 
 
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}{'' if number == 1 else 's'}"
-
-
 def _run(run: dict) -> str:
     """One recorded run in plain words."""
     if run["kind"] == "captured":
@@ -214,7 +210,8 @@ def render(statement: dict) -> bytes:
         "<dd>Not named in the statement; the Git tree identifies the files.</dd>",
         "<dt>Plan</dt>",
         f"<dd>{_code(source['planning_path'])}, planned at {_text(plan['depth'])} depth: "
-        f"{_count(len(plan['requirements']), 'requirement')}, {_count(len(plan['sections']), 'work item')}.</dd>",
+        f"{output.plural(len(plan['requirements']), 'requirement')}, "
+        f"{output.plural(len(plan['sections']), 'work item')}.</dd>",
         "<dt>Result</dt>",
         f"<dd>Requirements covered: {sum(map(bool, covering.values()))} of {len(covering)}. Work items passing after "
         f"their change: {sum(attestation._passed(entries[name]['green']) for name in plan['sections'])} of "

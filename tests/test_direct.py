@@ -159,6 +159,38 @@ def test_red_green_integration_review_complete_one_record(run, workspace):
     assert git(workspace, "rev-parse", "HEAD") == head and git(workspace, "diff", "--cached", "--name-only") == ""
 
 
+def test_build_report_counts_a_direct_records_checks(run, workspace, tmp_path):
+    planning = started(run, workspace)
+    assert step(run, planning, "red", *CHECK)[0] == 0
+    (workspace / "src/labels.py").write_text(FIX.replace("strip", "lstrip"))
+    assert step(run, planning, "green", *CHECK)[0] != 0
+    (workspace / "src/labels.py").write_text(FIX)
+    assert step(run, planning, "green", *CHECK)[0] == 0  # replaces the failed green in the record
+    assert step(run, planning, "integration", *SUITE)[0] == 0
+    code, report = run("build-report", "--planning-dir", str(planning))
+    assert code == 0 and list(report["sections"]) == ["section-01-direct"], report
+    assert report["sections"]["section-01-direct"]["check_outcomes"] == {"failed": 2, "passed": 1}
+    assert report["integration"]["check_outcomes"] == {"passed": 1} and report["summary"]["checks"] == 4
+    code, report = run("build-report", "--planning-dir", str(tmp_path))
+    assert code == 1 and report["error"] == "Select a planning directory with sections.", report
+
+
+def test_direct_names_files_changed_after_the_final_suite(run, workspace):
+    planning = started(run, workspace)
+    assert step(run, planning, "red", *CHECK)[0] == 0
+    (workspace / "src/labels.py").write_text(FIX)
+    assert step(run, planning, "green", *CHECK)[0] == 0
+    assert step(run, planning, "integration", *SUITE)[0] == 0
+    (workspace / "src/labels.py").write_text(FIX + "# edited\n")
+    (workspace / "src/new.py").write_text("VALUE = 1\n")
+    named = "Files changed after the final suite: src/labels.py, src/new.py; rerun it."
+    code, payload = step(run, planning, "review", notes=RULINGS)
+    assert code == 1 and payload["error"].startswith(named), payload
+    code, payload = run("postflight", "--phase", "implement", "--planning-dir", str(planning))
+    gate = next(gate for gate in payload["gates"] if gate["name"] == "final-verification")
+    assert code == 1 and gate["payload"]["error"] == named, gate
+
+
 def test_red_must_fail_and_a_failing_green_is_kept(run, workspace):
     planning = started(run, workspace)
     code, payload = step(run, planning, "red", str(workspace / "missing-tool"))
@@ -225,7 +257,7 @@ def test_scope_growth_blocks_until_convert_keeps_the_work(run, workspace):
     assert REQUEST in (planning / "request.md").read_text()
     plan = (planning / "plan.md").read_text()
     assert "| section-01-direct | src/labels.py |" in plan and "section-02-todo" in plan
-    assert "Converted from Direct" in (planning / "notes.md").read_text()
+    assert "Converted from Direct (1 changed file)." in (planning / "notes.md").read_text()
     code, payload = step(run, planning, "red", *CHECK)
     assert code == 1 and payload["error_code"] == "state-first-plan"
     (planning / "plan.md").write_text(plan.replace("- TODO: what the grown change must also deliver.\n", "").replace(
