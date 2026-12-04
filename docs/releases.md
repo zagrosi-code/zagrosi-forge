@@ -5,7 +5,7 @@
 - Counts beside a flag set to zero read in the singular: `score --max-files 0` says a section `owns 1 file`, and `context-budget --max-words 0` says the plan's artifacts `total 1 word`. A one-second timeout reads `1 second` where a review-map coverage command or a debug capture cut short by the verification allowance stops, even when the allowance left is a float a hair under 1. A differential probe that times out names its limit, as review-map does, rather than the time its stop took.
 - `build-report` says the sections index is invalid in a sentence, pointing to `sections/index.md`, when the index check names no errors, where it would have shown `'errors'`.
 - Taking a plan lock keeps `implementation/.gitignore` only when the rule that also leaves that file out of the plan's source inputs says nicodeen wrote it; a file it cannot read still only warns.
-- The lock test runs real plan commands in a Git repository and fails when Git would commit a lock file any of them takes, so a renamed lock path no longer passes it; a failed write of the ignore file has a test on every system.
+- The lock test runs real plan commands in a Git repository, requires each lock site to take every plan lock it lists and no other, and fails when Git would commit any of them, so a lock path renamed at any one call no longer passes it; a failed write of the ignore file has a test on every system.
 
 No model trials were run for this release.
 

@@ -2,6 +2,7 @@
 
 import ast
 import errno
+import fnmatch
 import inspect
 import json
 import os
@@ -293,7 +294,11 @@ def plan_run_locks(runtime, repo, evidence, monkeypatch):
     finish(runtime, repo)
     review = planning / "implementation/code_review/round-2/whole-change-review.md"
     review.parent.mkdir(parents=True)
-    review.write_text("No findings.\n", encoding="utf-8")
+    # A finding citing a capture that stopped while pending makes the check try the plan's verification lock too.
+    stopped = planning / "implementation/verification/stopped.json"
+    stopped.write_text(json.dumps({"version": 1, "source": "captured", "outcome": "pending"}), encoding="utf-8")
+    review.write_text(f"1. `low` `source.py:1`: the value is fixed.\n   - Receipt: `{PLAN}/implementation/verification/"
+                      "stopped.json`\n", encoding="utf-8")
     plan = ("--planning-dir", str(planning), "--target-dir", str(repo))
     for command in (("integrity-scan", *plan, "--base", git(repo, "rev-parse", "HEAD")),
                     ("review-findings", "check", "--report", str(review), *plan),
@@ -316,7 +321,7 @@ def test_every_plan_lock_is_listed(runtime, tmp_path, monkeypatch):
     sites = set().union(*(lock_sites(module) for module in modules if module.name != "storage.py"))
     assert sites == LOCK_SITES.keys()
     assert {".gitignore", *set().union(*LOCK_SITES.values())} == set(runtime.storage.PLAN_IGNORE_RULES)
-    # The paths, not only the sites: each site that takes plan locks takes one in a real run, and Git ignores each.
+    # The paths, not only the sites: a real run takes every plan lock each site lists, no other, and Git ignores each.
     repo = new_repository(tmp_path / "repo")
     without_user_excludes(repo)
     evidence = tmp_path / "evidence"
@@ -325,8 +330,15 @@ def test_every_plan_lock_is_listed(runtime, tmp_path, monkeypatch):
     plan = (repo / PLAN).resolve()
     taken = {site: {path for path in paths if path.is_relative_to(plan)}
              for site, paths in plan_run_locks(runtime, repo, evidence, monkeypatch).items()}
-    assert {site for site, paths in taken.items() if paths} == {site for site, names in LOCK_SITES.items() if names}
-    locks = {path.relative_to(repo.resolve()).as_posix() for paths in taken.values() for path in paths}
+    # Each lock by the name it matches, so a path renamed at one of a site's calls fails even when another call keeps
+    # the site covered. Only an older plan takes the Forge-era progress lock.
+    matched = {site: {next((name for name in LOCK_SITES.get(site, ())
+                            if fnmatch.fnmatchcase(path.relative_to(plan).as_posix(), f"implementation/{name}")), None)
+                      for path in paths} for site, paths in taken.items()}
+    assert all(None not in names for names in matched.values()), taken
+    assert all(matched.get(site, set()) >= names - {"forge-progress.json.lock"}
+               for site, names in LOCK_SITES.items()), matched
+    locks ={path.relative_to(repo.resolve()).as_posix() for paths in taken.values() for path in paths}
     assert all((repo / name).is_file() for name in locks)
     assert not locks & set(staged(repo)), sorted(locks & set(staged(repo)))
 
