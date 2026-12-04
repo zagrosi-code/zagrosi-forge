@@ -522,11 +522,33 @@ TAX = "docs/adr/0002-tax.md"
     # A redirection alone runs `cat` in zsh, or a pager for a lone input, which shows the file; bash only opens it.
     ([(f"< {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     # `<>` opens its file for reading and writing, which may fail, and so may copying a descriptor beyond the standard
-    # three, which may not be open; output copied there never reaches the agent.
+    # three, which may not be open. Output copied there may reach the agent, as after `exec 3>&1`, or not.
     ([(f"cat {TAX} 3<>build/lock; true", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"cat {TAX} 2>&3; true", "tax rules", False)], (None, None, [], 2, False)),
-    ([(f"cat {TAX} >&3; true", "", False)], (None, False, [], 2, False)),
+    ([(f"cat {TAX} >&3; true", "", False)], (None, None, [], 2, False)),
+    ([(f"exec 3>&1; cat {TAX} >&3; true", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"cat {TAX} 2>&1; true", "tax rules", False)], (1, True, [], 2, False)),
+    # Redirections apply in order: `>&2` after `2>/dev/null` sends the output to /dev/null too.
+    ([(f"cat {TAX} 2>/dev/null >&2; true", "", False)], (None, False, [], 2, False)),
+    # `<>` creates its file when it is missing and writes nothing else, so it is a possible edit, never a seen one.
+    ([("true 3<>src/shop/orders.py", "", False), f"cat {TAX}"], (2, None, [1], 3, False)),
+    # zsh skips a command whose glob matched nothing, noting it; the CLI may cut that note from a long output.
+    ([(f"cat {TAX} notes/*.txt", "zsh:1: no matches found: notes/*.txt", True)], (None, None, [], 2, False)),
+    ([(f"cat {TAX} src/*.py; false", "tax rules\n\n... [12 lines truncated] ...\n\nx", True)],
+     (None, None, [], 2, False)),
+    ([(f"cat {TAX} src/*.py; python -m pytest -q", "tax rules\n1 failed", True)], (1, True, [], 2, False)),
+    ([(f"ls notes/*.txt; cat {TAX}", "zsh:1: no matches found: notes/*.txt\ntax rules", False)],
+     (1, True, [], 2, False)),
+    # A compound command's or a program's standard input may show the file it reads.
+    ([(f"{{ cat; }} < {TAX}", "tax rules", False)], (None, None, [], 2, False)),
+    ([(f"python3 tools/check.py < {TAX}", "ok", False)], (None, None, [], 2, False)),
+    # bash 3.2 refuses a whole call holding `|&`, which zsh runs: only status zero shows that it ran.
+    ([(f"cat {TAX} |& head -5", "", True)], (None, None, [], 2, False)),
+    ([(f"cat {TAX} |& head -5", "tax rules", False)], (1, True, [], 2, False)),
+    # zsh's `chdir` moves like `cd`, which bash does not have; `cd` with two operands moves where the shell picks.
+    ([("chdir docs/adr; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
+    ([("chdir docs/adr && cat 0002-tax.md", "tax rules", False)], (1, True, [], 2, False)),
+    ([("cd docs adr && cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
     # `set -o pipefail` may be on, so a pipeline succeeded surely only when each stage did.
     ([(f"set -o pipefail; false | true && cat {TAX}; echo done", "tax rules\ndone", False)],
      (None, None, [], 2, False)),
@@ -873,6 +895,9 @@ ADRS = {f"docs/adr/{name}.md": name for name in ("0001-cents", "0002-tax", "0003
     ("head docs/adr/000[3-1]-*.md", [], False),
     ("git show HEAD:docs/adr/*.md", [], False),
     (("git grep -n tax -- '*.md'", "docs/adr/0002-tax.md:3:tax"), ["0002-tax"], False),
+    # A number names a descriptor only when it touches its redirection: fd 3 here, which cat never reads.
+    ("cat README.md 3<docs/adr/0002-tax.md", [], False), ("head -n 3<docs/adr/0002-tax.md", [], False),
+    ("head -n 3 <docs/adr/0002-tax.md", ["0002-tax"], False),
 ])
 def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaque):
     found, result = bash_audit(tmp_path, command)
@@ -885,6 +910,11 @@ def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaqu
     ("cat docs/adr/0002-tax.md > /dev/null", False), ("cat docs/adr/0002-tax.md 1>/dev/null", False),
     ("cat docs/adr/0002-tax.md &> notes.txt", False), ("cat docs/adr/0002-tax.md 2>/dev/null", True),
     ("cat docs/adr/0002-tax.md >&2", True), ("cat docs/adr/0002-tax.md | head -5", True),
+    # Redirections apply in order; output sent to standard error passes a pipe by.
+    ("exec 2>/dev/null; cat docs/adr/0002-tax.md >&2", False), ("{ cat docs/adr/0002-tax.md >&2; } 2>/dev/null", False),
+    ("cat docs/adr/0002-tax.md 1>&2 2>/dev/null", True), ("cat docs/adr/0002-tax.md >&2 | grep -c x", True),
+    # A number names a descriptor only when it touches its redirection.
+    ("cat docs/adr/0002-tax.md | head -n 20 > notes.txt", False),
     ("cat docs/adr/0002-tax.md | sort", True), ("cat docs/adr/0002-tax.md | head -40 | grep tax", False),
     ("cat docs/adr/0002-tax.md | sort > out.txt", False), ("git show HEAD:docs/adr/0002-tax.md | grep -c tax", False),
     ("git show HEAD:docs/adr/0002-tax.md | head -5", True),
@@ -898,6 +928,37 @@ def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, 
     opened, result = bash_audit(tmp_path, (command, "1"))
     tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
     assert "docs/adr/0002-tax.md" in opened and (tax["first_read_step"] == 1) is content
+
+
+@pytest.mark.parametrize("command", [
+    # A program the audit does not know may show piped text or not, and a stage that may not have run passes none.
+    "cat docs/adr/0002-tax.md | cksum", "cat docs/adr/0002-tax.md | head -n 5 2>&3; true",
+    # A descriptor beyond the standard three may copy the agent's output.
+    "cat docs/adr/0002-tax.md >&3", "exec 3>&1; cat docs/adr/0002-tax.md >&3",
+    # bash 3.2 reads `&>>` as `&` and `>>`, sending the command to the background with its output.
+    "cat docs/adr/0002-tax.md &>> notes.txt",
+])
+def test_a_read_whose_output_may_reach_the_agent_shows_unknown_content(tmp_path, command):
+    result = bash_audit(tmp_path, (command, "1"))[1]
+    tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
+    assert (tax["opened"], tax["first_read_step"], tax["unsure_read_steps"]) == (True, None, [1])
+
+
+@pytest.mark.parametrize(("command", "sure", "maybe"), [
+    # bash reads `**` as `*`; zsh's `**/` crosses folders. A glob matches no hidden name, as both shells read it.
+    ("cat **/*.md", [], [*RULES]), ("cat docs/**/*.md", RULES[1:], []), ("cat docs/**", [], []),
+    ("cat */lessons.md", [], []), ("cat .*/lessons.md", [".nicodeen/lessons.md"], []),
+    ("head -n 3 .nicodeen/*", [".nicodeen/lessons.md"], []),
+])
+def test_shell_globs_match_as_bash_and_zsh_read_them(tmp_path, command, sure, maybe):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    (workspace / ".nicodeen").mkdir()
+    (workspace / ".nicodeen/lessons.md").write_text("text\n")
+    log = write_log(tmp_path / "events.jsonl", [said("m1", call("t1", "Bash", {"command": command})),
+                                                returned("t1", "text")])
+    rows = audit(log, workspace, [*BASELINE, ".nicodeen/lessons.md"], [], TEXTS)["rule_files"]
+    assert ({row["path"] for row in rows if row["opened"]}, {row["path"] for row in rows if row["opened"] is None}) == (
+        set(sure), set(maybe))
 
 
 @pytest.mark.parametrize(("command", "written"), [
