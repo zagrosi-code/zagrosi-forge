@@ -169,6 +169,7 @@ def ownership_overlaps(left: set, right: set) -> bool:
 _STEP = ("from", "to", "amended_at")
 _RESTORE = "restore whichever file was replaced or edited, since nicodeen cannot tell which one is right."
 _NEEDS_REASON = "give --reason: one printable line naming the review finding or ruling that changed it."
+_SAVED_AGAIN = "Saved again from the compatibility pair, which kept this {} after progress lost its event."
 
 
 class Refusal(ValueError):
@@ -319,8 +320,7 @@ def progress_steps(section: str, events: list, pair) -> ProgressSteps:
 def _saved_again(section: str, steps: list[dict]) -> list[dict[str, Any]]:
     """Amended events for steps the compatibility pair kept after progress lost their events."""
     return [{"timestamp": entry["amended_at"], "section": section, "stage": "amended", "command": None,
-             "result": None, "notes": "Saved again from the compatibility pair, which kept this amendment after "
-             "progress lost its event.", "reason": entry["finding"],
+             "result": None, "notes": _SAVED_AGAIN.format("amendment"), "reason": entry["finding"],
              "compatibility": {key: entry[key] for key in _STEP}} for entry in steps]
 
 
@@ -345,8 +345,7 @@ def lost_reanchors(section: str, events: list, pair: dict) -> list[dict[str, Any
     a hand edit saves a superseded receipt that is not text; it names none."""
     saved = {receipt for event in events if (receipt := _named_receipt(event, section)) is not None}
     return [{"timestamp": entry["reanchored_at"], "section": section, "stage": "reanchored", "command": None,
-             "result": None, "notes": "Saved again from the compatibility pair, which kept this re-anchor after "
-             "progress lost its event.", "reason": entry["reason"],
+             "result": None, "notes": _SAVED_AGAIN.format("re-anchor"), "reason": entry["reason"],
              "compatibility": {"superseded": entry["superseded"]}}
             for entry in pair.get("reanchors", []) if entry["superseded"] not in saved]
 
@@ -358,6 +357,13 @@ def names_nothing(event, section: str) -> bool:
     return isinstance(event, dict) and event.get("section") == section and (
         event.get("stage") == "amended" and _named_step(event, section) is None
         or event.get("stage") == "reanchored" and _named_receipt(event, section) is None)
+
+
+def saved_again(event) -> bool:
+    """Whether a run saved `event` again from the compatibility pair, as the copy of a change progress had lost. Only a
+    hand edit saves notes that are not text; they name no copy."""
+    notes = event.get("notes") if isinstance(event, dict) else None
+    return isinstance(notes, str) and notes in {_SAVED_AGAIN.format(change) for change in ("amendment", "re-anchor")}
 
 
 def _named_step(event, section: str) -> tuple[str, ...] | None:

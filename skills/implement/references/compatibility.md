@@ -281,8 +281,14 @@ origin. After the baseline, even a refused one, bring the work back with
 `git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`, which writes it
 in checkout form, with the section's attributes; undo a WIP commit you made
 with `git reset HEAD~1`, which keeps every change, and never push it; then
-capture the candidate. The command's `next_action` names these commands with
-the target and paths filled in, and the base when `--base` proved one.
+capture the candidate. Git leaves out of a commit the changes to files it marks
+assume-unchanged or skip-worktree: before the save, clear those marks under the
+paths, with one `git update-index --no-assume-unchanged` or `--no-skip-worktree`
+call for each flag, and set them again after the reset, which rebuilds those
+entries. Leave the marks a sparse checkout set on files the work tree lacks: a
+commit would delete them. The command's `next_action` names these commands with
+the target, paths and hidden files filled in, and the base when `--base` proved
+one.
 
 Setup, capture and record refuse a changed declaration with
 `declaration-changed`, and an amendment with `amendment-refused`; each names the
