@@ -455,14 +455,22 @@ def preflight(args: argparse.Namespace) -> int:
     return _output.print_json(payload, 0 if payload["success"] else 1)
 
 
+def _finished(payload: dict[str, Any]) -> bool:
+    """A final postflight that passed with every section recorded, in any mode."""
+    return bool(payload["success"] and payload.get("sections_recorded_complete"))
+
+
 def postflight(args: argparse.Namespace) -> int:
     if args.phase in {"plan", "implement"} and (args.planning_dir or args.sections_dir):
         from . import direct, state_first
+        from .status import with_usage
 
         planning_dir = _storage.resolve_path(args.planning_dir or str(_storage.resolve_path(args.sections_dir).parent))
         for workflow in (direct, state_first):
             if workflow.active(planning_dir):
                 payload = workflow.postflight_report(planning_dir, args.phase)
+                if _finished(payload):
+                    with_usage(payload, planning_dir, link=True)
                 return _output.print_json(payload, 0 if payload["success"] else 1)
     if args.phase == "project":
         if not args.planning_dir:
@@ -482,11 +490,13 @@ def postflight(args: argparse.Namespace) -> int:
             raise
         except (OSError, ValueError) as exc:
             return _output.print_json({"success": False, "planning_dir": str(planning_dir), "error": str(exc)}, 1)
-        if payload["success"] and payload.get("sections_recorded_complete"):
+        if _finished(payload):
             from . import provenance
+            from .status import with_usage
 
             # Finish: map each section's surviving hunks while its commits and records are at hand.
             payload["provenance"] = provenance.finish(planning_dir, Path(payload["target_dir"]))
+            with_usage(payload, planning_dir, link=True)
     else:
         payload = release_postflight_report(_storage.resolve_path(args.plugin_root or _storage.current_plugin_root()), args)
     return _output.print_json(payload, 0 if payload["success"] else 1)

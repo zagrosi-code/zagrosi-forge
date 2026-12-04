@@ -33,10 +33,14 @@ def invoke_command(args: argparse.Namespace) -> int:
             return _output.print_json(_models.detached_error_payload(exc, mode="detached-frozen"), 1)
     try:
         team_workflow.command_guard(args)
-        return getattr(import_module(f".{module}", __package__), handler)(args)
+        code = getattr(import_module(f".{module}", __package__), handler)(args)
     except team_state.TeamError as exc:
         return _output.print_json({"success": False, "error_code": exc.code,
                                    "error": str(exc), "details": exc.details}, 1)
+    from . import usage
+
+    usage.link(args)
+    return code
 
 
 def command_catalog(args: argparse.Namespace) -> int:

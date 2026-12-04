@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import os
 import re
 
@@ -281,7 +282,9 @@ def deep_implement_setup(args: argparse.Namespace) -> int:
     return _mutable_lifecycle(args, _mutable_implement_setup)
 
 
-def _mutable_lifecycle(args: argparse.Namespace, operation) -> int:
+def _mutable_lifecycle(args: argparse.Namespace,
+                       operation: Callable[[argparse.Namespace], int | Callable[[], int]]) -> int:
+    """Run an operation under the plan's state lock; a follow-up it returns runs once the lock is released."""
     planning_dir = _storage.resolve_path(args.sections_dir).parent
     from . import direct, state_first
 
@@ -295,7 +298,8 @@ def _mutable_lifecycle(args: argparse.Namespace, operation) -> int:
         mutable_inputs.prepared_contract(planning_dir, mutable_inputs.target_directory(planning_dir, args.target_dir))
         with _storage.file_lock(planning_dir / "implementation" / ".mutable-state"):
             args.profile = _actions.implementation_profile(planning_dir, args.profile)
-            return operation(args)
+            outcome = operation(args)
+        return outcome() if callable(outcome) else outcome
     except (OSError, ValueError) as exc:
         return _output.print_json({"success": False, **_output.error_fields(exc), "planning_dir": str(planning_dir)}, 1)
 
@@ -442,7 +446,7 @@ def deep_implement_record_section(args: argparse.Namespace) -> int:
     return _mutable_lifecycle(args, _mutable_record_section)
 
 
-def _mutable_record_section(args: argparse.Namespace) -> int:
+def _mutable_record_section(args: argparse.Namespace) -> int | Callable[[], int]:
     from . import compatibility, mutable_inputs, verification as verification_evidence
 
     sections_dir = _storage.resolve_path(args.sections_dir)
@@ -494,7 +498,8 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
         )
     if error := _state.reopen_error(planning_dir, args.section):
         return _output.print_json({"success": False, "error_code": "section-unproven", "error": error, "section": args.section}, 1)
-    compact = _markdown.is_lean_depth(_artifacts.planning_depth(planning_dir))
+    depth = _artifacts.planning_depth(planning_dir)
+    compact = _markdown.is_lean_depth(depth)
     verification = _markdown.normalize_repeated(args.verification)
     verification_result = verification_evidence.section_result(args, planning_dir, target_dir)
     review_status = getattr(args, "review_status", None)
@@ -608,4 +613,13 @@ def _mutable_record_section(args: argparse.Namespace) -> int:
             payload["entry"] = {"success": False, "error": str(exc),
                                 "next_action": "repair next-section context; the preceding record is already saved",
                                 "commands": {"retry_context": _actions.command("next-section", "--planning-dir", str(planning_dir))}}
+        from . import usage
+
+        def show() -> int:
+            # Only a budget makes a record read transcripts, after the state lock; it warns and never blocks.
+            if budget := usage.section_report(planning_dir, target_dir, depth, args.section, link=True):
+                payload["usage"] = budget
+            return _output.print_json(payload, 0)
+
+        return show
     return _output.print_json(payload, 0 if payload["success"] else 1)

@@ -98,7 +98,20 @@ def _status(args: argparse.Namespace) -> int:
     raw_path, candidate, mutable_root = _locate(args.path)
     if _detached(candidate, mutable_root):
         return detached_status(raw_path, candidate)
-    return _output.print_json(status_payload(args.path))
+    payload = status_payload(args.path)
+    return _output.print_json(with_usage(payload, Path(payload["planning_dir"])))
+
+
+def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = False) -> dict[str, Any]:
+    """Add usage lines to a status, next-section or Finish payload; `status_payload`, which hooks read, has none.
+
+    Finish passes `link`, being a plan command: its own session counts even when Finish is its first.
+    """
+    from . import usage
+
+    if shown := usage.plan_report(planning_dir, link=link):
+        payload["usage"] = shown
+    return payload
 
 
 def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any]:
