@@ -775,6 +775,7 @@ def test_delete_rule_passes_wrapped_project_deletes(guard, tree, monkeypatch, co
     ("printf '%s\\n' 'cd /' 'rm -rf x' | sh", "outside the project"),
     ("printf '%c%c -rf ~\\n' r m | sh", "the home folder"),
     ("printf 'rm -rf ~%.0d\\n' 0 | sh", "the home folder"),
+    ("printf '%.2s -rf ~\\n' rmx | sh", "the home folder"),
 ])
 def test_delete_rule_reads_text_echo_and_printf_pipe_into_a_shell(guard, tree, command, why):
     """printf's format and echo's options and escapes print the text each way bash, zsh and dash do, which a
@@ -797,13 +798,16 @@ def test_delete_rule_passes_project_deletes_piped_into_a_shell(guard, tree, comm
     ("env -S 'rm -rf $UP'", "env -S text expands more than ${NAME}"),
     ("env -S 'rm -rf \"build'", "env -S text leaves a quote open"),
     ("env -S 'rm -rf \\q'", "env -S text holds an escape env rejects"),
-    ("printf '%x' 5 | sh", "printf pipes text into a shell with %x"),
+    ("printf '%x' 5 | sh", "printf pipes text into a shell with %x, which the guard does not read; write the command "
+                           "directly."),
+    ("printf '%q ' rm -rf / | bash", "printf pipes text into a shell with %q"),
     ("printf '%d' 012 | sh", "printf pipes '012' through %d into a shell"),
     ("printf '%u' -1 | sh", "printf pipes '-1' through %u into a shell"),
     ("printf 'x%c' | sh", "printf pipes %c of an empty or non-ASCII argument into a shell"),
     ("printf -v x 'rm -rf ~' | sh", "printf takes -v before text it pipes into a shell"),
     ("printf 'a\\cb' | sh", "echo or printf pipes \\c into a shell"),
-    ("echo 'rm\\x20-rf ~' | sh", "echo or printf pipes \\x into a shell"),
+    ("echo 'rm\\x20-rf ~' | sh", "echo or printf pipes \\x into a shell, which shells print differently; write the "
+                                "command directly."),
     ("printf '%b' 'a\\0' | bash", "a NUL character"),
     ("printf '%99999s' x | sh", "printf pipes text into a shell with %99999s"),
     ("printf '%9999s' " + "a " * 110 + "| sh", "printf pipes over 1048576 characters into a shell"),
@@ -811,6 +815,13 @@ def test_delete_rule_passes_project_deletes_piped_into_a_shell(guard, tree, comm
 def test_guard_denies_wrapped_or_piped_text_it_cannot_follow(guard, tree, command, error):
     text = denied(guard, tree, bash(command, tree), host="claude")
     assert rules_of(text) == ["guard-error"] and error in text, command
+
+
+def test_guard_reads_echo_and_printf_text_only_where_it_feeds_a_shell(guard, tree):
+    """Text the guard cannot read denies only when it is piped into a shell, and quotes in it read as written."""
+    for command in ("printf '%q \\x41\\n' x", "printf '%q \\x41\\n' x | cat", "echo 'a\\x41\\c' | tr a b",
+                    "printf 'echo \"hi\"\\n' | sh"):
+        assert guard.decide(bash(command, tree), tree, host="claude") is None, command
 
 
 @pytest.mark.parametrize("command", [

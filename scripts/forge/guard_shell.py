@@ -2670,6 +2670,11 @@ _CONVERSION = re.compile(r"%[-+ #0]*(?:\*|\d*)(?:\.(?:\*|\d*))?.?", re.DOTALL)
 _INTEGER = re.compile(r"%([-+ 0]*)(\d{0,4})(?:\.(\d{0,4}))?([diu])")
 
 
+def _piped(reason: str) -> GuardError:
+    """Why the guard cannot read the text echo or printf pipes into a shell, and what to do instead."""
+    return GuardError(f"{reason}; write the command directly")
+
+
 def _echoed(words: list[str]) -> list[str]:
     """What echo of known words prints, once for each way shells print it: bash takes leading `-n`, `-e` and `-E`
     options and reads escapes after `-e`; zsh takes those and a lone `-` and reads escapes unless `-E`; dash
@@ -2699,7 +2704,7 @@ def _printed(words: list[str]) -> str:
     if words[:1] == ["--"]:
         words = words[1:]
     elif words[:1] and words[0].startswith("-"):
-        raise GuardError(f"printf takes {words[0]} before text it pipes into a shell, which shells read differently")
+        raise _piped(f"printf takes {words[0]} before text it pipes into a shell, which shells read differently")
     template, arguments = (words[0], words[1:]) if words else ("", [])
     parts, text, start = [], "", 0  # Each conversion and the text before it.
     for found in _CONVERSION.finditer(template):
@@ -2713,7 +2718,7 @@ def _printed(words: list[str]) -> str:
     out, size = [], 0
     for piece in _formatted(parts, text + _unescaped(template[start:], argument=False)[0], arguments):
         if (size := size + len(piece)) > PRINTED_LIMIT:
-            raise GuardError(f"printf pipes over {PRINTED_LIMIT} characters into a shell, more than the guard reads")
+            raise _piped(f"printf pipes over {PRINTED_LIMIT} characters into a shell, more than the guard reads")
         out.append(piece)
     return "".join(out)
 
@@ -2746,12 +2751,12 @@ def _converted(conversion: str, argument: str) -> tuple[str, bool]:
         return conversion % argument, False
     if re.fullmatch(r"%-?\d{0,4}c", conversion):
         if not argument or not argument[0].isascii():  # zsh and dash print a NUL for none; each prints one byte.
-            raise GuardError(f"printf pipes {conversion} of an empty or non-ASCII argument into a shell, which the "
-                             "guard does not read")
+            raise _piped(f"printf pipes {conversion} of an empty or non-ASCII argument into a shell, which the guard "
+                         "does not read")
         return f"{conversion[:-1]}s" % argument[0], False
     if found := _INTEGER.fullmatch(conversion):
         return _integer(*found.groups(), argument), False
-    raise GuardError(f"printf pipes text into a shell with {conversion}, which the guard does not read")
+    raise _piped(f"printf pipes text into a shell with {conversion}, which the guard does not read")
 
 
 def _integer(flags: str, width: str, precision: str | None, kind: str, argument: str) -> str:
@@ -2759,7 +2764,7 @@ def _integer(flags: str, width: str, precision: str | None, kind: str, argument:
     and turns the 0 flag off, a zero one prints no digit of 0, `%u` takes no sign, and no argument reads as 0.
     Another argument, which zsh reads in decimal and the others in octal or hex, or not at all, is a GuardError."""
     if not re.fullmatch(r"\+?(?:0|[1-9]\d{0,17})" if kind == "u" else r"[-+]?(?:0|[1-9]\d{0,17})", argument or "0"):
-        raise GuardError(f"printf pipes {argument!r} through %{kind} into a shell, which shells read differently")
+        raise _piped(f"printf pipes {argument!r} through %{kind} into a shell, which shells read differently")
     value, places = int(argument or "0"), int(precision or "0")
     digits = "" if precision is not None and not places and not value else str(abs(value)).zfill(places)
     sign = "-" if value < 0 else "" if kind == "u" else "+" if "+" in flags else " " if " " in flags else ""
@@ -2789,11 +2794,11 @@ def _unescaped(text: str, *, argument: bool) -> tuple[str, bool]:
             return "".join(out), True
         elif found := re.match(r"0([0-7]{0,3})" if argument else r"([0-7]{1,3})", text[index:]):
             if not (value := int(found[1] or "0", 8) & 0xFF):
-                raise GuardError("echo or printf pipes a NUL character into a shell, which shells read differently")
+                raise _piped("echo or printf pipes a NUL character into a shell, which shells read differently")
             out.append(chr(value))
             index += found.end()
         elif after in "1234567cxuUeE'\"?":
-            raise GuardError(f"echo or printf pipes \\{after} into a shell, which shells print differently")
+            raise _piped(f"echo or printf pipes \\{after} into a shell, which shells print differently")
         else:
             out.append(char)  # The backslash stays, and the next character reads as usual.
     return "".join(out), False

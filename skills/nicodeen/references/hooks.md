@@ -264,7 +264,8 @@ The guard is best effort. It never gives full protection:
   here-document pipes straight into it, each way bash, zsh and dash print that. It denies the call
   when `printf` takes an option, a conversion other than `%s`, `%b`, `%c`, `%d`, `%i`, `%u` or
   `%%`, or an argument those shells read differently, such as `012` for `%d`, or the text holds an
-  escape such as `\x41` or `\c` that those shells print differently.
+  escape such as `\x41` or `\c` that those shells print differently, and asks for the command
+  written out instead.
 - In cmd and PowerShell a bare command name can run a batch file or script found on `PATH`, which
   can change the folder. The guard reads only names ending in `.bat`, `.cmd` or `.ps1`, and cmd
   `call`, that way.
@@ -286,6 +287,8 @@ The guard is best effort. It never gives full protection:
   to count from the next call.
   The install that creates the config trusts `origin` as it stands, so check the `push_allow` it
   reports.
+- A Git alias that runs a shell command, one starting with `!`, is denied, since the guard doesn't
+  read the command it runs.
 - `git merge`, `pull`, `rebase`, `cherry-pick` and `stash apply` or `pop` can bring in the config or
   hook settings from commits, and `git apply`, `checkout-index`, `read-tree -u` and
   `sparse-checkout` can change or remove them without naming them. `guard-tamper` checks only the
