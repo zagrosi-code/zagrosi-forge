@@ -312,14 +312,45 @@ def test_fenced_examples_never_set_an_adr_status_or_decision(forge, tmp_path):
     assert rules[0]["text"] == "Use the outbox: Write events through the outbox." and warnings == []
 
 
+def test_html_comments_never_count_in_any_source(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md",
+          PLAIN + "Keep it pinned. <!-- since the flaky run -->\n<!--\n" + RULE + "-->\n")
+    write(tmp_path, ".actual/rules/guide.md", "### Rules\n\n- **R-REAL-001** MUST: Keep the real rule. <!-- why -->\n"
+          "<!--\n- **R-OLD-001** MUST: A retired rule.\n-->\n")
+    write(tmp_path, "docs/adr/0007-use-the-outbox.md",
+          "# 7. Use the outbox\n\n<!--\nStatus: Superseded\n-->\nStatus: Accepted\n\n## Decision\n\nUse it.\n")
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and report["entries"] == 1 and "warnings" not in report, report
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [(rule["id"], rule["text"]) for rule in rules] == [
+        (None, "Pin the clock in tests\napplies_when: a test reads the time\nretire_when: the suite freezes time\n"
+               "Keep it pinned."),
+        ("R-REAL-001", "Keep the real rule."), ("ADR-0007", "Use the outbox: Use it.")], rules
+    assert warnings == []
+
+
+def test_a_comment_that_never_closes_warns(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", PLAIN + "\n<!-- An old note.\n\n" + RULE)
+    warning = ".nicodeen/lessons.md line 5 opens a comment that never closes, so nothing after it counts."
+    assert forge.lessons.check(tmp_path)["warnings"] == [warning]
+    assert forge.rule_sources.load(tmp_path)[1] == [warning]
+
 def test_only_template_file_names_are_left_out_of_adr_folders(forge, tmp_path):
-    for name in ("docs/adr/template.md", "docs/adr/0000-adr-template.md",
-                 "docs/decisions/adr-template-bare-minimal.md"):
+    for name in ("docs/adr/template.md", "docs/adr/0000-adr-template.md", "docs/adr/0001-template.md",
+                 "docs/decisions/adr_template-bare-minimal.md", "docs/decisions/decision-template.md"):
         write(tmp_path, name, "# Title\n")
+    # Template placeholders never govern, and a header they keep from parsing is no reason to warn.
+    write(tmp_path, "docs/decisions/adr-template.md",
+          '---\nstatus: "{proposed | accepted | superseded by ADR-1}"\n---\n')
+    write(tmp_path, "docs/decisions/adr-template-minimal.md", "---\nstatus: accepted\ndate: {YYYY-MM-DD}\n---\n")
     write(tmp_path, "docs/adr/0003-use-template-engine.md", "# 3. Use a template engine\n\nWe render with one.\n")
     write(tmp_path, "docs/adr/0004-templates-for-mail.md", "# 4. Templates for mail\n\nMail uses them.\n")
+    # A record named like a template is still left out, but its own status says it may be one, so it warns.
+    write(tmp_path, "docs/adr/0009-adr-template-engine.md", "# 9. Pick a template engine\n\nStatus: Accepted\n")
     rules, warnings = forge.rule_sources.load(tmp_path)
-    assert [rule["id"] for rule in rules] == ["ADR-0003", "ADR-0004"] and warnings == [], (rules, warnings)
+    assert [rule["id"] for rule in rules] == ["ADR-0003", "ADR-0004"], rules
+    assert warnings == ["docs/adr/0009-adr-template-engine.md is named as a template, so it is skipped, though its "
+                        "status 'Accepted' would let it govern; rename it if it is a record."]
 
 def test_a_fence_that_never_closes_in_a_governing_source_warns(forge, tmp_path):
     write(tmp_path, ".actual/rules/guide.md",
@@ -606,6 +637,16 @@ def test_plan_selection_reads_section_titles_beside_owned_files(forge, capsys, t
     code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "plan")
     assert code == 0 and ids(payload) == ["rounding"], payload
     assert payload["rules"][0]["match"] == {"by": "title", "words": ["ledger", "rounding"]}
+
+
+def test_section_titles_skip_commented_and_fenced_headings(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "repo", repository=False), make_plan(tmp_path / "plan")
+    section = planning / "sections" / f"{SECTION}.md"
+    section.write_text("<!--\n# Ledger rounding draft\n-->\n```bash\n# Ledger rounding helper\n```\n\n"
+                       + section.read_text())
+    write(target, ".nicodeen/lessons.md", "## Ledger rounding stays exact\nid: rounding\nlevel: must\n" + WHEN)
+    code, payload = select(forge, capsys, target, "--planning-dir", str(planning), "--stage", "plan")
+    assert code == 0 and ids(payload) == [], payload
 
 
 def git(path, *args):

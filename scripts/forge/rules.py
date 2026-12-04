@@ -57,6 +57,8 @@ STOPWORDS = frozenset({
 })
 LETTERS = re.compile(r"[^\W\d_]+")
 QUOTED = re.compile(r'"[^"\n]*[^\s"][^"\n]*"|“[^”\n]*[^\s”][^”\n]*”')
+# A section's title: its first level-one heading.
+TITLE = re.compile(r"#[ \t]+(.+)")
 FALLBACK = ("The change cannot be read without a recorded base and a Git work tree, so rules are selected for the "
             "plan's owned files.")
 
@@ -242,10 +244,11 @@ def _owned(sections: list[Path]) -> set[str]:
 
 
 def _titles(sections: list[Path]) -> str:
+    """Each section's first `#` heading outside comments and fenced code, else its file name."""
     titles = []
     for section in sections:
-        heading = re.search(r"^#[ \t]+(.+)$", _storage.read_text(section), re.MULTILINE)
-        titles.append(heading[1] if heading else section.stem)
+        lines, _ = _rule_sources.visible_lines(section.name, _storage.read_text(section))
+        titles.append(next((match[1] for line in lines if (match := TITLE.match(line))), section.stem))
     return "\n".join(titles)
 
 

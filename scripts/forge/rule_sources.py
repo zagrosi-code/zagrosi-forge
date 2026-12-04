@@ -18,9 +18,10 @@ from typing import Any
 from . import markdown as _markdown
 
 ADR_FOLDERS = ("docs/adr", "doc/adr", "docs/decisions")
-# The templates ADR tools keep beside the records, by lowercase file stem: `template`, or `adr-template` and its
-# variants such as `adr-template-minimal`, also after a zero number. A record about templates still governs.
-TEMPLATE = re.compile(r"(?:0+[-_.])?(?:template|adr[-_.]template(?:[-_.].*)?)")
+# The templates ADR tools keep beside the records, by lowercase file stem: `template`, or `adr-template` or
+# `decision-template` and their variants such as `adr-template-minimal`, also after a number. A record about
+# templates still governs.
+TEMPLATE = re.compile(r"(?:\d+[-_.])?(?:template|(?:adr|decision)[-_.]template(?:[-_.].*)?)")
 RULE_FOLDER = ".actual/rules"
 MAX_BYTES = 256 * 1024
 MAX_DEPTH = 32
@@ -298,14 +299,19 @@ def _heading(line: str) -> tuple[int, str] | None:
     return (len(match[1]), match[2].rstrip(" \t#")) if match else None
 
 
-def unfenced(source: str, text: str, offset: int = 0) -> tuple[list[str], list[str]]:
-    """`text`'s lines with fenced code blanked, so an example never counts, and a warning naming a fence that never
-    closes, as nothing after it counts; `offset` is the count of lines before `text` in `source`."""
-    lines, unclosed = _markdown.markdown_unfenced_lines(text.split("\n"))
-    if unclosed is None:
-        return lines, []
-    return lines, [f"{source} line {offset + unclosed + 1} opens a fence that never closes, "
-                   "so nothing after it counts."]
+def visible_lines(source: str, text: str, offset: int = 0) -> tuple[list[str], list[str]]:
+    """`text`'s lines with HTML comments and fenced code blanked, so disabled text or an example never counts, and a
+    warning naming a comment or fence that never closes, as nothing after it counts; `offset` is the count of lines
+    before `text` in `source`."""
+    visible = _markdown.visible_markdown(text)
+    lines, fence = _markdown.markdown_unfenced_lines(visible.split("\n"))
+    # `visible_markdown` hides a comment that never closes to the end: its opener is the first hidden one with no
+    # `-->` after it.
+    last_close = text.rfind("-->")
+    comment = next((text.count("\n", 0, match.start()) for match in re.finditer("<!--", text)
+                    if visible[match.start()] == " " and last_close < match.start() + 4), None)
+    return lines, [f"{source} line {offset + index + 1} opens a {kind} that never closes, so nothing after it counts."
+                   for kind, index in (("comment", comment), ("fence", fence)) if index is not None]
 
 
 def _section(lines: list[str], title: re.Pattern[str]) -> str:
@@ -346,9 +352,25 @@ def _adr_status(header: dict[str, Any], lines: list[str]) -> Any:
 
 
 def _decision_record(relative: str) -> bool:
-    """Whether a file in an ADR folder is a record rather than a README, index or template."""
-    name = relative.rsplit("/", 1)[-1].casefold()
-    return name not in ("readme.md", "index.md") and not TEMPLATE.fullmatch(_stem(name))
+    """Whether a file in an ADR folder may be a record rather than a README or index."""
+    return relative.rsplit("/", 1)[-1].casefold() not in ("readme.md", "index.md")
+
+
+def _template(relative: str) -> bool:
+    return TEMPLATE.fullmatch(_stem(relative).casefold()) is not None
+
+
+def _template_note(target_dir: Path, relative: str) -> str | None:
+    """A warning when a file named as a template states a status that would let a record govern, as it may be one."""
+    try:
+        header, body, offset = front_matter(read_source(target_dir, relative))
+    except SourceError:
+        return None  # placeholders, such as MADR's `date: {YYYY-MM-DD}`, need not parse in a real template
+    status = _adr_status(header, visible_lines(relative, body, offset)[0]) if isinstance(header, dict) else None
+    if status is None or not str(status).strip() or not _standing(relative, status)[0]:
+        return None
+    return (f"{relative} is named as a template, so it is skipped, though its status {str(status).strip()!r} "
+            "would let it govern; rename it if it is a record.")
 
 
 def _stem(relative: str) -> str:
@@ -376,10 +398,10 @@ def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any
     header, body, offset = front_matter(read_source(target_dir, relative))
     if not isinstance(header, dict):
         raise SourceError("has a YAML header that is not a mapping")
-    lines, warnings = unfenced(relative, body, offset)
+    lines, warnings = visible_lines(relative, body, offset)
     governing, warning = _standing(relative, _adr_status(header, lines))
-    # A fence hiding the status leaves it missing, which governs; after a retiring status, it hides nothing that
-    # counts.
+    # A comment or fence hiding the status leaves it missing, which governs; after a retiring status, it hides
+    # nothing that counts.
     if not governing:
         return None, [warning] if warning else []
     stem = _stem(relative)
@@ -433,7 +455,7 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
     if not governing:
         return [], [warning] if warning else []
     rules: list[dict[str, Any]] = []
-    lines, warnings = unfenced(relative, body, offset)
+    lines, warnings = visible_lines(relative, body, offset)
     current: dict[str, Any] | None = None
     in_rules = False
     for index, line in enumerate(lines):
@@ -485,7 +507,10 @@ def load(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
             continue
         rules.extend(found)
         warnings.extend(notes)
-    adrs = [relative for folder in ADR_FOLDERS for relative in listed(folder) if _decision_record(relative)]
+    records = [relative for folder in ADR_FOLDERS for relative in listed(folder) if _decision_record(relative)]
+    templates = [relative for relative in records if _template(relative)]
+    adrs = [relative for relative in records if relative not in templates]
+    warnings.extend(note for relative in templates if (note := _template_note(target_dir, relative)))
     # Date-named ADRs can share a number, so those fall back to their names.
     numbers = Counter(_number(relative) for relative in adrs)
     for relative in adrs:

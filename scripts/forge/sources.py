@@ -140,7 +140,7 @@ TEST_MANIFEST = {
     "test_review_map.py": "3ad73ca47ab9b0dd11aa43dbfbd3862912f6569b8c91959761d4e4f7ca9b23ba",
     "test_review_packet.py": "fae6d0313288d464aad9b5b2d1da5bb191819ad58771045188bd45adb44414d4",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
-    "test_rules.py": "b1db02ee7efdc589001689b941f1ca55541aada4cb7af5a98c85e90ba11fc34f",
+    "test_rules.py": "bfc313c4cba11476a57d92304b4e5deac567a62d9b7c05dfb7c21f4360816e29",
     "test_runtime_binding.py": "833ff518ccb72a12c6d18dd9b2f9c22f192e95a9110f741edc1f03b33f9b558f",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
     "test_runtime_loading.py": "53d1f1f6cdb337940edc868015ff13eefd1fb0a65633bae9761f7b073404f05c",
