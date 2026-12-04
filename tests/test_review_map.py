@@ -319,11 +319,21 @@ def test_markdown_json_and_snippet(forge):
     assert "61% proven" in snippet and "1 surviving mutant" in snippet and "`src/billing.py:12`" in snippet
 
 
-def test_readme_sample_is_this_fixtures_rendered_snippet(forge):
-    """The README shows real output, never an invented one: this fixture's PR summary, word for word."""
+def test_readme_sample_is_a_saved_real_runs_output(forge):
+    """The README quotes a real standard-depth run on examples/first-task (nicodeen 0.8.3, 2026-12-03), never
+    invented output: its saved PR summary word for word, which its saved map still renders, the sealed test count
+    its saved sealed-run receipt shows, and the starter's own test count."""
+    saved = ROOT / "tests/fixtures/readme_first_task"
     section = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## What it looks like\n", 1)[1].split("\n## ", 1)[0]
     quoted = [line.removeprefix("> ") for line in section.splitlines() if line.startswith("> ")]
-    assert quoted == forge.review_map.pr_snippet(build(forge)).splitlines()
+    snippet = (saved / "review-map-pr.md").read_text(encoding="utf-8").splitlines()
+    review_map = json.loads((saved / "review-map.json").read_text(encoding="utf-8"))
+    assert quoted == snippet == forge.review_map.pr_snippet(review_map).splitlines()
+    sealed = json.loads((saved / "sealed.json").read_text(encoding="utf-8"))
+    ran = re.search(r"^Ran (\d+) tests in ", sealed["stderr_tail"], re.M)
+    assert sealed["outcome"] == "passed" and ran and f" {ran.group(1)} sealed" in section
+    starter = (ROOT / "examples/first-task/tests/test_labels.py").read_text(encoding="utf-8")
+    assert f" {len(re.findall(r'^    def test_', starter, re.M))} starter " in section
 
 
 def test_block_opening_lines_take_the_next_measured_line(forge):

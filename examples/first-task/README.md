@@ -27,6 +27,13 @@ the function, preserve its public contract, and capture successful verification.
 The supplied tests pass when done; `normalize(' Ada  Lovelace ')` returns
 `'Ada  Lovelace'`. No dependency or framework is needed.
 
+Lean runs skip sealed acceptance tests and the mutation gate. For those, as in the
+[README sample](../../README.md#what-it-looks-like), ask for standard depth, for example in Claude Code:
+
+```text
+/nicodeen:nicodeen Implement @requirements.md in this repository. Use standard depth with sealed acceptance tests, and finish verification through the mutation gate and the review map.
+```
+
 To resume, tell the same skill: “Continue the existing nicodeen plan and verify the
 remaining work.” You can switch between Codex and Claude Code in this same copy;
 the plan and records are ordinary files. Changed code or contracts require fresh
