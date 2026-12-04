@@ -764,6 +764,40 @@ def test_guard_denies_shell_features_it_cannot_follow(guard, tree, command, erro
     assert rules_of(text) == ["guard-error"] and error in text, command
 
 
+def test_guard_reads_a_virtual_environment_activate_script_as_setting_only_its_variables(guard, repo):
+    """An activate script in `bin` or `Scripts` beside pyvenv.cfg changes PATH and its own variables, not the folder
+    or Git's; any other sourced, dot-sourced or called script may change anything."""
+    (repo / ".venv/bin").mkdir(parents=True)
+    for command in (". .venv/bin/activate && git commit -m x", "source ./env.sh && git commit -m x"):
+        assert "Git may run with variables" in denied(guard, repo, bash(command, repo), host="claude"), command
+    (repo / ".venv/pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    for tool, command in (
+            ("Bash", "source .venv/bin/activate && pytest && git commit -m x"),
+            ("Bash", ". .venv/bin/activate; rm -rf build"), ("Bash", "source .venv/Scripts/activate && rm -rf build"),
+            ("PowerShell", ". ./.venv/bin/Activate.ps1; Remove-Item -Recurse build"),
+            ("PowerShell", "& ./.venv/Scripts/Activate.ps1; Remove-Item -Recurse build"),
+            ("Bash", 'cmd /c "call .venv/Scripts/activate.bat & rd /s /q build"')):
+        assert guard.decide(event(tool, {"command": command}, repo), repo, host="claude") is None, command
+    for command in ("source ./env.sh && git commit -m x", "source .venv/bin/activate.sh && git commit -m x",
+                    "source activate && git commit -m x"):  # A bare name may be found on PATH.
+        assert "Git may run with variables" in denied(guard, repo, bash(command, repo), host="claude"), command
+
+
+def test_guard_reads_the_project_root_git_reports_from_inside_it(guard, repo):
+    """`git rev-parse --show-toplevel` names the project root from any folder of it; from a nested repository, or
+    with a variable that moves Git, it stays unknown."""
+    git(repo / "sub", "init", "-q")
+    (repo / "lib").mkdir()
+    for command in ('cd "$(git rev-parse --show-toplevel)" && cat README.md', "cd lib && cd `git rev-parse "
+                    "--show-toplevel` && rm -rf build", 'rm -rf "$(git rev-parse --show-toplevel)/build"'):
+        assert guard.decide(bash(command, repo), repo, host="claude") is None, command
+    text = denied(guard, repo, bash('cd sub && cd "$(git rev-parse --show-toplevel)" && cat README.md', repo),
+                  host="claude")
+    assert "in a folder the guard cannot resolve" in text
+    text = denied(guard, repo, bash('cd "$(git rev-parse --show-toplevel)/.." && rm -rf repo', repo), host="claude")
+    assert ", the project root." in text
+
+
 @pytest.mark.parametrize("command", [
     "X=build; eval 'rm -rf $X'", "export X=build; bash -c 'rm -rf $X'", "trap - EXIT; rm -rf build", "trap -p",
     "alias", "X=build; for i in 1 2; do pushd sub; popd; done; rm -rf $X", "pushd sub && rm -rf ../build && popd",
@@ -1102,6 +1136,9 @@ def test_secret_read_denies_reads_whose_folder_or_value_a_command_may_change(gua
     "if [ -d sub ]; then cd sub && cat ../README.md; fi", "source y.sh; cat /etc/hosts",
 ])
 def test_secret_read_passes_unknown_values_naming_no_secret(guard, secrets, command):
+    if os.name == "nt" and "/etc/hosts" in command:  # A path naming no drive lies on the folder's, unknown here.
+        assert rules_of(denied(guard, secrets, bash(command, secrets), host="claude")) == ["secret-read"]
+        command = command.replace("/etc/hosts", "C:/Windows/System32/drivers/etc/hosts")
     assert guard.decide(bash(command, secrets), secrets, host="claude") is None, command
 
 
@@ -1129,9 +1166,11 @@ def test_secret_read_passes_excludes_and_literal_values(guard, secrets, tool, co
 
 @pytest.mark.parametrize("command", [
     "Copy-Item -Destination x -Path .env", "Copy-Item .env x", "Get-Content -Path:.env", "type -Path:.env",
-    "Select-String -Pattern TOKEN -Path:.env", "sls TOKEN .env",
+    "Select-String -Pattern TOKEN -Path:.env", "sls TOKEN .env", "Copy-Item -Path README.md,.env -Destination x",
+    "Copy-Item README.md, .env x", "Copy-Item -Path:README.md,.env x",
 ])
 def test_secret_read_reads_powershell_parameters(guard, secrets, command):
+    """A comma lists more elements of the argument before it."""
     assert rules_of(denied(guard, secrets, event("PowerShell", {"command": command}, secrets))) == ["secret-read"]
 
 
@@ -1251,18 +1290,30 @@ def test_binary_commit_reads_optional_values_prefixes_and_relative_paths(guard, 
     assert "shots/new.png" in denied(guard, repo, bash("git commit -m x", repo / "sub"))
 
 
-@pytest.mark.parametrize("add", [
-    "git add --refresh data.bin", "git add --refresh -A", "git add --ignore-missing data.bin", "git add -n data.bin",
-    "git add -N -A", "git add -p data.bin", "git add -e data.bin", "git add -i",
+@pytest.mark.parametrize("command", [
+    *(f"{add} && git commit -m x" for add in (
+        "git add --refresh data.bin", "git add --refresh -A", "git add --ignore-missing data.bin",
+        "git add -n data.bin", "git add -N -A", "git add -p data.bin", "git add -e data.bin", "git add -i")),
+    "false && git add data.bin; git commit -m x", "true || git add data.bin; git commit -m x",
+    "true && git add data.bin; git commit -m x",  # The guard does not read what true does, so either may hold.
+    "if [ -e none ]; then git add data.bin; fi; git commit -m x",
+    "for f in; do git add data.bin; done; git commit -m x", "while false; do git add data.bin; done; git commit -m x",
+    "case x in y) git add data.bin;; esac; git commit -m x", "f() { git add data.bin; }; git commit -m x",
+    "git add data.bin & git commit -m x", "(false && git add data.bin); git commit -m x",
+    "bash -c 'false && git add data.bin'; git commit -m x",
+    "find . -name none -exec git add data.bin \\;; git commit -m x",
+    "echo $(false && git add data.bin); git commit -m x",
 ])
-def test_binary_commit_keeps_a_staged_binary_an_add_may_leave(guard, repo, add):
-    """A dry run, a refresh, `--ignore-missing` without --dry-run and `-N` stage no content, and an interactive add
-    may stage none."""
+def test_binary_commit_keeps_a_staged_binary_an_add_may_leave(guard, repo, command):
+    """A dry run, a refresh, `--ignore-missing` without --dry-run and `-N` stage no content, an interactive add may
+    stage none, and the call may skip an add."""
     (repo / "data.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
     git(repo, "add", "data.bin")
     (repo / "data.bin").write_text("small\n", encoding="utf-8")
-    assert "data.bin" in denied(guard, repo, bash(f"{add} && git commit -m x", repo)), add
-    assert guard.decide(bash("git add data.bin && git commit -m x", repo), repo) is None
+    assert "data.bin" in denied(guard, repo, bash(command, repo)), command
+    for passing in ("git add data.bin && git commit -m x", "git add data.bin; git commit -m x",
+                    "{ git add data.bin; } && git commit -m x", "bash -c 'git add data.bin'; git commit -m x"):
+        assert guard.decide(bash(passing, repo), repo) is None, passing
 
 
 def test_binary_commit_reads_intent_to_add_entries_as_empty(guard, repo):
@@ -1468,12 +1519,75 @@ def test_guard_tamper_passes_reads_and_discards_of_clean_settings(guard, setting
     "if a; then cd .claude; fi; echo x > settings.json", "false && cd .claude; sed -i s/a/b/ settings.json",
     'cd "$X"; echo x > .claude/settings.json', 'cd "$X"; cp x .codex/config.toml', 'cd "$X"; chmod 000 .',
     "source y.sh; echo x > .claude/settings.json", "F=out; if a; then F=.claude/settings.json; fi; echo x > $F",
+    'echo x > "$(echo .claude/settings.json)"', 'echo x >> "$F" # .nicodeen/guardrails.json',
 ])
 def test_guard_tamper_denies_writes_in_a_folder_the_guard_cannot_resolve(guard, settings, command):
-    """A path written relative to an unknown folder may name a settings file, or a folder holding one, by its name."""
+    """A path written relative to an unknown folder may name a settings file, or a folder holding one, by its name,
+    and a path only the shell knows may be the one the command names."""
     assert "guard-tamper" in rules_of(denied(guard, settings, bash(command, settings), host="claude")), command
-    for passing in ('cd "$X"; echo x > out.log', "source y.sh; echo x > out.log"):
+    for passing in ('cd "$X"; echo x > out.log', "source y.sh; echo x > out.log", 'echo x > "$(ls | head -1)"'):
         assert guard.decide(bash(passing, settings), settings, host="claude") is None, passing
+
+
+@pytest.fixture
+def traversed(settings):
+    """`R` with its settings, the guardrails config and an empty folder."""
+    write_config(settings, {"version": 1})
+    (settings / "empty").mkdir()
+    return settings
+
+
+@pytest.mark.parametrize("tool, command", [
+    *(("Bash", command) for command in (
+        "find . -name '*.json' -delete", "find . -name '*.toml' -delete", "find . -type f -delete",
+        "find . -iname 'SETTINGS.*' -delete", "find . -path './.claude/*' -delete", "find . ! -name '*.pyc' -delete",
+        "find . \\( -name '*.pyc' -o -name '*.json' \\) -delete", "find . -name '*.pyc' -o -delete",
+        "find . -delete -name '*.pyc'", "find . -mtime +1 -delete", "find . -regex '.*json' -delete",
+        "find . -name .git -prune -o -name '*.toml' -delete", "find . -maxdepth 2 -name '*.json' -delete",
+        "find . -name '*.json' -exec rm {} +", "find . -name '*.json' -exec rm -f {} \\;",
+        "find . -name '*.json' -ok rm {} \\;", "find . -name '*.json' | xargs rm",
+        "find . -name '*.json' -print0 | xargs -0 rm -f", "find . -type d -name '.c*' -exec rm -rf {} +",
+        "find . -name '*.json' -exec sed -i s/a/b/ {} +", "find . -name '*.json' -exec echo {} \\; | xargs rm",
+        "find . -name guardrails.json -delete", "rsync -a --delete empty/ .", "git rm -r -q .", "git rm -q '*.json'",
+        "git rm -q ':(glob)**/*.json'", "git rm -q -r --pathspec-from-file=list.txt", 'cmd /c "del /s /q *.json"',
+        'cmd /c "del /s /q *.jso"', 'cmd /c "del /s /q .claude"', 'cmd /c "del /s /q settin~1.jso"',
+        "rm -rf .claude", 'find . -name "$X" -delete')),
+    ("PowerShell", "Remove-Item -Recurse -Force .claude"),
+    ("PowerShell", "Get-ChildItem -Recurse -Filter *.json | Remove-Item"),
+    ("PowerShell", "Get-ChildItem .claude/sett* | Remove-Item"),
+    ("PowerShell", "Get-Item .claude/sett* | Remove-Item"),
+    ("PowerShell", "Get-ChildItem . *.toml -Recurse | Remove-Item -Force"),
+    ("PowerShell", "gci -Recurse -Include *.md,*.json | Remove-Item -Recurse"),
+    ("PowerShell", "Get-ChildItem -Directory | Remove-Item -Recurse -Force"),
+])
+def test_guard_tamper_denies_traversals_that_reach_settings(guard, traversed, tool, command):
+    """find, its -exec and xargs commands, recursive deletes, rsync --delete, del /s, items piped to a PowerShell
+    command that changes them and git rm reach files at or below the paths they name; their tests and patterns, short
+    names included, decide which."""
+    payload = event(tool, {"command": command}, traversed)
+    assert "guard-tamper" in rules_of(denied(guard, traversed, payload, host="claude")), command
+
+
+@pytest.mark.parametrize("tool, command", [
+    *(("Bash", command) for command in (
+        "find . -name '*.pyc' -delete", "find . -type d -name __pycache__ -exec rm -rf {} +",
+        "find . -type d -empty -delete", "find . -name '*.pyc' | xargs rm -f", "find . -name '.DS_Store' -delete",
+        "find . -name '*.pyc' -print0 | xargs -0 rm -f", "find . -path ./node_modules -prune -o -name '*.pyc' -delete",
+        "find . \\( -name '*.pyc' -o -name '*.pyo' \\) -delete", "find . -maxdepth 1 -name '*.json' -delete",
+        "find . -mindepth 3 -name '*.json' -delete", "find build -name '*.json' -delete",
+        "find . -name '*.json' -exec cat {} +", "find . -name '*.orig' -exec rm {} \\;",
+        "find . -type d -name node_modules -prune -exec rm -rf {} +", "rsync -a --delete empty/ build/",
+        "git rm -r -q --cached .", "git rm -q -n '*.json'", "git rm -q '*.pyc'", 'cmd /c "del /s /q *.pyc"',
+        "find . -name '*.json' | head -50", "for f in $(find . -name '*.json'); do echo \"$f\"; done")),
+    ("PowerShell", "Get-ChildItem -Recurse -Filter *.pyc | Remove-Item"),
+    ("PowerShell", "Get-ChildItem -Filter *.json | Remove-Item"),
+    ("PowerShell", "Get-ChildItem .claude -Filter *.pyc | Remove-Item"),
+    ("PowerShell", "Get-ChildItem -Recurse -Filter *.json | ForEach-Object { $_.Name }"),
+    ("PowerShell", "Get-ChildItem -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse"),
+])
+def test_guard_tamper_passes_traversals_that_skip_settings(guard, traversed, tool, command):
+    payload = event(tool, {"command": command}, traversed)
+    assert guard.decide(payload, traversed, host="claude") is None, command
 
 
 def test_guard_reads_a_config_and_settings_with_a_byte_order_mark(guard, settings):

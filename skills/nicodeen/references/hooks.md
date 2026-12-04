@@ -111,7 +111,15 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
 - `binary-commit` judges what the commit takes: what `git add` stages earlier in the call, but not
   with `-n`, `--refresh` or `-N`, which stage no content, and the work tree with `commit -a` or
   paths. Where `add -p`, `-i` or `-e`, or `commit -p`, picks between the staged and the work tree
-  version, either counts.
+  version, either counts, and so does either where the call may skip the add: after `&&` or `||`,
+  in a branch, loop, function, substitution or background list, or run by `find` or `xargs`.
+- `guard-tamper` also judges what a command reaches below the folders it names: `find -delete`,
+  what `find -exec` or `xargs` runs on what `find` picks, recursive deletes, `rsync --delete`,
+  `del /s`, what `Get-ChildItem` or `Get-Item` pipes to `Remove-Item` and other cmdlets that change
+  items, and `git rm`. `find` tests and depth limits, `-Filter`, `-Include` and `git rm` pathspecs
+  decide which files count. A test the guard can't read, a pathspec read from a file and a Windows
+  short name such as `settin~1.jso` count as matching. So
+  `find . -name '*.pyc' -delete` passes and `find . -name '*.json' -delete` is denied.
 - Each rule gets one line. It leads with a finding no allow entry can pass, if there is one, and
   names up to two more after `Also:`, then `and N more`. When every finding can be allowed, the hint
   names every entry they need.
@@ -215,16 +223,30 @@ The guard is best effort. It never gives full protection:
   unread programs carry secrets under new names.
 - The guard reads commands as written. A path the shell builds as it runs, as in
   `cat $(ls -a | grep env)`, is unknown: `delete-outside-project` and `binary-commit` deny it.
-  `secret-read` denies it only when the command names a secret file, as in `cat $(echo .env)`, and
-  `guard-tamper` only for `hooks` followed by a word only the shell knows, as in `hooks $action`.
+  `secret-read` denies a read of it only when a word of the command names a secret file, as in
+  `cat $(echo .env)`, and `guard-tamper` denies a write to it only when the command names the config
+  or a settings file, as in `echo x > "$(echo .claude/settings.json)"`, or runs `hooks`
+  followed by a word only the shell knows, as in `hooks $action`. So `cat "$(ls | head -1)"`
+  passes. `guard-tamper` also passes a command given what `find` prints through `$(…)`, `read` or
+  `sh -c` arguments, as in `rm $(find . -name '*.json')`, while it judges `-exec`, `-ok` and `xargs`. `$(git rev-parse --show-toplevel)` counts as the project root when Git reports it from
+  the command's folder; from a nested repository or submodule it stays unknown.
 - A folder or variable that a skipped branch, a failed `cd`, a loop pass, a function call or a
   PowerShell block may leave different is unknown, not either value. The guard then denies deletes
-  that depend on it, reads of relative paths, and writes of names that could be the config, a
-  settings file or, on Windows, the guard's interpreter.
+  that depend on it, reads of relative paths, which on Windows include paths naming no drive, such
+  as `/etc/hosts`, and writes of names that could be the config, a settings file or, on Windows,
+  the guard's interpreter.
 - The guard doesn't judge text only the shell knows, as in `eval "$X"` or `bash -c "$X"`. After
   code that runs in the shell but that it can't read, such as a `source`d file, `eval "$X"`, a
   `.ps1` script or a cmd `call`, every folder and variable is unknown, so it denies later relative
-  deletes and reads and every Git command in the call.
+  deletes and reads and every Git command in the call. A virtual environment's activate script is
+  the exception: named by a path, in a `bin` or `Scripts` folder whose parent holds `pyvenv.cfg`, as
+  in `source .venv/bin/activate`, it sets only `PATH` and its own variables.
+- In cmd and PowerShell a bare command name can run a batch file or script found on `PATH`, which
+  can change the folder. The guard reads only names ending in `.bat`, `.cmd` or `.ps1`, and cmd
+  `call`, that way.
+- A few denials reach past what the shell does: `coproc cd ~` counts as moving the folder, though a
+  coprocess runs apart, and `cd .claude || true; echo x > settings.json` is denied whether or not
+  the `cd` succeeded, which is right when it did.
 - A `trap`, an `alias`, a name reference (`declare -n`), `enable`, `mapfile -C` and zsh `TRAP…`
   functions make the guard deny the call: they change what later commands run in ways it doesn't
   follow.

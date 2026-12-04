@@ -35,6 +35,13 @@ _SETTERS = {"read": (), "unset": (), "mapfile": ("MAPFILE",), "readarray": ("MAP
 _DEFAULTING = re.compile(r"\$\{([A-Za-z_]\w*)(::?=|=)")  # `${NAME=…}`, `${NAME:=…}` and zsh's `${NAME::=…}`.
 _CASE_ENDS = (";;", ";&", ";;&")  # `;&` runs the next branch too; `;;&` tests its pattern.
 _SCOPE_WORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "{", "}"})
+GIT_ENVIRONMENT = re.compile(  # Variables that move Git to another repository or configuration.
+    r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|NAMESPACE|CEILING_DIRECTORIES|OBJECT_DIRECTORY"
+    r"|ALTERNATE_OBJECT_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|CONFIG\w*)|HOME|XDG_CONFIG_HOME", re.IGNORECASE)
+# A virtual environment's activate script, per dialect, and the variables it sets: PATH, its own and the prompt's.
+_ACTIVATE_SCRIPTS = {"posix": ("activate",), "pwsh": ("activate.ps1",), "cmd": ("activate.bat", "activate")}
+_VENV_VARIABLES = ("PATH", "VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT", "PYTHONHOME", "PS1", "PROMPT", "_OLD_VIRTUAL_PATH",
+                   "_OLD_VIRTUAL_PYTHONHOME", "_OLD_VIRTUAL_PS1", "_OLD_VIRTUAL_PROMPT")
 
 
 class GuardError(Exception):
@@ -54,10 +61,12 @@ class Word:
     at blanks and globs), sub and usub (a nested script whose output fills the word, quoted or not), block (a
     nested script whose value no rule knows) and dyn (text only running it would expand).
     `span` is where it stands in the text the hook received, when it stands there whole; `splits` is whether its
-    expansions or wildcards may make several words of it."""
+    expansions or wildcards may make several words of it; `listed` is whether a PowerShell comma joins it to the
+    word before as one more element of that argument."""
     parts: list[tuple[str, Any]] = field(default_factory=list)
     span: tuple[int, int] | None = field(default=None, compare=False)
     splits: bool = field(default=True, compare=False)
+    listed: bool = field(default=False, compare=False)
 
     def scripts(self) -> Iterator[list]:
         yield from (value for kind, value in self.parts if kind in ("sub", "usub", "block"))
@@ -518,12 +527,13 @@ class _Pwsh(_Parser):
         pipelines: list = []
         pipeline: list = []
         command = Command([], [], self.dialect)
+        listed = False  # A comma came last, so the next word is one more element of the argument before it.
 
         def end_command() -> None:
-            nonlocal command
+            nonlocal command, listed
             if command.words or command.redirects:
                 pipeline.append(command)
-            command = Command([], [], self.dialect)
+            command, listed = Command([], [], self.dialect), False
 
         def end_pipeline(operator: str | None = None) -> None:
             nonlocal pipeline
@@ -564,6 +574,7 @@ class _Pwsh(_Parser):
                     end_pipeline("&")
             elif char == ",":
                 self.pos += 1
+                listed = bool(command.words)
             elif match := self.REDIRECT.match(text, self.pos):
                 self.pos = match.end()
                 if not match.group().endswith(("&1", "&2")):
@@ -575,7 +586,8 @@ class _Pwsh(_Parser):
                     command.redirects.append((match.group().lstrip("123456*"), target))
             elif char in "({":
                 self.pos += 1
-                command.words.append(Word([("block", self._nested(")" if char == "(" else "}"))]))
+                command.words.append(Word([("block", self._nested(")" if char == "(" else "}"))], listed=listed))
+                listed = False
             elif char in ")}":
                 raise _ParseError(f"unbalanced {char}")
             elif text.startswith("--%", self.pos):
@@ -584,7 +596,9 @@ class _Pwsh(_Parser):
                 command.words.extend(Word([("lit", part)]) for part in rest.split())
                 self.pos = len(text) if end < 0 else end
             else:
-                command.words.append(self._word())
+                word = self._word()
+                word.listed, listed = listed, False
+                command.words.append(word)
 
     def _read_word(self) -> Word:
         text, parts = self.text, []
@@ -882,6 +896,10 @@ class Shell:
     environment: frozenset[str] = frozenset()  # Variables it gets set: as a prefix, through env, or exported.
     prefixed: frozenset[str] = frozenset()  # Of those, the ones its prefix or a wrapper sets; "*" all after env -i.
     heads: tuple[str | None, ...] = ()  # Per argument, the text an unknown one that stays one word starts with.
+    listed: frozenset[int] = frozenset()  # The arguments a PowerShell comma joins to the one before.
+    # It runs whenever the call does: not after `&&` or `||`, in a branch, loop, function, block, substitution or
+    # background list, and not as what find or xargs runs.
+    sure: bool = True
 
     @property
     def program(self) -> str | None:
@@ -1309,6 +1327,10 @@ class ShellReader:
     def shell_call(self) -> bool:
         return self.tool in ("Bash", "PowerShell")
 
+    def toplevel(self, cwd: str) -> str | None:
+        """The top of the Git work tree holding `cwd`, as Git reports it; None when the reader runs no Git."""
+        return None
+
     # Paths.
 
     def absolute(self, text: str, cwd: str | None) -> str | None:
@@ -1411,16 +1433,7 @@ class ShellReader:
     def find_targets(self, shell: Shell) -> tuple[bool, list[Target]]:
         """Whether a `find` deletes, and what it visits: its start paths, or only what lies inside one once tests
         filter what it finds and the start cannot be among it."""
-        index, follow, starts = 1, False, []
-        while (text := shell.text(index)) in ("-H", "-L", "-P", "-E", "-X", "-s", "-x", "-d", "-D", "-f") or (
-                text and re.fullmatch(r"-O\d", text)):
-            follow = text in ("-H", "-L") or (follow and text != "-P")
-            if text == "-f":  # BSD find names a start path with -f.
-                starts.append(shell.argv[index + 1] if index + 1 < len(shell.argv) else None)
-            index += 2 if text in ("-D", "-f") else 1
-        while index < len(shell.argv) and not ((text := shell.text(index)) and text[:1] in ("-", "(", "!", ")")):
-            starts.append(shell.argv[index])
-            index += 1
+        follow, starts, index = find_parts(shell)
         deletes = tested = deep = mixed = False
         named: list[tuple[str, str]] = []  # -name, -iname and -type tests with their values.
         while index < len(shell.argv):
@@ -1521,7 +1534,11 @@ class ShellReader:
             if not member:
                 start = current.copy()
             prior = current.copy()
-            yield from self._pipeline(pipeline, current, depth)
+            sure = (not member and certain and all(scope.kind == "{" for scope in scopes)
+                    and _list_end(script, index) != "&")
+            for shell in self._pipeline(pipeline, current, depth):
+                shell.sure &= sure
+                yield shell
             if not certain:
                 current = start.join(current)
             if isinstance(pipeline, Pipeline) and pipeline.negated:  # `!` swaps its outcomes, so take both.
@@ -1553,9 +1570,9 @@ class ShellReader:
             if widened == restart:
                 return stopped
             restart, tested = widened, widened.copy()
-            yield from self.walk(condition, tested, depth + 1)
+            yield from _unsure(self.walk(condition, tested, depth + 1))
             end = tested.copy()
-            yield from self.walk(body, end, depth + 1)
+            yield from _unsure(self.walk(body, end, depth + 1))
             stopped = stopped.join(tested, end)
         raise GuardError(f"a loop changes its folder or variables on more than {LOOP_PASSES + 1} passes")
 
@@ -1573,7 +1590,8 @@ class ShellReader:
         ends = []
         for body in bodies:
             ran = state.copy()
-            yield from self.walk(body, ran, depth + 1)
+            shells = self.walk(body, ran, depth + 1)
+            yield from shells if len(bodies) == 1 else _unsure(shells)
             ends.append(ran)
         if ends:
             state.adopt(ends[0].join(*ends[1:]))
@@ -1591,7 +1609,7 @@ class ShellReader:
                 continue
             for nested in item.scripts():
                 inner = member.copy()
-                yield from self.walk(nested, inner, depth + 1)
+                yield from _unsure(self.walk(nested, inner, depth + 1))
                 if item.dialect == "pwsh":  # Its blocks and subexpressions run in this scope, when they run at all.
                     member.adopt(member.join(inner))
             if (function := _pwsh_function(item)) is not None:
@@ -1649,14 +1667,18 @@ class ShellReader:
         redirects = [(operator, self.values(target, state, command.dialect)) for operator, target in command.redirects]
         argv: list[list[Value] | None] = []
         heads: list[str | None] = []
+        listed: set[int] = set()
         for word in words:
             fields = self.fields(word, state, command.dialect)
             head = self._head(word, state, command.dialect) if None in fields else None
+            if word.listed and fields:
+                listed.add(len(argv))
             argv.extend(fields)
             heads.extend(head if values is None else None for values in fields)
         return Shell(argv, redirects, state.cwd, command.dialect, feed,
                      self.values(command.stdin, state, command.dialect) if command.stdin else None,
-                     environment=frozenset(prefixed | state.exported), heads=tuple(heads), prefixed=frozenset(prefixed))
+                     environment=frozenset(prefixed | state.exported), heads=tuple(heads), prefixed=frozenset(prefixed),
+                     listed=frozenset(listed))
 
     def _declared(self, word: Word, builtin: str, state: _State) -> str:
         """The name a declaration's word other than a plain assignment gives. A quoted or expanded NAME=value
@@ -1834,15 +1856,20 @@ class ShellReader:
             name = lowered if lowered.startswith("env:") else "pwsh:" + lowered.split(":", 1)[-1]
         state.variables[name] = values
 
-    @staticmethod
-    def _substitution(script: list, state: _State) -> str | None:
-        """`$(pwd)` names the current folder, and `$(cat <<'EOF' … EOF)` gives a here-document or here-string that
-        expands nothing, trailing newlines cut; other command output is unknown."""
+    def _substitution(self, script: list, state: _State) -> str | None:
+        """`$(pwd)` names the current folder; `$(git rev-parse --show-toplevel)` the project root, when Git finds it
+        from the current folder and the command exports no variable that moves Git; and `$(cat <<'EOF' … EOF)`
+        gives a here-document or here-string that expands nothing, trailing newlines cut. Other output is unknown."""
         if len(script) == 1 and len(script[0]) == 1 and isinstance(script[0][0], Command):
             command = script[0][0]
             words = [word.plain() for word in command.words]
             if len(words) == 1 and words[0] and _program(words[0]) in ("pwd", "get-location", "gl"):
                 return state.cwd
+            if (words == ["git", "rev-parse", "--show-toplevel"] and not command.redirects and not command.stdin
+                    and state.cwd and not state.opaque
+                    and not any(name == "*" or GIT_ENVIRONMENT.fullmatch(name) for name in state.exported)
+                    and (top := self.toplevel(state.cwd)) and self.key(top) == self.key(self.target)):
+                return self.target  # A nested repository or submodule stays unknown.
             stdin = command.stdin.parts if command.stdin else []
             if (words == ["cat"] and not command.redirects and not command.stdin_expands and len(stdin) == 1
                     and stdin[0][0] == "lit"):
@@ -1852,7 +1879,8 @@ class ShellReader:
     def effects(self, shell: Shell, state: _State, chained: bool) -> None:
         """What a command changes for the commands after it: the folder, the folders pushd saved and variables.
         `chained` when `&&` follows it. A command whose name only the shell knows, a sourced file, a PowerShell
-        script and a batch file may change anything, so they obscure the state."""
+        script and a batch file may change anything, so they obscure the state, except a virtual environment's
+        activate script, which sets only PATH and its own variables."""
         name, texts = shell.program, shell.texts() or []
         if name in ("builtin", "command") and shell.dialect == "posix":
             for inner in self._wrapped(shell, name):  # They run their command in this shell.
@@ -1860,7 +1888,12 @@ class ShellReader:
         elif shell.argv and (name is None or name in ("source", ".")
                              or shell.dialect == "pwsh" and name.endswith(".ps1")
                              or shell.dialect == "cmd" and (name == "call" or name.endswith((".bat", ".cmd")))):
-            state.obscure()
+            if self._activates(shell, state):
+                for variable in _VENV_VARIABLES:
+                    state.variables[variable if shell.dialect == "posix" else "env:" + variable.lower()] = None
+                    state.exported.add(variable)
+            else:
+                state.obscure()
         elif shell.dialect == "posix" and (reason := _unfollowed(shell)):
             raise GuardError(reason)
         elif ((name in _STACK_COMMANDS or shell.dialect == "pwsh" and name in ("cd", "chdir", "set-location", "sl"))
@@ -1898,6 +1931,20 @@ class ShellReader:
             if variable and _NAME.fullmatch(variable):
                 state.variables[variable] = self._loop_values(shell, state)
                 self._inherited(variable, state)
+
+    def _activates(self, shell: Shell, state: _State) -> bool:
+        """Whether a sourced, dot-sourced or called script is a virtual environment's activate script: one the
+        command names by a path, in a `bin` or `Scripts` folder whose parent holds `pyvenv.cfg`."""
+        text = shell.text(1) if shell.program in ("source", ".", "call") else shell.text(0)
+        if not text or not re.search(r"[\\/]" if self.nt else "/", text):
+            return False  # A bare name may be found on PATH.
+        path = self.resolve(text, state.cwd)
+        if path is None or self.remote(path):
+            return False
+        folder = self.path.dirname(path)
+        return (self.path.basename(path).lower() in _ACTIVATE_SCRIPTS[shell.dialect]
+                and self.path.basename(folder).lower() in ("bin", "scripts")
+                and os.path.isfile(self.path.join(self.path.dirname(folder), "pyvenv.cfg")))
 
     def _loop_values(self, shell: Shell, state: _State) -> list[str] | None:
         if shell.text(2) != "in":
@@ -1975,6 +2022,7 @@ class ShellReader:
                 raise GuardError(f"commands nest deeper than {NESTING_LIMIT} levels")
             shell.wrapper = True
         for command in inner:
+            command.sure &= shell.sure and name not in ("find", "xargs")  # They may run it on nothing.
             yield command
             if not walked and (command.cwd is not None or command.argv):
                 yield from self.unwrap(command, depth + 1, state)
@@ -2187,6 +2235,37 @@ class ShellReader:
                 index = end
             index += 1
         return commands
+
+
+def find_parts(shell: Shell) -> tuple[bool, list[list[Value] | None], int]:
+    """Whether a `find` follows links, its start paths, and where its expression starts."""
+    index, follow, starts = 1, False, []
+    while (text := shell.text(index)) in ("-H", "-L", "-P", "-E", "-X", "-s", "-x", "-d", "-D", "-f") or (
+            text and re.fullmatch(r"-O\d", text)):
+        follow = text in ("-H", "-L") or (follow and text != "-P")
+        if text == "-f":  # BSD find names a start path with -f.
+            starts.append(shell.argv[index + 1] if index + 1 < len(shell.argv) else None)
+        index += 2 if text in ("-D", "-f") else 1
+    while index < len(shell.argv) and not ((text := shell.text(index)) and text[:1] in ("-", "(", "!", ")")):
+        starts.append(shell.argv[index])
+        index += 1
+    return follow, starts, index
+
+
+def _list_end(script: list, index: int) -> str | None:
+    """The operator ending the and-or list that holds the pipeline at `index`; `&` runs the list in the background."""
+    for pipeline in script[index:]:
+        operator = pipeline.operator if isinstance(pipeline, Pipeline) else None
+        if operator not in ("&&", "||"):
+            return operator
+    return None
+
+
+def _unsure(shells: Iterable[Shell]) -> Iterator[Shell]:
+    """Commands that may not run when the call does."""
+    for shell in shells:
+        shell.sure = False
+        yield shell
 
 
 def _placed(values: list[Value] | None, placeholder: str, fed: list[Value]) -> list[Value] | None:

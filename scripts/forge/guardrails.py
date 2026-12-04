@@ -28,8 +28,8 @@ from types import ModuleType
 from typing import Any
 
 from . import policy as _policy
-from .guard_shell import (NESTING_LIMIT, GuardError, Shell, ShellReader, Target, Value, abbreviation, braces,
-                          option_pairs, wild)
+from .guard_shell import (GIT_ENVIRONMENT, NESTING_LIMIT, GuardError, Shell, ShellReader, Target, Value,
+                          abbreviation, braces, find_parts, option_pairs, wild)
 
 RULES = ("delete-outside-project", "push-remote", "force-push-default", "secret-read", "binary-commit",
          "guard-tamper")
@@ -435,6 +435,14 @@ class _Context(ShellReader):
                 raise GuardError(f"git {args[0]} did not finish: {exc}") from exc
         return self._git[key]
 
+    def toplevel(self, cwd: str) -> str | None:
+        try:
+            result = self.git(_GitCall(cwd, (), "rev-parse", []), "rev-parse", "--show-toplevel")
+        except GuardError:
+            return None
+        found = result.stdout.decode("utf-8", "surrogateescape").strip()
+        return self.resolve(found, None, follow=True) if not result.returncode and found else None
+
     def git_text(self, call: _GitCall, *args: str, data: bytes | None = None) -> str:
         result = self.git(call, *args, data=data)
         if result.returncode:
@@ -450,7 +458,7 @@ class _Context(ShellReader):
             return None
         if "*" in shell.environment:
             raise GuardError("Git may run with variables the guard does not know, which may move it")
-        if moved := sorted(name for name in shell.environment if _GIT_ENVIRONMENT.fullmatch(name)):
+        if moved := sorted(name for name in shell.environment if GIT_ENVIRONMENT.fullmatch(name)):
             raise GuardError(f"the command sets {moved[0]} for Git, which the guard does not follow")
         cwd, options, index = shell.cwd, [], 1
         while index < len(shell.argv) and (text := shell.text(index)) != "--":
@@ -508,9 +516,6 @@ class _GitCall:
 _GIT_VALUES = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"})
 _GIT_SETTINGS = re.compile(r"(?:remote|branch|push|url|alias)\.", re.IGNORECASE)  # The -c keys the guard repeats.
 _GIT_INCLUDES = re.compile(r"include(?:if)?\.", re.IGNORECASE)  # -c keys that read another configuration file.
-_GIT_ENVIRONMENT = re.compile(r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|NAMESPACE|CEILING_DIRECTORIES|OBJECT_DIRECTORY"
-                              r"|ALTERNATE_OBJECT_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|CONFIG\w*)|HOME|XDG_CONFIG_HOME",
-                              re.IGNORECASE)
 _NO_AUTOCORRECT = frozenset({"", "0", "false", "no", "off", "never", "show", "prompt"})
 _GIT_COMMANDS = frozenset(
     "add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore checkout cherry "
@@ -667,7 +672,7 @@ def _piped_items(context: _Context, feed: Shell) -> list[Target]:
     if name in ("get-item", "gi"):
         paths = _pwsh_sources(context, feed, _GET_ITEM, _GET_ITEM_VALUES, first=True)
         return [target for values in paths for target in context.targets(values, feed.cwd)]
-    if name in ("get-childitem", "gci", "dir") or (name == "ls" and context.nt):
+    if _lists_children(context, feed):
         named, _ = _pwsh_arguments(context, feed, _GET_CHILD_ITEM, _GET_CHILD_ITEM_VALUES)
         if "name" not in named:  # -Name hands over names relative to the folder it lists.
             filtered = any(key in named for key in _CHILD_FILTERS)
@@ -1119,26 +1124,34 @@ def _pwsh_arguments(context: _Context, shell: Shell, names: tuple[str, ...], tak
                     ) -> tuple[dict[str, list[list[Value] | None]], list[list[Value] | None]]:
     """A cmdlet's arguments as PowerShell binds them: each named parameter, cut to a unique prefix of one in `names`
     or not, with its values, then the positional arguments. Parameters in `takes` take a value, after `:` or in the
-    next argument; the file system provider reads a leading `~` in an attached path as the home folder."""
+    next argument; the file system provider reads a leading `~` in an attached path as the home folder. Elements a
+    comma lists after an argument join it as values it may hold."""
     named: dict[str, list[list[Value] | None]] = {}
     positional: list[list[Value] | None] = []
+    joins: list[list[Value] | None] | None = None  # Where the argument before went.
     index = 1
     while index < len(shell.argv):
         values, text = shell.argv[index], shell.text(index)
         index += 1
+        if index - 1 in shell.listed and joins:
+            joins[-1] = None if joins[-1] is None or values is None else [*joins[-1], *values]
+            continue
         if text == "--":
             positional.extend(shell.argv[index:])
             break
         if text is None or len(text) < 2 or text[0] != "-":
             positional.append(values)
+            joins = positional
             continue
         parameter, _, attached = text[1:].partition(":")
         name = abbreviation(parameter.lower(), names) or parameter.lower()
         entries = named.setdefault(name, [])
+        joins = None
         if name in takes:
             entries.append([Value(context.expand_home(attached))] if attached else (
                 shell.argv[index] if index < len(shell.argv) else None))
             index += 0 if attached else 1
+            joins = entries
     return named, positional
 
 
@@ -1354,10 +1367,12 @@ def _git_paths(output: str) -> list[str]:
     return [path for path in output.split("\0") if path]
 
 
-def _commit_candidates(context: _Context, call: _GitCall, adds: list[_GitCall]) -> dict[str, tuple[bool, int, bool]]:
+def _commit_candidates(context: _Context, call: _GitCall, adds: list[tuple[_GitCall, bool]]
+                       ) -> dict[str, tuple[bool, int, bool]]:
     """Each path a `git commit` would record, relative to the top: (new, size, binary). Pathspecs limit what is
     staged to their matches unless `--include` keeps the rest; paths an earlier `git add` names always count. Where
-    an interactive add or commit picks between what is staged and what the work tree holds, either may count."""
+    an interactive add or commit picks between what is staged and what the work tree holds, or an add, with
+    whether it surely runs, may not run, either may count."""
     every = include = picks = False
     pathspecs: list[str] = []
     for option, values in _commit_pairs(call):
@@ -1407,7 +1422,7 @@ def _commit_candidates(context: _Context, call: _GitCall, adds: list[_GitCall]) 
                                                                "--no-renames", *spec)), False))
         maybe.update(dict.fromkeys(_git_paths(context.git_text(
             call, "ls-files", "-z", "--others", "--full-name", "--exclude-standard", *spec)), True))
-    for add in adds:
+    for add, sure in adds:
         pairs = list(option_pairs(add.args, long=frozenset({"--chmod", "--pathspec-from-file"}), names=_ADD_NAMES))
         options = {option for option, _ in pairs if option}
         operands = [values for option, values in pairs if option is None]
@@ -1425,7 +1440,8 @@ def _commit_candidates(context: _Context, call: _GitCall, adds: list[_GitCall]) 
         if options & {"-N", "--intent-to-add"}:
             intents.extend(untracked)
             continue
-        found_by = maybe if options & {"-p", "--patch", "-i", "--interactive", "-e", "--edit"} else worktree
+        found_by = worktree if sure and not options & {"-p", "--patch", "-i", "--interactive", "-e",
+                                                       "--edit"} else maybe
         found_by.update(dict.fromkeys(_git_paths(context.git_text(add, "diff", *_DIFF, "--name-only", "-z",
                                                                   "--no-renames", *add_spec)), False))
         found_by.update(dict.fromkeys(untracked, True))
@@ -1447,14 +1463,14 @@ def _binary_rule(context: _Context) -> Iterator[Finding]:
     rule = RULES[4]
     if not context.shell_call:
         return
-    adds: list[_GitCall] = []
+    adds: list[tuple[_GitCall, bool]] = []
     limit = context.config.max_bytes()
     for shell in context.commands:
         call = context.git_call(shell)
         if call is None:
             continue
         if call.command in ("add", "stage"):
-            adds.append(call)
+            adds.append((call, shell.sure))
             continue
         dry = [option == "--dry-run" for option, _ in _commit_pairs(call) if option in ("--dry-run", "--no-dry-run")]
         if call.command != "commit" or (dry and dry[-1]):
@@ -2092,6 +2108,362 @@ def _attached(word: str | None) -> list[str]:
     return ([word[2:]] if word[1] != "-" else []) + ([word[cut + 1:]] if cut and word[cut + 1:] else [])
 
 
+# What traversals reach: find, the commands it or xargs runs, recursive deletes and their kin.
+
+_FIND_EXECS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_FIND_OUTPUTS = frozenset({"-print", "-print0", "-printf", "-ls"})  # What a pipe or an -exec command may get.
+_FIND_ACTIONS = _FIND_EXECS | _FIND_OUTPUTS | {"-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
+_FIND_ONE = frozenset((  # GNU and BSD primaries taking one word.
+    "-amin -anewer -atime -cmin -cnewer -ctime -context -fls -fprint -fprint0 -fstype -gid -group -ilname -iname "
+    "-inum -ipath -iregex -iwholename -links -lname -maxdepth -mindepth -mmin -mtime -name -newer -path -perm "
+    "-printf -regex -regextype -samefile -size -type -uid -used -user -wholename -xtype -files0-from -Bmin -Bnewer "
+    "-Btime -flags -xattrname").split())
+_FIND_ZERO = frozenset((
+    "-delete -depth -d -empty -executable -false -follow -ignore_readdir_race -noignore_readdir_race -ls -mount "
+    "-nogroup -noleaf -nouser -print -print0 -prune -quit -readable -true -warn -nowarn -writable -xdev -daystart -x "
+    "-acl -xattr -sparse").split())
+_FIND_TRUE = frozenset((  # Primaries that hold for every file.
+    "-true -print -print0 -printf -ls -fprint -fprint0 -fprintf -fls -prune -quit -maxdepth -mindepth -depth -d "
+    "-xdev -mount -x -noleaf -follow -daystart -regextype -warn -nowarn -ignore_readdir_race "
+    "-noignore_readdir_race").split())
+_CHILD_LISTERS = ("get-childitem", "gci", "dir")
+_ITEM_CHANGERS = frozenset({"remove-item", "ri", "move-item", "mi", "rename-item", "rni", "set-content", "sc",
+                            "add-content", "ac", "clear-content", "clc", "clear-item", "cli", "set-item", "si"})
+_WINDOWS_CHANGERS = frozenset({"rm", "del", "erase", "rd", "rmdir", "mv", "move", "ren"})  # Aliases on Windows.
+_GIT_RM_NAMES = ("--cached", "--dry-run", "--force", "--quiet", "--ignore-unmatch", "--sparse",
+                 "--pathspec-from-file", "--pathspec-file-nul")
+
+
+def _lists_children(context: _Context, shell: Shell) -> bool:
+    """Whether a PowerShell command is Get-ChildItem, by a name or alias."""
+    return shell.program in _CHILD_LISTERS or (shell.program == "ls" and context.nt)
+
+
+def _changer_feed(context: _Context, shell: Shell) -> Shell | None:
+    """What a PowerShell command that changes the items a pipeline hands it reads them from, if it is one."""
+    changer = shell.program in _ITEM_CHANGERS or (context.nt and shell.program in _WINDOWS_CHANGERS)
+    return shell.feed if shell.dialect == "pwsh" and changer else None
+
+
+@dataclass(frozen=True)
+class _Visit:
+    """A file `find` may visit: its name and the paths find may print for it, where the guard knows them, its
+    type letter and its depth below the start."""
+    name: str | None
+    printed: tuple[str, ...] | None
+    kind: str | None
+    depth: int
+
+
+def _guard_files(context: _Context) -> list[str]:
+    """The guard's files that exist: `C` and the host settings files."""
+    return [path for path in dict.fromkeys((context.config_file, *(item.path for item in context.guarded)))
+            if not context.remote(path) and os.path.lexists(path)]
+
+
+def _below(context: _Context, path: str, folder: str) -> str | None:
+    """`path` relative to `folder` when it lies strictly inside it, as written or through links."""
+    for spelling in dict.fromkeys((path, context.resolve(path, None, follow=True) or path)):
+        if context.inside(spelling, folder, strict=True):
+            return context.path.relpath(spelling, folder)
+    return None
+
+
+def _names_below(context: _Context, start: Target, path: str) -> list[str] | None:
+    """The names from below `start` down to `path`, a guard file; for a start the guard cannot place, every name of
+    `path` when the start's name may be one of its folders, `.` or `..`. None when `path` cannot lie below it."""
+    if start.path is not None:
+        relative = _below(context, path, start.path)
+        return None if relative is None else re.split(r"[\\/]", relative)
+    names = [name for name in re.split(r"[\\/]", path) if name]
+    last = re.split(r"[\\/]", start.shown.rstrip("\\/"))[-1].casefold()
+    if start.unplaced and (last in ("", ".", "..") or last in {name.casefold() for name in names[:-1]}):
+        return names
+    return None
+
+
+def _kind(path: str, follow: bool) -> str | None:
+    """A path's type letter as find's -type reads it; None when find follows a link or the guard cannot tell."""
+    try:
+        mode = os.lstat(path).st_mode
+    except (OSError, ValueError):
+        return None
+    if stat.S_ISLNK(mode):
+        return None if follow else "l"
+    return "d" if stat.S_ISDIR(mode) else "f" if stat.S_ISREG(mode) else None
+
+
+def _wild(pattern: str, texts: tuple[str, ...] | None) -> set[bool]:
+    """Whether a shell pattern matches each text, in any case, as a disk may ignore it; either when a text is
+    unknown or the pattern holds an escape or a class Python reads otherwise."""
+    if texts is None or re.search(r"\\|\[\^|\[:", pattern):
+        return {True, False}
+    return {fnmatch.fnmatchcase(text.casefold(), pattern.casefold()) for text in texts}
+
+
+def _picks(values: list[Value] | None, name: str, windows: bool) -> bool:
+    """Whether a pattern argument, any value it may hold, may pick a name; an unknown or escaped one may."""
+    return values is None or any("`" in value.text or (_windows_wild(value.text, name) if windows else True in _wild(
+        value.text, (name,))) for value in values)
+
+
+def _windows_wild(pattern: str, name: str) -> bool:
+    """Whether a Windows file pattern picks a name, as del and -Filter match: in any case, `[` as itself, and
+    through the short names Windows may give files, a three-letter extension also longer ones and a `~` and digit
+    any name."""
+    _, dot, extension = pattern.rpartition(".")
+    short = bool(dot) and len(extension) == 3 and not re.search(r"[*?]", extension)
+    pattern, name = pattern.casefold().replace("[", "[[]"), name.casefold()
+    return bool(re.search(r"~\d", pattern)) or fnmatch.fnmatchcase(name, pattern) or (
+        short and fnmatch.fnmatchcase(name, pattern + "*"))
+
+
+def _find_tree(shell: Shell, start: int) -> tuple | None:
+    """A `find` expression from word `start` as a tree of ("and" | "or" | ",", left, right), ("not", node) and
+    primaries with their words, with the -print find adds when it holds no action; None when a word is unknown or
+    the guard does not know a primary."""
+    words: list[str] = []
+    for index in range(start, len(shell.argv)):
+        if (text := shell.text(index)) is None:
+            return None
+        words.append(text)
+    position = 0
+
+    def take() -> str:
+        nonlocal position
+        if position == len(words):
+            raise ValueError("the expression ends early")
+        position += 1
+        return words[position - 1]
+
+    def unary() -> tuple:
+        word = take()
+        if word in ("!", "-not"):
+            return ("not", unary())
+        if word == "(":
+            node = sequence()
+            if take() != ")":
+                raise ValueError("a parenthesis stays open")
+            return node
+        if word in _FIND_EXECS:
+            command = []
+            while (part := take()) not in (";", "+"):
+                command.append(part)
+            return (word, *command)
+        count = 2 if word == "-fprintf" else 1 if (
+            word in _FIND_ONE or re.fullmatch(r"-newer[aBcmt][aBcmt]", word)) else 0
+        if not count and word not in _FIND_ZERO:
+            raise ValueError(f"{word} is not a primary the guard knows")
+        return (word, *[take() for _ in range(count)])
+
+    def conjunction() -> tuple:
+        node = unary()
+        while position < len(words) and words[position] not in (")", "-o", "-or", ","):
+            if words[position] in ("-a", "-and"):
+                take()
+            node = ("and", node, unary())
+        return node
+
+    def disjunction() -> tuple:
+        node = conjunction()
+        while position < len(words) and words[position] in ("-o", "-or"):
+            take()
+            node = ("or", node, conjunction())
+        return node
+
+    def sequence() -> tuple:
+        node = disjunction()
+        while position < len(words) and words[position] == ",":
+            take()
+            node = (",", node, disjunction())
+        return node
+
+    try:
+        tree = sequence() if words else ("-true",)
+        if position < len(words):
+            raise ValueError("a parenthesis closes nothing")
+    except ValueError:
+        return None
+    return tree if any(node[0] in _FIND_ACTIONS for node in _find_primaries(tree)) else ("and", tree, ("-print",))
+
+
+def _find_primaries(node: tuple) -> Iterator[tuple]:
+    if node[0] in ("and", "or", ","):
+        yield from _find_primaries(node[1])
+        yield from _find_primaries(node[2])
+    elif node[0] == "not":
+        yield from _find_primaries(node[1])
+    else:
+        yield node
+
+
+def _find_outcomes(node: tuple, visit: _Visit, acts: frozenset[str]) -> tuple[set[bool], bool]:
+    """The values a `find` expression may take for a visited file, and whether it may run one of `acts` on it."""
+    kind = node[0]
+    if kind == "not":
+        values, acted = _find_outcomes(node[1], visit, acts)
+        return {not value for value in values}, acted
+    if kind in ("and", "or", ","):
+        left, acted = _find_outcomes(node[1], visit, acts)
+        go = kind == "," or (kind == "and") in left  # `-o` goes on where the left fails, `-a` where it holds.
+        right, later = _find_outcomes(node[2], visit, acts) if go else (set(), False)
+        return (set() if kind == "," else left & {kind == "or"}) | right, acted or later
+    if kind in _FIND_TRUE:
+        return {True}, kind in acts
+    if kind == "-false":
+        return {False}, False
+    if kind in ("-name", "-iname"):
+        return _wild(node[1], None if visit.name is None else (visit.name,)), False
+    if kind in ("-path", "-ipath", "-wholename", "-iwholename"):
+        return _wild(node[1], visit.printed), False
+    if kind == "-type" and visit.kind is not None:
+        return {visit.kind in node[1].split(",")}, False
+    return {True, False}, kind in acts
+
+
+def _find_reaches(context: _Context, find: Shell, files: list[str], acts: frozenset[str],
+                  subtree: bool) -> Iterator[tuple[str, str]]:
+    """The guard files a `find` may run one of `acts` on, each with the start it lies below: the file, or with
+    `subtree` a folder holding it, as find's tests, the paths it prints and the least -mindepth and greatest
+    -maxdepth allow; any when the guard cannot read its expression."""
+    follow, starts, index = find_parts(find)
+    tree = _find_tree(find, index)
+    limits = {name: [int(node[1]) for node in (_find_primaries(tree) if tree else ()) if node[0] == name
+                     and node[1].isdigit()] for name in ("-mindepth", "-maxdepth")}
+    low, high = min(limits["-mindepth"], default=0), max(limits["-maxdepth"], default=float("inf"))
+    for values in starts or [[Value(".")]]:
+        prefix = _single(values) if values and len(values) == 1 and values[0].pattern is None else None
+        stripped = prefix and (prefix.rstrip("/") or prefix)
+        for start in context.targets(values, find.cwd, follow=follow):
+            for path in files:
+                if (parts := _names_below(context, start, path)) is None:
+                    continue
+                if start.path is None:  # The guard cannot tell where it lies below the start.
+                    yield path, start.shown
+                    continue
+                for depth in range(len(parts), -1 if subtree else len(parts) - 1, -1):
+                    below = "/".join(parts[:depth])
+                    visit = _Visit(
+                        parts[depth - 1] if depth else stripped and (stripped.rsplit("/", 1)[-1] or stripped),
+                        # GNU drops a doubled `/` after a start that ends in one; BSD keeps it.
+                        None if prefix is None else tuple(dict.fromkeys((
+                            prefix.rstrip("/") + "/" + below, prefix + "/" + below))) if depth else (prefix,),
+                        _kind(context.path.join(start.path, *parts[:depth]), follow), depth)
+                    if low <= depth <= high and (tree is None or _find_outcomes(tree, visit, acts)[1]):
+                        yield path, start.path
+                        break
+
+
+def _listed(context: _Context, feed: Shell, files: list[str]) -> Iterator[tuple[str, str]]:
+    """The guard files Get-ChildItem may hand down a pipe, each with the folder it lists: the file, or a folder
+    holding it, as -Recurse, -Depth, -Filter, -Include, -File and -Directory allow. A wildcard path recursed
+    filters names as -Filter does."""
+    named, positional = _pwsh_arguments(context, feed, _GET_CHILD_ITEM, _GET_CHILD_ITEM_VALUES)
+    paths = [values for key in _PWSH_PATHS for values in named.get(key, [])]
+    bound = dict(zip(([] if paths else ["path"]) + ([] if "filter" in named else ["filter"]), positional,
+                     strict=False))
+    recurse = "recurse" in named or "depth" in named
+    depths = [_single(values) for values in named.get("depth", [])]
+    known = [int(text) for text in depths if text and text.isdigit()]
+    # The levels it lists: -Depth counts those below the first; None for every level.
+    deepest = (max(known) + 1 if known and len(known) == len(depths) else None) if recurse else 1
+    filters = [*named.get("filter", []), *([bound["filter"]] if "filter" in bound else [])]
+    includes = [value for values in named.get("include", []) if recurse for value in values or [Value("*")]]
+    kinds = {kind for key, kind in (("file", "f"), ("directory", "d")) if key in named}
+    for values in paths or ([bound["path"]] if "path" in bound else [[Value(".")]]):
+        names = list(filters)
+        text = _single(values)
+        if recurse and text and re.search(r"[*?[]", text):  # Recursed, a wildcard path picks names at each depth.
+            parts = text.replace("\\", "/").split("/")
+            cut = next(index for index, part in enumerate(parts) if re.search(r"[*?[]", part))
+            values = [Value("/".join(parts[:cut]) or ".")]
+            names += [[Value(parts[-1])]] if cut == len(parts) - 1 else [None]
+        for start in context.targets(values, feed.cwd):
+            for path in files:
+                if (parts := _names_below(context, start, path)) is None:
+                    continue
+                for depth in range(min(len(parts), deepest or len(parts)) if start.path else len(parts), 0, -1):
+                    name = parts[depth - 1]
+                    kind = _kind(context.path.join(start.path, *parts[:depth]), False) if start.path else None
+                    if ((kind not in ("f", "d") or not kinds or kind in kinds)
+                            and all(_picks(values, name, windows=True) for values in names)
+                            and (not includes or any(_picks([item], name, windows=False) for item in includes))):
+                        yield path, start.path or start.shown
+                        break
+
+
+def _deleted_by_pattern(context: _Context, shell: Shell, files: list[str]) -> Iterator[tuple[str, str]]:
+    """The guard files `del /s` or `erase /s` may delete: below an operand's folder, by their name or the name of
+    a folder holding them."""
+    texts = [shell.text(index) for index in range(1, len(shell.argv))]
+    if shell.program not in ("del", "erase") or not any(
+            text and re.fullmatch(r"(?:/[a-z])+", text.lower()) and "s" in text.lower()[1::2] for text in texts):
+        return
+    for text in texts:
+        if text is None or text.startswith("/"):
+            continue  # A switch, or a value only the shell knows, which names no guard file.
+        folder, _, pattern = text.replace("\\", "/").rpartition("/")
+        for start in context.targets([Value(folder or ".")], shell.cwd):
+            for path in files:
+                if any(_windows_wild(pattern, name) for name in _names_below(context, start, path) or []):
+                    yield path, start.path or start.shown
+
+
+def _git_removed(context: _Context, shell: Shell, files: list[str]) -> Iterator[tuple[str, str]]:
+    """The guard files `git rm` may delete: those its pathspecs match, Git's wildcards crossing folders, or that lie
+    below a folder `-r` names. Pathspec magic, or pathspecs read from a file, may match any in the project."""
+    call = context.git_call(shell)
+    if call is None or call.command != "rm" or call.cwd is None:
+        return
+    pairs = list(option_pairs(call.args, long=frozenset({"--pathspec-from-file"}), names=_GIT_RM_NAMES))
+    options = {option for option, _ in pairs if option}
+    if options & {"-n", "--dry-run", "--cached"}:
+        return
+    # A value only the shell knows names no guard file.
+    texts = [value.text for option, values in pairs if option is None for value in values or [] if value.feed is None]
+    if "--pathspec-from-file" in options or any(text.startswith(":") for text in texts):
+        yield from ((path, context.target) for path in files if _below(context, path, context.target))
+        return
+    for text in texts:
+        parts = text.replace("\\", "/").split("/")
+        cut = next((index for index, part in enumerate(parts) if re.search(r"[*?[]", part)), None)
+        pattern = "/".join(parts[cut:]) if cut is not None else None
+        for start in context.targets([Value(text if cut is None else "/".join(parts[:cut]) or ".")], call.cwd):
+            for path in files:
+                names = _names_below(context, start, path)
+                if names is not None and ("-r" in options if pattern is None else any(  # Wildcards cross folders.
+                        True in _wild(pattern, ("/".join(names[index:]),))
+                        for index in range(len(names) if start.path is None else 1))):
+                    yield path, start.path or start.shown
+
+
+def _traversed(context: _Context, shell: Shell, files: list[str]) -> Iterator[tuple[str, str]]:
+    """Guard files a command may change below a folder it names, each with that folder: what its own find -delete,
+    a find feeding it or Get-ChildItem piping to it may pick, and what a recursive delete, rsync --delete, del /s
+    or git rm reaches."""
+    if not files:
+        return
+    if shell.program == "find":
+        if any(shell.text(index) == "-delete" for index in range(1, len(shell.argv))):
+            yield from _find_reaches(context, shell, files, frozenset({"-delete"}), subtree=False)
+        return
+    judged: set[str] = set()  # Folders whose traversal the code below reads by its tests.
+    finds = {id(value.feed): value.feed for values in shell.argv[1:] if values for value in values
+             if value.feed is not None and value.feed.program == "find"}
+    for find in finds.values():
+        yield from _find_reaches(context, find, files, _FIND_EXECS | _FIND_OUTPUTS, subtree=True)
+        judged.update(target.path for target in context.find_targets(find)[1] if target.path)
+    if (feed := _changer_feed(context, shell)) is not None and _lists_children(context, feed):
+        yield from _listed(context, feed, files)
+        judged.update(target.path for target in _piped_items(context, feed) if target.path)
+    yield from _deleted_by_pattern(context, shell, files)
+    yield from _git_removed(context, shell, files)
+    for target in _deleted(context, shell):
+        if target.path not in judged:
+            yield from ((path, target.path or target.shown) for path in files
+                        if _names_below(context, target, path) is not None)
+
+
 def _tamper_shell(context: _Context) -> Iterator[Finding]:
     rule = RULES[5]
     how = context.how_user(rule, "makes this change")
@@ -2119,14 +2491,19 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
         context.config_file)}
     folders = {folder for folder in folders if not any(
         context.key(folder) == context.key(other) for other in (context.target, context.home) if other)}
+    files = _guard_files(context)
     for shell in context.commands:
         for operator, values in shell.redirects:
-            for target in context.targets(values, shell.cwd) if _WRITES.fullmatch(operator) and values else []:
+            targets = context.targets(values, shell.cwd) if _WRITES.fullmatch(operator) else []
+            for target in targets:
                 if target.path and (what := _changes_guard(context, target.path)):
                     yield Finding(rule, f"it redirects output into {_quoted(target.path)}, {what}.", how)
                 elif target.unplaced and (what := _may_change_guard(context, target.shown, folders)):
                     yield Finding(rule, f"it redirects output into {_quoted(target.shown)} in a folder the guard "
                                         f"cannot resolve, {what}.", how)
+            if named and any(target.path is None and not target.unplaced for target in targets):
+                yield Finding(rule, f"it redirects output into a path only the shell knows, and the command names "
+                                    f"{named[0]}, which may be the guardrails config or a host settings file.", how)
         if shell not in unsafe:
             continue
         call = context.git_call(shell)
@@ -2135,18 +2512,24 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
                 yield Finding(rule, f"git {call.command} {what}.", how)
             continue
         program = shell.program or "a command"
-        for index, values in enumerate(shell.argv[1:], start=1):
-            for target in context.targets(values, shell.cwd) if values else []:
-                if target.path is None:
-                    if target.unplaced and (what := _may_change_guard(context, target.shown, folders)):
-                        yield Finding(rule, f"it runs {program} on {_quoted(target.shown)} in a folder the guard "
-                                            f"cannot resolve, {what}.", how)
-                    continue
-                if what := _changes_guard(context, target.path):
-                    yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, {what}.", how)
-                elif any(_same_file(context, target.path, folder) for folder in folders):
-                    yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, which holds hook settings.",
-                                  how)
+        for path, folder in dict.fromkeys(_traversed(context, shell, files)):
+            yield Finding(rule, f"it runs {program} on what lies below {_quoted(folder)}, which may include "
+                                f"{_quoted(path)}, {_changes_guard(context, path) or 'a guard file'}.", how)
+        feed = _changer_feed(context, shell)
+        piped = _piped_items(context, feed) if feed is not None else []
+        for target in [*(target for values in shell.argv[1:] if values
+                         for target in context.targets(values, shell.cwd)), *piped]:
+            if target.path is None:
+                if target.unplaced and (what := _may_change_guard(context, target.shown, folders)):
+                    yield Finding(rule, f"it runs {program} on {_quoted(target.shown)} in a folder the guard "
+                                        f"cannot resolve, {what}.", how)
+                continue
+            if what := _changes_guard(context, target.path):
+                yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, {what}.", how)
+            elif not target.contents and any(_same_file(context, target.path, folder) for folder in folders):
+                # A filtered listing's items are judged above by its filters.
+                yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, which holds hook settings.", how)
+        for index in range(1, len(shell.argv)):
             for value in _attached(shell.text(index)) if context.nt else []:  # Names in raw text cover the rest.
                 path = context.resolve(value, shell.cwd)
                 if _starts_guard(context, path) if path else shell.cwd is None and _interpreter_name(
