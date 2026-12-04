@@ -1,8 +1,8 @@
 """Re-anchor gaps 0.8.14 left: the Finish review reads each pair, statements check re-anchor times, a base reads with
 its own attributes in a fixed number of Git processes, and a missing superseded receipt is named. Then those 0.8.16
 left: a base's checkout takes time by its files under a cap, a re-anchor names a restore that keeps all work, moved
-files included, an amended event carries its step's time, Finish lists a hand-edited change once, and the Stop hook
-reads a hand-edited section."""
+files and files Git hides from a commit included, an amended event carries its step's time, Finish lists a
+hand-edited change once, and the Stop hook reads a hand-edited section."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -305,7 +305,10 @@ def test_reanchor_names_a_restore_that_keeps_the_work(forge, tmp_path, capsys):
     back = f"{at} checkout --no-overlay HEAD -- src"
     assert f"commit every uncommitted change first, new files included ({at} add -A, then a commit" in action, action
     assert "never a bare git stash" in action and "even if the baseline is refused" in action, action
-    assert restore in action and back in action and action.index(restore) < action.index(back), action
+    assert "if hooks refuse it or commits are not yours to make, ask the user" in action, action
+    undo = f"{at} reset HEAD~1"
+    assert f"if you made a WIP commit, undo it with {undo}, which keeps every change, and never push it" in action
+    assert restore in action and back in action and action.index(restore) < action.index(back) < action.index(undo)
     # Following it keeps work that is not the section's too, such as someone's edit under the declared folder: the
     # base's attributes and the removed file give the origin back, and every change returns in checkout form.
     other = "def extra(value):\n    return value  # Someone else's edit.\n"
@@ -317,9 +320,13 @@ def test_reanchor_names_a_restore_that_keeps_the_work(forge, tmp_path, capsys):
     code, payload = verify(forge, capsys, planning, target, "baseline")
     assert code == 0, payload
     git(target, *shlex.split(back)[1:])
-    assert {name: (target / "src" / name).read_bytes() for name in ("added.py", "extra.py", "labels.py")} == {
-        name: text.replace("\n", "\r\n").encode()
-        for name, text in (("added.py", "ADDED = True\n"), ("extra.py", other), ("labels.py", EDITED))}
+    work = {name: text.replace("\n", "\r\n").encode()
+            for name, text in (("added.py", "ADDED = True\n"), ("extra.py", other), ("labels.py", EDITED))}
+    assert {name: (target / "src" / name).read_bytes() for name in work} == work
+    # Undoing the WIP commit leaves HEAD where the work started and every change in the work tree.
+    git(target, *shlex.split(undo)[1:])
+    assert git(target, "rev-parse", "HEAD") == base
+    assert {name: (target / "src" / name).read_bytes() for name in work} == work
     assert verify(forge, capsys, planning, target, "candidate")[0] == 0
     # Without --base, no commit is proven, so the restore names the commit activation started from.
     add_check(planning, target)
@@ -328,11 +335,45 @@ def test_reanchor_names_a_restore_that_keeps_the_work(forge, tmp_path, capsys):
     assert (f"from the commit activation started from with {at} --attr-source=<commit> checkout --no-overlay "
             "<commit> -- src") in payload["next_action"], payload
     reference = " ".join((ROOT / "skills/implement/references/compatibility.md").read_text(encoding="utf-8").split())
-    for phrase in ("commit every uncommitted change first", "never a bare `git stash`", "`git reset --soft HEAD~1`",
+    for phrase in ("commit every uncommitted change first", "never a bare `git stash`", "ask the user",
+                   "`git reset HEAD~1`", "never push it", "assume-unchanged or skip-worktree",
                    "`git --literal-pathspecs --attr-source=<base> checkout --no-overlay <base> -- <paths>`",
                    "each move destination the section has created", "Ignored files stay",
-                   "`git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`"):
+                   "`git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`", "needs Git 2.41 or later too",
+                   "On Windows", "host timeout"):
         assert phrase in reference, phrase
+
+
+def test_reanchor_names_files_git_hides_from_the_save(forge, tmp_path, capsys):
+    planning, target = workspace(tmp_path)
+    write_checks(target)
+    base = history_repository(target)["base"]
+    assert setup(forge, capsys, planning, target)[0] == 0
+    assert verify(forge, capsys, planning, target, "baseline")[0] == 0
+    # Git trusts the index for a file marked assume-unchanged, so git add -A misses an edit to it, and a restore
+    # overwrites it.
+    git(target, "update-index", "--assume-unchanged", "src/labels.py")
+    (target / "src/labels.py").write_text(EDITED)
+    add_check(planning, target)
+    code, payload = reanchor(forge, capsys, planning)
+    assert code == 0, payload
+    action, at = payload["next_action"], in_target(forge, planning)
+    clear, mark = f"{at} update-index --no-assume-unchanged -- src/labels.py", f"{at} update-index --assume-unchanged"
+    assert action.startswith(f"Git hides changes to src/labels.py from a commit, so first clear its mark with {clear}; "
+                             "commit every uncommitted change first"), action
+    assert f"never push it; then mark it again with {mark} -- src/labels.py; capture --stage candidate" in action
+    # Following it keeps the edit, and the mark returns.
+    git(target, *shlex.split(clear)[1:])
+    git(target, "add", "-A")
+    git(target, "commit", "-q", "-m", "WIP")
+    git(target, *shlex.split(f"{at} --attr-source={base} checkout --no-overlay {base} -- src/labels.py")[1:])
+    assert verify(forge, capsys, planning, target, "baseline")[0] == 0
+    git(target, *shlex.split(f"{at} checkout --no-overlay HEAD -- src/labels.py")[1:])
+    git(target, *shlex.split(f"{at} reset HEAD~1")[1:])
+    git(target, *shlex.split(f"{mark} -- src/labels.py")[1:])
+    assert (target / "src/labels.py").read_text() == EDITED
+    assert git(target, "ls-files", "-v", "src/labels.py") == "h src/labels.py"
+    assert verify(forge, capsys, planning, target, "candidate")[0] == 0
 
 
 def in_target(forge, planning) -> str:
@@ -351,12 +392,18 @@ def test_reanchor_restore_takes_in_moved_files(forge, tmp_path, capsys):
                        "source_moves": {"src/old.py": "src/new.py"}})
     assert setup(forge, capsys, planning, target)[0] == 0
     assert verify(forge, capsys, planning, target, "baseline")[0] == 0
+    # Before the move, its destination is no path Git knows, which would stop the whole checkout, so none is named.
+    add_check(planning, target, "tests/early_callers.py")
+    code, payload = reanchor(forge, capsys, planning, reason="Review: early callers also run.")
+    assert code == 0, payload
+    at = in_target(forge, planning)
+    assert f"{at} checkout --no-overlay HEAD -- src/labels.py src/old.py, even" in payload["next_action"], payload
     old.rename(new)  # The section's declared move; review then declares one more check.
     add_check(planning, target)
     code, payload = reanchor(forge, capsys, planning)
     assert code == 0, payload
     # The restore and the return name the move's destination too, which no declared source path covers.
-    at, paths = in_target(forge, planning), "src/labels.py src/old.py src/new.py"
+    paths = "src/labels.py src/old.py src/new.py"
     restore = f"{at} --attr-source=<commit> checkout --no-overlay <commit> -- {paths}"
     back = f"{at} checkout --no-overlay HEAD -- {paths}"
     assert restore in payload["next_action"] and back in payload["next_action"], payload
@@ -388,15 +435,28 @@ def test_finish_review_lists_a_hand_edited_change_once(forge, tmp_path, capsys):
     edited = [event for event in saved["events"] if event["stage"] in ("amended", "reanchored")]
     assert len(edited) == 2, saved
     # A hand edit left both events naming no step or receipt; the pair's copies equal their rows, so each lists once.
+    # (An amended event whose compatibility is an empty object still counts as a step, which later runs refuse as a
+    # conflict, so this one loses the field.)
     for event in edited:
-        event["compatibility"] = {}
+        if event["stage"] == "amended":
+            del event["compatibility"]
+        else:
+            event["compatibility"] = {}
     path.write_text(json.dumps(saved))
     review = forge.actions.whole_change_review(planning)
     assert {field: review.get(field) for field in kept} == kept, review
+    twice = {field: rows * 2 for field, rows in kept.items()}
     # Saved rows never merge: two alike hand-edited events both list, and each pair copy still drops once.
     path.write_text(json.dumps({**saved, "events": [*saved["events"], *edited]}))
     review = forge.actions.whole_change_review(planning)
-    assert {field: review.get(field) for field in kept} == {field: rows * 2 for field, rows in kept.items()}, review
+    assert {field: review.get(field) for field in kept} == twice, review
+    # Runs match a change by the step or receipt an event names, so a later run saves the pair's copies again, as for
+    # any change progress lacks, keeping the amendment chain in order; both saved events then list.
+    path.write_text(json.dumps(saved))
+    code, payload = amend(forge, capsys, planning)
+    assert code == 0 and payload["note"].count("this run saved it again") == 2, payload
+    review = forge.actions.whole_change_review(planning)
+    assert {field: review.get(field) for field in kept} == twice, review
 
 
 def test_finish_review_keeps_a_change_alike_a_named_one(forge, tmp_path, capsys):
@@ -417,6 +477,24 @@ def test_finish_review_keeps_a_change_alike_a_named_one(forge, tmp_path, capsys)
     path.write_text(json.dumps({**saved, "events": [event for event in saved["events"] if event is not second]}))
     row = {"section": SECTION, "finding": REASON, "timestamp": first["timestamp"]}
     assert forge.actions.whole_change_review(planning)["amendments"] == [row, row]
+
+
+def test_finish_review_drops_no_copy_of_another_stage(forge, tmp_path, capsys):
+    planning, target = started(forge, capsys, tmp_path)
+    add_check(planning, target)
+    assert reanchor(forge, capsys, planning)[0] == 0
+    [entry] = saved_pair(forge, planning)["reanchors"]
+    strip_events(planning, "reanchored")
+    # Progress lost the re-anchor's event, and a hand edit added an amendment that names no step but reads as the
+    # re-anchor, by finding and time; an amendment holds no re-anchor, so both list.
+    path = planning / "implementation/nicodeen-progress.json"
+    saved = json.loads(path.read_text())
+    row = {"section": SECTION, "finding": FINDING, "timestamp": entry["reanchored_at"]}
+    hand = {"timestamp": row["timestamp"], "section": SECTION, "stage": "amended", "command": None, "result": None,
+            "notes": None, "reason": FINDING}
+    path.write_text(json.dumps({**saved, "events": [*saved["events"], hand]}))
+    review = forge.actions.whole_change_review(planning)
+    assert (review.get("amendments"), review.get("reanchors")) == ([row], [row]), review
 
 
 def test_finish_review_drops_one_copy_for_each_hand_edited_row(forge, tmp_path, capsys):
@@ -497,9 +575,11 @@ def test_lost_amendments_match_each_step_once(forge):
     assert lost([amended_event(item) for item in (superseded, own[0], own[1], own[3])]) == kept(own[2])
     assert lost([amended_event(item) for item in (superseded, own[0], own[0], own[1], own[3])]) == []
     # Events of another section or stage, steps that are not text and events that are not objects name none.
+    # Each reads as the lost step's copy, by finding and time, but names none, so runs save the copy again; only
+    # Finish drops it from its list.
     others = [amended_event(own[3], section="section-02-export"), {**amended_event(own[3]), "stage": "green"},
               amended_event(own[3], amended_at=[own[3]["amended_at"]]), amended_event(own[3], to={}), "amended",
-              {**amended_event(own[3]), "compatibility": None}]
+              {**amended_event(own[3]), "compatibility": None}, {**amended_event(own[3]), "compatibility": {}}]
     named = [amended_event(item) for item in (superseded, *own[:3])]
     assert lost([*named, *others]) == kept(own[3])
 
@@ -525,6 +605,9 @@ def test_lost_reanchors_match_each_receipt(forge):
     # A receipt named by another section or stage, or as anything but text, is not named.
     assert lost([event("b" * 64, section="section-02-export"), event("b" * 64, stage="amended"), event(["b" * 64]),
                  event({}), {**event("b" * 64), "compatibility": "b" * 64}, "reanchored", event("a" * 64)]) == both[1:]
+    # One that names none still names none when it reads as the lost re-anchor's copy, by finding and time: runs save
+    # the copy again; only Finish drops it from its list.
+    assert lost([event("a" * 64), {**event({}), "timestamp": entries[1]["reanchored_at"]}]) == both[1:]
 
 
 def test_stop_gate_reads_a_hand_edited_section(forge, project, capsys, monkeypatch):

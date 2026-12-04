@@ -352,8 +352,9 @@ def lost_reanchors(section: str, events: list, pair: dict) -> list[dict[str, Any
 
 
 def names_nothing(event, section: str) -> bool:
-    """Whether `event` is an amended or reanchored event of the section that names no step or superseded receipt, as
-    only a hand edit leaves one, so `lost_amendments` and `lost_reanchors` match no change the pair keeps to it."""
+    """Whether `event` is an amended or reanchored event of the section that names no step or superseded receipt, as a
+    hand edit leaves one, or an amendment saved before the section kept a pair, so `lost_amendments` and
+    `lost_reanchors` match no change the pair keeps to it."""
     return isinstance(event, dict) and event.get("section") == section and (
         event.get("stage") == "amended" and _named_step(event, section) is None
         or event.get("stage") == "reanchored" and _named_receipt(event, section) is None)

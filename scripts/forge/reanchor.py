@@ -6,19 +6,19 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shlex
 import subprocess
 import tempfile
 from typing import Any, NamedTuple
 
-from . import compatibility, mutable_inputs, output, state, storage
+from . import compatibility, diffs, mutable_inputs, output, state, storage
 from .scheduling import (ProgressSteps, Refusal, admitted_contract, lost_reanchors, progress_steps, refused, restore,
                          restored_notes)
 
 # One checkout writes every file of a base, so it gets the minute each file had when one `cat-file` read it, up to a
-# cap: a stuck smudge filter still fails within the cap, and no count of files reaches the timeouts CPython's `poll`
-# refuses, above about 24.8 days.
+# cap: Git stops within the cap, and no count of files reaches the timeouts CPython's `poll` refuses, above about 24.8
+# days. On Windows, CPython then waits for the pipes a stuck smudge filter still holds.
 CHECKOUT_SECONDS_PER_FILE = 60
 CHECKOUT_SECONDS_CAP = 600
 
@@ -154,23 +154,50 @@ def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason:
 def _next_action(target: Path, commit: str | None, declared: dict[str, Any]) -> str:
     """How to capture the fresh baseline on the original source without losing work. The restore overwrites every
     tracked file under the paths, whoever changed it, so every change is committed first, new files included; a bare
-    stash leaves new files behind, on a stack every checkout of the repository shares. Git runs in the target, whose
-    paths the declaration lists, and reads them literally, so `app/[slug]` matches no other folder. `--attr-source`
-    reads the commit's attributes, not the work tree's, and `--no-overlay` removes tracked files the commit lacks,
-    such as a move's destination, which the paths name once the section has created it. Without --base no commit is
-    proven, so the agent names the one activation started from; the baseline capture refuses any source but the
-    origin, and the work comes back either way."""
+    stash leaves new files behind, on a stack every checkout of the repository shares, and Git leaves out of a commit
+    the changes to files it marks assume-unchanged or skip-worktree, so those marks are cleared first and set again
+    once the work is back. A commit is the user's to allow, so a refused one goes to the user, and a WIP commit is
+    undone with every change kept. Git runs in the target, whose paths the declaration lists, and reads them
+    literally, so `app/[slug]` matches no other folder. `--attr-source` reads the commit's attributes, not the work
+    tree's, and `--no-overlay` removes tracked files the commit lacks, such as a move's destination, which the paths
+    name once the section has created it. Without --base no commit is proven, so the agent names the one activation
+    started from; the baseline capture refuses any source but the origin, and the work comes back either way."""
     moved = [path for path in declared.get("source_moves", {}).values() if os.path.lexists(target / path)]
-    name, listed = commit or "<commit>", shlex.join([*declared["source_paths"], *moved])
+    paths = [*declared["source_paths"], *moved]
+    name, listed = commit or "<commit>", shlex.join(paths)
     git, source = f"git -C {shlex.quote(str(target))} --literal-pathspecs", "" if commit else (
         " from the commit activation started from")
-    return (f"commit every uncommitted change first, new files included ({git} add -A, then a commit; a WIP commit "
-            f"will do, never a bare git stash), as the restore below overwrites every tracked file under its paths, "
-            f"and let nothing edit them until the work is back; restore the original source{source} with {git} "
-            f"--attr-source={name} checkout --no-overlay {name} -- {listed}, which reads that commit's attributes and "
-            f"removes the files there it lacks; capture --stage baseline with its checks; bring the work back with "
-            f"{git} checkout --no-overlay HEAD -- {listed}, even if the baseline is refused; then capture --stage "
-            f"candidate with the same command; a re-anchor closes no work")
+    hidden = _hidden(target, paths)
+    files = sorted({path for names in hidden.values() for path in names})
+    marks, them = ("its mark", "it") if len(files) == 1 else ("their marks", "them")
+    unmark, remark = (" and ".join(f"{git} update-index --{prefix}{flag} -- {shlex.join(names)}"
+                                   for flag, names in hidden.items()) for prefix in ("no-", ""))
+    clear = (f"Git hides changes to {', '.join(files)} from a commit, so first clear {marks} with {unmark}; "
+             if files else "")
+    again = f"then mark {them} again with {remark}; " if files else "then "
+    return (f"{clear}commit every uncommitted change first, new files included ({git} add -A, then a commit; a WIP "
+            f"commit will do, never a bare git stash; if hooks refuse it or commits are not yours to make, ask the "
+            f"user), as the restore below overwrites every tracked file under its paths, and let nothing edit them "
+            f"until the work is back; restore the original source{source} with {git} --attr-source={name} checkout "
+            f"--no-overlay {name} -- {listed}, which reads that commit's attributes and removes the files there it "
+            f"lacks; capture --stage baseline with its checks; bring the work back with {git} checkout --no-overlay "
+            f"HEAD -- {listed}, even if the baseline is refused; if you made a WIP commit, undo it with {git} reset "
+            f"HEAD~1, which keeps every change, and never push it; {again}capture --stage candidate with the same "
+            f"command; a re-anchor closes no work")
+
+
+def _hidden(target: Path, paths: list[str]) -> dict[str, list[str]]:
+    """The files under `paths` whose changes Git leaves out of a commit, by the flag that hides them. An index Git
+    cannot read hides none here: the restore's own Git commands then fail, naming why."""
+    try:
+        hidden = diffs.hidden_paths(target)
+    except (OSError, ValueError):
+        return {}
+    found: dict[str, list[str]] = {}
+    for path, flag in hidden:
+        if any(PurePosixPath(path).is_relative_to(root) for root in paths):
+            found.setdefault(flag, []).append(path)
+    return found
 
 
 def _restore(planning: Path, section: str, found: _Found) -> int:

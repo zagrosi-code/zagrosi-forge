@@ -228,7 +228,10 @@ read from the base commit and this repository's `info/attributes`,
 objects and inherited repository variables; `--base` needs Git 2.41 or later,
 for `--attr-source`. The checkout gets a minute for each file it writes, up to
 ten minutes: a stuck filter fails within that, and so does a base whose filters
-need longer. A commit written, amended or rebased later could hold the
+need longer. On Windows, a stuck filter can hold the call past that, as Python
+waits for the pipes it still holds. Give the command a host timeout above ten
+minutes, or run it in the background, so the host does not stop it first.
+A commit written, amended or rebased later could hold the
 section's own edits, so it proves nothing; neither does one dated in the same
 second as the origin, since both times are whole seconds, nor one that holds a
 path as a link or submodule. Commit dates are the committer's word: name the
@@ -258,9 +261,12 @@ To capture the fresh baseline without losing work, commit every uncommitted
 change first, not only the section's, new files included (`git add -A`): the
 restore overwrites every tracked file under its paths, whoever changed it. A WIP
 commit will do, but never a bare `git stash`, which leaves new files behind on a
-stack every checkout of the repository shares; once the work is back,
-`git reset --soft HEAD~1` undoes a WIP commit and keeps every change. Let nothing
-edit under the paths until then. In the target, restore the original source with
+stack every checkout of the repository shares; if a hook refuses the commit, or
+commits are not yours to make, ask the user. Git leaves out of a commit the
+changes to files it marks assume-unchanged or skip-worktree, so first clear
+those marks under the paths with `git update-index --no-assume-unchanged` or
+`--no-skip-worktree`, and set them again once the work is back. Let nothing edit
+under the paths until then. In the target, restore the original source with
 `git --literal-pathspecs --attr-source=<base> checkout --no-overlay <base> -- <paths>`,
 naming the declared source paths and each move destination the section has
 created. `--attr-source` reads the base's `.gitattributes`, where a plain
@@ -268,15 +274,19 @@ checkout reads the work tree's and can miss the origin after an attribute
 change; `--no-overlay` removes tracked files the base lacks, such as those the
 section added under a declared folder or a move's destination, which a plain
 checkout keeps; and `--literal-pathspecs` keeps a path such as
-`app/[slug]/page.tsx` from matching other files. Ignored files stay, and so do
-the folders holding them: before the baseline, remove those the section created
-under the paths, such as `__pycache__` in a package it added. Without `--base`,
-name the commit activation started from; the baseline capture refuses any
-source but the origin. After the baseline, even a refused one, bring the work
-back with `git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`,
-which writes it in checkout form, with the section's attributes, and capture
-the candidate. The command's `next_action` names these commands with the target
-and paths filled in, and the base when `--base` proved one.
+`app/[slug]/page.tsx` from matching other files. The restore needs Git 2.41 or
+later too: with an older Git, leave out `--attr-source` only if no attributes
+changed since that commit. Ignored files stay, and so do the folders holding
+them: before the baseline, remove those the section created under the paths,
+such as `__pycache__` in a package it added. Without `--base`, name the commit
+activation started from; the baseline capture refuses any source but the
+origin. After the baseline, even a refused one, bring the work back with
+`git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`, which writes it
+in checkout form, with the section's attributes; undo a WIP commit you made
+with `git reset HEAD~1`, which keeps every change, and never push it; then
+capture the candidate. The command's `next_action` names these commands with
+the target, paths and hidden files filled in, and the base when `--base` proved
+one.
 
 Setup, capture and record refuse a changed declaration with
 `declaration-changed`, and an amendment with `amendment-refused`; each names the
