@@ -472,13 +472,52 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"set -e; cat {TAX}; python -m pytest -q", "tax rules\n1 failed", True)], (1, True, [], 2, False)),
     ([("set -e; (cd docs/adr && cat 0002-tax.md); echo ok", "tax rules\nok", False)], (1, True, [], 2, False)),
     ([(f"set -e; {{ cat {TAX}; }} | head -50", "tax rules", False)], (1, True, [], 2, False)),
-    # Under `set -e`, a subshell whose failure would have stopped a shell that ended with status zero did not fail.
+    # Some shells ignore `set -e` inside the CLI's wrapper, so it never proves that a subshell ended with status zero:
+    # one may have stopped or exited though the call ended with status zero.
     ([(f"set -e; (python -m pytest -q; cat {TAX}); echo ok", "1 passed\ntax rules\nok", False)],
-     (1, True, [], 2, False)),
-    ([(f"set -e; (test -f x || exit 1; cat {TAX}); echo ok", "tax rules\nok", False)], (1, True, [], 2, False)),
-    # Unless `||` tests the compound holding it, which keeps `set -e` from stopping anything inside.
+     (None, None, [], 2, False)),
+    ([(f"set -e; (test -f x || exit 1; cat {TAX}); echo ok", "tax rules\nok", False)], (None, None, [], 2, False)),
     ([(f"set -e; {{ (test -f x || exit 1; cat {TAX}); echo hi; }} || true; echo ok", "tax rules\nhi\nok", False)],
      (None, None, [], 2, False)),
+    # A subshell starts with no command that may have failed.
+    ([(f"set -e; python -m pytest -q; (cat {TAX}) || true; echo ok", "1 passed\ntax rules\nok", False)],
+     (1, True, [], 2, False)),
+    # `set` takes options up to `--`, `-` or its first operand. Other spellings of the option, which zsh reads, zsh's
+    # `setopt` and bash's `shopt -o` may turn `set -e` on, never surely off.
+    *[([(f"{options}; python -m pytest -q; cat {TAX}", "1 failed\ntax rules", True)], expected)
+      for options, expected in (("set -- -e", (1, True, [], 2, False)), ("set - -e", (1, True, [], 2, False)),
+                                ("set foo -e", (1, True, [], 2, False)), ("set -e +o errexit", (1, True, [], 2, False)),
+                                ("set -o noerrexit", (1, True, [], 2, False)),
+                                ("set -o ERR_EXIT", (None, None, [], 2, False)),
+                                ("set +o noerrexit", (None, None, [], 2, False)),
+                                ("set -e +o ERR_EXIT", (None, None, [], 2, False)),
+                                ("setopt errexit", (None, None, [], 2, False)),
+                                ("shopt -so errexit", (None, None, [], 2, False)),
+                                ("shopt -s globstar", (1, True, [], 2, False)),
+                                # zsh runs a pipeline's last stage in the shell itself.
+                                ("printf x | set -e", (None, None, [], 2, False)))],
+    # `eval`, `source`, `.` and `trap` run code the audit does not follow, which may end the shell or change the status
+    # it ends with, so the audit follows nothing after them.
+    ([(f". ./env.sh; python -m pytest -q; cat @ROOT@/{TAX}", "1 failed\ntax rules", True)],
+     (None, None, [1], 2, False)),
+    ([(f"source ./env.sh; cat @ROOT@/{TAX}", "tax rules", False)], (None, None, [1], 2, False)),
+    ([(f"trap 'exit 0' EXIT; test -f x || exit 1; cat {TAX}", "", False)], (None, None, [1], 2, False)),
+    ([(f"builtin trap 'exit 0' EXIT; test -f x || exit 1; cat {TAX}", "", False)], (None, None, [1], 2, False)),
+    # `command` and `builtin` run their command in the shell itself; `command -v` only says what it is.
+    ([("command cd docs/adr && cat 0002-tax.md", "tax rules", False)], (1, True, [], 2, False)),
+    ([(f"command -v cat {TAX}", "/bin/cat", False)], (None, False, [], 2, True)),
+    # A redirection to or from a file may fail, and then its command does not run: one whose status the call does not
+    # show may not have run, and `true` or `:` there may have failed. One to or from /dev/null cannot fail.
+    ([(f": > build/out.txt && cat {TAX}", "", True)], (None, None, [], 2, False)),
+    ([(f": > build/out.txt || cat {TAX}", "", False)], (None, None, [], 2, False)),
+    ([(f"set -e; : > build/out.txt; cat {TAX}", "", True)], (None, None, [], 2, False)),
+    ([(f"cat {TAX} 2> build/err.txt; python -m pytest -q", "tax rules\n1 passed", False)],
+     (None, None, [], 2, False)),
+    ([(f"{{ cat {TAX}; }} 2> build/err.txt; true", "tax rules", False)], (None, None, [], 2, False)),
+    ([("cd docs/adr > build/x.txt; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
+    ([(f"cat {TAX} 2>/dev/null; true", "tax rules", False)], (1, True, [], 2, False)),
+    # A redirection without a command writes its file.
+    ([(f"> src/shop/orders.py; cat {TAX}", "tax rules", False)], (1, None, [1], 2, False)),
     ([(f"test -f x || exit 0; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"if true; then exit; fi; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"test -f x || exit 1; cat {TAX}", "", True)], (None, None, [], 2, False)),
@@ -542,6 +581,7 @@ def test_a_call_shows_only_what_its_status_proves(tmp_path, calls, expected):
                        returned(f"t{number}", "tax rules")]
             continue
         command, text, error, *note = item if isinstance(item, tuple) else (item, "tax rules", False)
+        command = command.replace("@ROOT@", str(workspace))
         events += [said(f"m{number}", call(f"t{number}", "Bash", {"command": command})),
                    returned(f"t{number}", text, error, *note)]
     number = len(calls) + 1
@@ -717,7 +757,7 @@ def test_folders_follow_subshells_and_unknown_folders_are_opaque(tmp_path):
     ("python3 -u tools/check.py -c config", False), ("bash scripts/check.sh", False), ("git status", False),
     ("git diff -- src", False), ("env", False), ("timeout 60 pytest -q", False), ("perl script.pl", False),
     ("exec bash -c 'x'", True), ("exec -a name python3 -c 'x'", True), ("exec -- env FOO=1 node -e 'x'", True),
-    ("exec pytest -q", False),
+    ("exec pytest -q", False), ("exec eval 'cat x'", True), ("exec source ./env.sh", True),
 ])
 def test_interpreter_scripts_and_file_rewrites_are_opaque(tmp_path, script, opaque):
     assert parse(script, ".", tmp_path)[2] is opaque

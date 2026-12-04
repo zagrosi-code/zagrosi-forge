@@ -508,68 +508,71 @@ though not inside a function. Two measures read a finished Claude trial:
   where it lands in the workspace, any other, such as one after a variable,
   wherever it fits there. A name too vague to place, such as `.`, `*` or the
   workspace folder, counts for none, though the step may have read them all. A
-  turn is one model response; a step counts before the first edit only when its result
-  is logged before the response holding that edit began, since a response is
-  written before the results of its own calls come back and agents that run at
-  the same time interleave in the log. A search that only lists or matches a
+  turn is one model response; a step counts before the first edit only when its
+  result is logged before the response holding that edit began, since a response
+  is written before the results of its own calls come back and agents that run
+  at the same time interleave in the log. A search that only lists or matches a
   file opens it without reading it, and so does a shell read whose output goes
   to a file, a search or a count, as in `cat FILE | grep WORD`, or that runs
-  after `exec >FILE` sent the shell's output to a file. The first edit
-  is the first write under `src/` or `tests/` the log shows happened: an editing
-  tool call whose result came back without an error, or a redirect, `tee`,
-  `sed -i`, `rm`, `touch`, `cp` or `mv` that the Bash call's status shows
-  succeeded. A call that returned zero shows only that its last pipeline
-  succeeded, unless `||` joined it, and each before it that `&&` joined, unless
-  `exit` or `exec` may have ended it first; a write anywhere else may have
-  failed, so it makes the step opaque. The CLI logs a grep without matches, a
-  diff that found differences and a find that could not read a folder as no
-  error but notes the nonzero status, which the audit counts as nonzero; the
-  log seldom holds that note for a subagent's call, where such a status reads
-  as zero. An
-  `exit` with a nonzero status, or with none right after `||`, never ran in a
-  shell or subshell that ended with status zero, and `exec` with a command runs
-  that command. Under `set -e`, a subshell that no `&&`, `||`, `!`, `if` or
-  loop tests, in a shell that ended with status zero, ended with status zero
-  too, since its failure would have stopped that shell. A call without a logged result, and a
-  Bash call sent to the background or moved there by the CLI, shows nothing: its
-  reads never count and its writes are possible edits. A command after `&&` or
-  `||` behind one whose status the audit cannot tell, in an `if` or a loop, in a
-  list sent to the background with `&`, after `exit` or `exec`, or after a
-  command that may have failed under `set -e` in a call or subshell that did
-  not surely end with status zero may not have run, so a read there never counts and
-  leaves an answer it could change unknown. Shell words are read after quoting,
-  brace expansion and `*`, `?` and `[...]` globs; quoted text may span lines,
-  and command, arithmetic and process substitution and an array's values stand
-  for values the log does not hold. Front matter
-  `paths:` or `globs:` sets a rule file's scope; otherwise `AGENTS.md` and
-  `CLAUDE.md` cover their folder and other rule files the repository. The CLI
-  keeps the folder a Bash call's shell ends in for the next call only when the
-  call ended with status zero and no `exit` or `exec` ended the shell first, and
-  unless it notes that it reset the folder or ran the command in the
-  background; otherwise the next call starts where this one did. A `cd` in a
-  subshell or in a list sent to the background moves only that shell. Of a
-  pipeline's several stages, bash runs each in a subshell and zsh the last in
-  the shell itself, and the log does not say which shell ran the call, so a
-  `cd`, `exit`, `exec` or `set` in the last stage may change the shell. The log does
-  not say whether a subagent shares the main shell, so a folder counts only
-  where both readings agree. After a `cd` the log cannot resolve, one out of the
-  workspace, one into a folder the workspace does not hold, one the call may
-  have skipped, `pushd`, `popd`, `eval`, `source` or `.`, which may move the
-  shell by code the audit does not follow, or a script the audit cannot follow
-  to its end that holds one of them or `cd`, the folder is unknown until a `cd`
-  to a known workspace folder. Steps the audit cannot
+  after `exec >FILE` sent the shell's output to a file. The first edit is the
+  first write under `src/` or `tests/` the log shows happened: an editing tool
+  call whose result came back without an error, or a redirect, with or without a
+  command, `tee`, `sed -i`, `rm`, `touch`, `cp` or `mv` that the Bash call's
+  status shows succeeded. A call that returned zero shows only that its last
+  pipeline succeeded, unless `||` joined it, and each before it that `&&`
+  joined, unless `exit` or `exec` may have ended it first; a write anywhere else
+  may have failed, so it makes the step opaque. The CLI logs a grep without
+  matches, a diff that found differences and a find that could not read a folder
+  as no error but notes the nonzero status, which the audit counts as nonzero;
+  the log seldom holds that note for a subagent's call, where such a status
+  reads as zero. An `exit` with a nonzero status, or with none right after `||`,
+  never ran in a shell or subshell that ended with status zero, and `exec` with
+  a command runs that command. Some shells ignore `set -e` inside the CLI's
+  wrapper, so it never shows that a command succeeded. It may be on after
+  `set -e`, `set -o errexit`, another spelling of that option zsh reads,
+  `setopt` or `shopt -o`, and only `set +e` or `set +o errexit` surely turns it
+  off. A call without a logged result, and a Bash call sent to the background or
+  moved there by the CLI, shows nothing: its reads never count and its writes
+  are possible edits. A command after `&&` or `||` behind one whose status the
+  audit cannot tell, in an `if` or a loop, in a list sent to the background with
+  `&`, after `exit` or `exec`, after a command that may have failed under
+  `set -e` in a call or subshell that did not surely end with status zero, or
+  whose redirection to or from a file other than /dev/null may have failed may
+  not have run, so a read there never counts and leaves an answer it could
+  change unknown. Shell words are read after quoting, brace expansion and `*`,
+  `?` and `[...]` globs; quoted text may span lines, and command, arithmetic and
+  process substitution and an array's values stand for values the log does not
+  hold. Front matter `paths:` or `globs:` sets a rule file's scope; otherwise
+  `AGENTS.md` and `CLAUDE.md` cover their folder and other rule files the
+  repository. The CLI keeps the folder a Bash call's shell ends in for the next
+  call only when the call ended with status zero and no `exit` or `exec` ended
+  the shell first, and unless it notes that it reset the folder or ran the
+  command in the background; otherwise the next call starts where this one did.
+  A `cd` in a subshell or in a list sent to the background moves only that
+  shell. Of a pipeline's several stages, bash runs each in a subshell and zsh
+  the last in the shell itself, and the log does not say which shell ran the
+  call, so a `cd`, `exit`, `exec` or `set` in the last stage may change the
+  shell. The log does not say whether a subagent shares the main shell, so a
+  folder counts only where both readings agree. After a `cd` the log cannot
+  resolve, one out of the workspace, one into a folder the workspace does not
+  hold, one the call may have skipped, `pushd`, `popd`, `eval`, `source` or `.`,
+  which may move the shell by code the audit does not follow, or a script the
+  audit cannot follow to its end that holds one of them or `cd`, the folder is
+  unknown until a `cd` to a known workspace folder. Steps the audit cannot
   follow are listed as `opaque_steps`, since each may hide a read or an edit,
   which leaves an answer they could change unknown: loops, `xargs`, `eval`,
   `patch`, `find -exec`, Git commands that may rewrite files, command or process
   substitution the shell runs (not quoted text or a quoted heredoc's body), a
-  heredoc the command never ends, interpreter scripts given inline or on standard
-  input, `pushd`, `popd`, `source`, `.`, files named through a variable, brace
-  expansions too
-  large to follow, commands in an unknown folder, lines that do not parse and
-  syntax the audit does not follow, such as `case` or a function. Wrappers such
-  as `env`, `timeout` and `uv run` are looked through.
-  Steps that name `..` or the matrix folder beyond the workspace, or edit
-  outside it with an editing tool, are listed as `outside_references`.
+  heredoc the command never ends, interpreter scripts given inline or on
+  standard input, `pushd`, `popd`, `source`, `.`, `trap`, files named through a
+  variable, brace expansions too large to follow, commands in an unknown folder,
+  lines that do not parse and syntax the audit does not follow, such as `case`
+  or a function. The audit follows nothing of a call after `eval`, `source`, `.`
+  or `trap`, which run code it does not follow, now or on a later signal, that
+  may end the shell or change the status it ends with. Wrappers such as `env`,
+  `timeout`, `command` and `uv run` are looked through; `command -v` runs
+  nothing. Steps that name `..` or the matrix folder beyond the workspace, or
+  edit outside it with an editing tool, are listed as `outside_references`.
 - `trial_matrix.py judge DIR --model M --effort E --max-calls K` has a Claude
   model label every step on track or a wrong turn (`off_goal`, `redo`, `undo`,
   `convention`) and writes `wrong-turns.json` with the exact prompt, model,
