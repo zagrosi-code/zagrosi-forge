@@ -588,14 +588,21 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"cat {TAX}; {{ sleep 9 &! }}", "bash: -c: line 1: syntax error near unexpected token `}'", True)],
      (None, None, [], 2, False)),
     ([(f"sleep 9 &! false || cat {TAX}", "tax rules", False)], (None, None, [1], 2, False)),
+    ([(f"cat {TAX} &! sleep 1", "tax rules", False)], (None, None, [1], 2, False)),
     # A call that failed at syntax a shell refuses may have run nothing of the line: zsh runs none of the call, bash
     # the lines before it. bash also refuses empty bodies, a separator no command comes before and a list that ends
     # after `&&`, which zsh runs; both refuse `;;` outside `case` and a redirection without a file.
     *[([(f"cat {TAX}{rest}", "bash: -c: line 1: syntax error near unexpected token", True)],
        (None, None, [1], 2, False))
       for rest in (" && }", "; if true; then fi", "; { }", "; while false; do done", "; ; true", " & ; true", " &&",
-                   " ;; true", "; true >", "; true > ; true")],
+                   " ;; true", "; true >", "; true > ; true", "; true > > out.txt")],
     ([(f"cat {TAX}; ; true", "tax rules", False)], (1, None, [1], 2, False)),
+    # zsh reads a `}` that ends a word, where no `{` before it in the word is open, as the end of a group, and refuses
+    # one that ends none; bash reads it as part of a word.
+    *[([(f"cat {TAX}{rest}", "zsh:1: parse error near `}'", True)], (None, None, [1], 2, False))
+      for rest in (" }", " a}", " }}", " ${HOME}}", "; echo x=}")],
+    # bash moves descriptor 3 onto standard output with `>&3-`; zsh writes to a file named `3-`.
+    ([(f"exec 3>&1; cat {TAX} >&3-", "tax rules", False)], (None, None, [1], 2, False)),
     # zsh reads `>!`, `>>!`, `&>!` and `>&!` as `>|` and its kin, bash as a file named `!`: what the command reads and
     # writes is unknown.
     *[([(f"printf x {operator} src/shop/orders.py", "", False), f"cat {TAX}"], (2, None, [1], 3, False))
@@ -946,6 +953,9 @@ ADRS = {f"docs/adr/{name}.md": name for name in ("0001-cents", "0002-tax", "0003
     ("cat docs/adr/000{3..9..2}-*.md", [], True), ("cat docs/adr/{0001..0002}-*.md", [], True),
     ("cat docs/adr/000{1..3..1}-*.md", [], True), ("cat docs/adr/{0002-tax.md..}", [], True),
     ("cat docs/adr/000{2..2}-tax.md", ["0002-tax"], False),
+    # zsh pads to the width of the first bound, else the second, else the step, that starts with a zero, so `0` pads to
+    # one digit, as bash does; both keep a group with neither a comma nor a sequence and expand the groups after it.
+    ("cat docs/adr/000{0..02}-tax.md", ["0002-tax"], False), ("cat docs/adr/{0002-tax}{.md,.txt}", [], False),
     # POSIX classes such as `[:digit:]` read alike in both shells.
     ("cat docs/adr/000[[:digit:]]-tax.md", ["0002-tax"], False),
     ("cat docs/adr/000[![:alpha:]]-*.md", ["0001-cents", "0002-tax", "0003-feed", "0004-late"], False),
@@ -976,14 +986,25 @@ ADRS = {f"docs/adr/{name}.md": name for name in ("0001-cents", "0002-tax", "0003
     *[(f"{command} docs/adr/0002-tax.md", [], True)
       for command in ("awk -fprog.awk", "awk --file=prog.awk", "awk --source='{print}'", "awk --so='{print}'",
                       "awk --exec=prog.awk", "awk -i inplace '{print}'", "awk -e '{print}'", "sed -f x.sed",
-                      "sed --file=x.sed", "sed -l 5 p", "sed --expr=p")],
-    # gawk is awk. A program that only compares and matches reads its operands; one of BEGIN rules only reads none.
+                      "sed --file=x.sed", "sed -l 5 p", "sed --expr=p", "sed -s p", "sed -z p", "sed --quiet p",
+                      "sed --expression=p")],
+    # gawk is awk. A program that only compares and matches reads its operands, as does one whose pattern is a regular
+    # expression or a string; one of BEGIN rules only reads none.
     ("gawk '{print}' docs/adr/0002-tax.md", ["0002-tax"], False),
     ("awk -F: -v x=1 '$1 > 2 && /a|b/ || NR == 1 {print $0}' docs/adr/0002-tax.md", ["0002-tax"], False),
     ("awk -- '{print \"a > b | c\"}' docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("awk '/tax/' docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("awk 'BEGIN { FS = \":\" } /tax/' docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("awk '\"x\"' docs/adr/0002-tax.md", ["0002-tax"], False),
     ("awk 'BEGIN { print 1 }' docs/adr/0002-tax.md", [], False),
     ("awk 'BEGIN { x = 1 } # {print}' docs/adr/0002-tax.md", [], False),
     ("awk 'BEGIN { x = 1 }\n{ print }' docs/adr/0002-tax.md", ["0002-tax"], False),
+    # awk that may stop, or change the files it reads, before an operand, and sed that may quit before one, may read
+    # none of them.
+    ("awk 'BEGIN { exit } { print }' docs/adr/0002-tax.md", [], False),
+    ("awk 'NR == 1 { exit } { print }' README.md docs/adr/0002-tax.md", [], False),
+    ("awk 'BEGIN { ARGV[1] = \"\" } { print }' docs/adr/0002-tax.md", [], True),
+    ("sed 1q README.md docs/adr/0002-tax.md", [], False),
     # sed opens its operands; `w`, `r` or `e`, as a command or a flag, writes, reads or runs more.
     ("sed -n '1,5p;/x|y/p' docs/adr/0002-tax.md", ["0002-tax"], False),
     ("sed '' docs/adr/0002-tax.md", ["0002-tax"], False),
@@ -1026,6 +1047,7 @@ def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaqu
     # awk and sed whose programs write only to their standard output pass the text on; BEGIN rules alone read none.
     ("cat docs/adr/0002-tax.md | awk '{print}' | wc -l", False), ("cat docs/adr/0002-tax.md | gawk '{print}'", True),
     ("cat docs/adr/0002-tax.md | sed -n '1,5p'", True), ("cat docs/adr/0002-tax.md | awk 'BEGIN { print 1 }'", False),
+    ("cat docs/adr/0002-tax.md | awk '/tax/'", True),
 ])
 def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, command, content):
     # A search, a count or a file takes the output, as with grep on the file itself: opened, content unseen.
@@ -1068,6 +1090,10 @@ def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, 
     "exec 3>&1; cat docs/adr/0002-tax.md | node tools/x.js 2>/dev/null | wc -l",
     "exec 3>&1; cat docs/adr/0002-tax.md | (python3 tools/x.py) 2>/dev/null | wc -l",
     "cat docs/adr/0002-tax.md | { cat >&3; } 2>/dev/null | wc -l",
+    "cat docs/adr/0002-tax.md | node tools/x.js 2>/dev/null | wc -l; echo >&3-",
+    # awk or sed that prints a count or a line number, or deletes lines, may show none of what it reads.
+    "awk 'END { print NR }' docs/adr/0002-tax.md", "cat docs/adr/0002-tax.md | awk 'END { print NR }'",
+    "sed -n '$=' docs/adr/0002-tax.md", "cat docs/adr/0002-tax.md | sed -n '$='", "sed '1,$d' docs/adr/0002-tax.md",
 ])
 def test_a_read_whose_output_may_reach_the_agent_shows_unknown_content(tmp_path, command):
     result = bash_audit(tmp_path, (command, "1"))[1]
@@ -1090,6 +1116,10 @@ def test_a_read_whose_output_may_reach_the_agent_shows_unknown_content(tmp_path,
     # Brace sequences bash 3.2 and zsh read apart may name any rule file either reading names.
     ("cat docs/adr/{0001..0002}-*.md", [], ["docs/adr/0001-cents.md", "docs/adr/0002-tax.md"]),
     ("cat docs/adr/000{3..9..2}-*.md", [], ["docs/adr/0003-feed.md"]),
+    ("cat docs/adr/00{01..100}-cents.md", [], ["docs/adr/0001-cents.md"]),
+    ("cat docs/adr/00{1..3..02}-*.md", [], ["docs/adr/0001-cents.md", "docs/adr/0003-feed.md"]),
+    # zsh reads `(om[1])` after a glob as qualifiers that keep the newest match; bash refuses the line.
+    ("cat docs/adr/*(om[1])", [], RULES[1:]),
 ])
 def test_shell_globs_match_as_bash_and_zsh_read_them(tmp_path, command, sure, maybe):
     workspace = workspace_with_rules(tmp_path / "workspace")
@@ -1108,6 +1138,11 @@ def test_shell_globs_match_as_bash_and_zsh_read_them(tmp_path, command, sure, ma
     ("sed -i .bak 's/a/b/' src/shop/orders.py", "src/shop/orders.py"),
     *[(f"printf x {operator} src/shop/orders.py", "src/shop/orders.py")
       for operator in (">>&", ">&|", "&>|", ">>|", ">>&|", "&>>|")],
+    # sort writes the file its last `-o` or `--output` names, uniq its second operand.
+    *[(f"{command} README.md", "src/shop/orders.py")
+      for command in ("sort -o src/shop/orders.py", "sort -rosrc/shop/orders.py", "sort --out=src/shop/orders.py",
+                      "sort -t, -k 2 --output src/shop/orders.py", "sort -o tests/x.py -o src/shop/orders.py")],
+    ("uniq -f 1 README.md src/shop/orders.py", "src/shop/orders.py"), ("sort -ko README.md", None),
 ])
 def test_writes_are_read_as_the_shell_reads_them(tmp_path, command, written):
     first_edit = bash_audit(tmp_path, command)[1]["first_edit"]
@@ -1119,12 +1154,15 @@ def test_writes_are_read_as_the_shell_reads_them(tmp_path, command, written):
     (["sed", "-i", "", "-e", "s/a/b/", "x"], ["s/a/b/"], ["x"]), (["sed", "-ni", ".orig", "p", "x"], ["p"], ["x"]),
     (["sed", "-i.bak", "s/a/b/", "x"], ["s/a/b/"], ["x"]), (["sed", "-i", "s/a/b/", "x"], ["s/a/b/"], ["x"]),
     (["sed", "-n", "1,20p", "a", "b"], ["1,20p"], ["a", "b"]), (["sed", "", "x"], [""], ["x"]),
-    # Scripts come from `-e`, in the same word or the next, and `--expression`; `--` ends the options.
-    (["sed", "-ne", "p", "-e1d", "--expression=2d", "--expression", "3d", "x"], ["p", "1d", "2d", "3d"], ["x"]),
-    (["sed", "-n", "--", "p", "-x"], ["p"], ["-x"]),
-    # A script from a file, or behind an option the audit does not know, is unknown, and every operand may be a file.
+    # Scripts come from `-e`, in the same word or the next, and GNU sed's `--expression`; `--` ends the options.
+    (["gsed", "-ne", "p", "-e1d", "--expression=2d", "--expression", "3d", "x"], ["p", "1d", "2d", "3d"], ["x"]),
+    (["sed", "-n", "--", "p", "-x"], ["p"], ["-x"]), (["gsed", "-s", "--quiet", "p", "x"], ["p"], ["x"]),
+    # A script from a file, or behind an option the audit does not know, is unknown, and every operand may be a file:
+    # BSD sed, which macOS has, refuses long options, `-s` and `-z`.
     (["sed", "-f", "x.sed", "x"], None, ["x"]), (["sed", "-nfx.sed", "x"], None, ["x"]),
     (["sed", "-l", "5", "p", "x"], None, ["5", "p", "x"]), (["sed", "--expr=p", "x"], None, ["x"]),
+    (["sed", "-s", "p", "x"], None, ["p", "x"]), (["sed", "--quiet", "p", "x"], None, ["p", "x"]),
+    (["sed", "--expression=p", "x"], None, ["x"]),
 ])
 def test_sed_parts_read_scripts_and_files(words, scripts, files):
     assert sed_parts(words)[:2] == (scripts, files)
