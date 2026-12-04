@@ -416,28 +416,58 @@ class _Context(ShellReader):
     # Git.
 
     def git(self, call: _GitCall, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-        """One read-only Git call in the command's folder and repository, reading pathspecs as the command does; it
-        stops after GIT_TIMEOUT seconds. Of the command's `-c` settings only those naming push destinations and
-        aliases apply, and the guard's own come last, so no setting of the command runs a program here. A result is
-        reused within the event."""
-        if call.cwd is None:
-            raise GuardError("the command runs Git in a folder the guard cannot resolve")
-        pairs = list(zip(call.options[::2], call.options[1::2], strict=True))
-        if any(name in ("-c", "--config-env") and _GIT_INCLUDES.match(value) for name, value in pairs):
-            raise GuardError("the command includes Git configuration from a file the guard does not read")
-        options = [item for name, value in pairs
-                   if name not in ("-c", "--config-env") or _GIT_SETTINGS.match(value) for item in (name, value)]
-        key = (call.cwd, tuple(options), call.modes, args, data)
+        """One read-only Git call, as `_git_command` gives it; it stops after GIT_TIMEOUT seconds. A result is reused
+        within the event."""
+        argv, environment = self._git_command(call, args)
+        key = (tuple(argv), data)
         if key not in self._git:
-            environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
-                           "GIT_NO_LAZY_FETCH": "1", "LC_ALL": "C"}
-            argv = ["git", "-C", call.cwd, *options, *call.modes, "-c", "core.fsmonitor=false", *args]
             try:
                 self._git[key] = subprocess.run(argv, input=data, capture_output=True, timeout=GIT_TIMEOUT,
                                                 env=environment, check=False)
             except (OSError, subprocess.SubprocessError) as exc:
                 raise GuardError(f"git {args[0]} did not finish: {exc}") from exc
         return self._git[key]
+
+    def git_head(self, call: _GitCall, name: str, size: int) -> bytes:
+        """The first bytes of the stored object `name`, of `size` bytes, as many as Git reads to tell binary content,
+        without the rest, which may be large; it stops after GIT_TIMEOUT seconds. Fewer is a GuardError."""
+        argv, environment = self._git_command(call, ("cat-file", "blob", name))
+        want = min(size, _SNIFF)
+        try:
+            with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  env=environment) as process:
+                timer = threading.Timer(GIT_TIMEOUT, process.kill)
+                timer.start()
+                try:
+                    head = process.stdout.read(want) if process.stdout else b""
+                finally:
+                    timer.cancel()
+                    process.kill()
+        except OSError as exc:
+            raise GuardError(f"git cat-file did not finish: {exc}") from exc
+        if len(head) < want:
+            raise GuardError(f"Git could not read the object {name}")
+        return head
+
+    def _git_command(self, call: _GitCall, args: Sequence[str]) -> tuple[list[str], dict[str, str]]:
+        """The argv and environment of a read-only Git call in the command's folder and repository, reading pathspecs
+        as the command does, by the options in `call.modes` alone. Of the command's `-c` settings only those naming
+        push destinations and aliases apply, and the guard's own come last, so no setting of the command runs a
+        program here."""
+        if call.cwd is None:
+            raise GuardError("the command runs Git in a folder the guard cannot resolve")
+        pairs = list(zip(call.options[::2], call.options[1::2], strict=True))
+        if any(name in ("-c", "--config-env") and _GIT_INCLUDES.match(value) for name, value in pairs):
+            raise GuardError("the command includes Git configuration from a file the guard does not read")
+        if found := next((value.partition("=")[0] for name, value in pairs
+                          if name in ("-c", "--config-env") and _GIT_MATCHERS.match(value)), None):
+            raise GuardError(f"the command sets {found} for Git, which the guard does not follow")
+        options = [item for name, value in pairs
+                   if name not in ("-c", "--config-env") or _GIT_SETTINGS.match(value) for item in (name, value)]
+        inherited = {name: value for name, value in os.environ.items() if name.upper() not in _PATHSPEC_VARIABLES}
+        environment = {**inherited, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1",
+                       "LC_ALL": "C"}
+        return ["git", "-C", call.cwd, *options, *call.modes, "-c", "core.fsmonitor=false", *args], environment
 
     def toplevel(self, cwd: str) -> str | None:
         try:
@@ -454,19 +484,22 @@ class _Context(ShellReader):
         return result.stdout.decode("utf-8", "surrogateescape")
 
     def git_call(self, shell: Shell) -> _GitCall | None:
-        """`git` with its global options read: the folder `-C` names, the options as (name, value) pairs, and the
-        subcommand after aliases. A word only the shell knows before the subcommand, a shell alias, a variable that
-        moves Git to another repository or configuration, or a misspelling Git may correct, is a GuardError."""
+        """`git` with its global options read: the folder `-C` names, the options as (name, value) pairs, the subcommand
+        after aliases, and the options that set what pathspecs match, those standing for the variables Git inherits
+        first. A word only the shell knows before the subcommand, a shell alias, a variable the command sets that moves
+        Git to another repository or configuration or changes what pathspecs match, or a misspelling Git may correct,
+        is a GuardError."""
         if shell.program != "git":
             return None
         if "*" in shell.environment:
             raise GuardError("Git may run with variables the guard does not know, which may move it")
-        if moved := sorted(name for name in shell.environment if GIT_ENVIRONMENT.fullmatch(name)):
+        if moved := sorted(name for name in shell.environment
+                           if GIT_ENVIRONMENT.fullmatch(name) or name.upper() in _GIT_MATCHING):
             raise GuardError(f"the command sets {moved[0]} for Git, which the guard does not follow")
         words = [shell.text(index) for index in range(1, len(shell.argv))]
         cwd, options, modes, index = self._git_options(words, shell.cwd)
         call = _GitCall(cwd, tuple(options), words[index] if index < len(words) else None, shell.argv[index + 2:],
-                        tuple(modes))
+                        (*self._pathspec_modes(), *modes))
         for _ in range(NESTING_LIMIT):
             if call.command is None or call.command in _GIT_COMMANDS or call.cwd is None or self._known(call):
                 return call
@@ -516,9 +549,24 @@ class _Context(ShellReader):
                 cwd = self.resolve(value or "", cwd, follow=True) if cwd else None
             elif name in _GIT_PATHSPECS:
                 modes.append(name)
-            elif name in _GIT_VALUES and name not in ("--attr-source", "--shallow-file"):
+            elif name == "--attr-source":  # The tree whose attributes `:(attr:…)` pathspecs match.
+                modes.append(f"{name}={value}")
+            elif name in _GIT_VALUES and name != "--shallow-file":
                 options += [name, value or ""]
         return cwd, options, modes, index
+
+    def _pathspec_modes(self) -> list[str]:
+        """The options standing for the pathspec variables Git inherits from the guard's environment. Git reads each
+        as a boolean; a value spelled other than as a common one is a GuardError."""
+        modes = []
+        for name, option in _PATHSPEC_VARIABLES.items():
+            value = self.env.get(name)
+            if value is None or value.lower() in ("", "0", "false", "no", "off"):
+                continue
+            if value.lower() not in ("1", "true", "yes", "on"):
+                raise GuardError(f"Git inherits {name} with a value the guard does not read")
+            modes.append(option)
+        return modes
 
     def _known(self, call: _GitCall) -> bool:
         """Whether Git runs the subcommand as itself, which no alias or correction replaces: a builtin, one of its
@@ -535,7 +583,7 @@ class _GitCall:
     options: tuple[str, ...]
     command: str | None
     args: list[list[Value] | None]
-    modes: tuple[str, ...] = ()  # Global flags the guard repeats: how Git reads pathspecs, or objects.
+    modes: tuple[str, ...] = ()  # Global options the guard passes: how Git matches pathspecs, or reads objects.
 
     def texts(self) -> list[str | None]:
         return [values[0].text if values and len(values) == 1 and values[0].feed is None else None
@@ -569,9 +617,16 @@ def _git_alias_words(text: str, alias: str) -> list[str]:
 
 _GIT_VALUES = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
                          "--shallow-file"})
-_GIT_PATHSPECS = frozenset({"--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs"})
+_GIT_PATHSPECS = frozenset({"--literal-pathspecs", "--no-literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs",
+                            "--icase-pathspecs"})
+_PATHSPEC_VARIABLES = {"GIT_LITERAL_PATHSPECS": "--literal-pathspecs", "GIT_GLOB_PATHSPECS": "--glob-pathspecs",
+                       "GIT_NOGLOB_PATHSPECS": "--noglob-pathspecs", "GIT_ICASE_PATHSPECS": "--icase-pathspecs"}
+# Variables that change what pathspecs match: their modes, and the attributes `:(attr:…)` reads.
+_GIT_MATCHING = frozenset({*_PATHSPEC_VARIABLES, "GIT_ATTR_SOURCE", "GIT_ATTR_NOSYSTEM"})
 _GIT_SETTINGS = re.compile(r"(?:remote|branch|push|url|alias)\.", re.IGNORECASE)  # The -c keys the guard repeats.
 _GIT_INCLUDES = re.compile(r"include(?:if)?\.", re.IGNORECASE)  # -c keys that read another configuration file.
+# -c keys that change which files a pathspec matches or `git add` takes: attributes, ignore rules and their case.
+_GIT_MATCHERS = re.compile(r"core\.(?:attributesfile|excludesfile|ignorecase)(?:=|$)", re.IGNORECASE)
 _NO_AUTOCORRECT = frozenset({"", "0", "false", "no", "off", "never", "show", "prompt"})
 _GIT_COMMANDS = frozenset(
     "add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore checkout cherry "
@@ -1462,6 +1517,7 @@ _ADD_ALIASES = {"-n": "--dry-run", "-v": "--verbose", "-i": "--interactive", "-p
                 "-f": "--force", "-u": "--update", "-N": "--intent-to-add", "-A": "--all",
                 "--ignore-removal": "--no-all"}
 _DIFF = ("--no-relative", "--no-ext-diff", "--no-textconv")  # Paths from the top; no program the config names.
+_SNIFF = 8000  # The bytes Git reads to tell binary content when no attribute decides: a NUL among them.
 
 
 def _commit_pairs(call: _GitCall) -> list[tuple[str | None, list[Value] | None]]:
@@ -1470,10 +1526,10 @@ def _commit_pairs(call: _GitCall) -> list[tuple[str | None, list[Value] | None]]
 
 
 def _sniffed(path: str) -> tuple[int, bool]:
-    """A work-tree file's size and whether Git would call it binary: a NUL byte in its first 8,000 bytes."""
+    """A work-tree file's size and whether Git would call it binary: a NUL byte in its first _SNIFF bytes."""
     info = os.stat(path)
     with open(path, "rb") as handle:
-        return info.st_size, b"\0" in handle.read(8000)
+        return info.st_size, b"\0" in handle.read(_SNIFF)
 
 
 def _index_of(context: _Context, call: _GitCall) -> tuple[str, ...] | None:
@@ -1493,7 +1549,8 @@ def _index_of(context: _Context, call: _GitCall) -> tuple[str, ...] | None:
 def _staged(context: _Context, call: _GitCall, spec: list[str]) -> dict[str, tuple[bool, int, bool]]:
     """What the index stores anew against HEAD among the paths `spec` matches: (new, size, binary) per path. Git
     reads each size by object ID, which no file name can split, and each object as stored, which the commit keeps
-    whatever `git replace` shows for it; a size it cannot read is a GuardError."""
+    whatever `git replace` shows for it; a size it cannot read is a GuardError. An object at or above `max_bytes` is
+    binary by its content alone, which no attribute changes, and a smaller one never counts as binary."""
     call = replace(call, modes=(*call.modes, "--no-replace-objects"))
     entries = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--raw", "-z", "--no-abbrev",
                                           "--find-renames=100%", *spec))
@@ -1517,8 +1574,9 @@ def _staged(context: _Context, call: _GitCall, spec: list[str]) -> dict[str, tup
              if (found := re.fullmatch(r"([0-9a-f]+) blob (\d+)", line))}
     if unread := next((path for _, path, name in staged if name not in sizes), None):
         raise GuardError(f"Git could not read the size of {_quoted(unread)}")
-    numstat = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--numstat", "-z", "--no-renames", *spec))
-    binary = {entry.split("\t", 2)[2] for entry in numstat if entry.startswith("-\t-\t")}
+    limit = context.config.max_bytes()
+    binary = {path for _, path, name in staged
+              if sizes[name] >= limit and b"\0" in context.git_head(call, name, sizes[name])}
     return {path: (code == "A", sizes[name], path in binary) for code, path, name in staged}
 
 
@@ -1537,6 +1595,13 @@ def _others(*, ignored: bool) -> list[str]:
 def _untracked(context: _Context, call: _GitCall, spec: list[str], *, ignored: bool) -> list[str]:
     """Untracked files `spec` matches, relative to the top; ignored ones too when `ignored`."""
     return _git_paths(context.git_text(call, "ls-files", "-z", "--full-name", *_others(ignored=ignored), *spec))
+
+
+def _whole(call: _GitCall, spec: list[str]) -> tuple[_GitCall, list[str]]:
+    """The call and pathspec that list what `spec` matches, or the whole tree where it names nothing, as Git reads an
+    add or interactive pick that names no path from any folder: `:/`, which Git reads as magic only without
+    --literal-pathspecs, so with no pathspec option."""
+    return (call, spec) if spec else (replace(call, modes=()), ["--", ":/"])
 
 
 def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[tuple[_GitCall, bool]]
@@ -1570,7 +1635,7 @@ def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[t
         worktree.update(dict.fromkeys(_changed(context, call, spec), False))
     if picks:  # It may take any change, and with --interactive a new file too.
         maybe.update(dict.fromkeys(_changed(context, call, spec), False))
-        maybe.update(dict.fromkeys(_untracked(context, call, spec, ignored=False), True))
+        maybe.update(dict.fromkeys(_untracked(context, *_whole(call, spec), ignored=False), True))
     if (index := _index_of(context, call)) is None:
         raise GuardError("Git finds no work tree for the commit")
     news: list[tuple[str, dict[str, bool]]] = []  # Untracked files an earlier add stages, and where they count.
@@ -1591,9 +1656,7 @@ def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[t
                 "--all", "--update"} or not (paths or options.keys() & {"--all", "--update"}):
             continue  # Nothing staged: a dry run, `--refresh`, which updates only the index's file stats, or
             # `--ignore-missing` without --dry-run and -A with -u, which Git refuses.
-        if not paths:  # It stages the whole tree, named here by `:/`, which Git reads as magic only outside
-            add = replace(add, modes=())  # --literal-pathspecs.
-        add_spec = ["--", *(paths or [":/"])]
+        add, add_spec = _whole(add, ["--", *paths] if paths else [])
         forced = forced or "--force" in options
         tracked = bool(options.keys() & {"--update", "--renormalize"})  # It stages tracked files only.
         untracked = [] if tracked else _untracked(context, add, add_spec, ignored="--force" in options)

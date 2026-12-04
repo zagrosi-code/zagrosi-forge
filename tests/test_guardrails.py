@@ -1711,20 +1711,91 @@ def test_binary_commit_reads_pathspecs_in_the_modes_git_reads_them(guard, repo):
     an add naming no path stages the whole tree in any mode."""
     media(repo / "shot.png")
     for command in ("git --icase-pathspecs add '*.PNG'; git commit -m x",
+                    "git add ':(icase)*.PNG'; git commit -m x",
+                    "git --literal-pathspecs --no-literal-pathspecs add '*.png'; git commit -m x",
                     "git --literal-pathspecs add -A; git commit -m x",
                     "git add shot.png; git --icase-pathspecs commit -m x '*.PNG'"):
         assert '"shot.png"' in denied(guard, repo, bash(command, repo)), command
     for passing in ("git --literal-pathspecs add '*.png'; git commit -m x",
+                    "git --literal-pathspecs add '*.PNG'; git commit -m x",
                     "git --noglob-pathspecs add '*.png'; git commit -m x",
                     "git add shot.png; git --literal-pathspecs commit -m x '*.png'"):
         assert guard.decide(bash(passing, repo), repo) is None, passing
+    for command, name in (("GIT_ICASE_PATHSPECS=1 git add '*.PNG'; git commit -m x", "GIT_ICASE_PATHSPECS"),
+                          ("export GIT_LITERAL_PATHSPECS=1; git add -A; git commit -m x", "GIT_LITERAL_PATHSPECS"),
+                          ("env GIT_GLOB_PATHSPECS=1 git add '*.png'; git commit -m x", "GIT_GLOB_PATHSPECS"),
+                          ("env -u GIT_NOGLOB_PATHSPECS git commit -m x", "GIT_NOGLOB_PATHSPECS")):
+        text = denied(guard, repo, bash(command, repo))
+        assert "guard-error" in rules_of(text) and name in text, command
+
+
+def test_binary_commit_reads_the_pathspec_variables_git_inherits(guard, repo, monkeypatch):
+    """The pathspec variables the hook inherits set how Git matches paths, as their options do; a value the guard
+    does not read as a boolean is a guard error."""
+    media(repo / "shot.png")
+    monkeypatch.setenv("GIT_ICASE_PATHSPECS", "yes")
+    assert '"shot.png"' in denied(guard, repo, bash("git add '*.PNG'; git commit -m x", repo))
+    monkeypatch.delenv("GIT_ICASE_PATHSPECS")
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    for command in ("git add -A; git commit -m x", "git --no-literal-pathspecs add '*.png'; git commit -m x"):
+        assert '"shot.png"' in denied(guard, repo, bash(command, repo)), command
+    assert guard.decide(bash("git add '*.png'; git commit -m x", repo), repo) is None
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "2")
+    text = denied(guard, repo, bash("git commit -m x", repo))
+    assert "guard-error" in rules_of(text) and "Git inherits GIT_LITERAL_PATHSPECS" in text
+
+
+def test_binary_commit_reads_attribute_pathspecs_from_the_attribute_source(guard, repo):
+    """`:(attr:…)` pathspecs match the attributes of the tree --attr-source names, which do not decide what counts as
+    binary; GIT_ATTR_SOURCE set in the command is a guard error."""
+    (repo / ".gitattributes").write_text("*.png shot\n*.bin diff\n", encoding="utf-8")
+    git(repo, "add", ".gitattributes")
+    git(repo, "commit", "-qm", "attributes")
+    git(repo, "rm", "-q", ".gitattributes")
+    git(repo, "commit", "-qm", "none")
+    media(repo / "shot.png")
+    command = "git --attr-source=HEAD~1 add ':(attr:shot)'; git commit -m x"
+    assert '"shot.png"' in denied(guard, repo, bash(command, repo))
+    assert guard.decide(bash("git add ':(attr:shot)'; git commit -m x", repo), repo) is None
+    for command, name in (("GIT_ATTR_SOURCE=HEAD~1 git add ':(attr:shot)'; git commit -m x", "GIT_ATTR_SOURCE"),
+                          ("GIT_ATTR_NOSYSTEM=1 git commit -m x", "GIT_ATTR_NOSYSTEM")):
+        text = denied(guard, repo, bash(command, repo))
+        assert "guard-error" in rules_of(text) and name in text, command
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "add", "big.bin")
+    assert "6.0 MiB binary" in denied(guard, repo, bash("git --attr-source=HEAD~1 commit -m x", repo))
+
+
+def test_binary_commit_denies_settings_that_change_what_an_add_matches(guard, repo, tmp_path):
+    """Attribute and ignore settings given with -c change which files an add takes, so they deny."""
+    ignore = tmp_path / "ignore"
+    ignore.write_text("*.png\n", encoding="utf-8")
+    git(repo, "config", "core.excludesFile", str(ignore))
+    media(repo / "shot.png")
+    assert guard.decide(bash("git add .; git commit -m x", repo), repo) is None
+    for command, key in (("git -c core.excludesFile=none add .; git commit -m x", "core.excludesFile"),
+                         ("git --config-env=core.attributesFile=X add .; git commit -m x", "core.attributesFile"),
+                         ("git -c core.ignoreCase add .; git commit -m x", "core.ignoreCase")):
+        assert f"sets {key} for Git" in denied(guard, repo, bash(command, repo)), command
+
+
+def test_binary_commit_reads_an_interactive_pick_from_a_subfolder_over_the_whole_tree(guard, repo):
+    """`commit --interactive` naming no path offers every untracked file, wherever in the work tree it runs."""
+    media(repo / "shot.png")
+    (repo / "nested").mkdir()
+    assert '"shot.png"' in denied(guard, repo, bash("git commit --interactive -m x", repo / "nested"))
 
 
 def test_binary_commit_reads_objects_as_stored_whatever_replaces_them(guard, repo):
-    """`git replace` changes what Git shows for an object, not what a commit stores."""
+    """`git replace` changes what Git shows for an object, and a `diff` attribute whether Git's diff reads it as text,
+    not what a commit stores."""
     (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
     git(repo, "add", "big.bin")
-    git(repo, "replace", git(repo, "rev-parse", ":big.bin").strip(), git(repo, "rev-parse", "HEAD:README.md").strip())
+    blob = git(repo, "rev-parse", ":big.bin").strip()
+    git(repo, "replace", blob, git(repo, "rev-parse", "HEAD:README.md").strip())
+    assert "6.0 MiB binary" in denied(guard, repo, bash("git commit -m x", repo))
+    git(repo, "replace", "-d", blob)
+    (repo / ".gitattributes").write_text("*.bin diff\n", encoding="utf-8")
     assert "6.0 MiB binary" in denied(guard, repo, bash("git commit -m x", repo))
 
 
@@ -1754,6 +1825,20 @@ def test_binary_commit_denies_a_staged_size_git_cannot_read(guard, repo, monkeyp
 
     monkeypatch.setattr(guard._Context, "git_text", garbled)
     assert 'Git could not read the size of "data.bin"' in denied(guard, repo, bash("git commit -m x", repo))
+
+
+def test_binary_commit_denies_a_large_staged_object_git_cannot_read(guard, repo, monkeypatch):
+    """The guard reads the start of each staged object at or above max_bytes; reading less than that denies."""
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "add", "big.bin")
+    popen = subprocess.Popen
+
+    def short(argv, **options):
+        cut = "cat-file" in argv and "blob" in argv
+        return popen([sys.executable, "-c", "print('x')"] if cut else argv, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", short)
+    assert "Git could not read the object" in denied(guard, repo, bash("git commit -m x", repo))
 
 
 def test_binary_commit_reads_earlier_adds_through_the_commit_pathspecs(guard, repo):
