@@ -62,3 +62,33 @@ Main took 0.8.4 and then 0.8.5 first, so this plan resealed its release test twi
 applies_when: running `git rev-parse` with `--path-format`, as delivery.py and tests still do
 retire_when: nicodeen requires Git 2.31 or later
 Older Git prints the unknown option ahead of its answer and exits 0. The usage store lookup asks without it and anchors a relative answer at the folder it ran in.
+
+## Wrong versions can displace surviving statement mutants
+applies_when: changing how mutation._selection reserves slots for wrong versions, or the own-score check in mutation._score
+retire_when: the own-score check counts the statement candidates wrong versions displace, or the contract states the limit
+Wrong versions take statement mutants' slots, so killed wrong versions can lift a failing built-in score when statements outnumber their slots.
+
+## Wrong-version capacity and ignored counts lack tests
+applies_when: changing mutation._bound, the refusal of more wrong versions than fit, or review_map._index_mutants counts
+retire_when: tests cover a final gate after wrong versions outgrow their slots, a full run refused without a receipt, and an errored wrong version counted only on changed lines it edits
+Only the estimate path checks the refusal today.
+
+## wrong_versions.rows shares its name with local lists
+applies_when: editing wrong_versions._hunk or wrong_versions.apply
+retire_when: the display helper is renamed, such as to diff_rows
+Calling rows() inside those functions would hit the local list.
+
+## A wrong version may pair a changed line with an unchanged one
+applies_when: changing which lines wrong_versions.load accepts or how the review map credits hand-written rows
+retire_when: load refuses edits away from the changed lines, or the map credits only edits killed on their own
+Its kill can come from the unchanged line while the changed line reads proven.
+
+## Other-language wrong versions without comment syntax skip the no-op control
+applies_when: changing mutation._commented or the controls for non-Python wrong versions
+retire_when: every non-Python file a wrong version edits gets a no-op control, or the gate refuses one it cannot mark
+A suite that reads such a file's bytes would kill its wrong versions unnoticed.
+
+## Native process tests fail under heavy machine load
+applies_when: capturing the full suite while other sessions load the machine far beyond its cores
+retire_when: the test_native_process reaping tests pass under that load
+Two reaping tests failed at a load average near 100 and passed alone; capture again when the load drops.
