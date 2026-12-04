@@ -173,6 +173,10 @@ def parse_project_config(text: str) -> tuple[dict[str, str], list[str]]:
 LINE_ENDING = re.compile(r"\r\n|\r|\n")
 LIST_MARKER = re.compile(r" *(?:[-+*]|\d{1,9}[.)])(?= |$)")
 QUOTE_MARKER = re.compile(r" {0,3}> ?")
+# Three or more of one of `*`, `-` and `_`, with only spaces or tabs between, make a thematic break before they make
+# list markers; a line of `=`s or `-`s alone under a paragraph's text underlines a setext heading before either.
+THEMATIC_BREAK = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
+SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 
 
 def markdown_fence_opening(line: str) -> tuple[str, int, str] | None:
@@ -377,9 +381,9 @@ LINE_BREAK = re.compile(r"[\r\n]")
 def code_span_end(text: str, run: str, position: int, next_line: int, containers: Sequence[int] = ()) -> int | None:
     """Where the code span opened by the backtick `run` closes, searching from `position`, or None.
 
-    The span stays in its paragraph: a blank line, a heading or a fence opener, on a later line from `next_line`
-    through the closing run's whole line, ends the paragraph first; a line that only starts with backticks, like
-    "```x```", does not. Each later line is read inside the open `containers`, as `_continued` reads it.
+    The span stays in its paragraph: a later line from `next_line` through the closing run's whole line that
+    `_ends_span` finds inside the open `containers` ends it first; a line that only starts with backticks, like
+    "```x```", does not.
     """
     close = re.compile(rf"(?<!`){run}(?!`)").search(text, position)
     if not close:
@@ -387,10 +391,8 @@ def code_span_end(text: str, run: str, position: int, next_line: int, containers
     if close.start() < next_line:  # closes on the opener's own line, so no later line can end the paragraph
         return close.end()
     line_end = LINE_BREAK.search(text, close.end())
-    rows = [_continued(row.expandtabs(4), containers)[1]
-            for row in text[next_line:line_end.start() if line_end else len(text)].splitlines()]
-    ends = any(not row.strip() or markdown_fence_opening(row) or atx_heading(row) for row in rows)
-    return None if ends else close.end()
+    rows = text[next_line:line_end.start() if line_end else len(text)].splitlines()
+    return None if any(_ends_span(row.expandtabs(4), containers) for row in rows) else close.end()
 
 
 def line_indent(line: str) -> int:
@@ -400,9 +402,10 @@ def line_indent(line: str) -> int:
 
 
 def list_item_content(expanded: str) -> int | None:
-    """The content column of the list item whose marker starts the tab-expanded `expanded`, or None: one to four
-    spaces after the marker lead to the content; otherwise, or when nothing follows it, one column past the marker."""
-    if not (marker := LIST_MARKER.match(expanded)):
+    """The content column of the list item whose marker starts the tab-expanded `expanded`, or None, as for a
+    thematic break such as `* * *`: one to four spaces after the marker lead to the content; otherwise, or when
+    nothing follows it, one column past the marker."""
+    if THEMATIC_BREAK.fullmatch(expanded) or not (marker := LIST_MARKER.match(expanded)):
         return None
     rest = expanded[marker.end():]
     gap = len(rest) - len(rest.lstrip(" "))
@@ -445,8 +448,24 @@ def opened_containers(content: str) -> tuple[list[int], str]:
 def _starts_block(content: str) -> bool:
     """Whether the text `content` starts a block, which ends a paragraph instead of continuing it lazily."""
     return not content.strip() or line_indent(content) < 4 and bool(
-        opened_containers(content)[0] or markdown_fence_opening(content) or atx_heading(content)
-        or content.lstrip(" ").startswith("<!--"))
+        opened_containers(content)[0] or THEMATIC_BREAK.fullmatch(content) or markdown_fence_opening(content)
+        or atx_heading(content) or content.lstrip(" ").startswith("<!--"))
+
+
+def _starts_code(text: str, opened: Sequence[int], last: str) -> bool:
+    """Whether `text`, left inside its containers, is indented code: four columns in anywhere but inside a paragraph,
+    which `last` names as "text", even on the line whose markers `opened` its quote or item."""
+    return (bool(opened) or last != "text") and line_indent(text) >= 4
+
+
+def _ends_span(expanded: str, containers: Sequence[int]) -> bool:
+    """Whether the tab-expanded line `expanded`, read inside the open `containers`, ends the paragraph a code span
+    sits in: a blank line, a fence opener, a heading or a thematic break does, and so does a setext underline inside
+    all of them, which makes the paragraph a heading."""
+    depth, content = _continued(expanded, containers)
+    return not content.strip() or bool(
+        markdown_fence_opening(content) or atx_heading(content) or THEMATIC_BREAK.fullmatch(content)
+        or depth == len(containers) and SETEXT_UNDERLINE.fullmatch(content))
 
 
 def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[tuple[str, int]]]:
@@ -455,18 +474,19 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
     renders it, by kind and the index of its opening line.
 
     Each line is read once inside the block quotes and list items it continues or opens, and every block is found in
-    the text left inside them: a blank line, a fence, indented code or text. Only a paragraph continues lazily on a
-    line outside its containers; any other such line ends them, and a fence in them with them. A fence opens only at
-    a line that starts outside comments and code spans, and closes only at a line of its own character, at least as
-    long, with nothing after it. Indented code starts four columns in after a blank line, more code or a container's
-    marker, never inside a paragraph. Nothing in code, or after an odd run of backslashes, opens a comment or a code
-    span, and a line that opens with a comment is measured for indented code without it."""
+    the text left inside them: a blank line, a fence, indented code, a heading, a thematic break or a paragraph's
+    text, where a setext underline comes before a thematic break and a thematic break before a list marker. Only a
+    paragraph continues lazily on a line outside its containers; any other such line ends them, and a fence in them
+    with them. A fence opens only at a line that starts outside comments and code spans, and closes only at a line
+    of its own character, at least as long, with nothing after it. Indented code starts four columns in anywhere but
+    inside a paragraph, even at a container's marker. Nothing in code, or after an odd run of backslashes, opens a
+    comment or a code span, and a line that opens with a comment is measured for indented code without it."""
     removed: list[tuple[int, int]] = []
     code_lines: set[int] = set()
     unclosed: list[tuple[str, int]] = []
     containers: list[int] = []  # the open block quotes and list items
     fence, fenced, opened = None, 0, 0  # the open fence, how many containers hold it, and the line it opened at
-    last = "blank"  # what the line before held inside its containers: blank, code, fence or text
+    last = "blank"  # what the line before held inside its containers: blank, code, fence, heading, break or text
     start = skip = 0  # `skip`: where the comment or code span the scan is in ends
     for index, line in enumerate(LINE_ENDING.split(text)):
         end = start + len(line)
@@ -483,15 +503,20 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
                 fence = None
         elif skip <= start and not (depth < len(containers) and last == "text" and not _starts_block(content)):
             # The line starts outside comments and code spans and continues no paragraph lazily, so it closes the
-            # containers it leaves and opens those its markers start.
-            new, content = opened_containers(content)
-            containers = [*containers[:depth], *new]
-            if not content.strip():
-                kind = "blank"
-            elif (new or last in ("blank", "code")) and line_indent(content) >= 4:
-                kind = "code"
-            elif opening := markdown_fence_opening(content):
-                fence, fenced, opened, kind = opening[:2], len(containers), index, "fence"
+            # containers it leaves and opens those its markers start, unless it underlines the paragraph above.
+            if depth == len(containers) and last == "text" and SETEXT_UNDERLINE.fullmatch(content):
+                kind = "heading"
+            else:
+                new, content = opened_containers(content)
+                containers = [*containers[:depth], *new]
+                if not content.strip():
+                    kind = "blank"
+                elif _starts_code(content, new, last):
+                    kind = "code"
+                elif opening := markdown_fence_opening(content):
+                    fence, fenced, opened, kind = opening[:2], len(containers), index, "fence"
+                elif THEMATIC_BREAK.fullmatch(content):
+                    kind = "break"
         visible = line
         if kind == "text":
             for token in re.finditer(r"<!--|`+", line):
@@ -520,8 +545,10 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
             inside = visible.expandtabs(4)[len(expanded) - len(content):]
             if not inside.strip():
                 kind = "blank"
-            elif (new or last in ("blank", "code")) and line_indent(inside) >= 4:
+            elif _starts_code(inside, new, last):
                 kind = "code"
+            elif atx_heading(inside):
+                kind = "heading"
         if kind in ("code", "fence"):
             code_lines.add(index)
         last = kind

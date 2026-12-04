@@ -533,6 +533,31 @@ def test_code_in_list_items_and_block_quotes_hides_no_rules(forge, tmp_path, exa
     assert [rule["id"] for rule in rules] == ["R-REAL-001"] and warnings == [], (rules, warnings)
 
 
+RULES_SECTION = "### Rules\n- **R-ALL-001** MUST: Keep it.\n"
+BREAKS = {
+    "codex-repro": ("* * *\n\n    <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "spaced-dashes": ("- - -\n\n    <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "underscores": ("___\n    <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "break-after-a-paragraph": ("Text\n* * *\n    <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "break-in-a-list-item": ("- Item\n\n  * * *\n      <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "real-list-unchanged": ("-   Item\n\n        <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "setext-underline": ("Title\n---\n    <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "setext-equals": ("Title\n===\n    <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "one-dash-underlines-text": ("Title\n-\n    <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "atx-heading": ("## Notes\n    <!--\n\n" + RULES_SECTION, ["R-ALL-001"]),
+    "break-between-rules": (RULES_SECTION + "* * *\n- **R-ALL-002** MUST: Keep this too.\n",
+                            ["R-ALL-001", "R-ALL-002"]),
+}
+
+
+@pytest.mark.parametrize("text, expected", BREAKS.values(), ids=BREAKS.keys())
+def test_thematic_breaks_and_headings_open_no_list_and_end_the_text_above(forge, tmp_path, text, expected):
+    # A thematic break is no list item, and a setext underline comes before both, so code after either stays code.
+    write(tmp_path, ".actual/rules/guide.md", text)
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert ([rule["id"] for rule in rules], warnings) == (expected, []), (rules, warnings)
+
+
 @pytest.mark.parametrize("example", [
     "-   Example:\n\n    <!--\n",
     "> ~~~html\n> example\n<!--\n",

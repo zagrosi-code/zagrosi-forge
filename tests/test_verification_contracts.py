@@ -311,12 +311,12 @@ def test_code_spans_end_where_reading_each_later_line_of_their_paragraph_ends_th
         rows, start = [], 0
         for row in text.splitlines(keepends=True):
             if next_line <= start <= close.start():
-                rows.append(markdown._continued(row.expandtabs(4), containers)[1])
+                rows.append(row.rstrip("\r\n").expandtabs(4))
             start += len(row)
-        ends = any(not row.strip() or markdown.markdown_fence_opening(row) or markdown.atx_heading(row) for row in rows)
-        return None if ends else close.end()
+        return None if any(markdown._ends_span(row, containers) for row in rows) else close.end()
 
-    pieces = ["`", "``", "```", "x", " ", "\n", "\n\n", "# h\n", "~~~\n", "<!--", "-->", "[x](x.md)", "- ", "    ", "> "]
+    pieces = ["`", "``", "```", "x", " ", "\n", "\n\n", "# h\n", "~~~\n", "<!--", "-->", "[x](x.md)", "- ", "    ", "> ",
+              "* * *\n", "---\n", "=\n"]
     generator = random.Random(118)
     texts = ["".join(generator.choices(pieces, k=generator.randint(1, 24))) for _ in range(3000)]
     expected = [(markdown.visible_markdown(text), links.local_links(text)) for text in texts]
@@ -401,10 +401,31 @@ BLOCKS = {
     "indented-code": [("open", "Example:"), ("blank", ""), ("in", "    <!-- code -->"), ("blank", ""),
                       ("in", "<!-- note -->")],
     "indented-code-opening-the-container": [("open", "    <!-- code -->"), ("in", "<!-- note -->")],
+    "indented-code-opening-the-container-after-text": [("out", "Text"), ("open", "    <!-- code -->"),
+                                                       ("in", "<!-- note -->")],
     "indented-code-ended-by-a-line-outside": [("open", "Example:"), ("blank", ""), ("in", "    <!-- code -->"),
                                               ("out", "<!-- note -->")],
     "code-span": [("open", "`<!-- code -->` and <!-- note -->")],
     "lazy-paragraph": [("open", "Text `<!-- code -->`"), ("out", "continues lazily"), ("in", "    <!-- note -->")],
+    # A thematic break or a heading ends the paragraph above it and opens no list, so indented code may follow.
+    "code-after-a-thematic-break": [("open", "Text"), ("in", "* * *"), ("in", "    <!-- code -->"), ("blank", ""),
+                                    ("in", "<!-- note -->")],
+    "code-after-spaced-dashes": [("open", "Text"), ("in", "- - -"), ("in", "    <!-- code -->"), ("blank", ""),
+                                 ("in", "<!-- note -->")],
+    "code-after-underscores": [("open", "Text"), ("in", "___"), ("in", "    <!-- code -->"), ("blank", ""),
+                               ("in", "<!-- note -->")],
+    "code-after-a-setext-heading": [("open", "Title"), ("in", "---"), ("in", "    <!-- code -->"), ("blank", ""),
+                                    ("in", "<!-- note -->")],
+    "code-after-an-atx-heading": [("open", "## Notes"), ("in", "    <!-- code -->"), ("blank", ""),
+                                  ("in", "<!-- note -->")],
+    "break-ending-a-lazy-paragraph": [("open", "Text"), ("out", "* * *"), ("out", "    <!-- code -->"),
+                                      ("out", "<!-- note -->")],
+    "dashes-ending-a-lazy-paragraph": [("open", "Text"), ("out", "---"), ("out", "    <!-- code -->"),
+                                       ("out", "<!-- note -->")],
+    # A code span ends with its paragraph at a thematic break or an underline, but runs on through lazy text.
+    "code-span-ended-by-a-break": [("open", "Text `<!-- note -->"), ("in", "* * *"), ("in", "`<!-- code -->`")],
+    "code-span-ended-by-an-underline": [("open", "Text `<!-- note -->"), ("in", "==="), ("in", "`<!-- code -->`")],
+    "lazy-equals-continue-a-code-span": [("open", "Text `<!-- code -->"), ("out", "==="), ("out", "x`")],
 }
 
 
@@ -418,6 +439,12 @@ def test_every_block_reads_the_same_inside_every_container(modules, container, b
     text = "".join(f"{starts[where]}{line}\n" for where, line in BLOCKS[block])
     visible, unclosed = modules.markdown.visible_markdown(text), modules.markdown.markdown_visible_lines(text)[1]
     assert "<!-- code -->" in visible and "note" not in visible and unclosed == [], (text, visible, unclosed)
+
+
+def test_a_lone_dash_underlines_only_the_text_above_it(modules):
+    # With no text above it, a lone `-` opens an empty list item, so the comment two columns into it is no code.
+    visible = modules.markdown.visible_markdown("-\n    <!-- note -->\nText\n-\n    <!-- code -->\n")
+    assert "<!-- code -->" in visible and "note" not in visible, visible
 
 
 def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp_path):

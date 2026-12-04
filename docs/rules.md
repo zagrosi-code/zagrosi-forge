@@ -100,15 +100,18 @@ a lesson's text leaves out its comments. Each line is read inside the block quot
 and list items open around it, nested in either order: past each `>` marker and the
 space after it, and past each item's content column. Fences, indented code, blank
 lines and comments are measured there as others are from the margin, even on the
-line that opens the quote or item. Indented code starts four columns in, after a
-blank line or where its quote or item opens. A line that leaves a quote or item, by
-a missing `>` or an indent short of the item's content, ends the code or fence open
-inside it; only a paragraph's text runs on past it. A fence closes only at a line of
-its own character, at least as long as the opening, with nothing after it, a code
-span never runs past a blank line, a heading or a fence opener, and nothing in code
-opens a comment. A comment or fence that never closes runs to the end of the file,
-as Markdown renders it, and warns, except in an ADR or rule file that does not
-govern.
+line that opens the quote or item. Three or more of one of `*`, `-` and `_` alone on
+a line, with only spaces between, make a thematic break and never a list item, and a
+line of `=`s or `-`s alone under a paragraph's text underlines it as a heading
+first. Indented code starts four columns in anywhere but inside a paragraph: after a
+blank line, a heading, a thematic break or a fence, or where its quote or item
+opens. A line that leaves a quote or item, by a missing `>` or an indent short of
+the item's content, ends the code or fence open inside it; only a paragraph's text
+runs on past it. A fence closes only at a line of its own character, at least as
+long as the opening, with nothing after it, a code span never runs past a blank
+line, a heading, a thematic break or a fence opener, and nothing in code opens a
+comment. A comment or fence that never closes runs to the end of the file and warns,
+except in an ADR or rule file that does not govern.
 
 ## Globs
 
@@ -250,3 +253,17 @@ lesson, under `warnings`.
 Learn never edits an ADR or rule file. When the user accepts a supersession, Learn
 retires the lesson or marks it `superseded_by:` and names each ADR or rule file the
 user should update.
+
+## Limits
+
+nicodeen reads headings only in their `#` form. A setext heading, text underlined
+with `=`s or `-`s, ends the text above it, but it never names or ends a section:
+rules after one under `### Rules` still count, and an ADR's setext `Status` heading
+is not read, so its status reads as missing and the ADR governs. Write those
+headings with `#`s.
+
+A comment runs from `<!--` to the next `-->` wherever that is. Markdown shows an
+opener inside a paragraph as text when nothing in the paragraph closes it, but
+nicodeen still reads it as a comment: it hides the text up to a later `-->`, or to
+the end of the file with a warning, which fails the rules gate in a rule file or
+ADR. Write such an opener in backticks.
