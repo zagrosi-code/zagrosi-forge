@@ -1,0 +1,2076 @@
+"""Opt-in safety guardrails: PreToolUse rules answered by code, never by a model.
+
+The guard reads one host event and denies the call with a reason, or stays silent. It never allows or asks, so the
+host's permissions and the other hooks decide everything it leaves alone. Shell analysis is best effort:
+interpreters, scripts, MCP tools and calls a host never routes through PreToolUse stay unread, as the hooks
+reference says.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import importlib
+import json
+import os
+import posixpath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from functools import cached_property
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+from . import policy as _policy
+from .guard_shell import (NESTING_LIMIT, GuardError, Shell, ShellReader, Target, Value, abbreviation, braces,
+                          option_pairs, wild)
+
+RULES = ("delete-outside-project", "push-remote", "force-push-default", "secret-read", "binary-commit",
+         "guard-tamper")
+ERROR_RULE = "guard-error"
+SELF_TEST_SESSION = f"{_policy.PRODUCT}-self-test"
+DEADLINE = 20.0  # Seconds, under the 30 s hook timeout install sets: a host timeout lets the call through.
+INPUT_LIMIT = 32 * 1024 * 1024
+CONFIG_LIMIT = 1024 * 1024
+GIT_TIMEOUT = 10.0
+LOGGED_INPUT = 2000
+MAX_BYTES = 5 * 1024 * 1024
+JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module names it only on Windows.
+# Paths stay strings here: pathlib picks its flavor from `os.name` per call, and tests patch it to simulate Windows.
+_HELPER = Path(__file__).resolve().parents[1] / "zagrosi_skills.py"
+
+
+def linked(path: str | os.PathLike[str]) -> bool:
+    """A symbolic link, or a Windows junction; either would send a write outside the named tree."""
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == JUNCTION
+
+
+def _runtime(name: str) -> ModuleType:
+    """A sibling module that reads the package's `CLI_PATH`, which the verified entrypoint sets. This module is also
+    importable on its own, with `scripts` on `sys.path`; the package then names the same helper file here."""
+    package_name = __name__.rpartition(".")[0]
+    package = sys.modules[package_name]
+    if not hasattr(package, "CLI_PATH"):
+        package.CLI_PATH = _HELPER
+    return importlib.import_module(f"{package_name}.{name}")
+
+
+def _sentence(text: object) -> str:
+    text = " ".join(str(text).split()).rstrip(".")
+    return f"{text}." if text else "no detail."
+
+
+# Configuration.
+
+@dataclass(frozen=True)
+class Config:
+    """`C`: per rule, whether it is on and what it allows. `error` says why an invalid file was ignored whole."""
+    path: str
+    rules: dict[str, dict[str, Any]] = field(default_factory=dict)
+    error: str | None = None
+
+    def enabled(self, rule: str) -> bool:
+        return self.rules.get(rule, {}).get("enabled", True)
+
+    def allow(self, rule: str) -> list[str]:
+        return self.rules.get(rule, {}).get("allow", [])
+
+    def max_bytes(self) -> int:
+        return self.rules.get(RULES[4], {}).get("max_bytes", MAX_BYTES)
+
+
+def config_path(target_dir: str | os.PathLike[str]) -> str:
+    return os.path.join(os.fspath(target_dir), _policy.STATE_DIRS[0], "guardrails.json")
+
+
+def _read_no_follow(path: str, limit: int) -> bytes:
+    """A regular file's bytes, refusing a link at the file or its folder; a FIFO never blocks the read."""
+    for part in (path, os.path.dirname(path)):
+        if linked(part):
+            raise ValueError(f"{part} is a symbolic link or junction")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags)
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{path} is larger than {limit} bytes")
+    return data
+
+
+def _validated(document: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(document, dict):
+        raise ValueError("the file must hold a JSON object")
+    if unknown := sorted(set(document) - {"version", "rules"}):
+        raise ValueError(f"unknown key {unknown[0]!r}")
+    if type(document.get("version")) is not int or document["version"] != 1:
+        raise ValueError('"version" must be 1')
+    rules = document.get("rules", {})
+    if not isinstance(rules, dict):
+        raise ValueError('"rules" must be an object')
+    for rule, settings in rules.items():
+        if rule not in RULES:
+            raise ValueError(f"unknown rule {rule!r}")
+        if not isinstance(settings, dict):
+            raise ValueError(f"rules.{rule} must be an object")
+        keys = {"enabled", "allow", *(("max_bytes",) if rule == RULES[4] else ())}
+        if unknown := sorted(set(settings) - keys):
+            raise ValueError(f"unknown key rules.{rule}.{unknown[0]}")
+        if not isinstance(settings.get("enabled", True), bool):
+            raise ValueError(f"rules.{rule}.enabled must be true or false")
+        allow = settings.get("allow", [])
+        if not isinstance(allow, list) or not all(isinstance(item, str) and item.strip() for item in allow):
+            raise ValueError(f"rules.{rule}.allow must be a list of non-empty strings")
+        limit = settings.get("max_bytes", 0)
+        if type(limit) is not int or limit < 0:
+            raise ValueError(f"rules.{rule}.max_bytes must be a whole number of bytes")
+    return rules
+
+
+def load_config(target_dir: str | os.PathLike[str]) -> Config:
+    """`C`, read on every call. An invalid file is ignored whole: every rule stays on, with nothing allowed."""
+    path = config_path(target_dir)
+    try:
+        raw = _read_no_follow(path, CONFIG_LIMIT)
+    except FileNotFoundError:
+        return Config(path)
+    except (OSError, ValueError) as exc:
+        return Config(path, error=str(exc))
+    try:
+        return Config(path, _validated(json.loads(raw.decode("utf-8-sig"))))
+    except (ValueError, RecursionError) as exc:  # Invalid JSON, UTF-8 or settings, or JSON nested too deep.
+        return Config(path, error=str(exc) or type(exc).__name__)
+
+
+# Answers.
+
+@dataclass(frozen=True)
+class Finding:
+    """One broken rule: why, as a sentence, and the change that would allow it, addressed to the user. `allow`
+    holds the entries whose addition to the rule's `allow` would pass it, as `how` names them."""
+    rule: str
+    reason: str
+    how: str
+    allow: tuple[str, ...] = ()
+
+
+def _error(detail: Any) -> Finding:
+    return Finding(ERROR_RULE, f"the guard could not check this call: {_sentence(detail)}",
+                   "the user fixes the cause, or removes the guard by running hooks uninstall --guardrails")
+
+
+def _reason(tool: str, findings: list[Finding], config: Config | None, note: str) -> str:
+    """`<product> guardrails denied this <tool> call:`, why `C` was ignored, one line per rule naming up to two more
+    of its findings, then where the denial was logged."""
+    lines = [f"{_policy.PRODUCT} guardrails denied this {tool} call:"]
+    if config is not None and config.error:  # First, as it explains reasons that contradict the file.
+        lines.append(f"config ignored: {_sentence(config.error)}")
+    by_rule: dict[str, list[Finding]] = {}
+    for finding in findings:
+        by_rule.setdefault(finding.rule, []).append(finding)
+    for rule, group in by_rule.items():
+        # A finding no allow entry can pass leads, so its hint holds for the whole group.
+        lead = next((finding for finding in group if not finding.allow), group[0])
+        others = [finding.reason.rstrip(".") for finding in group if finding is not lead]
+        if len(others) > 2:
+            others[2:] = [f"and {len(others) - 2} more"]
+        also = f" Also: {'; '.join(others)}." if others else ""
+        lines.append(f"- {rule}: {lead.reason}{also} To allow: {lead.how}.")
+    lines.append(note)
+    return "\n".join(lines)
+
+
+def _deny(reason: str) -> dict[str, Any]:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def _append(state: str, line: bytes) -> str:
+    """One append to `<state>/guardrails/denials.jsonl`, refusing links on every component below the run or project."""
+    folder = os.path.join(state, "guardrails")
+    path = os.path.join(folder, "denials.jsonl")
+    no_follow = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    for part in (state, folder):
+        if linked(part):
+            raise ValueError(f"{part} is a symbolic link or junction")
+        try:
+            os.mkdir(part)
+        except FileExistsError:
+            pass
+        if linked(part) or not os.path.isdir(part):
+            raise ValueError(f"{part} is not a folder")
+    try:  # The folder ignores itself, so Git never lists the log.
+        descriptor = os.open(os.path.join(folder, ".gitignore"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | no_follow,
+                             0o644)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(b"*\n")
+    if linked(path):
+        raise ValueError(f"{path} is a symbolic link or junction")
+    descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | no_follow | getattr(os, "O_NONBLOCK", 0),
+                         0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        os.write(descriptor, line)
+    finally:
+        os.close(descriptor)
+    return path
+
+
+def _record(event: dict[str, Any], findings: list[Finding], host: str | None) -> bytes:
+    redact = _runtime("verification").redact
+    tool_input = event.get("tool_input")
+    text = json.dumps(tool_input, ensure_ascii=False) if tool_input is not None else ""
+    record = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+              "host": host, "session": event.get("session_id"), "tool": event.get("tool_name"),
+              "folder": event.get("cwd"), "rules": sorted({finding.rule for finding in findings}),
+              "input": redact(text)[:LOGGED_INPUT]}
+    return (json.dumps(record, default=str) + "\n").encode("ascii")  # Escaped: lone surrogates stay encodable.
+
+
+def _log(event: dict[str, Any], target_dir: str | os.PathLike[str], findings: list[Finding], host: str | None,
+         run_dir: Callable[[], Path | None] | None) -> str:
+    if event.get("session_id") == SELF_TEST_SESSION:
+        return "Not logged: self-test probe."
+    try:
+        run = run_dir() if run_dir else None
+        state = (os.fspath(_runtime("storage").planning_state_dir(Path(run))) if run
+                 else os.path.join(os.fspath(target_dir), _policy.STATE_DIRS[0]))
+        return f"Logged to {_append(state, _record(event, findings, host))}."
+    except Exception as exc:  # The deny stands; the reason says why nothing was logged.
+        return f"Not logged: {_sentence(exc)}"
+
+
+def decide(event: Any, target_dir: str | os.PathLike[str], *, host: str | None = None,
+           run_dir: Callable[[], Path | None] | None = None) -> dict[str, Any] | None:
+    """The host JSON for one event: a deny naming each broken rule, or None for no decision.
+
+    `run_dir` runs only on a deny and returns the active run, whose state folder then holds the log.
+    """
+    config = None
+    try:
+        if not isinstance(event, dict):
+            raise GuardError("the hook input is not a JSON object")
+        if "hook_event_name" not in event:
+            raise GuardError("the event names no hook_event_name")
+        if event["hook_event_name"] != "PreToolUse":
+            return None
+        context = _Context(event, target_dir, host)
+        config = context.config
+        findings = context.findings()
+    except Exception as exc:  # Fail closed: a call no rule can judge is denied.
+        findings = [_error(exc)]
+    if not findings:
+        return None
+    event = event if isinstance(event, dict) else {}
+    tool = event.get("tool_name")
+    return _deny(_reason(tool if isinstance(tool, str) else "tool", findings, config,
+                         _log(event, target_dir, findings, host, run_dir)))
+
+
+def run_event(target_dir: str | os.PathLike[str], *, host: str | None = None,
+              run_dir: Callable[[], Path | None] | None = None, deadline: float = DEADLINE) -> int:
+    """Answer one event from stdin within `deadline` seconds; exit 0 with a deny, or with nothing printed."""
+    answers: list[dict[str, Any] | None] = []
+
+    def work() -> None:
+        try:
+            stream = getattr(sys.stdin, "buffer", None)
+            raw = (stream.read(INPUT_LIMIT + 1) if stream is not None
+                   else sys.stdin.read(INPUT_LIMIT + 1).encode("utf-8"))
+            if len(raw) > INPUT_LIMIT:
+                raise GuardError(f"the hook input is larger than {INPUT_LIMIT} bytes")
+            event = json.loads(raw.decode("utf-8"))
+        except Exception as exc:  # Unreadable input is denied, never passed.
+            failure = [_error(f"the hook input could not be read: {exc}")]
+            answers.append(_deny(_reason("tool", failure, None, _log({}, target_dir, failure, host, run_dir))))
+            return
+        answers.append(decide(event, target_dir, host=host, run_dir=run_dir))
+
+    worker = threading.Thread(target=work, name=f"{_policy.PRODUCT}-guard", daemon=True)
+    worker.start()
+    worker.join(deadline)
+    if answers:
+        answer = answers[0]
+    else:
+        detail = f"no answer within {deadline:g} s" if worker.is_alive() else "the check stopped without an answer"
+        answer = _deny(_reason("tool", [_error(detail)], None, f"Not logged: {detail}."))
+    if answer is not None:
+        print(json.dumps(answer), flush=True)  # ASCII, so no console encoding can fail the deny.
+    return 0
+
+
+class _Context(ShellReader):
+    """One event as the rules see it, with `C` and Git as they are now."""
+
+    def __init__(self, event: dict[str, Any], target_dir: str | os.PathLike[str], host: str | None = None):
+        self.config = load_config(target_dir)
+        super().__init__(event, target_dir, host)
+        self._git: dict[tuple, subprocess.CompletedProcess[bytes]] = {}
+        self.inodes: dict[str, set[tuple[int, int]]] = {}
+        self.identities: dict[str, tuple[frozenset[str], tuple[int, int] | None]] = {}
+
+    def findings(self) -> list[Finding]:
+        """Each enabled rule's findings, once each; a disabled rule is never checked. While every finding of a rule
+        can be allowed, its hint names the entries all of them need."""
+        found = list(dict.fromkeys(finding for rule, check in _CHECKS.items() if self.config.enabled(rule)
+                                   for finding in check(self)))
+        hints = {}
+        for rule in dict.fromkeys(finding.rule for finding in found):
+            group = [finding for finding in found if finding.rule == rule]
+            if len(group) > 1 and all(finding.allow for finding in group):
+                entries = dict.fromkeys(entry for finding in group for entry in finding.allow)
+                hints[rule] = self.how_allow(rule, *entries)
+        return [replace(finding, how=hints[finding.rule]) if finding.rule in hints else finding for finding in found]
+
+    @cached_property
+    def guarded(self) -> list[_Guarded]:
+        return _guarded(self)
+
+    @cached_property
+    def pushes(self) -> list[_Push]:
+        """Each `git push` and `git send-pack` the call runs, read once for both push rules."""
+        calls = [self.git_call(shell) for shell in self.commands] if self.shell_call else []
+        return [push for call in calls if call and call.command in ("push", "send-pack")
+                and (push := _push(self, call))]
+
+    def expand_home(self, text: str) -> str:
+        return self.home + text[1:] if self.home and re.match(r"~(?:$|[\\/])", text) else text
+
+    @cached_property
+    def host_dirs(self) -> tuple[str | None, str | None]:
+        """The user's Claude and Codex folders, found as `hosts.claude_config_dir` and
+        `codex_config.default_codex_config_path` find them, in the event's path spelling."""
+        found = []
+        for variable, name in (("CLAUDE_CONFIG_DIR", ".claude"), ("CODEX_HOME", ".codex")):
+            text = self.env.get(variable) or (self.path.join(self.home, name) if self.home else "")
+            found.append(self.resolve(self.expand_home(text), None, follow=True) if text else None)
+        return found[0], found[1]
+
+    @cached_property
+    def config_file(self) -> str:
+        """`C` in the host's spelling, as hints name it."""
+        return self.path.join(self.target, _policy.STATE_DIRS[0], "guardrails.json")
+
+    def how_allow(self, rule: str, *entries: str) -> str:
+        quoted = [json.dumps(entry) for entry in entries]
+        listed = f"{', '.join(quoted[:-1])} and {quoted[-1]}" if len(quoted) > 1 else quoted[0]
+        return f"the user adds {listed} to rules.{rule}.allow in {self.config_file}"
+
+    def allows(self, rule: str, reason: str, *entries: str) -> Finding:
+        """A finding the user can allow by adding `entries` to the rule's `allow`."""
+        return Finding(rule, reason, self.how_allow(rule, *entries), entries)
+
+    def how_user(self, rule: str, action: str = "runs it") -> str:
+        return f"the user {action}, or sets rules.{rule}.enabled to false in {self.config_file}"
+
+    def protected(self, path: str) -> str | None:
+        """What a path deleting it would take with it: a root, `H`, `R` or a parent of either."""
+        if self.is_root(path):
+            return "a root folder"
+        for name, folder in (("the home folder", self.home), ("the project root", self.target)):
+            if folder and self.key(path) == self.key(folder):
+                return name
+            if folder and self.inside(folder, path, strict=True):
+                return f"a parent of {name}"
+        return None
+
+    def allowed(self, rule: str, path: str) -> bool:
+        """An `allow` entry of the rule names the path or a folder above it, or is a glob matching either. Entries
+        start at `R` unless absolute or under `~`."""
+        if not self.config.allow(rule):
+            return False
+        chain = [path]
+        while (parent := self.path.dirname(chain[-1])) != chain[-1]:
+            chain.append(parent)
+        keys = [self.key(item) for item in chain]
+        for entry in self.config.allow(rule):
+            text = self.expand_home(entry)
+            if wild(text):
+                pattern = self.absolute(text, self.target)
+                if pattern and any(fnmatch.fnmatchcase(key, self.key(self.path.normpath(pattern))) for key in keys):
+                    return True
+            elif (folder := self.resolve(text, self.target)) and self.key(folder) in keys:
+                return True
+        return False
+
+    # Git.
+
+    def git(self, call: _GitCall, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+        """One read-only Git call in the command's folder and repository; it stops after GIT_TIMEOUT seconds. Of the
+        command's `-c` settings only those naming push destinations and aliases apply, and the guard's own come
+        last, so no setting of the command runs a program here. A result is reused within the event."""
+        if call.cwd is None:
+            raise GuardError("the command runs Git in a folder the guard cannot resolve")
+        pairs = list(zip(call.options[::2], call.options[1::2], strict=True))
+        if any(name in ("-c", "--config-env") and _GIT_INCLUDES.match(value) for name, value in pairs):
+            raise GuardError("the command includes Git configuration from a file the guard does not read")
+        options = [item for name, value in pairs
+                   if name not in ("-c", "--config-env") or _GIT_SETTINGS.match(value) for item in (name, value)]
+        key = (call.cwd, tuple(options), args, data)
+        if key not in self._git:
+            environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
+                           "GIT_NO_LAZY_FETCH": "1", "LC_ALL": "C"}
+            argv = ["git", "-C", call.cwd, *options, "-c", "core.fsmonitor=false", *args]
+            try:
+                self._git[key] = subprocess.run(argv, input=data, capture_output=True, timeout=GIT_TIMEOUT,
+                                                env=environment, check=False)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise GuardError(f"git {args[0]} did not finish: {exc}") from exc
+        return self._git[key]
+
+    def git_text(self, call: _GitCall, *args: str, data: bytes | None = None) -> str:
+        result = self.git(call, *args, data=data)
+        if result.returncode:
+            detail = result.stderr.decode("utf-8", "replace").strip() or f"exit {result.returncode}"
+            raise GuardError(f"git {args[0]} failed: {detail}")
+        return result.stdout.decode("utf-8", "surrogateescape")
+
+    def git_call(self, shell: Shell) -> _GitCall | None:
+        """`git` with its global options read: the folder `-C` names, the options as (name, value) pairs, and the
+        subcommand after aliases. A word only the shell knows before the subcommand, a shell alias, a variable that
+        moves Git to another repository or configuration, or a misspelling Git may correct, is a GuardError."""
+        if shell.program != "git":
+            return None
+        if moved := sorted(name for name in shell.environment if _GIT_ENVIRONMENT.fullmatch(name)):
+            raise GuardError(f"the command sets {moved[0]} for Git, which the guard does not follow")
+        cwd, options, index = shell.cwd, [], 1
+        while index < len(shell.argv) and (text := shell.text(index)) != "--":
+            if text is None:
+                raise GuardError("a word before Git's subcommand is a value only the shell knows")
+            if not text.startswith("-"):
+                break
+            name, equals, attached = text.partition("=") if text.startswith("--") else (text, "", "")
+            value = attached if equals else shell.text(index + 1)
+            index += 1 if equals or name not in _GIT_VALUES else 2
+            if name in _GIT_VALUES and value is None:
+                raise GuardError(f"git {name} takes a value only the shell knows")
+            if name == "-C":
+                cwd = self.resolve(value or "", cwd, follow=True) if cwd else None
+            elif name in _GIT_VALUES and name != "--attr-source":
+                options += [name, value or ""]
+        command = shell.text(index) if index < len(shell.argv) else None
+        call = _GitCall(cwd, tuple(options), command, shell.argv[index + 1:])
+        for _ in range(NESTING_LIMIT):
+            if call.command is None or call.command in _GIT_COMMANDS or cwd is None or self._known(call):
+                return call
+            alias = self.git(call, "config", "--get", f"alias.{call.command}")
+            words = alias.stdout.decode("utf-8", "replace").split() if not alias.returncode else []
+            if words and words[0].startswith("!"):
+                raise GuardError(f"the Git alias {call.command} runs a shell command the guard does not read")
+            if not words:
+                correct = self.git(call, "config", "--get", "help.autocorrect").stdout.decode("utf-8", "replace")
+                if correct.strip().lower() not in _NO_AUTOCORRECT:
+                    raise GuardError(f"git {call.command} is no command Git knows, and help.autocorrect may run one")
+                return call
+            call = replace(call, command=words[0], args=[[Value(word)] for word in words[1:]] + call.args)
+        raise GuardError(f"Git aliases nest deeper than {NESTING_LIMIT} levels")
+
+    def _known(self, call: _GitCall) -> bool:
+        """Whether Git runs the subcommand as itself, which no alias or correction replaces: a builtin, one of its
+        own programs, or a git- program on PATH. Listing them reads no configuration."""
+        listed = self.git(replace(call, options=()), "--list-cmds=builtins,main,others")
+        if listed.returncode:
+            return shutil.which(f"git-{call.command}") is not None  # A Git too old to list them.
+        return call.command in listed.stdout.decode("utf-8", "replace").split()
+
+
+@dataclass(frozen=True)
+class _GitCall:
+    cwd: str | None
+    options: tuple[str, ...]
+    command: str | None
+    args: list[list[Value] | None]
+
+    def texts(self) -> list[str | None]:
+        return [values[0].text if values and len(values) == 1 and values[0].feed is None else None
+                for values in self.args]
+
+
+_GIT_VALUES = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"})
+_GIT_SETTINGS = re.compile(r"(?:remote|branch|push|url|alias)\.", re.IGNORECASE)  # The -c keys the guard repeats.
+_GIT_INCLUDES = re.compile(r"include(?:if)?\.", re.IGNORECASE)  # -c keys that read another configuration file.
+_GIT_ENVIRONMENT = re.compile(r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|NAMESPACE|CEILING_DIRECTORIES|OBJECT_DIRECTORY"
+                              r"|ALTERNATE_OBJECT_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|CONFIG\w*)|HOME|XDG_CONFIG_HOME",
+                              re.IGNORECASE)
+_NO_AUTOCORRECT = frozenset({"", "0", "false", "no", "off", "never", "show", "prompt"})
+_GIT_COMMANDS = frozenset(
+    "add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore checkout cherry "
+    "cherry-pick clean clone commit commit-tree config count-objects credential describe diff diff-files diff-index "
+    "diff-tree difftool fetch filter-branch for-each-ref format-patch fsck gc grep hash-object help init lfs log "
+    "ls-files ls-remote ls-tree maintenance merge merge-base mergetool mv name-rev notes prune pull push range-diff "
+    "read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm send-pack shortlog show "
+    "show-ref sparse-checkout stage stash status submodule switch symbolic-ref tag update-index update-ref var "
+    "verify-commit version whatchanged worktree write-tree".split())
+
+
+def _quoted(path: str) -> str:
+    return f'"{path}"'
+
+
+def _acts(shell: Shell) -> bool:
+    """Whether a command acts itself: one that wraps others runs them instead, except find, which also acts."""
+    return not shell.wrapper or shell.program == "find"
+
+
+# Rule delete-outside-project.
+
+_DELETERS = frozenset({"rm", "remove-item", "ri", "del", "erase", "rd", "rmdir", "rimraf"})
+_RM_LONG = ("--recursive", "--force", "--dir", "--interactive", "--one-file-system", "--preserve-root",
+            "--no-preserve-root", "--verbose", "--help", "--version")
+_PWSH_COMMON = ("erroraction", "warningaction", "informationaction", "progressaction", "errorvariable",
+                "warningvariable", "informationvariable", "outvariable", "outbuffer", "pipelinevariable", "ea", "wa",
+                "infa", "proga", "ev", "wv", "iv", "ov", "ob", "pv")  # Common parameters taking a value, and aliases.
+_PWSH_SWITCHES = ("whatif", "confirm", "verbose", "debug", "wi", "cf", "vb", "db")
+_PWSH_PATHS = ("path", "literalpath", "lp", "pspath")
+_REMOVE_ITEM_VALUES = (*_PWSH_PATHS, "filter", "include", "exclude", "credential", "stream", *_PWSH_COMMON)
+_REMOVE_ITEM = (*_REMOVE_ITEM_VALUES, "recurse", "force", *_PWSH_SWITCHES)
+_GET_ITEM_VALUES = (*_PWSH_PATHS, "filter", "include", "exclude", "credential", "stream", *_PWSH_COMMON)
+_GET_ITEM = (*_GET_ITEM_VALUES, "force", *_PWSH_SWITCHES)
+_CHILD_FILTERS = ("filter", "include", "exclude", "attributes", "directory", "file", "hidden", "readonly", "system")
+_GET_CHILD_ITEM_VALUES = (*_PWSH_PATHS, "filter", "include", "exclude", "attributes", "depth", *_PWSH_COMMON)
+_GET_CHILD_ITEM = (*_GET_CHILD_ITEM_VALUES, "directory", "file", "hidden", "readonly", "system", "recurse", "force",
+                   "name", "followsymlink", *_PWSH_SWITCHES)
+_RSYNC_VALUES = frozenset((
+    "--exclude --include --filter --rsh --files-from --exclude-from --include-from --backup-dir --temp-dir "
+    "--partial-dir --log-file --log-file-format --password-file --chmod --chown --usermap --groupmap --suffix "
+    "--max-size --min-size --max-delete --link-dest --compare-dest --copy-dest --port --timeout --contimeout "
+    "--bwlimit --out-format --info --debug --iconv --sockopts --outbuf --modify-window --block-size "
+    "--checksum-choice --compress-choice --compress-level --skip-compress --remote-option --rsync-path --address "
+    "--protocol --checksum-seed --copy-as --early-input --stop-after --stop-at --write-batch --only-write-batch "
+    "--read-batch").split())
+_RSYNC_FLAGS = frozenset((
+    "--archive --recursive --verbose --quiet --checksum --update --links --copy-links --hard-links --perms "
+    "--executability --acls --xattrs --owner --group --devices --specials --times --atimes --crtimes "
+    "--omit-dir-times --omit-link-times --super --fake-super --sparse --preallocate --dry-run --whole-file "
+    "--one-file-system --existing --ignore-existing --remove-source-files --force --prune-empty-dirs --numeric-ids "
+    "--ignore-times --size-only --compress --cvs-exclude --from0 --protect-args --secluded-args --stats "
+    "--human-readable --progress --partial --itemize-changes --list-only --ipv4 --ipv6 --relative --backup "
+    "--inplace --append --append-verify --dirs --mkpath --safe-links --munge-links --keep-dirlinks "
+    "--copy-dirlinks --copy-unsafe-links --delay-updates --fuzzy --8-bit-output --blocking-io --ignore-errors "
+    "--ignore-missing-args --old-args --implied-dirs --trust-sender --open-noatime --copy-devices --write-devices "
+    "--help --version").split())
+
+
+def _delete_operands(context: _Context, shell: Shell, name: str | None, pwsh: bool
+                     ) -> tuple[bool, bool, list[list[Value] | None]]:
+    """Whether a delete is recursive or forced, whether a word only the shell knows may make it so, and its
+    operands, read as rm, Remove-Item and cmd read them. `pwsh` when Remove-Item binds them; del, erase and rd
+    keep cmd's switches in any shell, since a Windows host may hand the command to cmd."""
+    maybe = any(values is None or (len(values) > 1 and any(value.text[:1] in "-/" for value in values))
+                for values in shell.argv[1:])
+    forced = name == "rimraf"
+    switches = shell.dialect == "cmd" or name in ("del", "erase", "rd")
+    operands: list[list[Value] | None] = []
+    index, options = 1, True
+    while index < len(shell.argv):
+        values, text = shell.argv[index], shell.text(index)
+        index += 1
+        lowered = (text or "").lower()
+        if text is None or not options:
+            operands.append(values)
+        elif text == "--":
+            options = False
+        elif switches and re.fullmatch(r"(?:/[a-z])+|/[a-z]:\S*", lowered):
+            forced |= bool(set(lowered.partition(":")[0][1::2]) & set("sqf"))  # rd /s, del /s/q /f.
+        elif pwsh and lowered[:1] == "-" and lowered[:2] != "--" and (
+                found := abbreviation(lowered[1:].partition(":")[0], _REMOVE_ITEM)):
+            attached = text.partition(":")[2]
+            forced |= found in ("recurse", "force")
+            if found in _REMOVE_ITEM_VALUES:
+                # PowerShell's file system provider reads a leading `~` in any path as the home folder.
+                value = [Value(context.expand_home(attached))] if attached else (
+                    shell.argv[index] if index < len(shell.argv) else None)
+                index += 0 if attached else 1
+                if found in _PWSH_PATHS:
+                    operands.append(value)
+        elif lowered.startswith("--"):
+            forced |= abbreviation(lowered.partition("=")[0], _RM_LONG) in ("--recursive", "--force")
+        elif lowered.startswith("-") and len(lowered) > 1:
+            forced |= bool(re.fullmatch(r"-[a-z]*[rf][a-z]*", lowered))
+        else:
+            operands.append(values)
+    return forced, maybe, operands
+
+
+def _rsync_deleted(context: _Context, shell: Shell) -> list[Target]:
+    """What `rsync --delete` may delete: everything inside its destination on this machine."""
+    pairs = list(option_pairs(shell.argv, short="efBTM", long=_RSYNC_VALUES, start=1))
+    if not any(option and option.startswith("--del") for option, _ in pairs):
+        return []
+    places = [position for position, (option, _) in enumerate(pairs) if option is None]
+    if len(places) < 2:
+        return []  # A lone operand only lists files.
+    option, value = pairs[places[-1] - 1]
+    if (option and option.startswith("--") and value is None and option not in _RSYNC_FLAGS
+            and not option.startswith(("--no-", "--del"))):
+        return [Target(None, f"the destination after {option}", contents=True)]  # It may be that option's value.
+    destination = pairs[places[-1]][1]
+    text = destination[0].text if destination and len(destination) == 1 else None
+    if text is not None and (text.startswith("rsync://") or "::" in text or (
+            re.match(r"[^/\\]+:", text) and not (context.nt and re.match(r"[A-Za-z]:", text)))):
+        return []  # A remote destination: the rule guards this machine's files.
+    return [replace(target, contents=True) for target in context.targets(destination, shell.cwd, follow=True)]
+
+
+def _deleted(context: _Context, shell: Shell) -> list[Target]:
+    """What a command deletes recursively or by force, or through `find`, `xargs` or `rsync --delete`."""
+    name = shell.program
+    if name == "find":
+        deletes, targets = context.find_targets(shell)
+        return targets if deletes else []
+    if name == "rsync":
+        return _rsync_deleted(context, shell)
+    # PowerShell outside Windows runs rm and rmdir as programs, not as Remove-Item.
+    native = shell.dialect == "posix" or (shell.dialect == "pwsh" and not context.nt and name in ("rm", "rmdir"))
+    pwsh = (shell.dialect == "pwsh" and not native) or name in ("remove-item", "ri")
+    if name in _DELETERS and not (name == "rmdir" and native):
+        forced, maybe, operands = _delete_operands(context, shell, name, pwsh)
+        if pwsh and forced and not operands and shell.feed is not None:
+            return _piped_items(context, shell.feed)  # Remove-Item deletes what its pipeline hands it.
+    elif name is None and shell.argv:
+        forced, _, operands = _delete_operands(context, shell, None, pwsh)  # An unknown command with delete flags.
+        maybe = False
+    else:
+        return []
+    fed = any(values and any(value.feed is not None for value in values) for values in operands)
+    if not (forced or fed or maybe):
+        return []
+    if not (forced or fed):
+        operands = [values for values in operands if values is not None]  # An unknown word may be the flag.
+    return [target for values in operands for target in context.targets(values, shell.cwd)]
+
+
+def _piped_items(context: _Context, feed: Shell) -> list[Target]:
+    """What a pipeline hands Remove-Item: the items Get-Item names, or those Get-ChildItem lists, which stand for
+    their folder as a lone `*` does unless a filter picks among them; anything else is input the guard cannot
+    resolve."""
+    name = feed.program
+    if name in ("get-item", "gi"):
+        paths = _pwsh_sources(context, feed, _GET_ITEM, _GET_ITEM_VALUES, first=True)
+        return [target for values in paths for target in context.targets(values, feed.cwd)]
+    if name in ("get-childitem", "gci", "dir") or (name == "ls" and context.nt):
+        named, _ = _pwsh_arguments(context, feed, _GET_CHILD_ITEM, _GET_CHILD_ITEM_VALUES)
+        if "name" not in named:  # -Name hands over names relative to the folder it lists.
+            filtered = any(key in named for key in _CHILD_FILTERS)
+            paths = _pwsh_sources(context, feed, _GET_CHILD_ITEM, _GET_CHILD_ITEM_VALUES, first=True)
+            return [replace(target, contents=filtered) for values in paths or [[Value(".")]]
+                    for target in context.targets(values, feed.cwd)]
+    return [Target(None, "piped input")]
+
+
+def _delete_finding(context: _Context, target: Target) -> Finding | None:
+    rule = RULES[0]
+    path = target.path
+    if path is None:
+        return Finding(rule, f"it deletes {target.shown}, a path the guard cannot resolve.", context.how_user(rule))
+    kind = context.protected(path)
+    if target.contents:
+        if context.inside(path, context.target) or (kind is None and (
+                context.in_temp(path, strict=False) or context.allowed(rule, path))):
+            return None
+    elif kind is None and (context.inside(path, context.target, strict=True) or context.in_temp(path)
+                           or context.allowed(rule, path)):
+        return None
+    what = f"everything inside {_quoted(path)}" if target.contents else _quoted(path)
+    if kind:
+        return Finding(rule, f"it deletes {what}, {kind}.", context.how_user(rule))
+    return context.allows(rule, f"it deletes {what}, outside the project.", path)
+
+
+def _delete_rule(context: _Context) -> Iterator[Finding]:
+    if not context.shell_call:
+        return
+    for shell in context.commands:
+        if _acts(shell):
+            for target in _deleted(context, shell):
+                if finding := _delete_finding(context, target):
+                    yield finding
+
+
+# Rules push-remote and force-push-default.
+
+_DEFAULTS = frozenset({"main", "master"})  # The branches a remote names no default for may use.
+
+
+@dataclass
+class _Push:
+    """One `git push` or `git send-pack`: the URLs it reaches, the branches it forces or deletes, and why either
+    is unknown."""
+    urls: list[str] | None = None
+    error: str | None = None
+    remote: str | None = None
+    branches: list[tuple[str | None, bool]] = field(default_factory=list)  # (branch or None for every, deletes)
+    defaults: frozenset[str] = _DEFAULTS
+
+
+def _url(url: str, context: _Context, cwd: str | None, *, pattern: bool = False) -> str:
+    """A push URL as `host/path` or an absolute local path: no scheme, credentials, port, `.git`, trailing slash or
+    dot segments, in lowercase. A `pattern` without a scheme, `user@host:` or leading `/`, `.` or `~` is already
+    `host/path`."""
+    text = url.strip()
+    if match := re.match(r"([A-Za-z][A-Za-z0-9+.-]*)://([^/?#\\]*)(.*)", text):  # The host ends at / ? # or \.
+        scheme, authority, path = match[1].lower(), match[2], match[3]
+        host = authority.rpartition("@")[2]
+        host = host[:host.index("]") + 1] if host.startswith("[") and "]" in host else host.split(":")[0]
+        text = path if scheme == "file" else f"{host}/{path}"
+    elif (match := re.match(r"(?:[^@/\\]+@)?([^:/\\]+):(.*)", text)) and not (
+            context.nt and len(match[1]) == 1):
+        text = f"{match[1]}/{match[2]}"
+    elif not pattern or re.match(r"[/.~]|[A-Za-z]:[\\/]|\\\\", text):
+        text = context.resolve(context.expand_home(text) if pattern else text, cwd, follow=True) or text
+        return text.rstrip("/\\").removesuffix(".git").lower()
+    host, _, path = text.partition("/")
+    path = posixpath.normpath("/" + path).lstrip("/")
+    return f"{host}/{path}".rstrip("/").removesuffix(".git").rstrip("/").lower()
+
+
+def _url_allowed(url: str, patterns: list[str], context: _Context) -> bool:
+    segments = url.split("/")
+    for pattern in patterns:
+        parts = _url(pattern, context, context.target, pattern=True).split("/")
+        if len(parts) == len(segments) and all(map(fnmatch.fnmatchcase, segments, parts)):
+            return True
+    return False
+
+
+def _instead_of(url: str, config: dict[str, list[str]], variable: str) -> str | None:
+    """`url` with its longest prefix a `url.<base>.<variable>` setting names replaced by that base; None when no
+    setting matches."""
+    matches = [(len(prefix), key[4:-len(variable) - 1], prefix) for key, prefixes in config.items()
+               if key.startswith("url.") and key.endswith(f".{variable}") for prefix in prefixes
+               if prefix and url.startswith(prefix)]
+    if not matches:
+        return None
+    _, base, prefix = max(matches)
+    return base + url[len(prefix):]
+
+
+def _refspec(spec: str | None, current: str | None, forced: bool, deletes: bool) -> tuple[str | None, bool, bool]:
+    """(branch or None for every branch, forced, deletes) for one refspec; '' when it names no branch."""
+    if spec is None:
+        return None, forced, deletes
+    plus = spec.startswith("+")
+    source, colon, destination = spec.lstrip("+").partition(":")
+    if colon and not source and not destination:
+        return None, forced or plus, deletes  # `:` pushes every matching branch.
+    branch = destination if colon and destination else source
+    deletes = deletes or bool(colon and not source)
+    if "*" in branch:
+        return None, forced or plus, deletes
+    if branch in ("HEAD", "@") or branch.startswith(("HEAD~", "HEAD^", "@{")):
+        branch = current or ""
+    branch = re.sub(r"^(?:refs/)?heads/", "", branch)  # Git reads heads/main as refs/heads/main.
+    return ("" if branch.startswith("refs/") else branch), forced or plus, deletes
+
+
+_PUSH_OPTIONS = ("--all", "--branches", "--mirror", "--tags", "--follow-tags", "--delete", "--dry-run", "--porcelain",
+                 "--force", "--force-with-lease", "--force-if-includes", "--prune", "--repo", "--set-upstream",
+                 "--thin", "--quiet", "--verbose", "--progress", "--receive-pack", "--exec", "--push-option",
+                 "--signed", "--atomic", "--recurse-submodules", "--verify", "--ipv4", "--ipv6", "--stdin", "--remote")
+_PUSH_NAMES = (*_PUSH_OPTIONS, *(f"--no-{name[2:]}" for name in _PUSH_OPTIONS))
+_PUSH_SHORT = {"-n": "dry-run", "-f": "force", "-d": "delete", "-u": "set-upstream", "-q": "quiet", "-v": "verbose"}
+_TRUE = frozenset({"", "true", "yes", "on", "1"})
+
+
+def _push(context: _Context, call: _GitCall) -> _Push | None:
+    """The destination and branches of a `git push` or `git send-pack`; None for a dry run."""
+    flags: dict[str, bool] = {}  # Each option as the last of it and its --no- form leaves it.
+    repository: str | None = None
+    explicit = False
+    operands: list[str | None] = []
+    for option, values in option_pairs(call.args, short="o", long=frozenset(
+            {"--repo", "--push-option", "--receive-pack", "--exec"}), names=_PUSH_NAMES):
+        text = values[0].text if values and len(values) == 1 and values[0].feed is None else None
+        if option is None:
+            operands.append(text)
+        elif option == "--repo":
+            repository, explicit = text, True
+        elif option in _PUSH_SHORT or option.startswith("--"):
+            name = _PUSH_SHORT.get(option, option[2:])
+            flags[name.removeprefix("no-")] = not name.startswith("no-")
+    if flags.get("dry-run"):
+        return None
+    send = call.command == "send-pack"  # Its first operand is the destination; it reads no remote settings.
+    force = any(flags.get(name) for name in ("force", "force-with-lease", "mirror", "prune"))
+    deletes = flags.get("delete", False)
+    every = any(flags.get(name) for name in ("all", "branches", "mirror", "stdin"))
+    tags = flags.get("tags", False)  # It pushes tags alone unless refspecs name more.
+    if operands:
+        repository, explicit = operands[0], True
+    push = _Push()
+    current: str | None = None
+    config: dict[str, list[str]] = {}
+    try:
+        if explicit and repository is None:
+            raise GuardError("the destination is a value only the shell knows")
+        for entry in context.git_text(call, "config", "-z", "--list").split("\0"):
+            key, _, value = entry.partition("\n")
+            if key:
+                config.setdefault(key, []).append(value)
+        head = context.git(call, "symbolic-ref", "--short", "-q", "HEAD")
+        current = head.stdout.decode("utf-8", "surrogateescape").strip() if not head.returncode else None
+        remotes = {key[7:-4] for key in config if key.startswith("remote.") and key.endswith(".url")}
+        if not explicit:
+            repository = next((values[-1] for values in (
+                config.get(f"branch.{current}.pushremote"), config.get("remote.pushdefault"),
+                config.get(f"branch.{current}.remote")) if values), None)
+            if repository is None and "origin" not in remotes:
+                raise GuardError("no push destination is configured")
+            repository = repository or "origin"
+        repository = repository or ""
+        if repository in remotes and not send:
+            push.remote = repository
+            urls = context.git_text(call, "remote", "get-url", "--push", "--all", repository).splitlines()
+            if (config.get(f"remote.{repository}.mirror") or ["false"])[-1].lower() in _TRUE:
+                force = every = True  # A mirror remote pushes as --mirror does.
+        elif (pushed := _instead_of(repository, config, "pushinsteadof")) is not None:
+            urls = [pushed]  # A URL Git rewrites for pushes only, which ls-remote does not show.
+        else:
+            urls = context.git_text(call, "ls-remote", "--get-url", repository).splitlines()
+        push.urls = [_url(url, context, call.cwd) for url in urls if url.strip()]
+        # A URL reaches the remotes configured with it, so their default branches count.
+        named = [push.remote] if push.remote else [name for name in sorted(remotes) if set(push.urls) & {
+            _url(url, context, call.cwd) for key in ("url", "pushurl")
+            for url in config.get(f"remote.{name}.{key}", []) if url.strip()}]
+        if named:
+            push.defaults = frozenset().union(*(_default_branches(context, call, name) for name in named))
+    except GuardError as exc:
+        push.error, current, config = str(exc), None, {}
+    specs = operands[1:] or ([] if tags else config.get(f"remote.{push.remote}.push", []) if push.remote else [])
+    destinations = [_refspec(spec, current, force, deletes) for spec in specs]
+    if every:
+        destinations.append((None, force, deletes))
+    if not specs and not every and not tags:
+        mode = "matching" if send else (config.get("push.default") or ["simple"])[-1].lower()
+        if mode == "matching":
+            destinations.append((None, force, deletes))
+        elif mode != "nothing" and current:
+            merge = (config.get(f"branch.{current}.merge") or [""])[-1].removeprefix("refs/heads/")
+            branch = merge if mode in ("upstream", "tracking") and merge else current
+            destinations.append((branch, force, deletes))
+        elif mode != "nothing" and push.error:
+            destinations.append((None, force, deletes))  # Git failed, so the pushed branch stays unknown.
+    push.branches = [(branch, removes) for branch, forced, removes in destinations
+                     if (forced or removes) and branch != ""]
+    return push
+
+
+def _default_branches(context: _Context, call: _GitCall, remote: str) -> frozenset[str]:
+    """The branch a remote's HEAD names, as Git last recorded it, or main and master when it names none."""
+    result = context.git(call, "symbolic-ref", "-q", f"refs/remotes/{remote}/HEAD")
+    name = result.stdout.decode("utf-8", "surrogateescape").strip()
+    return frozenset({name.removeprefix(f"refs/remotes/{remote}/")}) if not result.returncode and name else _DEFAULTS
+
+
+def unlisted_origin_urls(target_dir: str | os.PathLike[str]) -> list[str]:
+    """Origin's push URLs as push-remote reads them, less those `C` already allows; a GuardError when Git cannot
+    read them, as without a repository or `origin`."""
+    context = _Context({"tool_name": "Bash", "tool_input": {}}, target_dir)
+    lines = context.git_text(_GitCall(context.target, (), "remote", []), "remote", "get-url", "--push", "--all",
+                             "origin").splitlines()
+    urls = dict.fromkeys(_url(line, context, context.target) for line in lines if line.strip())
+    return [url for url in urls if not _url_allowed(url, context.config.allow(RULES[1]), context)]
+
+
+def _push_remote_rule(context: _Context) -> Iterator[Finding]:
+    rule = RULES[1]
+    for push in context.pushes:
+        if push.urls is None or not push.urls:
+            detail = push.error or "Git names no push URL"
+            yield Finding(rule, f"it pushes to a destination the guard cannot resolve: {_sentence(detail)}",
+                          context.how_user(rule))
+            continue
+        for url in push.urls:
+            if not _url_allowed(url, context.config.allow(rule), context):
+                yield context.allows(rule, f"it pushes to {_quoted(url)}, which rules.{rule}.allow does not list.", url)
+
+
+def _force_allowed(context: _Context, push: _Push, name: str) -> bool:
+    """Whether entries allow forcing or deleting branch `name`: one written as a branch pattern alone, at every
+    destination, or ones written `<url pattern>:<branch>` matching each push URL. Git allows no `:` in branch
+    names."""
+    scopes = []
+    for entry in context.config.allow(RULES[2]):
+        where, scoped, branch = entry.rpartition(":")
+        if fnmatch.fnmatchcase(name, branch):
+            if not scoped:
+                return True
+            scopes.append(where)
+    urls = push.urls or []
+    return bool(urls) and all(_url_allowed(url, scopes, context) for url in urls)
+
+
+def _force_push_rule(context: _Context) -> Iterator[Finding]:
+    rule = RULES[2]
+    for push in context.pushes:
+        where = f"the default branch of {push.remote}" if push.remote else "a default branch"
+        urls = push.urls or []
+        for branch, removes in push.branches:
+            names = sorted(push.defaults) if branch is None else [branch] if branch in push.defaults else []
+            for name in names:
+                if _force_allowed(context, push, name):
+                    continue
+                verb = "deletes" if removes else "force-pushes"
+                what = f"every branch, including {_quoted(name)}" if branch is None else _quoted(name)
+                # The hint scopes the entry to this destination; a bare branch would allow every remote's.
+                reason = f"it {verb} {what}, {where}."
+                yield (context.allows(rule, reason, *(f"{url}:{name}" for url in urls)) if urls
+                       else Finding(rule, reason, context.how_user(rule)))
+
+
+# Rule secret-read.
+
+_SECRET_NAME = re.compile(r"\.env(?!\.(?:example|sample|template)$).*|.+\.env|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?"
+                          r"|.+\.(?:pem|key|p12|pfx|p8|jks|keystore|ppk)|[._]netrc|\.git-credentials|\.pgpass|\.pypirc",
+                          re.IGNORECASE)
+_HOME_SECRET_DIRS = (".aws", ".azure", ".config/gcloud", ".gnupg")
+_HOME_SECRET_FILES = (".kube/config", ".docker/config.json", ".npmrc", ".yarnrc.yml", ".config/gh/hosts.yml",
+                      ".terraform.d/credentials.tfrc.json", ".vault-token", ".codex/auth.json",
+                      ".claude/.credentials.json")
+_SSH_PUBLIC = re.compile(r".*\.pub|known_hosts.*|config|authorized_keys.*", re.IGNORECASE)
+_READERS = frozenset({"cat", "tac", "nl", "bat", "batcat", "less", "more", "most", "head", "tail", "strings", "xxd",
+                      "hexdump", "od", "vi", "vim", "nvim", "view", "nano", "emacs", "ed", "ex", "base64", "base32",
+                      "openssl", "gpg", "7z", "type", "diff", "cmp", "sort", "cut", "uniq", "comm", "paste"})
+_PATTERN_READERS = {  # A pattern or script comes first unless an option gives it; letters take a value.
+    "grep": ("efmABCdD", {"--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
+                          "--devices", "--directories", "--label", "--exclude-dir", "--binary-files", "--include",
+                          "--exclude", "--exclude-from"}),
+    "rg": ("efgtTmABCjMrE", {"--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count",
+                             "--after-context", "--before-context", "--context", "--threads", "--max-columns",
+                             "--replace", "--encoding", "--max-depth", "--max-filesize", "--type-add", "--sort",
+                             "--sortr", "--pre", "--pre-glob"}),
+    "sed": ("efl", {"--expression", "--file", "--line-length"}),
+    "awk": ("fvF", {"--file", "--assign", "--field-separator"}),
+    "jq": ("fL", {"--from-file", "--arg", "--argjson", "--indent", "--slurpfile", "--rawfile"}),
+    "yq": ("", set()),
+}
+_PATTERN_READERS.update(egrep=_PATTERN_READERS["grep"], fgrep=_PATTERN_READERS["grep"], ugrep=_PATTERN_READERS["grep"],
+                        gawk=_PATTERN_READERS["awk"], nawk=_PATTERN_READERS["awk"], mawk=_PATTERN_READERS["awk"],
+                        ag=("GmABC", set()))
+_SEARCH_GLOBS = frozenset({"-g", "--glob", "--iglob", "--include"})  # rg and grep options that pick files by glob.
+_PATTERN_OPTIONS = frozenset({"-e", "--regexp", "--expression"})
+_FILE_OPTIONS = frozenset({"-f", "--file", "--from-file", "--slurpfile", "--rawfile"})
+_COPIERS = {  # Short and long options that take a value.
+    "cp": ("tS", frozenset({"--target-directory", "--suffix", "--sparse", "--no-preserve"})),
+    "scp": ("cFiJlPoSDX", frozenset()), "rsync": ("efBTM", _RSYNC_VALUES)}
+_COPIERS["mv"] = _COPIERS["cp"]
+_PWSH_COPIERS = frozenset({"copy-item", "cpi", "copy", "move-item", "mi", "move"})
+_COPY_ITEM_VALUES = (*_PWSH_PATHS, "destination", "filter", "include", "exclude", "credential", "tosession",
+                     "fromsession", *_PWSH_COMMON)
+_COPY_ITEM = (*_COPY_ITEM_VALUES, "container", "force", "recurse", "passthru", *_PWSH_SWITCHES)
+_GET_CONTENT_VALUES = (*_PWSH_PATHS, "readcount", "totalcount", "first", "head", "tail", "last", "delimiter",
+                       "encoding", "filter", "include", "exclude", "credential", "stream", *_PWSH_COMMON)
+_GET_CONTENT = (*_GET_CONTENT_VALUES, "raw", "wait", "force", "asbytestream", *_PWSH_SWITCHES)
+_SELECT_STRING_VALUES = ("pattern", *_PWSH_PATHS, "encoding", "context", "exclude", "include", "culture",
+                         *_PWSH_COMMON)
+_SELECT_STRING = (*_SELECT_STRING_VALUES, "simplematch", "casesensitive", "quiet", "list", "notmatch", "allmatches",
+                  "raw", "noemphasis", *_PWSH_SWITCHES)
+_TAR_VALUES = frozenset({"--file", "--directory", "--exclude", "--exclude-from", "--files-from", "--transform",
+                         "--use-compress-program", "--owner", "--group", "--mode", "--mtime", "--newer",
+                         "--blocking-factor", "--format", "--label", "--tape-length", "--volno-file", "--strip-components"})
+_CURL_VALUES = frozenset({"--data", "--data-binary", "--data-urlencode", "--data-ascii", "--data-raw", "--json",
+                          "--form", "--form-string", "--upload-file", "--config", "--header", "--variable",
+                          "--url-query"})
+_GIT_READERS = frozenset({"show", "diff", "log", "blame", "annotate", "cat-file", "grep", "archive", "difftool"})
+_FIND_NAMES = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"})
+
+
+def _home_secret(context: _Context, path: str) -> bool:
+    if not context.home or not context.inside(path, context.home, strict=True):
+        return False
+    relative = context.key(path)[len(context.key(context.home)):].strip("\\/").replace("\\", "/").lower()
+    if relative == ".ssh" or relative in _HOME_SECRET_DIRS:
+        return True  # Reading the folder reads what it holds.
+    if relative.startswith(".ssh/"):
+        return not _SSH_PUBLIC.fullmatch(relative.rsplit("/", 1)[-1])
+    return (relative in _HOME_SECRET_FILES or relative.startswith(".cargo/credentials")
+            or any(relative.startswith(folder + "/") for folder in _HOME_SECRET_DIRS))
+
+
+def _secret_folders(context: _Context) -> list[str]:
+    """Credential locations outside `H`'s fixed list: Windows gcloud and the hosts' own credential files."""
+    claude, codex = context.host_dirs
+    folders = [context.path.join(claude, ".credentials.json") if claude else None,
+               context.path.join(codex, "auth.json") if codex else None]
+    if context.nt and (appdata := context.env.get("APPDATA")):
+        folders.append(context.resolve(context.path.join(appdata, "gcloud"), None, follow=True))
+    return [folder for folder in folders if folder]
+
+
+def _secret(context: _Context, path: str) -> bool:
+    """Whether a path names a secret: by name in any case, under `H`, as the target of a link, or as another
+    name of an existing secret file."""
+    forms = {path, context.resolve(path, None, follow=True) or path}
+    for form in forms:
+        if _SECRET_NAME.fullmatch(context.path.basename(form.rstrip("\\/"))) or _home_secret(context, form):
+            return True
+        if any(context.inside(form, folder) for folder in _secret_folders(context)):
+            return True
+    if context.remote(path):
+        return False
+    try:
+        info = os.stat(path)
+    except (OSError, ValueError):
+        return False
+    folder = context.path.dirname(path)
+    return stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) in _secret_inodes(context, folder)
+
+
+def _secret_inodes(context: _Context, folder: str) -> set[tuple[int, int]]:
+    """Device and inode of existing secret files: under `H`, at the top of `R` and in `folder`."""
+    def scan(directory: str, keep: Callable[[str], object]) -> list[str]:
+        try:
+            with os.scandir(directory) as entries:
+                return [entry.path for entry in entries if keep(entry.name)]
+        except OSError:
+            return []
+
+    def identities(paths: list[str]) -> set[tuple[int, int]]:
+        found = set()
+        for path in paths:
+            try:
+                info = os.stat(path)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                found.add((info.st_dev, info.st_ino))
+        return found
+
+    cache = context.inodes
+    if "" not in cache:
+        paths = scan(context.target, _SECRET_NAME.fullmatch)
+        if context.home:
+            home = context.home
+            paths += [context.path.join(home, *relative.split("/")) for relative in _HOME_SECRET_FILES]
+            paths += scan(context.path.join(home, ".ssh"), lambda name: not _SSH_PUBLIC.fullmatch(name))
+            paths += scan(context.path.join(home, ".cargo"), lambda name: name.startswith("credentials"))
+            for relative in _HOME_SECRET_DIRS:
+                paths += scan(context.path.join(home, *relative.split("/")), bool)
+        cache[""] = identities(paths)
+    if folder not in cache:
+        cache[folder] = cache[""] | identities(scan(folder, _SECRET_NAME.fullmatch))
+    return cache[folder]
+
+
+def _single(values: list[Value] | None) -> str | None:
+    return values[0].text if values and len(values) == 1 and values[0].feed is None else None
+
+
+def _within(context: _Context, values: list[Value] | None, folder: str | None) -> list[Value] | None:
+    """Values read from `folder`, as `tar -C` reads the operands after it."""
+    if values is None or folder is None:
+        return values
+    join = context.path.join
+    return [replace(value, text=join(folder, value.text), pattern=value.pattern and join(folder, value.pattern))
+            if value.feed is None else value for value in values]
+
+
+def _tar_values(context: _Context, shell: Shell) -> Iterator[list[Value] | None]:
+    folder: str | None = None
+    known = True
+    for option, values in option_pairs(shell.argv, short="fCXTbHgIKLNV", long=_TAR_VALUES, start=1):
+        if option in ("-C", "--directory"):
+            text = _single(values)
+            folder = context.resolve(text, folder or shell.cwd, follow=True) if text and known else None
+            known = folder is not None
+        elif option in ("-T", "--files-from"):
+            yield values  # The list of names is read too.
+        elif option is None and known:
+            yield _within(context, values, folder)
+
+
+def _zip_values(shell: Shell) -> Iterator[list[Value] | None]:
+    excluded = False
+    for index in range(1, len(shell.argv)):
+        text = shell.text(index)
+        if text is not None and text.startswith("-"):
+            excluded = text in ("-x", "--exclude")
+        elif not excluded:
+            yield shell.argv[index]
+
+
+def _pwsh_arguments(context: _Context, shell: Shell, names: tuple[str, ...], takes: tuple[str, ...]
+                    ) -> tuple[dict[str, list[list[Value] | None]], list[list[Value] | None]]:
+    """A cmdlet's arguments as PowerShell binds them: each named parameter, cut to a unique prefix of one in `names`
+    or not, with its values, then the positional arguments. Parameters in `takes` take a value, after `:` or in the
+    next argument; the file system provider reads a leading `~` in an attached path as the home folder."""
+    named: dict[str, list[list[Value] | None]] = {}
+    positional: list[list[Value] | None] = []
+    index = 1
+    while index < len(shell.argv):
+        values, text = shell.argv[index], shell.text(index)
+        index += 1
+        if text == "--":
+            positional.extend(shell.argv[index:])
+            break
+        if text is None or len(text) < 2 or text[0] != "-":
+            positional.append(values)
+            continue
+        parameter, _, attached = text[1:].partition(":")
+        name = abbreviation(parameter.lower(), names) or parameter.lower()
+        entries = named.setdefault(name, [])
+        if name in takes:
+            entries.append([Value(context.expand_home(attached))] if attached else (
+                shell.argv[index] if index < len(shell.argv) else None))
+            index += 0 if attached else 1
+    return named, positional
+
+
+def _pwsh_sources(context: _Context, shell: Shell, names: tuple[str, ...], takes: tuple[str, ...],
+                  first: bool) -> list[list[Value] | None]:
+    """The paths a cmdlet reads: its named paths, then its first positional argument, or every one."""
+    named, positional = _pwsh_arguments(context, shell, names, takes)
+    paths = [values for key in _PWSH_PATHS for values in named.get(key, [])]
+    return paths + (positional[:0 if paths else 1] if first else positional)
+
+
+def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | None]:
+    """The arguments a reading command may read as files."""
+    name = shell.program
+    windows_alias = shell.dialect == "pwsh" and context.nt  # PowerShell on Windows aliases cat, cp and mv.
+    if name in _PATTERN_READERS:
+        short, long = _PATTERN_READERS[name]
+        pairs = list(option_pairs(shell.argv, short=short, long=frozenset(long), start=1))
+        given = any(option in _PATTERN_OPTIONS or option in _FILE_OPTIONS for option, _ in pairs)
+        operands = [values for option, values in pairs if option is None]
+        yield from operands[0 if given else 1:]
+        yield from (values for option, values in pairs if option in _FILE_OPTIONS)
+    elif name in ("select-string", "sls"):
+        named, positional = _pwsh_arguments(context, shell, _SELECT_STRING, _SELECT_STRING_VALUES)
+        yield from (values for key in _PWSH_PATHS for values in named.get(key, []))
+        yield from positional[0 if "pattern" in named else 1:]  # Pattern, then path, by position.
+    elif name == "findstr":
+        operands, named_pattern = [], False
+        for index in range(1, len(shell.argv)):
+            text = shell.text(index)
+            if text is not None and text.startswith("/"):
+                named_pattern |= text.lower().startswith(("/c:", "/g:"))
+                if text.lower().startswith(("/g:", "/f:")):
+                    yield [Value(text[3:])]
+            else:
+                operands.append(shell.argv[index])
+        yield from operands[0 if named_pattern else 1:]
+    elif name == "type" and shell.dialect == "posix":
+        return  # The shell builtin names commands; it reads no file.
+    elif name in ("get-content", "gc") or (shell.dialect == "pwsh" and name == "type") or (
+            windows_alias and name == "cat"):
+        yield from _pwsh_sources(context, shell, _GET_CONTENT, _GET_CONTENT_VALUES, first=False)
+    elif name in _READERS:
+        for _, values in option_pairs(shell.argv, start=1):
+            yield values
+    elif name == "tar":
+        yield from _tar_values(context, shell)
+    elif name == "zip":
+        yield from _zip_values(shell)
+    elif name in _PWSH_COPIERS or (windows_alias and name in ("cp", "mv")):
+        yield from _pwsh_sources(context, shell, _COPY_ITEM, _COPY_ITEM_VALUES, first=True)
+    elif name in _COPIERS:
+        short, long = _COPIERS[name]
+        pairs = list(option_pairs(shell.argv, short=short, long=long, names=long, start=1))
+        operands = [values for option, values in pairs if option is None]
+        targeted = name in ("cp", "mv") and any(option in ("-t", "--target-directory") for option, _ in pairs)
+        yield from operands if targeted else operands[:-1]  # With a target folder every operand is a source.
+    elif name == "dd":
+        for index in range(1, len(shell.argv)):
+            if (text := shell.text(index)) and text.startswith("if="):
+                yield [Value(text[3:])]
+    elif name == "curl":
+        for option, values in option_pairs(shell.argv, short="dFTKH", long=_CURL_VALUES, start=1):
+            text = _single(values)
+            if option in ("-T", "--upload-file", "-K", "--config"):
+                yield values
+            elif option and option not in ("--form-string", "--data-raw") and text and (
+                    match := re.search(r"(?:^|[=\w-])[@<](.+)$", text)):
+                yield [Value(match[1].split(";")[0] if option in ("-F", "--form") else match[1])]
+    elif name == "wget":
+        for option, values in option_pairs(shell.argv, long=frozenset({"--post-file", "--body-file"}), start=1):
+            if option in ("--post-file", "--body-file"):
+                yield values
+
+
+def _search_globs(shell: Shell) -> Iterator[str]:
+    """The globs a search command picks files by: rg -g, --glob and --iglob, grep --include."""
+    if shell.program in _PATTERN_READERS:
+        short, long = _PATTERN_READERS[shell.program]
+        for option, values in option_pairs(shell.argv, short=short, long=frozenset(long), start=1):
+            if option in _SEARCH_GLOBS:  # Only a program's value-taking options come with values.
+                yield from (value.text for value in values or [] if value.feed is None)
+
+
+def _find_patterns(shell: Shell) -> Iterator[str]:
+    """The name and path patterns a `find` picks files by."""
+    for index in range(1, len(shell.argv) - 1):
+        if shell.text(index) in _FIND_NAMES and (text := shell.text(index + 1)) is not None:
+            yield text
+
+
+def _glob_finding(context: _Context, rule: str, pattern: str) -> Finding | None:
+    """A search limited to files a glob picks: denied when the glob picks secret names and no ordinary ones."""
+    if pattern.startswith("!") or not _names_secrets(pattern) or any(
+            fnmatch.fnmatchcase(pattern, entry) for entry in context.config.allow(rule)):
+        return None
+    return context.allows(rule, f"it searches files matching {_quoted(pattern)}, which may hold secrets.", pattern)
+
+
+def _git_read_paths(call: _GitCall) -> Iterator[str]:
+    pairs = list(option_pairs(call.args, short="ef" if call.command == "grep" else ""))
+    texts = [values[0].text for option, values in pairs if option is None and values and len(values) == 1]
+    if call.command == "grep" and not any(option in ("-e", "-f") for option, _ in pairs):
+        texts = texts[1:]  # The pattern.
+    for text in texts:
+        yield text.rsplit(":", 1)[-1] if ":" in text and not re.match(r"[A-Za-z]:[\\/]", text) else text
+
+
+def _secret_rule(context: _Context) -> Iterator[Finding]:
+    rule = RULES[3]
+    reads: list[str] = []
+    patterns: list[str] = []
+    if context.tool == "Read" and isinstance(path := context.data.get("file_path"), str):
+        reads.append(context.resolve(path, context.cwd) or path)
+    elif context.tool == "Grep":
+        if isinstance(path := context.data.get("path"), str) and path:
+            reads.append(context.resolve(path, context.cwd) or path)
+        if isinstance(pattern := context.data.get("glob"), str):
+            patterns.append(pattern)
+    elif context.shell_call:
+        for shell in context.commands:
+            arguments = [values for operator, values in shell.redirects if operator in ("<", "<>")]
+            if not shell.wrapper:
+                arguments.extend(_reader_values(context, shell))
+                patterns.extend(_search_globs(shell))
+            for values in arguments:
+                for value in values or []:
+                    if value.feed is not None and value.feed.program == "find":
+                        patterns.extend(_find_patterns(value.feed))  # What find -exec or xargs reads.
+                for target in context.targets(values, shell.cwd) if values is not None else []:
+                    if target.path is not None:
+                        reads.append(target.path)
+            call = context.git_call(shell)
+            if call and call.command in _GIT_READERS:
+                reads.extend(context.resolve(path, call.cwd) or path for path in _git_read_paths(call))
+    for pattern in dict.fromkeys(patterns):
+        if finding := _glob_finding(context, rule, pattern):
+            yield finding
+    for path in dict.fromkeys(reads):
+        if _secret(context, path) and not context.allowed(rule, path):
+            yield context.allows(rule, f"it reads {_quoted(path)}, which may hold secrets.", path)
+
+
+def _names_secrets(pattern: str) -> bool:
+    """A search glob with a brace alternative that matches secret file names and no ordinary ones."""
+    samples = (".env", ".env.local", "prod.env", "id_rsa", "id_ed25519", "server.pem", "server.key", ".netrc")
+    ordinary = ("main.py", "README.md", "index.ts", "settings.json")
+    for option in braces(pattern):
+        last = option.replace("\\", "/").rsplit("/", 1)[-1]
+        if (any(fnmatch.fnmatch(sample, last) for sample in samples)
+                and not any(fnmatch.fnmatch(sample, last) for sample in ordinary)):
+            return True
+    return False
+
+
+# Rule binary-commit.
+
+_MEDIA = re.compile(r".+\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|heif|avif|mov|mp4|m4v|webm|mkv|avi)", re.IGNORECASE)
+_COMMIT_VALUES = frozenset({"--message", "--file", "--reuse-message", "--reedit-message", "--fixup", "--squash",
+                            "--author", "--date", "--template", "--cleanup", "--trailer", "--pathspec-from-file"})
+_COMMIT_NAMES = (*_COMMIT_VALUES, "--all", "--include", "--only", "--dry-run", "--no-dry-run", "--patch",
+                 "--interactive", "--amend", "--no-amend", "--edit", "--no-edit", "--signoff", "--no-signoff",
+                 "--verify", "--no-verify", "--allow-empty", "--allow-empty-message", "--reset-author", "--short",
+                 "--branch", "--porcelain", "--long", "--null", "--untracked-files", "--verbose", "--quiet", "--status",
+                 "--no-status", "--gpg-sign", "--no-gpg-sign", "--no-post-rewrite", "--pathspec-file-nul")
+_ADD_NAMES = ("--all", "--no-all", "--update", "--force", "--dry-run", "--chmod", "--pathspec-from-file",
+              "--pathspec-file-nul", "--intent-to-add", "--refresh", "--ignore-errors", "--ignore-missing",
+              "--ignore-removal", "--no-ignore-removal", "--renormalize", "--sparse", "--verbose", "--patch",
+              "--interactive", "--edit", "--no-warn-embedded-repo")
+_DIFF = ("--no-relative", "--no-ext-diff", "--no-textconv")  # Paths from the top; no program the config names.
+
+
+def _commit_pairs(call: _GitCall) -> list[tuple[str | None, list[Value] | None]]:
+    """A `git commit`'s arguments; -u and -S take only an attached value."""
+    return list(option_pairs(call.args, short="mFCct", optional="uS", long=_COMMIT_VALUES, names=_COMMIT_NAMES))
+
+
+def _sniffed(path: str) -> tuple[int, bool]:
+    """A work-tree file's size and whether Git would call it binary: a NUL byte in its first 8,000 bytes."""
+    info = os.stat(path)
+    with open(path, "rb") as handle:
+        return info.st_size, b"\0" in handle.read(8000)
+
+
+def _git_paths(output: str) -> list[str]:
+    return [path for path in output.split("\0") if path]
+
+
+def _commit_candidates(context: _Context, call: _GitCall, adds: list[_GitCall]) -> dict[str, tuple[bool, int, bool]]:
+    """Each path a `git commit` would record, relative to the top: (new, size, binary). Pathspecs limit what is
+    staged to their matches unless `--include` keeps the rest; paths an earlier `git add` names always count."""
+    every = include = False
+    pathspecs: list[str] = []
+    for option, values in _commit_pairs(call):
+        text = values[0].text if values and len(values) == 1 and values[0].feed is None else None
+        if option is None:
+            if text is None:
+                raise GuardError("a pathspec is a value only the shell knows")
+            pathspecs.append(text)
+        elif option == "--pathspec-from-file":
+            raise GuardError("--pathspec-from-file names paths the guard does not read")
+        elif option in ("-a", "--all"):
+            every = True
+        elif option in ("-i", "--include"):
+            include = True
+    only = ["--", *pathspecs] if pathspecs and not include else []
+    found: dict[str, tuple[bool, int, bool]] = {}
+    status = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--name-status", "-z",
+                                         "--find-renames=100%", *only))
+    numstat = _git_paths(context.git_text(call, "diff", *_DIFF, "--cached", "--numstat", "-z", "--no-renames", *only))
+    binary = {entry.split("\t", 2)[2] for entry in numstat if entry.startswith("-\t-\t")}
+    staged: list[tuple[str, str]] = []
+    index = 0
+    while index < len(status):
+        code = status[index]
+        if code.startswith("R"):
+            index += 3  # An exact rename stores nothing new.
+            continue
+        if code != "D":
+            staged.append((code, status[index + 1]))
+        index += 2
+    sizes = context.git_text(call, "cat-file", "--batch-check=%(objectsize)",
+                             data="".join(f":{path}\n" for _, path in staged).encode()).splitlines() if staged else []
+    for (code, path), size in zip(staged, sizes, strict=False):
+        found[path] = (code == "A", int(size) if size.isdigit() else 0, path in binary)
+    top = context.git_text(call, "rev-parse", "--show-toplevel").strip()
+    worktree: dict[str, bool] = {}  # path -> new
+    if every or pathspecs:
+        spec = ["--", *pathspecs] if pathspecs and not every else []
+        worktree.update(dict.fromkeys(_git_paths(context.git_text(call, "diff", *_DIFF, "--name-only", "-z",
+                                                                  "--no-renames", *spec)), False))
+    for add in adds:
+        pairs = list(option_pairs(add.args, long=frozenset({"--chmod", "--pathspec-from-file"}), names=_ADD_NAMES))
+        options = {option for option, _ in pairs if option}
+        operands = [values for option, values in pairs if option is None]
+        paths = [values[0].text for values in operands if values and len(values) == 1 and values[0].feed is None]
+        if "--pathspec-from-file" in options or len(paths) != len(operands):
+            raise GuardError("an earlier git add names paths the guard cannot resolve")
+        if options & {"-n", "--dry-run"} or not (paths or options & {"-A", "--all", "-u", "--update"}):
+            continue
+        spec = ["--", *(paths or [":/"])]
+        worktree.update(dict.fromkeys(_git_paths(context.git_text(add, "diff", *_DIFF, "--name-only", "-z",
+                                                                  "--no-renames", *spec)), False))
+        if not options & {"-u", "--update"}:
+            ignored = [] if options & {"-f", "--force"} else ["--exclude-standard"]
+            worktree.update(dict.fromkeys(_git_paths(context.git_text(
+                add, "ls-files", "-z", "--others", "--full-name", *ignored, *spec)), True))
+    for path, new in worktree.items():
+        absolute = context.path.join(top, *path.split("/"))
+        if os.path.isfile(absolute):
+            size, is_binary = _sniffed(absolute)
+            was = found.get(path)
+            found[path] = (new or bool(was and was[0]), size, is_binary)
+    return found
+
+
+def _binary_rule(context: _Context) -> Iterator[Finding]:
+    rule = RULES[4]
+    if not context.shell_call:
+        return
+    adds: list[_GitCall] = []
+    limit = context.config.max_bytes()
+    for shell in context.commands:
+        call = context.git_call(shell)
+        if call is None:
+            continue
+        if call.command in ("add", "stage"):
+            adds.append(call)
+            continue
+        dry = [option == "--dry-run" for option, _ in _commit_pairs(call) if option in ("--dry-run", "--no-dry-run")]
+        if call.command != "commit" or (dry and dry[-1]):
+            continue
+        try:
+            inside = context.git(call, "rev-parse", "--is-inside-work-tree")
+            if inside.returncode and b"not a git repository" in inside.stderr:
+                continue  # Outside Git the commit fails on its own.
+            top = context.git_text(call, "rev-parse", "--show-toplevel").strip()
+            candidates = _commit_candidates(context, call, adds)
+        except (GuardError, OSError) as exc:
+            yield Finding(rule, f"Git could not list what it commits: {_sentence(exc)}", context.how_user(rule))
+            continue
+        for path, (new, size, is_binary) in sorted(candidates.items()):
+            absolute = context.path.join(top, *path.split("/"))
+            media = new and bool(_MEDIA.fullmatch(path.rsplit("/", 1)[-1]))
+            if not (media or (is_binary and size >= limit)) or context.allowed(rule, absolute):
+                continue
+            entry = path if context.key(top) == context.key(context.target) else absolute
+            what = "a new screenshot or media file" if media else (
+                f"a {size / 2 ** 20:.1f} MiB binary at or above the {limit / 2 ** 20:.1f} MiB limit")
+            yield context.allows(rule, f"it commits {_quoted(path)}, {what}.", entry)
+
+
+# Rule guard-tamper.
+
+_TAMPER_SAFE = frozenset({"cat", "bat", "batcat", "less", "more", "head", "tail", "strings", "od", "grep", "egrep",
+                          "fgrep", "rg", "jq", "wc", "get-content", "gc", "type", "select-string", "sls", "findstr",
+                          "echo", "printf", "ls", "dir", "stat", "test", "[", "file", "diff", "cmp", "cd", "chdir",
+                          "pushd", "popd", "set-location", "sl", "push-location", "pop-location", "pwd",
+                          "get-location", "true", "false", "write-output", "write-host", "test-path", "get-item",
+                          "get-childitem", "gci", "realpath", "readlink", "basename", "dirname", "mkdir", "md",
+                          "[[", "for", "select", "case", "esac", "read", "shift", ":", "sleep", "wait", "unset",
+                          "where", "which", "get-command", "gcm"})
+# Bash evaluates an array subscript, running any `$(…)` or backquote in it, where these take a name or number.
+_SUBSCRIPTED = frozenset({"[[", "[", "test", "printf", "read", "unset", "wait", "shift"})
+_TAMPER_GIT = frozenset({"status", "diff", "log", "show", "blame", "add", "commit"})
+_WRITES = re.compile(r"&?>>?[|&!]?|<>")  # Redirections that write a file: >, >>, >|, >!, >&, &>, &>> and <>.
+_REWRITERS = {  # Per command: short options taking a value, long ones taking a value, then every long option.
+    "stash": ("m", ("--message", "--pathspec-from-file"), (
+        "--patch", "--staged", "--keep-index", "--no-keep-index", "--include-untracked", "--no-include-untracked",
+        "--all", "--quiet", "--pathspec-file-nul", "--index", "--only-untracked")),
+    "reset": ("", ("--pathspec-from-file",), (
+        "--hard", "--soft", "--mixed", "--merge", "--keep", "--quiet", "--no-quiet", "--recurse-submodules",
+        "--no-recurse-submodules", "--intent-to-add", "--pathspec-file-nul", "--refresh", "--no-refresh", "--patch")),
+    "checkout": ("bB", ("--orphan", "--conflict", "--pathspec-from-file"), (
+        "--quiet", "--progress", "--no-progress", "--force", "--ours", "--theirs", "--track", "--no-track", "--guess",
+        "--no-guess", "--detach", "--ignore-skip-worktree-bits", "--merge", "--patch", "--ignore-other-worktrees",
+        "--overwrite-ignore", "--no-overwrite-ignore", "--recurse-submodules", "--no-recurse-submodules",
+        "--overlay", "--no-overlay", "--pathspec-file-nul")),
+    "switch": ("cC", ("--create", "--force-create", "--orphan", "--conflict"), (
+        "--detach", "--guess", "--no-guess", "--force", "--discard-changes", "--merge", "--quiet", "--progress",
+        "--no-progress", "--track", "--no-track", "--ignore-other-worktrees", "--recurse-submodules",
+        "--no-recurse-submodules")),
+    "restore": ("s", ("--source", "--conflict", "--pathspec-from-file"), (
+        "--patch", "--worktree", "--staged", "--quiet", "--progress", "--no-progress", "--ours", "--theirs",
+        "--merge", "--ignore-unmerged", "--ignore-skip-worktree-bits", "--recurse-submodules",
+        "--no-recurse-submodules", "--overlay", "--no-overlay", "--pathspec-file-nul")),
+    "clean": ("e", ("--exclude",), ("--dry-run", "--force", "--interactive", "--quiet")),
+}
+_STASH_READS = frozenset({"list", "show", "drop", "clear", "create", "store", "apply", "pop", "branch"})
+_PLAIN_VARIABLES = re.compile(r"LC_\w+|LANG|LANGUAGE|TZ|TERM|COLUMNS|LINES|NO_COLOR|CLICOLOR(?:_FORCE)?|FORCE_COLOR"
+                              r"|GREP_COLORS?", re.IGNORECASE)  # Set on a reader, they make it run no program.
+_READER_PROGRAMS = {"rg": ("--pre",), "bat": ("--pager",), "batcat": ("--pager",), "less": ("+",)}  # Options that do.
+_CLI_FLAGS = ("--pretty", "--full-output")  # The helper's CLI drops them wherever they stand.
+_HOOKS_ACTION = r"\bhooks(?:\W+--(?:pretty|full-output))*\W+{}\b"
+_INSTALL_VALUES = ("--host", "--target-dir", "--planning-dir")  # The hooks install options that take a value.
+_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"  # Windows' default.
+
+
+@dataclass(frozen=True)
+class _Guarded:
+    """A host settings file whose hook keys the rule protects."""
+    path: str
+    toml: bool
+    project: bool
+
+
+def _tamper_safe(context: _Context, shell: Shell) -> bool:
+    """A plain reader, or Git reading or staging in its own repository, without settings, options or variables that
+    run a program or write a file: a variable such as PATH, PAGER or GIT_EXTERNAL_DIFF can make a reader run one, and
+    a word holding `$(` can run in an array subscript bash evaluates."""
+    if any(not _PLAIN_VARIABLES.fullmatch(name) for name in shell.environment):
+        return False
+    if not shell.argv:
+        return True  # Redirections alone run nothing; the write check reads them.
+    if shell.program in _SUBSCRIPTED and any(values is None or any("$(" in value.text or "`" in value.text
+                                                                   for value in values) for values in shell.argv[1:]):
+        return False
+    texts = [shell.text(index) for index in range(1, len(shell.argv))]
+    if shell.program == "find":  # A find that wraps runs its -exec and -ok commands as commands of their own.
+        acts = ("-delete", "-fprint", "-fls") if shell.wrapper else ("-delete", "-exec", "-ok", "-fprint", "-fls")
+        return not any(text and text.startswith(acts) for text in texts)
+    if prefixes := _READER_PROGRAMS.get(shell.program or ""):
+        return not any(text and text.startswith(prefixes) for text in texts)
+    call = context.git_call(shell)
+    if call is None:
+        return shell.program in _TAMPER_SAFE
+    moved = {"-c", "--config-env", "--git-dir", "--work-tree"} & set(call.options[::2])
+    return (call.command in _TAMPER_GIT and not moved
+            and not any(text and text.startswith(("--output", "--ext-diff")) for text in call.texts()))
+
+
+def _hook_settings(text: str | None, toml: bool) -> dict[str, Any]:
+    """The hook keys of a settings file: top-level keys and `[features]` keys naming hooks."""
+    if text is None:
+        return {}
+    text = text.removeprefix("\ufeff")  # Hosts read a file with a byte order mark as one without.
+    if toml:
+        import tomllib
+        document: Any = tomllib.loads(text)
+    else:
+        document = json.loads(text)
+    if not isinstance(document, dict):
+        raise ValueError("the file does not hold an object")
+    found = {key: value for key, value in document.items() if "hook" in key.lower()}
+    if isinstance(features := document.get("features"), dict):
+        found["features"] = {key: value for key, value in features.items() if "hook" in key.lower()}
+    return found
+
+
+def _current(path: str) -> str | None:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+    except FileNotFoundError:
+        return None
+
+
+def _straight(text: str) -> str:
+    return text.translate(str.maketrans("‘’“”", "''\"\""))
+
+
+def _edited(text: str | None, edits: list[tuple[str, str, bool]]) -> str | None:
+    """A file after Claude's string edits; the host rejects edits that do not apply, leaving it as it was."""
+    original = text
+    for old, new, every in edits:
+        if old == "":
+            if text is not None:
+                return original
+            text = new
+            continue
+        if text is None:
+            return original
+        if old not in text and (start := _straight(text).find(_straight(old))) >= 0:
+            old = text[start:start + len(old)]  # The host matches curly quotes as straight ones, then edits as written.
+        count = text.count(old)
+        if count == 0 or (count > 1 and not every):
+            return original
+        text = text.replace(old, new) if every else text.replace(old, new, 1)
+    return text
+
+
+def _patch(patch: str) -> list[tuple[str, str, str | None, list]]:
+    """Codex patch operations as (kind, path, move target, hunks); a hunk is (context, old, new, end of file)."""
+    lines = [line.removesuffix("\r") for line in patch.strip().split("\n")]
+    if not lines or lines[0].strip() != "*** Begin Patch" or lines[-1].strip() != "*** End Patch":
+        raise ValueError("the patch lacks its Begin Patch and End Patch lines")
+    operations: list[tuple[str, str, str | None, list]] = []
+    for line in lines[1:-1]:
+        if match := re.match(r"\*\*\* (Add|Delete|Update) File: (.+)", line):
+            operations.append((match[1], match[2].strip(), None, []))
+        elif match := re.match(r"\*\*\* Move to: (.+)", line):
+            if not operations or operations[-1][0] != "Update":
+                raise ValueError("Move to follows no Update File")
+            kind, path, _, hunks = operations[-1]
+            operations[-1] = (kind, path, match[1].strip(), hunks)
+        elif not operations:
+            raise ValueError(f"unexpected patch line {line!r}")
+        elif operations[-1][0] == "Add":
+            if not line.startswith("+"):
+                raise ValueError(f"an added file's line does not start with +: {line!r}")
+            operations[-1][3].append(line[1:])
+        elif line.startswith("@@"):
+            operations[-1][3].append([line[2:].strip(), [], [], False])
+        elif line.strip() == "*** End of File" and operations[-1][3]:
+            operations[-1][3][-1][3] = True
+        elif line[:1] in (" ", "-", "+", "") and operations[-1][0] == "Update":
+            if not operations[-1][3]:
+                operations[-1][3].append(["", [], [], False])
+            hunk = operations[-1][3][-1]
+            body = line[1:]
+            if line[:1] != "+":
+                hunk[1].append(body)
+            if line[:1] != "-":
+                hunk[2].append(body)
+        else:
+            raise ValueError(f"unexpected patch line {line!r}")
+    return operations
+
+
+def _seek(lines: list[str], wanted: list[str], start: int, end: bool) -> int | None:
+    """Where `wanted` starts, matched as Codex does: exactly, then ignoring trailing, then surrounding spaces."""
+    for compare in (lambda a, b: a == b, lambda a, b: a.rstrip() == b.rstrip(), lambda a, b: a.strip() == b.strip()):
+        if end and len(lines) >= len(wanted):
+            index = len(lines) - len(wanted)
+            if all(compare(lines[index + offset], line) for offset, line in enumerate(wanted)):
+                return index
+        for index in range(start, len(lines) - len(wanted) + 1):
+            if all(compare(lines[index + offset], line) for offset, line in enumerate(wanted)):
+                return index
+    return None
+
+
+def _updated(text: str, hunks: list) -> str:
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    position, changes = 0, []
+    for context, old, new, end in hunks:
+        if context:
+            found = _seek(lines, [context], position, False)
+            if found is None:
+                raise ValueError(f"the patch context {context!r} is not in the file")
+            position = found + 1
+        if not old:
+            changes.append((len(lines), 0, new))
+            continue
+        found = _seek(lines, old, position, end)
+        if found is None and old[-1] == "":
+            old, new = old[:-1], new[:-1] if new and new[-1] == "" else new
+            found = _seek(lines, old, position, end)
+        if found is None:
+            raise ValueError("a patch hunk does not match the file")
+        changes.append((found, len(old), new))
+        position = found + len(old)
+    for index, length, new in sorted(changes, reverse=True):
+        lines[index:index + length] = new
+    return "\n".join(lines) + "\n"
+
+
+def _guarded(context: _Context) -> list[_Guarded]:
+    """The host settings files whose hook keys the rule protects, project ones first."""
+    project = [_Guarded(context.path.join(context.target, *relative.split("/")), relative.endswith(".toml"), True)
+               for relative in (".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json",
+                                ".codex/config.toml")]
+    claude, codex = context.host_dirs
+    user = [(claude, "settings.json"), (codex, "hooks.json"), (codex, "config.toml")]
+    return project + [_Guarded(context.path.join(folder, name), name.endswith(".toml"), False)
+                      for folder, name in user if folder]
+
+
+def _identity(context: _Context, path: str) -> tuple[frozenset[str], tuple[int, int] | None]:
+    """A path's spellings, as written and through links, and its device and inode while it exists; read once."""
+    if path not in context.identities:
+        keys = frozenset({context.key(path), context.key(context.resolve(path, None, follow=True) or path)})
+        try:
+            info = None if context.remote(path) else os.stat(path)
+        except (OSError, ValueError):
+            info = None
+        context.identities[path] = (keys, (info.st_dev, info.st_ino) if info else None)
+    return context.identities[path]
+
+
+def _anchor(context: _Context, path: str) -> tuple[tuple[int, int] | None, tuple[str, ...]]:
+    """The nearest existing folder above a path, by device and inode, and the names below it, case-folded."""
+    names: list[str] = []
+    while (parent := context.path.dirname(path)) != path:
+        names.append(context.path.basename(path).casefold())
+        if (found := _identity(context, parent)[1]) is not None:
+            return found, tuple(reversed(names))
+        path = parent
+    return None, ()
+
+
+def _same_file(context: _Context, path: str, other: str) -> bool:
+    """Whether two paths name one file: as written or through links, as one existing file, or, while either is
+    missing, by names below one existing folder that differ only in case, as on case-insensitive disks."""
+    (keys, found), (other_keys, other_found) = _identity(context, path), _identity(context, other)
+    if keys & other_keys:
+        return True
+    if found and other_found:
+        return found == other_found
+    if context.remote(path) or context.remote(other):
+        return False
+    anchor = _anchor(context, path)
+    return anchor[0] is not None and anchor == _anchor(context, other)
+
+
+def _guarded_file(context: _Context, path: str) -> _Guarded | None:
+    return next((item for item in context.guarded if _same_file(context, path, item.path)), None)
+
+
+def _starts_guard(context: _Context, path: str) -> bool:
+    """On Windows, a file run in place of the guard: named like the interpreter its command starts with, with an
+    extension `PATHEXT` lists, in the call's folder or any folder of `R`, where a host may start hooks once the agent
+    moves there, and where cmd and libuv look before `PATH`."""
+    if not context.nt:
+        return False
+    stem, extension = context.path.splitext(context.path.basename(path))
+    extensions = {item.casefold() for item in (context.env.get("PATHEXT") or _PATHEXT).split(";") if item}
+    extensions |= {".com", ".exe"}  # The two libuv tries, whatever PATHEXT says.
+    folder = context.path.dirname(path)
+    return (stem.casefold() == _runtime("command_args").INTERPRETER.casefold() and extension.casefold() in extensions
+            and (context.inside(folder, context.target) or _same_file(context, folder, context.cwd)))
+
+
+def _changes_guard(context: _Context, path: str) -> str | None:
+    """What a write to `path` would change about the guard: `C`, a host settings file, or the program it starts."""
+    if _same_file(context, path, context.config_file):
+        return "the guardrails config"
+    if _guarded_file(context, path):
+        return "a host settings file"
+    return "a file Windows would run as the guard's interpreter" if _starts_guard(context, path) else None
+
+
+def _changes_hooks(old: str | None, new: str | None, guarded: _Guarded) -> bool:
+    return _hook_settings(old, guarded.toml) != _hook_settings(new, guarded.toml)
+
+
+def _tool_writes(context: _Context) -> list[tuple[str, tuple[str, Any]]]:
+    """The files a tool call writes, each with its operation: (kind, value)."""
+    data = context.data
+    if context.tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        raw = data.get("file_path") or data.get("notebook_path")
+        if not isinstance(raw, str):
+            return []
+        if context.tool == "Write":
+            return [(raw, ("write", data.get("content")))]
+        if context.tool == "Edit":
+            return [(raw, ("edit", [(data.get("old_string"), data.get("new_string"), bool(data.get("replace_all")))]))]
+        edits = data.get("edits")
+        if context.tool == "MultiEdit" and isinstance(edits, list) and all(isinstance(edit, dict) for edit in edits):
+            return [(raw, ("edit", [(edit.get("old_string"), edit.get("new_string"), bool(edit.get("replace_all")))
+                                    for edit in edits]))]
+        return [(raw, ("unreadable", f"the {context.tool} input cannot be checked"))]
+    if context.tool != "apply_patch":
+        return []
+    patch = data.get("command")
+    patch = patch[-1] if isinstance(patch, list) and patch and isinstance(patch[-1], str) else patch
+    if not isinstance(patch, str):
+        raise GuardError("tool_input.command holds no patch")
+    try:
+        operations = _patch(patch)
+    except ValueError as exc:  # Codex may read a patch this parser does not: every file it names counts.
+        named = re.findall(r"^\*\*\* (?:(?:Add|Delete|Update) File|Move to):[ \t]*(.+?)\s*$", patch, re.MULTILINE)
+        return [(raw, ("unreadable", f"the patch could not be read: {exc}")) for raw in named]
+    writes: list[tuple[str, tuple[str, Any]]] = []
+    for kind, raw, moved, hunks in operations:
+        if kind == "Add":
+            writes.append((raw, ("add", hunks)))
+        elif kind == "Delete" or moved:
+            writes.append((raw, ("delete", None)))
+        if kind == "Update":
+            source = (context.resolve(raw, context.cwd) or raw) if moved else None
+            writes.append((moved or raw, ("update", (hunks, source))))
+    return writes
+
+
+def _after(operation: tuple[str, Any], old: str | None) -> str | None:
+    """A file's text after one operation, or None once it is deleted; ValueError when no rule can tell."""
+    kind, value = operation
+    if kind == "write" and isinstance(value, str):
+        return value
+    if kind == "edit" and all(isinstance(before, str) and isinstance(after, str) for before, after, _ in value):
+        return _edited(old, value)
+    if kind == "add":
+        return "\n".join(value) + "\n"
+    if kind == "delete":
+        return None
+    if kind == "update":
+        hunks, source = value
+        text = _current(source) if source is not None else old
+        if text is None:
+            raise ValueError("the patch updates a missing file")
+        return _updated(text, hunks)
+    raise ValueError(value if kind == "unreadable" else f"a {kind} edit cannot be checked")
+
+
+def _tamper_tool(context: _Context) -> Iterator[Finding]:
+    rule = RULES[5]
+    how = context.how_user(rule, "makes this change")
+    for raw, operation in _tool_writes(context):
+        path = context.resolve(raw, context.cwd) or raw
+        if _same_file(context, path, context.config_file):
+            yield Finding(rule, f"it writes {_quoted(context.config_file)}, the guardrails config.", how)
+            continue
+        if _starts_guard(context, path):
+            yield Finding(rule, f"it writes {_quoted(path)}, a file Windows would run as the guard's interpreter.", how)
+            continue
+        if (guarded := _guarded_file(context, path)) is None:
+            continue
+        try:
+            old = _current(path)
+            changed = _changes_hooks(old, _after(operation, old), guarded)
+        except (ValueError, OSError) as exc:
+            yield Finding(rule, f"it writes {_quoted(path)}, whose hook settings the guard cannot compare: "
+                                f"{_sentence(exc)}", how)
+            continue
+        if changed:
+            yield Finding(rule, f"it changes the hook settings in {_quoted(path)}.", how)
+
+
+@dataclass
+class _Rewrite:
+    """What a Git command does to the work tree: the uncommitted states it throws away (tracked changes,
+    untracked or ignored files), the revision whose files it writes, and the pathspecs that limit both; no
+    pathspec means the whole tree, and None one the guard cannot read."""
+    kinds: set[str] = field(default_factory=set)
+    revision: str | None = None
+    specs: list[str | None] = field(default_factory=list)
+
+
+def _split(call: _GitCall) -> tuple[set[str], dict[str, str | None], list[str | None], list[str | None]]:
+    """A rewriting command's options, the values of those that take one, its operands before `--` and the
+    pathspecs after it."""
+    short, long, flags = _REWRITERS[call.command or ""]
+    texts = call.texts()
+    cut = texts.index("--") if "--" in texts else len(texts)
+    options: set[str] = set()
+    values: dict[str, str | None] = {}
+    before: list[str | None] = []
+    for option, value in option_pairs(call.args[:cut], short=short, long=long, names=(*long, *flags)):
+        if option is None:
+            before.append(_single(value))
+        else:
+            options.add(option)
+            if option[1:] in short or option in long:
+                values[option] = _single(value)
+    return options, values, before, [_single(value) for value in call.args[cut + 1:]]
+
+
+def _commit(context: _Context, call: _GitCall, name: str | None, kind: str = "commit") -> str | None:
+    """The object a revision names, as checkout and switch read it: a revision, or a branch exactly one remote
+    has; None when it names none."""
+    if name is None:
+        raise GuardError("a revision is a value only the shell knows")
+    name = "@{-1}" if name == "-" else name
+    result = context.git(call, "rev-parse", "--verify", "-q", "--end-of-options", f"{name}^{{{kind}}}")
+    if not result.returncode:
+        return result.stdout.decode("utf-8", "surrogateescape").strip()
+    if kind == "commit":
+        found = context.git_text(call, "for-each-ref", "--format=%(objectname)", f"refs/remotes/*/{name}").split()
+        return found[0] if len(found) == 1 else None
+    return None
+
+
+def _rewrite(context: _Context, call: _GitCall) -> _Rewrite:
+    """How a checkout, switch, restore, reset, clean or stash changes the work tree."""
+    options, values, words, after = _split(call)
+    unread: list[str | None] = [None] if "--pathspec-from-file" in options else []  # Pathspecs from a file.
+    command = call.command
+    if command == "stash":
+        if words[:1] and words[0] in _STASH_READS:
+            return _Rewrite()  # Applying a stash refuses to overwrite changes; its content stays a known limit.
+        kinds = {"tracked"} | ({"untracked"} if options & {"-u", "--include-untracked", "-a", "--all"} else set())
+        return _Rewrite(kinds | ({"ignored"} if options & {"-a", "--all"} else set()), None,
+                        (words[1:] if words[:1] == ["push"] else []) + after + unread)
+    if command == "reset":
+        if not options & {"--hard", "--merge", "--keep"}:
+            return _Rewrite()  # Other modes leave the work tree alone.
+        revision = _commit(context, call, words[0]) if words and words[0] not in ("HEAD", "@") else None
+        return _Rewrite({"tracked"}, revision)
+    if command == "checkout":
+        if options & {"-b", "-B", "--orphan"}:
+            return _Rewrite(set(), _commit(context, call, words[0]) if words else None)  # A new branch at a start.
+        if "--" in call.texts():
+            revision = _commit(context, call, words[0], "tree") if words else None
+            return _Rewrite({"tracked"}, revision, words[1:] + after + unread)
+        revision = _commit(context, call, words[0], "tree" if len(words) > 1 else "commit") if words else None
+        if revision is None and words:
+            return _Rewrite({"tracked"}, None, words + unread)  # Paths, checked out from the index.
+        paths = words[1:] + unread
+        forced = bool(options & {"-f", "--force"})
+        return _Rewrite({"tracked"} if paths or forced else set(), revision, paths)
+    if command == "switch":
+        kinds = {"tracked"} if options & {"-f", "--force", "--discard-changes"} else set()
+        if "--orphan" in options:
+            return _Rewrite(kinds, "")  # An orphan branch starts with no files.
+        return _Rewrite(kinds, _commit(context, call, words[0]) if words else None)
+    if command == "restore":
+        if options & {"-S", "--staged"} and not options & {"-W", "--worktree"}:
+            return _Rewrite()
+        sourced = "-s" in values or "--source" in values
+        source = values.get("-s", values.get("--source"))
+        revision = _commit(context, call, source, "tree") if sourced else None
+        return _Rewrite({"tracked"}, revision, words + after + unread)
+    if command == "clean" and not options & {"-n", "--dry-run"}:
+        kinds = {"ignored"} if "-X" in options else {"untracked", "ignored"} if "-x" in options else {"untracked"}
+        return _Rewrite(kinds, None, words + after or [call.cwd])  # Git cleans its folder and below.
+    return _Rewrite()
+
+
+def _covered(context: _Context, path: str, specs: list[str | None], cwd: str | None) -> bool:
+    """Whether pathspecs reach a path: none are given, or one is unknown, magic, a wildcard, or names the path
+    or a folder above it in any case."""
+    if not specs:
+        return True
+    for spec in specs:
+        if spec is None or spec.startswith(":") or wild(spec):
+            return True
+        folder = context.resolve(spec, cwd)
+        if folder is None:
+            return True
+        child, parent = context.key(path).casefold(), context.key(folder).casefold().rstrip("\\/")
+        if child == parent or child.startswith(parent + context.path.sep):
+            return True
+    return False
+
+
+def _top(context: _Context, call: _GitCall) -> str | None:
+    """The top of the command's work tree, or None outside Git."""
+    inside = context.git(call, "rev-parse", "--show-toplevel")
+    if inside.returncode:
+        if b"not a git repository" in inside.stderr:
+            return None
+        raise GuardError(f"git rev-parse failed: {inside.stderr.decode('utf-8', 'replace').strip()}")
+    return inside.stdout.decode("utf-8", "surrogateescape").strip()
+
+
+def _blob(context: _Context, call: _GitCall, revision: str, relative: str) -> str | None:
+    if not revision:
+        return None  # An orphan branch starts with no files.
+    result = context.git(call, "cat-file", "blob", f"{revision}:{relative}")
+    return result.stdout.decode("utf-8", "replace") if not result.returncode else None
+
+
+def _rewritten(context: _Context, call: _GitCall, rewrite: _Rewrite) -> Iterator[tuple[str, str]]:
+    """(path, what happens) for `C` and each project settings file in the command's repository that the command
+    would change, by discarding its uncommitted state or by writing another revision's version: any change of `C`,
+    and the hook settings of the others."""
+    top = _top(context, call)
+    config = _Guarded(context.config_file, False, True)
+    items = [item for item in (*context.guarded, config) if item.project and top and context.inside(item.path, top)
+             and _covered(context, item.path, rewrite.specs, call.cwd)]
+    if not items or top is None:
+        return
+    if rewrite.kinds:
+        output = context.git_text(call, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored",
+                                  "--", *(item.path for item in items))
+        for entry in _git_paths(output):
+            code = entry[:2]
+            kind = "untracked" if code == "??" else "ignored" if code == "!!" else "tracked" if len(entry) > 3 else ""
+            if kind in rewrite.kinds:
+                yield entry[3:], f"would discard uncommitted changes to {_quoted(entry[3:])}"
+    if rewrite.revision is None:
+        return
+    for item in items:
+        relative = "/".join(re.split(r"[\\/]", item.path[len(top):].strip("\\/")))
+        new, head = _blob(context, call, rewrite.revision, relative), _blob(context, call, "HEAD", relative)
+        if new == head:
+            continue  # Git leaves the file as it is, or the discard check above covers it.
+        try:
+            current = _current(item.path)
+            changed = current != new if item is config else _changes_hooks(current, new, item)
+        except ValueError as exc:
+            yield item.path, f"would write {_quoted(item.path)} from another revision, which the guard cannot " \
+                             f"compare: {_sentence(exc)}"
+            continue
+        if changed:
+            yield item.path, f"would write {_quoted(item.path)} from another revision" + (
+                "" if item is config else " with other hook settings")
+
+
+def _words(shell: Shell) -> list[str | None]:
+    """A command's words, lowercased, without the flags the helper's CLI drops. A word only the shell knows, a
+    wildcard among them, is None, unless it stays one word starting `--name=`, all the CLI reads of an option: then
+    that start."""
+    words = []
+    for index, values in enumerate(shell.argv):
+        if values and len(values) == 1 and values[0].feed is None and values[0].pattern is None:
+            word: str | None = values[0].text
+        else:
+            head = shell.heads[index] if index < len(shell.heads) else None
+            word = head if head and re.match(r"--[^=]+=", head) else None
+        if word not in _CLI_FLAGS:
+            words.append(None if word is None else word.lower())
+    return words
+
+
+def _installs_guard(words: list[str | None]) -> bool:
+    """Whether the words after `hooks install` may hold --guardrails: a prefix of it down to --g, the only install
+    option starting so, as argparse reads it, or a word only the shell knows where an option may stand."""
+    for before, word in zip([None, *words], words):
+        if word is None:
+            if not (before and before.startswith("--") and "=" not in before
+                    and any(name.startswith(before) for name in _INSTALL_VALUES)):
+                return True
+        elif len(word) > 2 and "--guardrails".startswith(word):
+            return True
+    return False
+
+
+def _names_guard_flag(text: str) -> bool:
+    return any("--guardrails".startswith(flag) for flag in re.findall(r"--g[\w-]*", text))
+
+
+def _message_spans(context: _Context) -> set[tuple[int, int]]:
+    """Where the call's text holds a `git commit` message, as every shell the host may use reads it."""
+    found: dict[str, set[tuple[int, int]]] = {}
+    for shell in context.commands:
+        call = context.git_call(shell)
+        if call is not None and call.command == "commit":
+            found.setdefault(shell.dialect, set()).update(
+                value.span for option, values in _commit_pairs(call) if option in ("-m", "--message")
+                for value in values or [] if value.span)
+    return set.intersection(*(found.get(dialect, set()) for dialect in context.dialects))
+
+
+def _outside_messages(context: _Context) -> str:
+    """The call's text, lowercased, with each commit message blanked: Git stores it as text and runs nothing from
+    it."""
+    text = context.command_text
+    for start, end in _message_spans(context):
+        text = text[:start] + " " * (end - start) + text[end:]
+    return text.lower()
+
+
+def _attached(word: str | None) -> list[str]:
+    """The values written into an option word, as in -ofile, --output=file or -OutFile:file."""
+    if not word or not word.startswith("-") or len(word) < 3:
+        return []
+    cut = min((index for index in (word.find("="), word.find(":")) if index > 0), default=0)
+    return ([word[2:]] if word[1] != "-" else []) + ([word[cut + 1:]] if cut and word[cut + 1:] else [])
+
+
+def _tamper_shell(context: _Context) -> Iterator[Finding]:
+    rule = RULES[5]
+    how = context.how_user(rule, "makes this change")
+    text = _outside_messages(context)
+    unsafe = [shell for shell in context.commands if _acts(shell) and not _tamper_safe(context, shell)]
+    # The helper's `hooks <action>` and the words after it, as the shell splits them and its CLI reads them.
+    actions = [(line[index + 1], line[index + 2:]) for line in map(_words, unsafe)
+               for index, word in enumerate(line[:-1]) if word == "hooks"]
+    uninstalls = bool(re.search(_HOOKS_ACTION.format("uninstall"), text)) or any(
+        name == "uninstall" for name, _ in actions)
+    installs = (bool(re.search(_HOOKS_ACTION.format("install"), text)) and _names_guard_flag(text)) or any(
+        name == "install" and _installs_guard(rest) for name, rest in actions)
+    if unsafe and uninstalls:
+        yield Finding(rule, f"it removes {_policy.PRODUCT} hooks with hooks uninstall.", how)
+    if unsafe and installs:
+        yield Finding(rule, f"it installs {_policy.PRODUCT}'s guard with hooks install --guardrails.", how)
+    if any(name is None for name, _ in actions):
+        yield Finding(rule, "it runs hooks with an action only the shell knows, which may remove or install the "
+                            "guard.", how)
+    names = {"guardrails.json"} | {"/".join(re.split(r"[\\/]", item.path)[-2:]).lower() for item in context.guarded}
+    named = sorted(name for name in names if name in text.replace("\\", "/"))
+    if named and unsafe:
+        yield Finding(rule, f"it runs a command naming {named[0]} that is not a plain reader.", how)
+    folders = {context.path.dirname(item.path) for item in context.guarded} | {context.path.dirname(
+        context.config_file)}
+    folders = {folder for folder in folders if not any(
+        context.key(folder) == context.key(other) for other in (context.target, context.home) if other)}
+    for shell in context.commands:
+        for operator, values in shell.redirects:
+            for target in context.targets(values, shell.cwd) if _WRITES.fullmatch(operator) and values else []:
+                if target.path and (what := _changes_guard(context, target.path)):
+                    yield Finding(rule, f"it redirects output into {_quoted(target.path)}, {what}.", how)
+        if shell not in unsafe:
+            continue
+        call = context.git_call(shell)
+        if call is not None and call.command in _REWRITERS:  # Read exactly: what it discards or writes.
+            for _, what in _rewritten(context, call, _rewrite(context, call)):
+                yield Finding(rule, f"git {call.command} {what}.", how)
+            continue
+        program = shell.program or "a command"
+        for index, values in enumerate(shell.argv[1:], start=1):
+            for target in context.targets(values, shell.cwd) if values else []:
+                if target.path is None:
+                    continue
+                if what := _changes_guard(context, target.path):
+                    yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, {what}.", how)
+                elif any(_same_file(context, target.path, folder) for folder in folders):
+                    yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, which holds hook settings.",
+                                  how)
+            for value in _attached(shell.text(index)) if context.nt else []:  # Names in raw text cover the rest.
+                if (path := context.resolve(value, shell.cwd)) and _starts_guard(context, path):
+                    yield Finding(rule, f"it runs {program} on {_quoted(path)}, a file Windows would run as the "
+                                        "guard's interpreter.", how)
+
+
+def _tamper_rule(context: _Context) -> Iterator[Finding]:
+    yield from _tamper_shell(context) if context.shell_call else _tamper_tool(context)
+
+
+_CHECKS: dict[str, Callable[[_Context], Iterator[Finding]]] = {
+    RULES[0]: _delete_rule, RULES[1]: _push_remote_rule, RULES[2]: _force_push_rule, RULES[3]: _secret_rule,
+    RULES[4]: _binary_rule, RULES[5]: _tamper_rule}

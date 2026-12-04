@@ -47,3 +47,38 @@ pytest 8 puts a string parameter whole into the test ID, and PYTEST_CURRENT_TEST
 applies_when: a full-suite capture fails only in tests/test_team_*.py while another session runs its own suite on the same machine
 retire_when: the team tests pass under xdist on a machine already busy with another suite
 Nineteen failed at a load near 180 on 18 cores, then passed rerun alone at that load and in the next captures; check `uptime` and capture again before suspecting the change.
+
+## The push rules read HEAD when the call starts
+applies_when: changing force-push-default or how the guard finds the branch a push sends
+retire_when: pushes follow branch switches in the same call, failed switches and both readings of one Codex call included
+A fix that followed switches was reverted: a failed `git checkout -b tmp` joined by `;` or a newline let `git push -f origin HEAD` force the default branch, and `git checkout main --` switches branches.
+
+## Shell syntax the guard reads must never hide later commands
+applies_when: teaching guard_shell new syntax such as `[[ ]]`, `NAME=( )` or `(( ))`
+retire_when: the parser reads those as bash does, and as dash does under `sh`
+A reverted test mode started at a quoted `[[` or one after a redirect and swallowed the commands after it; process substitution inside `[[ ]]` and arrays runs, and dash runs `[[` and `((` as commands and subshells. Check each new form against the old reading's denials.
+
+## eval passes prefix assignments to what it runs
+applies_when: changing how eval, builtin or command share the calling shell's state
+retire_when: eval shares the caller's folder and keeps its own prefix assignments exported
+Sharing state dropped `GIT_CONFIG_GLOBAL=x eval 'git push'` variables, so that fix was reverted.
+
+## A moved Git variable stays a guard-error for Git commands
+applies_when: relaxing variables such as GIT_DIR or HOME for Git commands
+retire_when: force-push-default reads the default branch of the repository a moved variable names
+With push-remote disabled, a force push under a moved GIT_DIR to a default other than main or master passed, so that part of a fix was reverted.
+
+## Clean filters can store a file's bytes as they are
+applies_when: changing binary-commit for files with a `filter` attribute
+retire_when: only pointer drivers such as Git LFS count as stored small
+A driver like `cat` or git-crypt still commits the large binary.
+
+## Guard gaps left open by the whole-change re-review
+applies_when: changing the delete, push, secret or tamper rules of the guard
+retire_when: each item below is fixed with a test
+Remove-Item pipelines judge only the first operand of a feeding Get-ChildItem or Get-Item; URL push destinations compare remote URLs without insteadOf; wrappers with their own write options, such as `time -o`, are skipped; brace alternatives past the candidate cap go untested; `_GET_ITEM_VALUES` repeats `_REMOVE_ITEM_VALUES`; hooks.md still words the self-ignoring log folder loosely; the drift answer exits 1, so the call passes, on RecursionError or OSError while reading stdin.
+
+## Mutation runs here regenerate the runtime manifest first
+applies_when: running mutation-gate or another mutant run over scripts/forge modules
+retire_when: the helper's runtime integrity check ignores mutation copies
+The helper refuses modules whose hashes no longer match, so mutants die for that reason alone and the score overstates the tests. Start the test command with `python3 tools/update_runtime_manifest.py`.

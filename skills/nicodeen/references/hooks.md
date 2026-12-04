@@ -1,7 +1,8 @@
 # Project hooks
 
 Opt-in hooks for Claude Code and Codex. Each one runs nicodeen's helper, which answers from the
-run's records, never from a model. Install them only when the user asks.
+run's records or, for the guard, from plain rules, never from a model. Install them only when the
+user asks.
 
 | Hook | Claude Code | Codex | Answer |
 |---|---|---|---|
@@ -9,6 +10,7 @@ run's records, never from a model. Install them only when the user asks.
 | `compact` | `SessionStart`, matcher `compact` | `SessionStart`, matcher `^compact$` | The resume brief |
 | `scope` | `UserPromptSubmit` | `UserPromptSubmit` | One scope line |
 | `stop` (opt-in) | `Stop` | `Stop` | Block once, or nothing |
+| `guard` (opt-in) | `PreToolUse`, matcher `^(Bash\|PowerShell\|Read\|Grep\|Write\|Edit\|MultiEdit\|NotebookEdit)$` | `PreToolUse`, matcher `^(Bash\|apply_patch)$` | Deny, or nothing; see [Guardrails](#guardrails) |
 
 - **Permission.** Allows a command only when its words are exactly `python3`, the helper path
   this hook runs, and `status`, `next-section`, `team status` or `resume`, then any arguments.
@@ -35,8 +37,9 @@ run's records, never from a model. Install them only when the user asks.
   gate never blocks on them, nor on the integration receipt while they exist. It adds a one-line
   `systemMessage` naming them, which both hosts show as a warning.
 
-Only the Stop gate blocks. Without a run, every hook prints nothing. On a read error, a
-hook exits 1, which both hosts report and move past; no hook exits 2.
+Only the Stop gate and the guard block. Without a run, the other hooks print nothing. On a read
+error, a context hook exits 1, which both hosts report and move past; no hook exits 2. The guard
+denies instead.
 
 ## Install
 
@@ -51,7 +54,9 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
 - `--host claude` merges into `.claude/settings.json`; `--host codex` writes `.codex/hooks.json`.
   Other settings and hooks stay as they were. A reinstall replaces only nicodeen's entries,
   Forge-era ones included.
-- Add `--stop-gate` to include the Stop gate.
+- Add `--stop-gate` to include the Stop gate, and `--guardrails` to include the [guard](#guardrails).
+  The Stop gate needs `--planning-dir` (`stop-gate-needs-planning-dir`), and install needs
+  `--planning-dir`, `--guardrails` or both (`nothing-to-install`).
 - `hooks uninstall --host <host> --target-dir "{target_dir}"` removes only nicodeen's entries,
   Forge-era ones included.
 - Install refuses user configuration (`~/.claude`, `$CLAUDE_CONFIG_DIR`, `~/.codex`,
@@ -61,7 +66,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
   Codex they would bar directory listing.
 - `hooks self-test` runs each installed entry with sample events and compares its output with
   the answer nicodeen computes from the same records. It refuses entries whose run is gone
-  (`no-forge-run`), and fails when an entry differs from a fresh install or a core hook is missing.
+  (`no-forge-run`), and fails when an entry differs from a fresh install or, unless only the guard
+  is installed, a core hook is missing.
 
 ## Trust and updates
 
@@ -73,6 +79,164 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
   commits. An update, replacing a Forge-era install, or a new run moves those paths: run
   `hooks install` again (Codex then needs a new review) and `hooks self-test`.
 - Until then, a stale entry exits 1 and the host reports a hook error.
+
+## Guardrails
+
+The opt-in `guard` hook answers each matched tool call before it runs with a deny and its reason,
+or with nothing. Plain rules decide; no model does. It never allows or asks, so the host's
+permissions and the other hooks still decide whatever it leaves alone. It catches honest
+mistakes. It is not a sandbox, so read its [limits](#limits).
+
+| Rule | Denies | To allow |
+|---|---|---|
+| `delete-outside-project` | A recursive or forced delete (`rm -r` or `-f`, `Remove-Item -Recurse` or `-Force`, `del /s`, `rd /s`, `rimraf`, `find -delete`, `xargs rm`, `rsync --delete`) of a root, the home folder, the project root, a parent of these, a path it can't resolve, or a path outside the project | Add the path or a glob. Roots, home, the project and their parents can't be allowed |
+| `push-remote` | `git push` to a URL that `allow` doesn't list | Add the URL as `host/path`; a glob matches one segment, as in `github.com/acme/*` |
+| `force-push-default` | Forcing or deleting the remote's default branch (`origin/HEAD`, else `main` and `master`) | Add `<url>:<branch>` for one destination, as in `github.com/acme/app:main`, or a bare branch for every destination. Either part may be a glob. A remote with several push URLs needs an entry matching each |
+| `secret-read` | Reading `.env*` files other than `.env.example`, `.env.sample` and `.env.template`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, `<` or Git paths | Add the path or a glob |
+| `binary-commit` | A `git commit` that adds a new screenshot or other media file, or a binary of at least `max_bytes` (5 MiB) | Add a path glob, or raise `max_bytes` |
+| `guard-tamper` | Writes to the guard's config, `hooks uninstall`, `hooks install --guardrails`, changes to hook settings in both hosts' project and user settings, and `git stash`, `reset`, `checkout`, `switch`, `restore` or `clean` when it would discard uncommitted changes to the config or those settings or write another revision's. On Windows, also files in any project folder or the call's folder that would run in place of the guard's `python` | Make the change yourself, or set `enabled` to false |
+
+A denial reads:
+
+```text
+nicodeen guardrails denied this Bash call:
+- delete-outside-project: it deletes "/home/me", the home folder. To allow: the user runs it, or sets rules.delete-outside-project.enabled to false in /work/app/.nicodeen/guardrails.json.
+Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
+```
+
+- Dry-run pushes and commits pass. Recursive deletes strictly inside a temp folder (`$TMPDIR`,
+  `$TEMP`, `$TMP`, `/tmp`) pass, but the temp folder itself never does. A temp folder that is a
+  root or holds the home folder counts as an ordinary folder. Outside a Git work tree,
+  `binary-commit` makes no decision.
+- Each rule gets one line. It leads with a finding no allow entry can pass, if there is one, and
+  names up to two more after `Also:`, then `and N more`. When every finding can be allowed, the hint
+  names every entry they need.
+- Unreadable input, an error, or no answer within 20 seconds denies the call. If the helper is
+  missing (nicodeen was updated, moved or removed), the hook exits 1 and both hosts let the call
+  through, so removing nicodeen never locks a project. While the helper's runtime files fail their
+  integrity check, the guard denies every call, unlogged, until nicodeen is reinstalled or, in a
+  nicodeen checkout, `python3 tools/update_runtime_manifest.py` runs.
+- On Windows, paths compare without case across drive letters, UNC shares, both separators, MSYS
+  `/c/…`, `%VAR%` and `$env:` variables, trailing dots and `:stream` suffixes. `PowerShell` calls
+  read as PowerShell. Codex `Bash` calls read as both a POSIX shell and PowerShell; Claude Code's
+  run Git Bash, so they read as a POSIX shell only.
+
+### Config
+
+The guard reads `.nicodeen/guardrails.json` in the project on every call:
+
+```json
+{"version": 1, "rules": {
+  "push-remote": {"allow": ["github.com/acme/app"]},
+  "force-push-default": {"allow": ["github.com/acme/app:release-*"]},
+  "delete-outside-project": {"allow": ["~/scratch", "../shared-build"]},
+  "binary-commit": {"allow": ["docs/images/*.png"], "max_bytes": 10485760},
+  "secret-read": {"enabled": false}
+}}
+```
+
+- Each rule takes `enabled`, which defaults to true, and `allow`, a list of paths or globs.
+  Relative paths start at the project root, and `~` is the home folder. `binary-commit` also takes
+  `max_bytes`.
+- Any other key, a wrong type or invalid JSON makes the guard ignore the whole file. Every rule
+  stays on with nothing allowed, and each reason starts with `config ignored: <why>`.
+- The guard denies agent writes to this file, so users edit it themselves.
+
+### Install the guard
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks install --host claude --target-dir "{target_dir}" --guardrails --dry-run
+python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks install --host claude --target-dir "{target_dir}" --guardrails
+python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude --target-dir "{target_dir}"
+```
+
+- Run these yourself: once the guard is on, it denies agents that run `hooks install --guardrails`
+  or `hooks uninstall`. Use `--host codex` for Codex, which reads `.codex/hooks.json`.
+- `--guardrails` adds the `guard` entry. Add `--planning-dir` to install the context hooks in the
+  same call. A later install without `--guardrails` keeps an installed guard. On Windows, Codex runs
+  the guard through `cmd /C`, so install refuses a project or helper path holding `"`, `%` or `!`
+  (`unquotable-path`).
+- Install creates the config while it is absent, naming it in `guardrails_config`, with `origin`'s
+  push URLs in `push-remote`'s `allow`, because an empty list would deny every push. Install never
+  changes an existing config. Commit it, or ignore it in Git: while it is untracked, `git clean` and
+  `git stash -u` that reach it are denied. It reports what the config allows as `push_allow`, and
+  `origin` URLs it lacks as `push_allow_unlisted`, for you to add. `push_allow_skipped` says why
+  install read no URLs: an invalid config, which stays as it is, or no Git repository or `origin`.
+  `--dry-run` writes nothing. If the settings file holds the guard but the config can't be created,
+  install fails with `guardrails-config-failed`, and the guard denies every push until an install
+  with `--guardrails` creates it.
+- `hooks uninstall --host <host> --target-dir "{target_dir}" --guardrails` removes only the
+  guard. Without the flag, uninstall removes every nicodeen entry. The config and logs stay.
+- `hooks self-test` runs the installed guard on 7 checks, one probe per rule and one call it must
+  let through, with the commit probe in a scratch repository, compares each answer with
+  nicodeen's own and lists the rules that denied in `rules`. It also fails when,
+  in nicodeen's own answers, an enabled rule that allows nothing denied none of its probes, and
+  lists that rule in `silent`. It proves the entry answers, not that the host loaded it; check
+  `/hooks`. On a failure, `next_action` names the fix: install hooks, fix an invalid config,
+  reinstall, or find why a `silent` rule let its probes through.
+- The guard's command names only the host and the project, so a reinstall or a new run keeps
+  Codex's trust, and config edits need no new review.
+
+### Logs
+
+Each denial appends one JSON line to `guardrails/denials.jsonl`. The line holds the time, host,
+session, tool, folder, rules, and the redacted input cut to 2,000 characters. The file sits in the
+state folder of the run the context hooks read, or else in the project's `.nicodeen/`. The folder
+ignores itself in Git, is never a receipt input, and refuses symbolic links and junctions. When the
+guard can't log, the reason ends `Not logged: <why>.` Self-test probes aren't logged.
+
+### Limits
+
+The guard is best effort. It never gives full protection:
+
+- Codex Code Mode `exec` can run commands without PreToolUse
+  ([openai/codex#23411](https://github.com/openai/codex/issues/23411)), and the guard never sees
+  input sent to a running command with `write_stdin`.
+- Codex sends `apply_patch` to PreToolUse only from 0.123
+  ([openai/codex#16732](https://github.com/openai/codex/issues/16732)). Earlier versions apply
+  patches unchecked.
+- Claude Code can label a successful PreToolUse run as a hook error
+  ([anthropics/claude-code#17088](https://github.com/anthropics/claude-code/issues/17088)). The
+  answer still holds.
+- The guard can't read code that scripts, interpreters (`python -c`, `node -e`) and MCP tools run.
+  For them, it judges only raw text that names the config, a settings file, `hooks uninstall` or
+  `hooks install --guardrails`, so `gh pr create --body` text naming one is denied; use
+  `--body-file`. A `git commit` message counts as text, whether given with `-m` or as a
+  here-document that expands nothing, as in `-m "$(cat <<'EOF' … EOF)"`. The same holds for output
+  piped into a shell, as in `curl … | sh`, and for readers such as `grep` or `git diff` when the
+  call sets a variable other than a locale or terminal one, when Git gets `-c`, `--config-env`,
+  `--git-dir` or `--work-tree`, with `rg --pre`, `bat --pager` or `less +`, and for `[[`, `test`,
+  `printf`, `read` or `unset` given `$(` or a backquote, which bash can run in an array subscript.
+- `source .env && env` prints secrets without a file read the guard sees, and copies made by
+  unread programs carry secrets under new names.
+- The guard reads commands as written. A path the shell builds as it runs, as in
+  `cat $(ls -a | grep env)`, is unknown: `delete-outside-project` and `binary-commit` deny it, but
+  `secret-read` and `guard-tamper` judge only what they can read. `guard-tamper` does deny `hooks`
+  followed by a word only the shell knows, as in `hooks $action`.
+- A recursive read, such as `grep -r key .` or `tar -czf all.tgz .`, passes unless the folder
+  itself is a secret folder such as `~/.ssh`, even when files inside hold secrets.
+- Git configuration the agent changes, such as a remote URL or an alias, and the branch it switches
+  to count from the next call.
+  The install that creates the config trusts `origin` as it stands, so check the `push_allow` it
+  reports.
+- `git merge`, `pull`, `rebase`, `cherry-pick` and `stash apply` or `pop` can bring in the config or
+  hook settings from commits, and `git apply`, `checkout-index`, `read-tree -u` and
+  `sparse-checkout` can change or remove them without naming them. `guard-tamper` checks only the
+  Git commands its table names.
+- The guard runs Git outside any host sandbox, and Git can run programs the repository's
+  configuration names, such as clean filters. Don't rely on the guard in a repository whose
+  `.git/config` an untrusted agent could change.
+- `rsync --delete` to a remote destination isn't checked; the rule guards this machine's files.
+- A missing helper lets calls through, as described above. The guard doesn't protect nicodeen's own
+  files, outside the project; a changed runtime file fails the integrity check, so the guard then
+  denies every call.
+- Each matched call takes about 0.3 seconds.
+- Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies
+  agents that try.
+- On Windows, the guard's command starts with `python`, which cmd and libuv look for in the working
+  folder before `PATH`. The guard denies writes of files such as `python.exe` or `python.bat` in the
+  project or the call's folder, and other commands naming one there unless they only read or look it
+  up, as `where` does, but not files written by a program it can't read.
 
 ## Sources
 
