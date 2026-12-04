@@ -87,7 +87,7 @@ def start_action(planning_dir: Path, section: str, target_dir: Path | None = Non
     if pairing == "unchanged":
         return (f"make {section}'s change, or make its check independent of outside state, then rerun it: its check "
                 "failed on this same source tree, and no --red-waiver excuses that")
-    return (f"implement {section}: capture its check failing first, or record a --red-waiver with a green captured "
+    return (f"implement {section}: capture its check failing first, or record a --red-waiver with a green taken "
             "after the last edit")
 
 

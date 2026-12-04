@@ -27,7 +27,10 @@ WAIVER_HELP = ("--red-waiver KIND REASON, KIND docs (prose files outside test fo
 # split at case changes, digits and punctuation: a word starting with test or ending in tests, as in `tests`,
 # `testdata`, `testsuite`, `unittests` or `MyLib.Tests`, or one of TEST_WORDS; or by a name in TEST_FOLDERS. Stored
 # waivers are rechecked at every status, so the rule errs toward test data: prose there takes a manual waiver.
-TEST_WORDS = {"fixture", "fixtures", "snapshot", "snapshots", "mock", "mocks", "golden", "goldens"}
+# Singular compounds are listed, since any word ending in test would take latest or contest.
+TEST_WORDS = {"fixture", "fixtures", "snapshot", "snapshots", "mock", "mocks", "golden", "goldens", "unittest",
+              "integrationtest", "smoketest", "systemtest", "functest", "functionaltest", "acceptancetest",
+              "regressiontest", "loadtest", "perftest", "stresstest"}
 TEST_FOLDERS = {"spec", "e2e"}
 WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 

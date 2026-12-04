@@ -87,9 +87,10 @@ never excuses `unchanged-since-red`.
   tests read data from, inside the checkout: one named `spec` or `e2e`, or one
   whose name, split at case changes, digits and punctuation, holds a word that
   starts with test or ends in tests, as in `tests/`, `testdata/`, `testsuite/`,
-  `unittests/` or `MyLib.Tests/`, or the word fixture, snapshot, mock or
-  golden, or its plural, as in `__snapshots__/`. Prose there takes an
-  inspection green and a `manual` waiver.
+  `unittests/` or `MyLib.Tests/`, a singular compound such as `unittest/` or
+  `smoketest/`, or the word fixture, snapshot, mock or golden, or its plural,
+  as in `__snapshots__/`. Prose there takes an inspection green and a `manual`
+  waiver.
 - `config`: configuration only, taken on trust.
 - `refactor`: behavior-preserving, with the green's argv captured passing by
   plain `implement-verify --section` before the change (a baseline;

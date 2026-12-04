@@ -299,7 +299,9 @@ def test_docs_waiver_covers_prose_files_only(ws, capsys):
                                         ("testcases/out.txt", False), ("cypress/e2e/out.txt", False),
                                         ("integrationtests/out.txt", False), ("goldens/out.txt", False),
                                         ("docs/topics/testing/overview.txt", False), ("attestations/notes.md", True),
-                                        ("e2e-guide/README.md", True)])
+                                        ("e2e-guide/README.md", True), ("unittest/notes.txt", False),
+                                        ("integrationtest/out.txt", False), ("smoketest/out.txt", False),
+                                        ("docs/latest/guide.md", True)])
 def test_docs_waiver_reads_prose_by_name(ws, capsys, path, prose):
     verdict(ws, 0)
     assert verify(ws, capsys)[0] == 0
