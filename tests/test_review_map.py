@@ -613,6 +613,9 @@ def test_coverage_command_capture(forge, capsys, project):
     code, result = review(forge, capsys, project, "--timeout", "0.5", "--", sys.executable, "-c",
                           "import time; time.sleep(30)")
     assert code == 1 and "timed out after 0.5 seconds" in result["error"], result
+    code, result = review(forge, capsys, project, "--timeout", "1", "--", sys.executable, "-c",
+                          "import time; time.sleep(30)")
+    assert code == 1 and re.search(r"\btimed out after 1 second\b", result["error"]), result
     code, result = review(forge, capsys, project, "--", sys.executable, "-c", "pass")
     assert code == 1 and "wrote no coverage.py JSON, Istanbul JSON or lcov report" in result["error"]
     code, result = review(forge, capsys, project, "--", sys.executable, "-c", "open('stray.py', 'w').write('x = 1')")

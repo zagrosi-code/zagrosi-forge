@@ -202,7 +202,8 @@ def implementation_readiness_analysis(
                 _quality.finding(
                     "high",
                     "too-many-owned-files",
-                    f"{section} owns {metrics['file_count']} files; max readiness threshold is {max_files}.",
+                    f"{section} owns {_output.plural(metrics['file_count'], 'file')}; max readiness threshold is "
+                    f"{max_files}.",
                     path,
                     "Split the section or narrow file ownership before implementation.",
                 )

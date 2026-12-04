@@ -143,27 +143,22 @@ applies_when: a test asserts how a count reads, such as `in 1 file` or `1 requir
 retire_when: output tests compare whole rendered lines by default
 `"in 1 file" in text` also passes on `in 1 files`; compare a whole line from `text.splitlines()`.
 
-## Plan lock ignore file has open gaps
-applies_when: changing storage.file_lock, _ignore_plan_locks, owns_plan_ignore, policy.PLAN_LOCKS, policy.FINDINGS_LOCK_SUFFIX or a plan lock path
-retire_when: real plan commands in a Git repository leave no lock or temp file for `git add -A`, a failed ignore write has a test, and the writer decides ownership through `owns_plan_ignore`
-`test_every_plan_lock_is_listed` sees call sites, not lock paths; only a failed read is tested, on POSIX; atomic-write temp files a killed process leaves are not ignored.
+## A killed command can leave atomic-write temp files in a plan
+applies_when: committing a plan after a nicodeen command was killed mid-write, or changing storage._atomic_write
+retire_when: temp files a killed command leaves in a plan folder stay out of `git add -A` with no rule that could hide a user's file
+They sit beside the state file as `.<name>.<random>`; delete them before committing. A pattern for them could hide a user's file, and writes outside `implementation/` have no ignore file.
 
 ## Refused commands may add only lock machinery to a plan
 applies_when: adding a file that taking a plan lock writes, or changing lock files under `implementation/`
 retire_when: one shared test helper defines lock machinery for every no-mutation check
 `test_team_workflows.files()` skips lock files and the lock ignore file; run tests/test_team_workflows.py in the section that changes locking, not only at Finish.
 
-## Some counts beside zero-valued flags still read in the plural
-applies_when: changing count messages in scoring.py, context.py or proof_inputs.py
-retire_when: `score --max-files 0` says owns 1 file and a zero word budget says 1 word
-They skip `output.plural`; proof_inputs keeps its internal `patches for files` invariant on purpose.
-
-## build-report reads index errors by key
-applies_when: changing the states `sections.check_section_progress` returns, or `build_measurements._sections`
-retire_when: `_sections` falls back to a sentence when an `invalid_index` state carries no errors
-Today the manifest parser always adds an error, so the KeyError cannot happen.
-
 ## Name a mutation survivor by its receipt entry
 applies_when: proving that a test kills a mutation-gate survivor, or applying a survivor by hand
 retire_when: the mutation gate's output lists each survivor's id and mutated line
 The gate's survivor list gives only path, line and description, and one line can hold several mutants with the same description, such as two `or -> and` edits. Take the survivor's `id` and `mutated` line from the receipt's `mutants` and apply exactly that edit.
+
+## A new caller of a lock site that takes a path needs a command in plan_run_locks
+applies_when: adding a call to `review_findings._state_lock` or `scheduling._save_amendment`
+retire_when: test_every_plan_lock_is_listed finds every caller of those sites itself
+Those sites lock the path their caller passes, and the guard in tests/test_mutable_state_safety.py sees only the calls its run makes, so a caller no command in plan_run_locks reaches can rename a plan lock unnoticed, as confirm and review-packet could until they joined the run.

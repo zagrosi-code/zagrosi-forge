@@ -122,6 +122,13 @@ def test_runner_generates_bounded_inputs_from_hints_with_a_fixed_seed(forge):
         runner.canonical(type("Bare", (), {"__repr__": lambda self: f"<Bare at {id(self):#x}>"})())
 
 
+def test_a_probe_cut_off_at_one_second_names_its_limit_in_the_singular(forge, capsys, cleanup):
+    declare(cleanup, {"id": "slow", "argv": [sys.executable, "-c", "import time; time.sleep(30)"], "timeout": 1})
+    code, result = check(forge, capsys, cleanup)
+    assert code == 1 and result["error_code"] == "differential-probe-error", result
+    assert [item["error"] for item in result["errors"]] == ["base: timed out after 1 second"], result
+
+
 def test_plan_text_never_runs_unapproved(forge, capsys, cleanup, tmp_path):
     marker = tmp_path / "ran"
     probe = [sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"]
