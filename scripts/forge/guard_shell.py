@@ -14,8 +14,7 @@ import ntpath
 import os
 import posixpath
 import re
-import shlex
-from collections.abc import Collection, Generator, Iterable, Iterator
+from collections.abc import Callable, Collection, Generator, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from itertools import dropwhile, islice, takewhile
@@ -1186,6 +1185,58 @@ def _piped_read(pipeline: list) -> str | None:
     return None if len(names) > 1 or not all(map(_NAME.fullmatch, names)) else names[0] if names else "REPLY"
 
 
+_ENV_ESCAPES = {"f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", '"': '"', "#": "#", "$": "$", "'": "'",
+                "\\": "\\"}
+
+
+def _env_split(text: str, value: Callable[[str], str | None]) -> list[str | None]:
+    """The words `env -S` splits text into, as GNU and BSD env do: with quotes and backslash escapes, `\\_` parting
+    words, and `#` at a word's start or `\\c` ending the text. `${NAME}` takes the variable's `value`; a word built
+    from one the guard doesn't know is None."""
+    words: list[str] = []
+    unknown: set[int] = set()  # The words an unknown `${NAME}` builds.
+    single = double = False
+    new = True  # The next character starts a word.
+    index = 0
+    while index < len(text):
+        char, after = text[index], text[index + 1:index + 2]
+        index += 1
+        part: str | None = char
+        if char == "'" and not double or char == '"' and not single:
+            single, double, part = single != (char == "'"), double != (char == '"'), ""
+        elif char in " \t\n\v\f\r" and not (single or double):
+            new = True
+            continue
+        elif char == "#" and new:
+            break
+        elif char == "\\" and not (single and after not in ("\\", "'")):
+            index += 1
+            if after in ("_", "c") and not double:
+                if after == "c":
+                    break
+                new = True
+                continue
+            if after not in _ENV_ESCAPES and after != "_":
+                raise GuardError(f"env -S text holds an escape env rejects: \\{after}")
+            part = " " if after == "_" else _ENV_ESCAPES[after]
+        elif char == "$" and not single:
+            if not (found := re.match(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", text[index:])):
+                raise GuardError("env -S text expands more than ${NAME}")
+            index += found.end()
+            part = value(found[1])
+        if new:
+            words.append("")
+            new = False
+        if part is None:
+            unknown.add(len(words) - 1)
+        else:
+            words[-1] += part
+    else:
+        if single or double:
+            raise GuardError("env -S text leaves a quote open")
+    return [None if position in unknown else word for position, word in enumerate(words)]
+
+
 def _program(text: str) -> str:
     """A command word as the program it runs: its basename in lowercase, without `.exe`, zsh's `=` prefix, npx's
     `@version` or Homebrew's g prefix of a GNU tool."""
@@ -1335,21 +1386,31 @@ class ShellReader:
 
     SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"})
 
-    WRAPPERS: ClassVar[dict[str, set[str]]] = {
-        "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "--user", "--group", "--chdir",
-                 "--host", "--prompt", "--role", "--type", "--close-from", "--command-timeout", "--other-user"},
-        "doas": {"-u", "-C"}, "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}, "command": set(),
-        "builtin": set(), "exec": {"-a"}, "nohup": set(), "time": {"-f", "-o", "--format", "--output"},
-        "nice": {"-n", "--adjustment"}, "ionice": {"-c", "-n", "-p", "-t"}, "stdbuf": {"-i", "-o", "-e"},
+    WRAPPERS: ClassVar[dict[str, set[str]]] = {  # Each wrapper's options that take a value.
+        "sudo": {"-a", "-c", "-u", "-g", "-C", "-D", "-h", "-p", "-r", "-R", "-t", "-T", "-U", "--auth-type",
+                 "--login-class", "--user", "--group", "--chdir", "--chroot", "--host", "--prompt", "--role",
+                 "--type", "--close-from", "--command-timeout", "--other-user"},
+        "doas": {"-a", "-u", "-C"}, "command": set(), "builtin": set(), "exec": {"-a"}, "nohup": set(),
+        "env": {"-a", "-u", "-C", "-L", "-P", "-S", "-U", "--argv0", "--unset", "--chdir", "--split-string",
+                "--env0-from"},
+        "time": {"-f", "-o", "--format", "--output"}, "nice": {"-n", "--adjustment"},
+        "ionice": {"-c", "-n", "-p", "-P", "-u", "--class", "--classdata", "--pid", "--pgid", "--uid"},
+        "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
         "timeout": {"-s", "-k", "--signal", "--kill-after"}, "caffeinate": {"-t", "-w"}, "chronic": set(),
-        "unbuffer": set(), "busybox": set(), "setsid": set(), "npx": {"-p", "--package"}, "bunx": set(),
-        "pnpx": set(), "flock": {"-w", "-E", "-c", "--timeout", "--conflict-exit-code", "--command"},
+        "unbuffer": set(), "busybox": set(), "setsid": set(),
+        "npx": {"-c", "-C", "-p", "-w", "--call", "--package", "--prefix", "--workspace"},
+        "bunx": {"-p", "--cwd", "--package"}, "pnpx": {"-C", "--dir", "--package"},
+        "flock": {"-w", "-E", "-c", "--timeout", "--wait", "--conflict-exit-code", "--command"},
+        "watch": {"-n", "-q", "--interval", "--equexit"},
         "xargs": {"-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s", "--arg-file", "--delimiter",
-                  "--eof", "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"},
+                  "--max-args", "--max-procs", "--max-chars", "--process-slot-var"},
     }
 
     OPERAND_WRAPPERS: ClassVar[dict[str, int]] = {"timeout": 1, "flock": 1}  # Operands before the wrapped command: a duration, a lock file.
-    OPTIONAL_VALUES: ClassVar[dict[str, set[str]]] = {"xargs": {"-i", "-e", "-l"}}  # Options a value only joins.
+    # Options a value only joins.
+    OPTIONAL_VALUES: ClassVar[dict[str, set[str]]] = {"xargs": {"-i", "-e", "-l"}, "watch": {"-d"}}
+    FOLDER_WRAPPERS = frozenset({"sudo", "env", "npx", "pnpx"})  # Wrappers an option of which may move the folder.
+    OPEN_WRAPPERS = frozenset({"npx", "pnpx", "bunx"})  # They read npm, pnpm or bun settings, which may take values.
 
     def __init__(self, event: dict[str, Any], target_dir: str | os.PathLike[str], host: str | None = None):
         self.host = host
@@ -2032,7 +2093,7 @@ class ShellReader:
         activate script, which sets only PATH and its own variables."""
         name, texts = shell.program, shell.texts() or []
         if name in ("builtin", "command") and shell.dialect == "posix":
-            for inner in self._wrapped(shell, name):  # They run their command in this shell.
+            for inner in self._wrapped(shell, name, state):  # They run their command in this shell.
                 self.effects(inner, state, chained)
         elif shell.argv and (name is None or name in ("source", ".")
                              or shell.dialect == "pwsh" and name.endswith(".ps1")
@@ -2247,7 +2308,7 @@ class ShellReader:
         name = shell.program
         walked = name not in self.WRAPPERS and name != "find"
         if name in self.WRAPPERS:
-            inner = self._wrapped(shell, name)
+            inner = self._wrapped(shell, name, state)
         elif name == "find":
             inner = self._find_commands(shell)
         elif name in ("eval", "invoke-expression", "iex"):
@@ -2266,7 +2327,7 @@ class ShellReader:
                 yield from self.unwrap(command, depth + 1, state)
 
     def _interpreted(self, shell: Shell) -> tuple[str, str | None]:
-        """The dialect and text of the shell text a shell or watch runs; None when there is none to read."""
+        """The dialect and text of the shell text a shell runs; None when there is none to read."""
         name = shell.program
         if name in self.SHELLS:
             return "posix", self._shell_script(shell)
@@ -2274,11 +2335,6 @@ class ShellReader:
             return "pwsh", self._pwsh_script(shell)
         if name == "cmd":
             return "cmd", self._cmd_script(shell)
-        if name == "watch":
-            texts, index = shell.texts(), 0
-            while texts and index < len(texts) and texts[index].startswith("-"):
-                index += 2 if texts[index] in ("-n", "--interval", "-q", "--equexit") else 1
-            return "posix", " ".join(texts[index:]) if texts and index < len(texts) else None
         return "posix", None
 
     def _evaluated(self, shell: Shell, depth: int, state: _State) -> list[Shell]:
@@ -2328,23 +2384,36 @@ class ShellReader:
             child.obscure()
         return child
 
-    def _wrapped(self, shell: Shell, name: str) -> list[Shell]:
+    def _wrapped(self, shell: Shell, name: str, state: _State) -> list[Shell]:
         """The command after a wrapper's options, with the folder `sudo -D` or `env -C` sets and the variables
-        env and sudo set; after sudo or `env -i`, any variable may differ from the shell's."""
+        env and sudo set; after sudo or `env -i`, any variable may differ from the shell's. The folder is unknown
+        where it may be another: after `sudo -i`, an npm workspace or an option only the shell knows. Where an
+        npx, pnpx or bunx option may take the next word as its value, both readings count, neither surely."""
         options, operands, cwd, index = self.WRAPPERS[name], self.OPERAND_WRAPPERS.get(name, 0), shell.cwd, 1
         optional = self.OPTIONAL_VALUES.get(name, set())
         placeholder, split, environment = None, None, set(shell.environment)
+        escaped = login = False  # sudo -s and -i, and doas -s, hand it to a shell; -i in the user's home.
+        joined = name == "watch"  # It runs its words joined into shell text, unless -x; so does pnpx -c.
+        starts: list[int] = []  # Where the command starts in the readings that take an open option as a flag.
         if name in ("sudo", "doas"):
             environment.add("*")
         while index < len(shell.argv) and split is None:
             text = shell.text(index)
-            if text is None:
+            if text is None:  # An option only the shell knows may move the folder or clear the environment.
+                cwd = None if name in self.FOLDER_WRAPPERS else cwd
+                if name == "env":
+                    environment.add("*")
                 break
             if text == "--":
                 index += 1
                 break
+            if name == "env" and text == "-":  # A lone dash clears the environment, as -i does.
+                environment.add("*")
+                index += 1
+                continue
             if text.startswith("-") and len(text) > 1:
                 index += 1
+                after = index
                 pairs: list[tuple[str, str | None]] = []
                 if text.startswith("--"):
                     option, equals, attached = text.partition("=")
@@ -2357,20 +2426,35 @@ class ShellReader:
                         index += 0 if rest or option in optional else 1
                         break
                     pairs.append((option, None))
+                if (name in self.OPEN_WRAPPERS and index == after and all(value is None for _, value in pairs)
+                        and (word := shell.text(index)) is not None and not word.startswith("-")):
+                    starts.append(index)  # The option may be a flag, or take this word as its value.
+                    index += 1
                 for option, value in pairs:
                     if name in ("sudo", "env") and option in ("-D", "--chdir", "-C"):
                         cwd = self.resolve(value, shell.cwd, follow=True) if value else None
+                    if name == "sudo" and option in ("-R", "--chroot") and (value is None or (root := self.resolve(
+                            value, shell.cwd, follow=True)) is None or self.path.dirname(root) != root):
+                        raise GuardError("sudo --chroot runs the command under another root, which the guard does not "
+                                         "follow")
+                    if option in {"sudo": ("-s", "--shell", "-i", "--login"), "doas": ("-s",)}.get(name, ()):
+                        escaped, login = True, login or option in ("-i", "--login")
+                    if option in {"npx": ("-C", "-w", "--prefix", "--workspace", "--workspaces", "--ws"),
+                                  "pnpx": ("-C", "-w", "--dir", "--workspace-root"), "bunx": ("--cwd",)}.get(name, ()):
+                        cwd = None  # npm, pnpm or bun may run it in that folder, or in a workspace's.
                     if name == "xargs" and option in ("-I", "-J", "-i", "--replace"):
                         placeholder = value or "{}"
-                    if name == "env" and option in ("-S", "--split-string"):
-                        try:  # The string splits into the command and its first arguments.
-                            split = [[Value(word)] for word in shlex.split(value or "")]
-                        except ValueError as exc:
-                            raise GuardError(f"env -S text does not split: {exc}") from exc
-                    if name == "env" and option in ("-u", "--unset", "-i", "--ignore-environment"):
-                        environment.add(value or "*")
-                    if name == "flock" and option in ("-c", "--command"):  # It runs its command with sh -c.
-                        split = [[Value("sh")], [Value("-c")], [Value(value)]] if value is not None else []
+                    if name == "env" and option in ("-S", "--split-string"):  # env reads on, options included.
+                        given = self._given(shell, state, environment)
+                        words = [None] if value is None else [None if word is None else [Value(word)]
+                                                               for word in _env_split(value, given)]
+                        shell, index = replace(shell, argv=[shell.argv[0], *words, *shell.argv[index:]]), 1
+                    if name == "env" and option in ("-u", "--unset", "-i", "--ignore-environment", "--env0-from"):
+                        environment.add(value if option in ("-u", "--unset") and value else "*")
+                    if option in {"flock": ("-c", "--command"), "npx": ("-c", "--call")}.get(name, ()):
+                        split = self._shell_call(value, windows=self.nt and name == "npx")
+                    if option in {"watch": ("-x", "--exec"), "pnpx": ("-c", "--shell-mode")}.get(name, ()):
+                        joined = name == "pnpx"
                     if name == "command" and option in ("-v", "-V"):
                         return []  # It names the command, never runs it.
                 continue
@@ -2383,18 +2467,47 @@ class ShellReader:
                 index += 1
                 continue
             break
-        argv = (split or []) + (shell.argv[index:] if index < len(shell.argv) else [])
-        while name == "env" and argv and (word := argv[0]) and len(word) == 1 and re.fullmatch(
-                r"[A-Za-z_]\w*=.*", word[0].text, re.DOTALL):
-            environment.add(word[0].text.partition("=")[0])
-            argv = argv[1:]
-        if name == "xargs":
-            argv = argv or [[Value("echo")]]
-            fed = [Value("{}", feed=shell.feed or Shell([], [], None, shell.dialect))]
-            argv = [_placed(values, placeholder, fed) for values in argv] if placeholder else [*argv, fed]
-        return [Shell(argv, [], cwd, shell.dialect, shell.feed, environment=frozenset(environment),
-                      prefixed=shell.prefixed | (environment - shell.environment),
-                      pwd=shell.pwd if cwd == shell.cwd else (cwd,) if cwd else ())] if argv else []
+        commands, cwd = [], None if login else cwd
+        readings = [shell.argv[start:] for start in starts] + [(split or []) + shell.argv[index:]]
+        for argv in readings:
+            if escaped:  # The shell expands `$` and joins lines, which sudo leaves unescaped.
+                argv = [None if words is None or any("$" in value.text or "\n" in value.text for value in words)
+                        else words for words in argv] or [[Value("sh")]]
+            while name == "env" and argv and (word := argv[0]) and len(word) == 1 and re.fullmatch(
+                    r"[A-Za-z_]\w*=.*", word[0].text, re.DOTALL):
+                environment.add(word[0].text.partition("=")[0])
+                argv = argv[1:]
+            if name == "xargs":
+                argv = argv or [[Value("echo")]]
+                fed = [Value("{}", feed=shell.feed or Shell([], [], None, shell.dialect))]
+                argv = [_placed(values, placeholder, fed) for values in argv] if placeholder else [*argv, fed]
+            if joined and argv:
+                texts = Shell(argv, [], None, shell.dialect).texts(0)
+                argv = self._shell_call(None if texts is None else " ".join(texts), windows=self.nt and name == "pnpx")
+            if argv:
+                commands.append(Shell(argv, [], cwd, shell.dialect, shell.feed, shell.stdin,
+                                      environment=frozenset(environment),
+                                      prefixed=shell.prefixed | (environment - shell.environment),
+                                      pwd=shell.pwd if cwd == shell.cwd else (cwd,) if cwd else (),
+                                      sure=len(readings) == 1))
+        return commands
+
+    def _given(self, shell: Shell, state: _State, environment: set[str]) -> Callable[[str], str | None]:
+        """A variable's one value in the environment env gets, before the options it has read so far, which BSD
+        env applies at once, unset or clear it; None when it may be another."""
+        child, touched = self._child(shell, state, "posix"), environment - shell.environment
+
+        def value(name: str) -> str | None:
+            found = None if "*" in touched or name in touched else self._variable(name, child, "posix")
+            return found[0] if found and len(found) == 1 else None
+        return value
+
+    @staticmethod
+    def _shell_call(text: str | None, *, windows: bool = False) -> list[list[Value] | None]:
+        """The words that run shell text: sh's, or on Windows cmd's, which npm and pnpm use there."""
+        script = None if text is None else [Value(text)]
+        return [[Value("cmd")], [Value("/d")], [Value("/s")], [Value("/c")], script] if windows else [
+            [Value("sh")], [Value("-c")], script]
 
     def _positional(self, shell: Shell) -> dict[str, list[str]]:
         """The parameters `sh -c SCRIPT NAME ARG…` sets to each file a lister finds: `$0` for NAME, `$1` on for
@@ -2476,17 +2589,20 @@ class ShellReader:
         return None
 
     def _find_commands(self, shell: Shell) -> list[Shell]:
-        """The commands `find -exec`, `-execdir`, `-ok` and `-okdir` run, with `{}` standing for what it finds."""
+        """The commands `find -exec`, `-execdir`, `-ok` and `-okdir` run, with `{}` standing for what it finds.
+        `-execdir` and `-okdir` run theirs in the folder of each file found, which stays unknown."""
         commands, index = [], 1
         while index < len(shell.argv):
-            if shell.text(index) in ("-exec", "-execdir", "-ok", "-okdir"):
+            if (action := shell.text(index)) in ("-exec", "-execdir", "-ok", "-okdir"):
                 end = index + 1
                 while end < len(shell.argv) and shell.text(end) not in (";", "+"):
                     end += 1
                 argv = [_placed(shell.argv[position], "{}", [Value("{}", feed=shell)])
                         for position in range(index + 1, end)]
+                near = action in ("-execdir", "-okdir")
                 if argv:
-                    commands.append(Shell(argv, [], shell.cwd, shell.dialect, shell, pwd=shell.pwd))
+                    commands.append(Shell(argv, [], None if near else shell.cwd, shell.dialect, shell, shell.stdin,
+                                          pwd=() if near else shell.pwd))
                 index = end
             index += 1
         return commands

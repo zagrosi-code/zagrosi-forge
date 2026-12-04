@@ -183,6 +183,20 @@ def test_shell_lexer_finds_nested_and_wrapped_commands(forge, root, command, pro
     assert program in programs(forge, root, command), command
 
 
+def test_shell_lexer_splits_env_strings_as_env_does(forge, root, monkeypatch):
+    """GNU and BSD env -S: quotes, escapes, `\\_` between words, `#` and `\\c` ending the text, `${NAME}` from the
+    environment env gets, and options read on in the words."""
+    monkeypatch.setenv("X", "valx")
+    *_, inner = shells(forge, root, r"""env -S "printf a\${X}b \"q\${X}\" 's\${X}' \\_x y\\_z #c d" tail""")
+    assert inner.texts() == ["avalxb", "qvalx", "s${X}", "x", "y", "z", "tail"]
+    *_, inner = shells(forge, root, r"""env -S "printf \"a\\_b\" a\\tb '' a#b \\c c" tail""")
+    assert inner.texts() == ["a b", "a\tb", "", "a#b", "tail"]
+    *_, inner = shells(forge, root, "env -S '-C .. -u X printf ${X}z' tail")  # It splits before it unsets.
+    assert inner.cwd == os.path.realpath(root.parent) and inner.texts() == ["valxz", "tail"]
+    *_, inner = shells(forge, root, "env -u X -S 'printf ${X}z ${NOPE_X}' tail")
+    assert inner.argv[1:3] == [None, None] and inner.texts(3) == ["tail"]
+
+
 def test_shell_lexer_skips_keywords_and_reads_redirections_in_text_it_cannot_parse(forge, root):
     *_, rm = shells(forge, root, "echo ((\nif true; then rm -rf x >log; fi")
     assert rm.program == "rm" and [(operator, [value.text for value in values]) for operator, values in rm.redirects] \
@@ -664,6 +678,73 @@ def test_delete_rule_reads_flags_wrappers_and_folders_as_the_shell_does(guard, t
 ])
 def test_delete_rule_passes_project_deletes_read_as_the_shell_does(guard, tree, command):
     assert guard.decide(bash(command, tree), tree, host="claude") is None, command
+
+
+@pytest.mark.parametrize("command, why", [
+    ("env -S 'rm -rf ${UP}'", "a parent of the project root"),
+    ("env -S 'sh -c \"rm -rf ${UP}\"'", "a parent of the project root"),
+    ("env -S '-S \"rm -rf ${UP}\"'", "a parent of the project root"),
+    ("env -S 'rm -rf ${HOME}'", "the home folder"),
+    ("env -S '-C .. rm -rf repo'", "the project root"),
+    ("env -S 'rm -rf ${NOPE_X}'", "a path the guard cannot resolve"),
+    ("env -u UP -S 'rm -rf ${UP}'", "a path the guard cannot resolve"),
+    ("env $OPTS rm -rf build", "a path the guard cannot resolve"),
+    ("env - rm -rf ~", "the home folder"),
+    ("env -P /bin rm -rf ~", "the home folder"),
+    ("env -a x rm -rf ~", "the home folder"),
+    ("env --env0-from /dev/null rm -rf ~", "the home folder"),
+    ("sudo -c x rm -rf ~", "the home folder"),
+    ("sudo --auth-type x rm -rf ~", "the home folder"),
+    ("sudo -s rm -rf '$HOME'", "a path the guard cannot resolve"),
+    ("sudo -i rm -rf build", "a path the guard cannot resolve"),
+    ("echo 'rm -rf build' | sudo -i", "a path the guard cannot resolve"),
+    ("sudo sh <<'EOF'\nrm -rf ~\nEOF", "a path the guard cannot resolve"),
+    ("doas -a x rm -rf ~", "the home folder"),
+    ("echo 'rm -rf ~' | doas -s", "a path the guard cannot resolve"),
+    ("ionice -t rm -rf ~", "the home folder"),
+    ("stdbuf --output 0 rm -rf ~", "the home folder"),
+    ("flock --wait 5 /tmp/lock rm -rf ~", "the home folder"),
+    ("ls | xargs --eof rm -rf ~", "the home folder"),
+    ("npx -c 'rm -rf ..'", "a parent of the project root"),
+    ("npx --registry https://example.test rm -rf ~", "the home folder"),
+    ("npx -w app rm -rf build", "a path the guard cannot resolve"),
+    ("bunx -p x rm -rf ~", "the home folder"),
+    ("bunx --cwd sub rm -rf build", "a path the guard cannot resolve"),
+    ("pnpx -c 'rm -rf ..'", "a parent of the project root"),
+    ("pnpx --dir sub rm -rf build", "a path the guard cannot resolve"),
+    ("watch -tn 5 rm -rf ..", "a parent of the project root"),
+    ("watch -x sh -c 'rm -rf ~'", "the home folder"),
+    ("find ../outside -execdir rm -rf victim \\;", "a path the guard cannot resolve"),
+    ("find . -okdir sh -c 'rm -rf victim' \\;", "a path the guard cannot resolve"),
+])
+def test_delete_rule_reads_wrapper_options_as_the_wrapper_does(guard, tree, monkeypatch, command, why):
+    """env -S splits its text as env does, expanding `${NAME}` and reading options in it; each wrapper's options
+    take the values it gives them; sudo -s and -i hand the command to a shell; and the folder of an -execdir file,
+    `sudo -i`'s home or an npm workspace is unknown."""
+    monkeypatch.setenv("UP", "..")
+    assert why in denied(guard, tree, bash(command, tree)), command
+
+
+@pytest.mark.parametrize("command", [
+    "env -S 'rm -rf build # ..'", "env -S 'rm -rf build \\c ..'", "env -S 'rm\\_-rf\\_build'",
+    "env -S 'FOO=1 rm -rf build'", "env -S 'rm -rf ${UP}x'", "sudo -s rm -rf build", "npx --yes rimraf dist",
+    "watch -n 5 rm -rf build", "find . -name '*.pyc' -execdir rm -f {} +",
+    "find . -type d -name __pycache__ -execdir rm -rf {} +",
+])
+def test_delete_rule_passes_wrapped_project_deletes(guard, tree, monkeypatch, command):
+    monkeypatch.setenv("UP", "..")
+    assert guard.decide(bash(command, tree), tree, host="claude") is None, command
+
+
+@pytest.mark.parametrize("command, error", [
+    ("sudo -R /opt rm -rf build", "sudo --chroot runs the command under another root"),
+    ("env -S 'rm -rf $UP'", "env -S text expands more than ${NAME}"),
+    ("env -S 'rm -rf \"build'", "env -S text leaves a quote open"),
+    ("env -S 'rm -rf \\q'", "env -S text holds an escape env rejects"),
+])
+def test_guard_denies_wrapper_text_it_cannot_follow(guard, tree, command, error):
+    text = denied(guard, tree, bash(command, tree), host="claude")
+    assert rules_of(text) == ["guard-error"] and error in text, command
 
 
 @pytest.mark.parametrize("command", [

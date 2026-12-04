@@ -215,7 +215,9 @@ The guard is best effort. It never gives full protection:
   ([anthropics/claude-code#17088](https://github.com/anthropics/claude-code/issues/17088)). The
   answer still holds.
 - The guard can't read code that scripts, interpreters (`python -c`, `node -e`) and MCP tools run.
-  For them, it judges only raw text that names the config, a settings file, `hooks uninstall` or
+  Of programs that run another command, it reads only wrappers such as `sudo`, `env`, `xargs`,
+  `find -exec` and `npx`, so `su -c`, `chroot` or `docker run` hides its command. For all of these,
+  it judges only raw text that names the config, a settings file, `hooks uninstall` or
   `hooks install --guardrails`, so `gh pr create --body` text naming one is denied; use
   `--body-file`. A `git commit` message counts as text, whether given with `-m` or as a
   here-document that expands nothing, as in `-m "$(cat <<'EOF' … EOF)"`. The same holds for output
@@ -238,10 +240,11 @@ The guard is best effort. It never gives full protection:
   `$(git rev-parse --show-toplevel)` counts as the project root when Git reports it from the
   command's folder; from a nested repository or submodule it stays unknown.
 - A folder or variable that a skipped branch, a failed `cd`, a loop pass, a function call or a
-  PowerShell block may leave different is unknown, not either value. The guard then denies deletes
-  that depend on it, reads of relative paths, which on Windows include paths naming no drive, such
-  as `/etc/hosts`, and writes of names that could be the config, a settings file or, on Windows,
-  the guard's interpreter.
+  PowerShell block may leave different is unknown, not either value, and so is the folder
+  `find -execdir`, `sudo -i` or an npm or pnpm workspace runs a command in. The guard then
+  denies deletes that depend on it, reads of relative paths, which on Windows include paths naming
+  no drive, such as `/etc/hosts`, and writes of names that could be the config, a settings file or,
+  on Windows, the guard's interpreter.
 - `cd` folds `..` against the name the shell gives its folder, which differs from the folder's path
   past a link, and the guard follows that name through `pushd`, `$PWD`, `~+`, `$(pwd)` and new
   shells. A POSIX shell may take the physical path instead, as after `set -P` or zsh's
@@ -264,7 +267,7 @@ The guard is best effort. It never gives full protection:
   functions make the guard deny the call: they change what later commands run in ways it doesn't
   follow.
 - The guard doesn't read shell startup files, so a `cd` that a profile function or a tool such as
-  zoxide wraps, zsh's `AUTO_PUSHD` or `cdable_vars`, and a `CDPATH` set only there can change
+  zoxide wraps, zsh's `AUTO_CD`, `AUTO_PUSHD` or `cdable_vars`, and a `CDPATH` set only there can change
   folders without it knowing. It judges paths as they stand when the call starts, so a link or
   folder that changes before a command runs can send it elsewhere.
 - `binary-commit` reads the index and work tree when the call starts, so it misses files an earlier
