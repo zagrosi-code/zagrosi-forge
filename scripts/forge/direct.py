@@ -517,7 +517,8 @@ def _convert(planning_dir: Path, record: dict[str, Any]) -> int:
             for path in created:
                 path.unlink(missing_ok=True)
         raise
-    state_first.append_note(planning_dir, "plan", "convert", f"Converted from Direct ({output.plural(len(files), 'changed file')}). "
+    state_first.append_note(planning_dir, "plan", "convert",
+                            f"Converted from Direct ({output.plural(len(files), 'changed file')}). "
                             f"{SECTION if files else 'No section'} keeps the work done; the Direct record is in "
                             f"{ARCHIVE}. Replace TODO in {state_first.PLAN}, then rerun plan-setup --state-first."
                             + (f" {warning}" if warning else ""))

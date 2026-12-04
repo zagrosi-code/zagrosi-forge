@@ -267,7 +267,7 @@ def test_review_map_line_counts_one_changed_line(forge):
 def test_packet_head_counts_one_unproven_line(forge):
     integration = {"kind": "attestation", "outcome": "passed"}
     data = {"planning": "plan", "target": Path("."), "current": {}, "integrity": None, "findings": [],
-            "files": {}, "exhibits": [], "map_state": "current",
+            "unchecked": [], "files": {}, "exhibits": [], "map_state": "current",
             "collected": {"plan": {"sections": [], "requirements": []}, "sections": {}, "finish_review": None,
                           "integration": integration},
             "map": {"summary": {"score": 50, "proven": 1, "weak": 0, "unproven": 1, "measured": 2},

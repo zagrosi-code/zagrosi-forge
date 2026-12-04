@@ -138,7 +138,7 @@ TEST_MANIFEST = {
     "test_retry_trial.py": "7dc38231f6157837bf5c4f6c428bb974c84971415cd55d2de751077559194a74",
     "test_review_findings.py": "0ed728e267aee456688d0c28f2ca5ffd2558d16ba6c4cdc07a67174948e08a5b",
     "test_review_map.py": "3ad73ca47ab9b0dd11aa43dbfbd3862912f6569b8c91959761d4e4f7ca9b23ba",
-    "test_review_packet.py": "35b7b99a0da57e45db8e55b42bc9810b777731206501fdae1555b1a4cf37ecf1",
+    "test_review_packet.py": "023c2e6fc2cf10f7bee22691b07b2db7be678095a3559e380f0ad29146e2901d",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
     "test_runtime_binding.py": "833ff518ccb72a12c6d18dd9b2f9c22f192e95a9110f741edc1f03b33f9b558f",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",

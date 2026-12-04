@@ -375,7 +375,8 @@ def final_error(planning_dir: Path, status: dict[str, Any], current: dict[str, s
 
 
 def _named_changes(planning_dir: Path, tree: str | None, current: dict[str, str]) -> str:
-    """": a.py, b.py" while the saved tree is still the one the final suite ran on; empty once status moved on."""
+    """The changed files as `: a.py, b.py` while the saved tree is still the one the final suite ran on; empty once
+    the status has moved on."""
     saved = _snapshot(planning_dir)
     if saved is None or mutable_inputs.digest(saved) != tree:
         return ""
