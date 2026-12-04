@@ -129,7 +129,7 @@ def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = No
         if (green is None or not _passes(green) or (tree := _digest(green)) is None
                 or _moment(green.get("started_at")) is None):
             return None
-        pairing, same = _pairing(planning_dir, section, green, tree)[2:]
+        pairing, same = _pairing(planning_dir, section, green, tree, {})[2:]
         # Rerunning a green with no red run to pair records nothing, so the costly freshness check waits for a pair.
         if not pairing:
             return None
@@ -170,17 +170,23 @@ def _tree(planning_dir: Path, target_dir: Path, section: str, green: dict) -> st
         raise ValueError(f"Cannot read the source tree the green ran on: {exc}") from exc
 
 
-def _pairing(planning_dir: Path, section: str, green: dict, tree: str) -> tuple[list[dict], ...]:
-    """The section's receipts up to its green, their red runs, the reds of the green's check (any captured red, for a
-    manual green) and those of them that failed on the green's own tree. A manual receipt is timed in whole seconds,
-    and a run ending in that second comes before it, as `precedes` reads records; a manual result typed at recording
-    has no time yet, so every receipt comes before it."""
+def _pairing(planning_dir: Path, section: str, green: dict, tree: str, record: dict) -> tuple[list[dict], ...]:
+    """The section's receipts up to its green, as `stored_problem` orders them, their red runs, the reds of the green's
+    check (any captured red, for a manual green) and those of them that failed on the green's own tree."""
     captured = green.get("source") == "captured"
-    start = _moment(green.get("started_at") if captured else green.get("completed_at"))
+    start = _green_start(green, record)
     receipts = [data for data in _receipts(planning_dir, section) if start is None or _ends_by(data, start, captured)]
     reds = [data for data in receipts if red_problem(data) is None]
     pairing = [red for red in reds if not captured or red["command"] == green["command"]]
     return receipts, reds, pairing, [red for red in pairing if _digest(red) == tree]
+
+
+def _green_start(green: dict, record: dict) -> datetime | None:
+    """When a green ran, for the red runs that must end by then: a captured run's start, else the time its manual
+    result was saved, or its record's for a result typed at recording; manual times keep whole seconds."""
+    if green.get("source") == "captured":
+        return _moment(green.get("started_at"))
+    return _moment(green.get("completed_at") or record.get("completed_at"))
 
 
 def _ends_by(data: dict, start: datetime, exact: bool) -> bool:
@@ -193,7 +199,7 @@ def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiv
     """The record field that shows red before green: {"red_run": ...} or {"red_waiver": ...}."""
     green = record["verification_result"]
     tree = _tree(planning_dir, target_dir, section, green)
-    receipts, reds, pairing, same = _pairing(planning_dir, section, green, tree)
+    receipts, reds, pairing, same = _pairing(planning_dir, section, green, tree, record)
     if same:
         rerun = _verify_command(planning_dir, target_dir, section, same[-1])
         raise RedRunError("unchanged-since-red", (
@@ -319,7 +325,7 @@ def stored_problem(record: dict) -> str | None:
         return "its red run is not the check its green reruns"
     if red["source_digest"] == _digest(green):
         return "its red run failed on the green's own source tree"
-    start = _moment(green.get("started_at")) if captured else _moment(green.get("completed_at") or record.get("completed_at"))
+    start = _green_start(green, record)
     if start is None or not precedes(finished, start, captured):
         return "its red run does not precede its green"
     return None

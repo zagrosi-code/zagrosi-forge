@@ -281,15 +281,21 @@ def retime(path, **times):
     path.write_text(json.dumps({**json.loads(path.read_text()), **{key: time.isoformat() for key, time in times.items()}}))
 
 
+# How far back a capture moves the inspection, and the runs before it, so a failure captured after the inspection
+# also ends before the recording.
+EARLIER = {"inspection": (5, ("completed_at",)), "captured": (10, ("started_at", "finished_at"))}
+
+
 def later_failure(ws, capsys, tree):
-    """Capture the check failing after the inspection, on another tree or the inspected one, two seconds on."""
+    """Capture the check failing after the inspection, on another tree or the inspected one, then restore that tree."""
     if tree == "another":
         (ws[2] / "notes.txt").write_text("edited\n")
     assert verify(ws, capsys)[1]["outcome"] == "failed"
-    failure = json.loads(current_receipt(ws).read_text())
-    retime(current_receipt(ws), **{key: datetime.fromisoformat(failure[key]) + timedelta(seconds=2)
-                                   for key in ("started_at", "finished_at")})
     (ws[2] / "notes.txt").write_text("inspected\n")
+    for path in (ws[1] / "implementation/verification/history" / SECTION).glob("*.json"):
+        data = json.loads(path.read_text())
+        seconds, keys = EARLIER[data["source"]]
+        retime(path, **{key: datetime.fromisoformat(data[key]) - timedelta(seconds=seconds) for key in keys})
 
 
 @pytest.mark.parametrize("tree", ["another", "inspected"])
@@ -299,13 +305,12 @@ def test_an_archived_inspection_pairs_with_the_red_before_it(ws, capsys, tmp_pat
     outside.write_text("1")
     (ws[2] / "check.py").write_text(f"import pathlib, sys\nsys.exit(int(pathlib.Path({str(outside)!r}).read_text()))\n")
     assert verify(ws, capsys)[1]["outcome"] == "failed"
-    red = json.loads(current_receipt(ws).read_text())
     (ws[2] / "notes.txt").write_text("inspected\n")
     inspect(ws, capsys)
     later_failure(ws, capsys, tree)
     code, result = record(ws, capsys, receipt=archived(ws, "inspection"))
     assert code == 0, result
-    assert result["record"]["red_run"]["finished_at"] == red["finished_at"]
+    assert result["record"]["red_run"]["finished_at"] == json.loads(archived(ws, "captured").read_text())["finished_at"]
 
 
 def test_a_red_ending_in_the_second_an_inspection_records_precedes_it(ws, capsys):
@@ -328,6 +333,21 @@ def test_an_inspection_with_only_a_later_failure_has_no_red_run(ws, capsys):
     verdict(ws, 0)
     code, result = record(ws, capsys, receipt=archived(ws, "inspection"))
     assert code == 1 and result["error_code"] == "missing-red-run", result
+
+
+def test_a_typed_manual_green_pairs_with_the_red_before_its_record(ws, capsys):
+    """A red timed after the recording, as a clock stepping back leaves it, never stands as the record's red run."""
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    red = json.loads(current_receipt(ws).read_text())
+    (ws[2] / "notes.txt").write_text("edited\n")
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    failure = json.loads(current_receipt(ws).read_text())
+    retime(current_receipt(ws), **{key: datetime.fromisoformat(failure[key]) + timedelta(seconds=60)
+                                   for key in ("started_at", "finished_at")})
+    verdict(ws, 0)
+    code, result = record(ws, capsys, receipt=False)
+    assert code == 0, result
+    assert result["record"]["red_run"]["finished_at"] == red["finished_at"]
 
 
 def test_a_check_passing_on_its_red_tree_is_refused_even_with_a_waiver(ws, capsys, tmp_path, monkeypatch):

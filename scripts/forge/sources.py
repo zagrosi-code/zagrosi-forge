@@ -126,7 +126,7 @@ TEST_MANIFEST = {
     "test_provider_recovery.py": "337f949247894e4d2c32edd1fc1377a35a5f71429dcf7cdb66569f5cc693b60f",
     "test_providers.py": "937617e1400a89957435aafe669ee1a2b39107c7abad012182df4e847b344306",
     "test_quality_gates.py": "4b6bdb5dc9b982bc30a73c6e3354ae62b5e623bb196e4eff7b7513b97510a147",
-    "test_red_runs.py": "7d80005e0422638f9d7a6afd20a1f056c2c2bb57b2a534c513f080891dea6354",
+    "test_red_runs.py": "6f506daeff62d8e2a54efe0c2cfe0fece22d9996f0c5de63f8153be39a254937",
     "test_release.py": "544ce255694af8ce624bd2ba96ab9f9cacd2507d09393047a890dcb457228935",
     "test_release_bump.py": "a00ef4639d1998c715fd8f40d80cb36b70e8c2131226506881bc1549bb93e7ac",
     "test_release_example.py": "2e0b6c76b99e7e15e77ad7f967503c3a9c827c7f2bcb08f71a6d5c4455d964df",
