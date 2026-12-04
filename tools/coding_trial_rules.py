@@ -13,70 +13,74 @@ nothing to the agent, and output sent to standard error, or to a file such as /d
 reaches it unless that went elsewhere. zsh sends output that several redirections of one descriptor, or a redirection
 and a pipe, name to each place, and `|&` sends standard error where standard output goes after the stage's own
 redirections; where bash and zsh disagree, the content is unknown. A program the audit does not know, given a read's
-output through a pipe, may show it or not, and so may a read that names a file or whose own redirection gives it another
-input, while a descriptor beyond the standard three may copy the agent's output: each leaves the content unknown, and
-`tee` shows it through /dev/stderr. Writes are editing tools, redirects, with or without a command, `tee`, `sed -i`,
-`rm`, `touch`, `cp` and `mv`; `<>` may create its file, and a command may write into it through the descriptor it opens,
-so it is a possible write, never a seen one. A failed editing tool wrote nothing and a failed read tool read nothing. A
-redirection without a command may show its input, as zsh runs `cat`, or a pager for a lone input, where bash only opens
-the file. `exec` with a command runs that command. A Bash call's status shows only what ran and succeeded: with status
-zero, its last pipeline unless `||` joined it, and each before it that `&&` joined, unless `exit` or `exec` may have
-ended the call first. The CLI logs a grep without matches, a diff that found differences and a find that could not read
-a folder as no error but notes the nonzero status, which counts as nonzero here; the log seldom holds that note for a
-subagent's call, where such a status reads as zero. An `exit` with a nonzero status, or with none right after `||`,
-never ran in a shell or subshell that ended with status zero. Some shells ignore `set -e` inside the CLI's wrapper, so
-it never shows that a command succeeded. It may be on after `set -e`, `set -o errexit`, another spelling of that option
-zsh reads, `setopt` or `shopt -o`, and only `set +e` or `set +o errexit` surely turns it off. A pipeline succeeded
-surely only when each stage did, since `set -o pipefail` may be on. A call without a logged result, and a Bash call sent
-to the background or moved there by the CLI, shows nothing: its reads are unconfirmed and its writes possible. A shell
-write the status does not show succeeded may have failed, so it makes the step opaque, and the first edit is the first
-write under `src/` or `tests/` the log shows happened. A command after `&&` or `||` behind one whose status the audit
-cannot tell, in an `if` or a loop, in a list sent to the background with `&`, after `exit` or `exec`, after a command
-that may have failed under `set -e` in a call or subshell that did not surely end with status zero, whose redirection
-may have failed, to or from a file other than /dev/null or copying a descriptor beyond the standard three, or with a
-glob where the call's result notes that a glob matched no file, which zsh then skips, where the CLI cut that result, or
-where the shell's standard error then went where the agent may not see the note, or after `set -f` or another command
+output through a pipe, may show it or not, on its standard output or its standard error, and so may a compound command,
+awk or sed whose own program names a descriptor file, and a read that names a file or whose own redirection gives it
+another input, while a descriptor beyond the standard three may copy the agent's output: each leaves the content
+unknown, and `tee` shows it through /dev/stderr where it reads the pipe. Writes are editing tools, redirects, with or
+without a command, `tee`, `sed -i`, `rm`, `touch`, `cp` and `mv`; `<>` may create its file, and a command may write into
+it through the descriptor it opens, so it is a possible write, never a seen one. A failed editing tool wrote nothing and
+a failed read tool read nothing. A redirection without a command may show its input, as zsh runs `cat`, or a pager for a
+lone input, where bash only opens the file. `exec` with a command runs that command. A Bash call's status shows only
+what ran and succeeded: with status zero, its last pipeline unless `||` joined it, and each before it that `&&` joined,
+unless `exit` or `exec` may have ended the call first. The CLI logs a grep without matches, a diff that found
+differences and a find that could not read a folder as no error but notes the nonzero status, which counts as nonzero
+here; the log seldom holds that note for a subagent's call, where such a status reads as zero. An `exit` with a nonzero
+status, or with none right after `||`, never ran in a shell or subshell that ended with status zero. Some shells ignore
+`set -e` inside the CLI's wrapper, so it never shows that a command succeeded. It may be on after `set -e`,
+`set -o errexit`, another spelling of that option zsh reads, `setopt` or `shopt -o`, and only `set +e` or
+`set +o errexit` surely turns it off. A pipeline succeeded surely only when each stage did, since `set -o pipefail` may
+be on. A call without a logged result, and a Bash call sent to the background or moved there by the CLI, shows nothing:
+its reads are unconfirmed and its writes possible. A shell write the status does not show succeeded may have failed, so
+it makes the step opaque, and the first edit is the first write under `src/` or `tests/` the log shows happened. A
+command after `&&` or `||` behind one whose status the audit cannot tell, in an `if` or a loop, in a list sent to the
+background with `&`, after `exit` or `exec`, after a command that may have failed under `set -e` in a call or subshell
+that did not surely end with status zero, whose redirection may have failed, to or from a file other than /dev/null or
+copying a descriptor beyond the standard three, or with a glob where the call's result notes that a glob matched no file
+or that no `]` closed one, which zsh then skips, where the CLI cut that result, or where the shell's standard error then
+went where the agent may not see the note, or see it only in part through a pipe, or after `set -f` or another command
 that may leave globs as written, which fails a read, may not have run, so a read there is one the audit cannot confirm.
-bash 3.2 refuses a whole call that holds `|&` or `&>>`, which zsh runs, so only status zero shows that any of it ran.
-Words are read as the shell reads them, after quoting, brace expansion and `*`, `?` and `[...]` globs, which match no
-leading `.` of a name; bash reads `**` and `***` as `*`, and zsh's `**/` and `***/` cross folders, so a file only one of
-them matches may have been read. A number that touches a redirection names a descriptor, as in `2>file`; zsh reads only
-one digit so, and `10>file` there is the word 10 and `>file`, so where that command's output goes, and whether it ran,
-is unknown. Quoted text may span lines, and command, arithmetic and process substitution and an array's values stand for
-values the log does not hold. The CLI keeps the folder a Bash call's shell ends in for the next call only when the call
-ended with status zero and no `exit` or `exec` ended the shell first, and unless it notes that it reset the folder or
-ran the command in the background; otherwise the next call starts where this one did. A `cd` in a subshell or in a list
-sent to the background ends with it. Of a pipeline's several stages, bash runs each in a subshell and zsh the last in
-the shell itself, and the log does not say which shell ran the call, so a `cd`, `exit`, `exec` or `set` in the last
-stage may change the shell. The log does not say whether a subagent's shell is the main one, so a folder counts only
-where both readings agree. After a `cd` the log does not resolve, one that leaves the workspace or enters a folder the
-workspace does not hold, one the call may have skipped, one with two operands, which zsh and bash 3.2 read differently,
-zsh's `chdir` that the status does not show ran, `pushd`, `popd`, `eval`, `source` or `.`, or a script the audit cannot
-follow to its end that holds a word that may move the shell, the folder is unknown until a `cd` to a known workspace
-folder. Steps the audit cannot follow are listed as opaque, since each may hide a read or a write: loops, `xargs`,
-`eval`, `patch`, `find -exec`, Git commands that may rewrite files, command and process substitution, interpreter
-scripts given inline or on standard input, `pushd`, `popd`, `source`, `.` and `trap`, files named through a variable,
-brace expansions too large to follow, commands run in an unknown folder, lines that do not parse and syntax the audit
-does not follow, such as `case` or a function. The audit follows nothing of a call after `eval`, `source`, `.` or
-`trap`, which run code it does not follow, now or on a later signal, that may move or end the shell or change the status
-it ends with, so the folder after it is unknown. Wrappers such as `env`, `timeout` and `uv run`, and zsh's `noglob` and
-`nocorrect`, which bash does not find, are looked through; each runs a program apart from the shell, so a command of the
-shell's own behind one, such as `cd` or `set`, changes nothing there and may not run at all. bash's `command` runs a
-command of the shell's own in the shell and zsh's runs a program, and `builtin` runs only the shell's own commands, so a
-command behind either may not run or change the shell; `command -v` runs nothing. A step the audit cannot follow may
-have opened any rule file it names, within quotes and substitutions too, by a path, a glob or a folder holding it: an
-absolute name where it lands in the workspace, any other, such as one after a variable, wherever it fits there. A name
-too vague to place, such as `.`, `*` or the workspace folder, counts for none, though the step may have read them all. A
-rule file's `first_read_step` counts only reads that showed its content, never search output; its `opened` is None when
-only steps the audit cannot confirm may have opened it, as `unsure_open_steps` lists, and `unsure_read_steps` lists the
-other steps that may have shown its content, which a step whose result the log does not hold never did. A step comes
-before another only when the log holds its result before the first event of the model response holding the other: a
-response was written before the results of its own calls came back, and agents that run at the same time interleave in
-the log. An opaque step logged before the first seen edit may be an earlier edit, so a read counts only when it comes
-before that edit and each such step. When no read does, a read the audit cannot confirm or an opaque step that comes
-before one of them may be the read the audit missed. Either leaves the answer unknown. Rule files governing a changed
-path that no step opened or may have opened are listed as unread. Steps that name `..` or the matrix beyond the
-workspace are listed as outside references.
+bash 3.2 refuses a whole call that holds `|&`, `&>>` or one of zsh's own operators, such as `>>&`, `&|` or `&!` ending a
+line, which zsh runs, so only status zero shows that any of it ran, as zsh reads it. Words are read as the shell reads
+them, after quoting, brace expansion and `*`, `?` and `[...]` globs, which match no leading `.` of a name, and zsh reads
+a word that holds `[` as a pattern, unless it is `[` alone; bash reads `**` and `***` as `*`, and zsh's `**/` and `***/`
+cross folders, so a file only one of them matches may have been read. A number that touches a redirection names a
+descriptor, as in `2>file`; zsh reads only one digit so, and `10>file` there is the word 10 and `>file`, so where that
+command's output goes, and whether it ran, is unknown. Quoted text may span lines, and command, arithmetic and process
+substitution and an array's values stand for values the log does not hold. The CLI keeps the folder a Bash call's shell
+ends in for the next call only when the call ended with status zero and no `exit` or `exec` ended the shell first, and
+unless it notes that it reset the folder or ran the command in the background; otherwise the next call starts where this
+one did. A `cd` in a subshell or in a list sent to the background ends with it. Of a pipeline's several stages, bash
+runs each in a subshell and zsh the last in the shell itself, and the log does not say which shell ran the call, so a
+`cd`, `exit`, `exec` or `set` in the last stage may change the shell. The log does not say whether a subagent's shell is
+the main one, so a folder counts only where both readings agree. After a `cd` the log does not resolve, one that leaves
+the workspace or enters a folder the workspace does not hold, one the call may have skipped, one with two operands,
+which zsh and bash 3.2 read differently, zsh's `chdir` that the status does not show ran, `pushd`, `popd`, `eval`,
+`source` or `.`, or a script the audit cannot follow to its end that holds a word that may move the shell, the folder is
+unknown until a `cd` to a known workspace folder. Steps the audit cannot follow are listed as opaque, since each may
+hide a read or a write: loops, `xargs`, `eval`, `patch`, `find -exec`, Git commands that may rewrite files, command and
+process substitution, interpreter scripts given inline or on standard input, `pushd`, `popd`, `source`, `.` and `trap`,
+files named through a variable, brace expansions too large to follow, commands run in an unknown folder, awk given its
+program through gawk's `--file=`, `--source=` or `--exec=`, which other awks ignore, lines that do not parse and syntax
+the audit does not follow, such as `case`, a function or zsh's `>!`, which bash reads as a file named `!`. The audit
+follows nothing of a call after `eval`, `source`, `.` or `trap`, which run code it does not follow, now or on a later
+signal, that may move or end the shell or change the status it ends with, so the folder after it is unknown. Wrappers
+such as `env`, `timeout` and `uv run`, and zsh's `noglob` and `nocorrect`, which bash does not find, are looked through;
+each runs a program apart from the shell, so a command of the shell's own behind one, such as `cd` or `set`, changes
+nothing there and may not run at all. bash's `command` runs a command of the shell's own in the shell and zsh's runs a
+program, and `builtin` runs only the shell's own commands, so a command behind either may not run or change the shell;
+`command -v` runs nothing. A step the audit cannot follow may have opened any rule file it names, within quotes and
+substitutions too, by a path, a glob or a folder holding it: an absolute name where it lands in the workspace, any
+other, such as one after a variable, wherever it fits there. A name too vague to place, such as `.`, `*` or the
+workspace folder, counts for none, though the step may have read them all. A rule file's `first_read_step` counts only
+reads that showed its content, never search output; its `opened` is None when only steps the audit cannot confirm may
+have opened it, as `unsure_open_steps` lists, and `unsure_read_steps` lists the other steps that may have shown its
+content, which a step whose result the log does not hold never did. A step comes before another only when the log holds
+its result before the first event of the model response holding the other: a response was written before the results of
+its own calls came back, and agents that run at the same time interleave in the log. An opaque step logged before the
+first seen edit may be an earlier edit, so a read counts only when it comes before that edit and each such step. When no
+read does, a read the audit cannot confirm or an opaque step that comes before one of them may be the read the audit
+missed. Either leaves the answer unknown. Rule files governing a changed path that no step opened or may have opened are
+listed as unread. Steps that name `..` or the matrix beyond the workspace are listed as outside references.
 """
 from __future__ import annotations
 
@@ -103,6 +107,9 @@ SEARCH_COMMANDS = frozenset({"grep", "egrep", "fgrep", "rg", "ag"})
 FILTERS = SEARCH_COMMANDS | {"wc"}
 # Commands that pass the text piped into them on to their standard output, whole or in part.
 PASSES = READ_COMMANDS | {"tee", "sort", "uniq", "cut", "tr", "fold", "fmt", "column", "expand", "rev", "pr"}
+# Commands whose own program may also write what they read elsewhere, such as awk's `print > "/dev/stderr"` or sed's
+# `w /dev/stderr`, where a word names a descriptor file or copies a descriptor.
+SCRIPTED, ELSEWHERE = frozenset({"awk", "sed"}), re.compile(r"/dev/|>&")
 # Search options whose value is the next word; -e and -f also replace the leading pattern word.
 SEARCH_VALUES = frozenset({"-e", "--regexp", "-f", "--file", "-g", "--glob", "--iglob", "-t", "--type", "-T",
                            "--type-not", "-m", "--max-count", "-A", "-B", "-C", "--after-context", "--before-context",
@@ -122,10 +129,10 @@ AWAY, FILE = "-", "<"
 # Files that copy one of the command's own descriptors, and those a redirection opens without fail.
 DESCRIPTOR_FILE = re.compile(r"/dev/(?:std(in|out|err)|fd/(\d+))")
 SAFE_FILES = frozenset({"/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd/0", "/dev/fd/1", "/dev/fd/2"})
-# The shell's note that a glob matched no file, after which zsh skips the command (and bash with `failglob`), as in
-# `zsh:1: no matches found: *.txt` or `bash: no match: *.txt`, and the CLI's mark on an output it cut, which may have
-# dropped that note.
-UNMATCHED = re.compile(r":[ \t]*no match(?:es found)?: |\[\d+ lines truncated\]")
+# The shell's note that a glob matched no file, or that no `]` closes a pattern, after which zsh skips the command (and
+# bash with `failglob`), as in `zsh:1: no matches found: *.txt`, `zsh:1: bad pattern: a[b` or `bash: no match: *.txt`,
+# and the CLI's mark on an output it cut, which may have dropped that note.
+UNMATCHED = re.compile(r":[ \t]*(?:no match(?:es found)?|bad pattern): |\[\d+ lines truncated\]")
 OPAQUE_COMMANDS = frozenset({"xargs", "patch"})
 # Commands that may move the shell to another folder by code the audit does not follow.
 MOVERS = frozenset({"pushd", "popd"})
@@ -139,8 +146,13 @@ OPTION_SETTERS = frozenset({"set", "setopt", "unsetopt", "shopt"})
 SHELL_COMMANDS = frozenset({"cd", "chdir", "exec", "exit", ":", "true", "false"}) | MOVERS | OPTION_SETTERS
 # Reserved words that end part of a compound command, so none starts a command.
 CLOSERS = frozenset({"then", "elif", "else", "fi", "do", "done", "esac", "}"})
-# A run of operator characters, split into the operators the shell reads there, longest first.
-OPERATOR = re.compile(r"&>>|<<<|&&|\|\||;;|\|&|>>|<<|>\||&>|>&|<&|<>|[()<>;&|]")
+# A run of operator characters, split into the operators the shell reads there, longest first. zsh also reads those in
+# ZSH_OPERATORS, and `&!` ending a line, as the operator each stands for there; bash 3.2 refuses a whole call holding
+# one, `|&` or `&>>` (REFUSED).
+OPERATOR = re.compile(r"&>>\||>>&\||&>>|>>&|<<<|&&|\|\||;;|\|&|&\||&>\||>&\||>>\||>>|<<|>\||&>|>&|<&|<>|[()<>;&|]")
+ZSH_OPERATORS = {">>&": "&>>", ">>&|": "&>>", "&>>|": "&>>", "&>|": "&>", ">&|": "&>", ">>|": ">>", "&|": "&",
+                 "&!": "&"}
+REFUSED = frozenset({"|&", "&>>", *ZSH_OPERATORS})
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=.*")
 # A cluster of option letters, as in `set -euo`.
 CLUSTER = re.compile(r"[-+][A-Za-z]+")
@@ -172,9 +184,12 @@ GIT_WRITES = frozenset({"apply", "am", "checkout", "restore", "reset", "stash", 
 # Commands that change the files they name: every operand, or for `cp` the last.
 FILE_WRITES = frozenset({"rm", "touch", "mv", "cp"})
 FILE_COMMANDS = READ_COMMANDS | SEARCH_COMMANDS | FILE_WRITES | {"tee", "git"}
-# Options of a read command whose value is the next word; awk's first operand is its program unless -f names one.
+# Options of a read command whose value is the next word; awk's first operand is its program unless -f names one,
+# as in `-f prog.awk` or `-fprog.awk`. gawk also reads it from `--file=`, `--source=` or `--exec=`, or an
+# abbreviation of one, which other awks ignore, taking the first operand as the program.
 READ_VALUES = {"head": frozenset({"-n", "-c"}), "tail": frozenset({"-n", "-c", "-b"}),
                "awk": frozenset({"-f", "-v", "-F"})}
+GAWK_PROGRAMS = ("file", "source", "exec")
 # Commands that read only standard input, whatever their operands say: `tee` writes its files, `tr` takes sets.
 STDIN_ONLY = frozenset({"tee", "tr"})
 FIND_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
@@ -573,7 +588,8 @@ def git_command(words: list[str]) -> int | None:
 
 
 def hidden(command: Command) -> bool:
-    """Whether a command runs code or writes files the audit does not follow, or names a file through a variable."""
+    """Whether a command runs code or writes files the audit does not follow, names a file through a variable, or reads
+    files that depend on which awk runs it (gawk_program)."""
     words = command.words
     name = PurePosixPath(words[0]).name
     named = words[1:] if name in FILE_COMMANDS else []
@@ -584,8 +600,17 @@ def hidden(command: Command) -> bool:
     if name == "git":
         index = git_command(words)
         return index is not None and words[index] in GIT_WRITES
+    if name == "awk":
+        return any(gawk_program(word) for word in words[1:])
     match = INTERPRETER.fullmatch(name)
     return name in OPAQUE_COMMANDS or bool(match and inline_script(match["name"], words[1:]))
+
+
+def gawk_program(word: str) -> bool:
+    """Whether an awk word is one of gawk's long options that give its program, or an abbreviation of one."""
+    option, given, _ = word.partition("=")
+    return given == "=" and option.startswith("--") and len(option) > 2 and any(
+        name.startswith(option[2:]) for name in GAWK_PROGRAMS)
 
 
 def continued(line: str) -> bool:
@@ -721,6 +746,8 @@ def lexed(script: str) -> tuple[list[tuple[str, bool]], bool, bool]:
             return tokens, substituted, False
         found = [(part, quoted) for word, quoted in zip(*parsed)
                  for part in (OPERATOR.findall(word) if word and set(word) <= set("();<>|&") else [word])]
+        if found[-2:] == [("&", False), ("!", False)]:
+            found[-2:] = [("&!", False)]
         for (operator, _), (target, quoted) in zip(found, found[1:]):
             if operator in ("<<", "<<-") and target not in BOUNDARIES:
                 bodies.append((literal(target), operator == "<<-", not quoted))
@@ -743,7 +770,7 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
     """A script's top-level pipelines, and whether the audit followed all of it. It stops at syntax it does not
     follow, such as `case` or a function, and keeps the pipelines before it. `&` sends the whole and-or list before it
     to the background, as one pipeline holding a Compound of kind `&`."""
-    position = 0
+    tokens, position = [(ZSH_OPERATORS.get(text, text), quoted) for text, quoted in tokens], 0
 
     def peek(*words: str) -> bool:
         return position < len(tokens) and not tokens[position][1] and tokens[position][0] in words
@@ -842,6 +869,8 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
             number = words.pop()[:-1] if words and words[-1].endswith(FD) else default
             if target is None:
                 continue
+            if token in REDIRECTS and target.startswith("!"):
+                raise Lost  # zsh reads `>!` as `>|`, bash a file named `!...`, so they read and write apart
             if len(number) > 1:
                 # zsh reads one digit as a descriptor, so `10>file` there is the word 10 and `>file` on the default
                 # descriptor, which bash leaves alone: where that goes is unknown, and so is whether the command runs
@@ -894,41 +923,50 @@ class Shell:
     """A Bash call's shell as the audit follows it: its folder (None when unknown), whether it surely ended with status
     zero (`ended_zero`; while a subshell is followed, whether that subshell did), whether `set -e` may be on, whether
     globs may stay as written (`noglob`), whether `set -e` may have stopped it after a command that may have failed
-    (`tripped`) or `exit` or `exec` may have (`stopped`), whether its commands run apart from what the log shows (in
-    the background, or in a call whose status proves nothing), whether part of it is opaque, and the commands it ran.
-    `out` and `err` say whether what the commands being followed write to their standard output and error reaches the
-    agent (None when unknown): a pipe, a compound command's redirections and `exec` with only redirections change them.
-    `unmatched` says the call's result notes that a glob matched no file, or may have lost that note."""
+    (`tripped`) or `exit` or `exec` may have (`stopped`), whether its commands run apart from what the log shows (in the
+    background, or in a call whose status proves nothing), whether part of it is opaque, and the commands it ran. `out`
+    and `err` say whether what the commands being followed write to their standard output and error reaches the agent
+    (None when unknown): a pipe, a compound command's redirections and `exec` with only redirections change them;
+    `piped_out` and `piped_err` say whether it may pass through a pipe on the way, whose later stages may drop part of
+    it. `unmatched` says the call's result notes that a glob matched no file or that no `]` closed one, or may have lost
+    that note."""
 
     def __init__(self, folder: str | None, workspace: Path, succeeded: bool, apart: bool = False,
                  unmatched: bool = True):
         self.folder, self.workspace, self.apart, self.unmatched = folder, workspace, apart, unmatched
         self.errexit = self.noglob = self.tripped = self.stopped = self.opaque = False
         self.ended_zero, self.out, self.err = succeeded, None if apart else True, None if apart else True
+        self.piped_out = self.piped_err = False
         self.commands: list[Command] = []
 
     def target(self, descriptor: str | None) -> bool | None:
         """Whether output sent where Simple says reaches the agent."""
         return {"1": self.out, "2": self.err, AWAY: False}.get(descriptor) if descriptor is not None else None
 
+    def piped(self, descriptor: str | None) -> bool:
+        """Whether output sent where Simple says passes through a pipe."""
+        return {"1": self.piped_out, "2": self.piped_err}.get(descriptor, False)
+
     def saved(self) -> tuple:
         """What a subshell keeps to itself."""
         return (self.folder, self.errexit, self.noglob, self.tripped, self.stopped, self.apart, self.ended_zero,
-                self.out, self.err)
+                self.out, self.err, self.piped_out, self.piped_err)
 
     def restore(self, saved: tuple) -> None:
         (self.folder, self.errexit, self.noglob, self.tripped, self.stopped, self.apart, self.ended_zero, self.out,
-         self.err) = saved
+         self.err, self.piped_out, self.piped_err) = saved
 
     def merge(self, saved: tuple) -> None:
         """After a stage that may have run in this shell or in a subshell: a folder or output it may have changed is
-        unknown, and a `set -e` or `noglob` it may have turned on or a stop it may have made stays possible."""
-        folder, errexit, noglob, tripped, stopped, self.apart, self.ended_zero, out, err = saved
+        unknown, and a `set -e` or `noglob` it may have turned on, a stop it may have made or a pipe its output may
+        pass through stays possible."""
+        folder, errexit, noglob, tripped, stopped, self.apart, self.ended_zero, out, err, piped_out, piped_err = saved
         self.folder = folder if self.folder == folder else None
         self.errexit, self.noglob = self.errexit or errexit, self.noglob or noglob
         self.tripped = self.tripped or tripped
         self.stopped = self.stopped or stopped
         self.out, self.err = (out if self.out == out else None), (err if self.err == err else None)
+        self.piped_out, self.piped_err = self.piped_out or piped_out, self.piped_err or piped_err
         self.opaque = self.opaque or self.folder is None
 
 
@@ -954,6 +992,12 @@ def reaches(shell: Shell, bash: str | None, zsh: tuple[str | None, ...], feeds: 
     for descriptor in (("1",) if feeds else ()) + zsh:
         second = either(second, shell.target(descriptor))
     return first if first == second else None
+
+
+def through_pipe(shell: Shell, bash: str | None, zsh: tuple[str | None, ...], feeds: bool = False) -> bool:
+    """Whether what a command writes to one of its descriptors may pass through a pipe on the way, in either shell's
+    reading as reaches() follows it."""
+    return any(shell.piped(descriptor) for descriptor in (bash, *(("1",) if feeds and zsh else ()), *zsh))
 
 
 def runs(op: str, status: bool | None, context: bool | None) -> bool | None:
@@ -994,25 +1038,28 @@ def command_words(words: list[str]) -> tuple[list[str], bool | None, bool]:
 
 
 def patterned(word: str) -> bool:
-    """Whether a word holds a live glob: `*`, `?` or a closed `[...]`."""
-    return any(not token.startswith(ESC) for token in GLOB_TOKEN.findall(word))
+    """Whether a word holds a live glob: `*`, `?` or `[`, which zsh reads as a pattern in any word but `[` alone, and
+    which fails there as a bad pattern where no `]` closes it."""
+    return word != "[" and GLOB.search(word) is not None
 
 
 def may_skip(shell: Shell, part: Simple | Compound) -> bool:
     """Whether the shell may not run a command it reaches as written: one of its redirections may fail, or a simple
-    command's words hold a glob that may have matched no file, after which zsh skips the command, unless the call's
-    result shows none did: the shell's note says one did, or the CLI cut the output, or the note went where the shell's
-    standard error went then, which the agent may not see. A glob may also stay as written, which fails a read, where
-    `set -f` or another command may have turned globs off."""
+    command's words hold a glob that may have matched no file, or that no `]` closes, after which zsh skips the command,
+    unless the call's result shows none did: the shell's note says one did, or the CLI cut the output, or the note went
+    where the shell's standard error went then, which the agent may not see, or see only in part through a pipe. A glob
+    may also stay as written, which fails a read, where `set -f` or another command may have turned globs off."""
     if isinstance(part, Compound):
         return part.redirect.fallible
-    unsure = shell.unmatched or shell.err is not True or shell.noglob
+    unsure = shell.unmatched or shell.err is not True or shell.piped_err or shell.noglob
     return part.fallible or unsure and any(patterned(word) for word in command_words(part.words)[0])
 
 
 def read_files(words: list[str]) -> list[str]:
     """The files a read command names, `-` for standard input among them: sed's after its script, awk's after its
-    program unless -f names that, and any other's words that are no option nor the value of one in READ_VALUES."""
+    program unless -f names that, and any other's words that are no option nor the value of one in READ_VALUES.
+    gawk's long options count as other awks read them, ignored, so the first operand stays the program; hidden() makes
+    such a step opaque."""
     name = PurePosixPath(words[0]).name
     if name == "sed":
         return sed_files(words)
@@ -1024,6 +1071,8 @@ def read_files(words: list[str]) -> list[str]:
             skip, program = True, program and word != "-f"
         elif not word.startswith("-") or word == "-":
             found.append(word)
+        elif name == "awk" and word.startswith("-f"):
+            program = False
     return found[1:] if program else found
 
 
@@ -1046,13 +1095,18 @@ def passes(part: Simple | Compound) -> bool | None:
 
 
 def copied(shell: Shell, part: Simple | Compound) -> bool | None:
-    """Whether `tee` also shows the text piped into it to the agent: through a file that copies its standard error, or
-    perhaps one that copies another descriptor than standard output."""
+    """Whether a pipeline stage also shows the text piped into it to the agent: `tee` through a file that copies its
+    standard error, or perhaps one that copies another descriptor than standard output, where it reads the pipe; and
+    perhaps a compound command, a program the audit does not know or one whose own program names a descriptor file
+    (ELSEWHERE), through its standard error."""
     if isinstance(part, Compound):
-        return False
+        return both(None, reaches(shell, part.redirect.stderr, part.redirect.errs))
     words = command_words(part.words)[0]
-    if not words or PurePosixPath(words[0]).name != "tee":
-        return False
+    name = PurePosixPath(words[0]).name if words else None
+    if name != "tee":
+        known = name is None or name in PASSES | FILTERS and not (
+            name in SCRIPTED and any(ELSEWHERE.search(word) for word in words[1:]))
+        return False if known else both(None, reaches(shell, part.stderr, part.errs))
     found: bool | None = False
     for word in words[1:]:
         descriptor = descriptor_file(word)
@@ -1060,12 +1114,12 @@ def copied(shell: Shell, part: Simple | Compound) -> bool | None:
             found = either(found, reaches(shell, part.stderr, part.errs))
         elif descriptor not in (None, "1"):
             found = either(found, None)
-    return found
+    return found if part.stdin == "0" else both(found, None)
 
 
 def onward(shell: Shell, stages: list[Simple | Compound], succeeded: bool) -> bool | None:
     """Whether text piped into the first of these pipeline stages reaches the agent: a stage passes it on through its
-    standard output, which goes to the next stage, the last to the pipeline's own, as reaches() follows it, and `tee`
+    standard output, which goes to the next stage, the last to the pipeline's own, as reaches() follows it, and a stage
     may show it besides (copied). A stage the shell may not have run passes nothing; `succeeded` says the last one
     ran."""
     stage, rest = stages[0], stages[1:]
@@ -1203,9 +1257,12 @@ def follow_simple(shell: Shell, part: Simple, ran: bool | None, succeeded: bool,
             shell.noglob = noglob(words, shell.noglob)
         elif words[0] == "exec":
             out, err = reaches(shell, part.stdout, part.outs), reaches(shell, part.stderr, part.errs)
+            cut = through_pipe(shell, part.stdout, part.outs), through_pipe(shell, part.stderr, part.errs)
             if not (ran and current):
                 out, err = (out if out == shell.out else None), (err if err == shell.err else None)
+                cut = cut[0] or shell.piped_out, cut[1] or shell.piped_err
             shell.out, shell.err = out, err
+            shell.piped_out, shell.piped_err = cut
         elif words[0] in MOVERS:
             shell.folder = None
     return status
@@ -1225,10 +1282,12 @@ def follow_compound(shell: Shell, part: Compound, ran: bool | None, succeeded: b
         follow_simple(shell, redirect, ran, succeeded, False, True)
     if may_skip(shell, part) and not succeeded:
         ran = both(ran, None)
-    saved, outer = shell.saved(), (shell.out, shell.err)
+    saved, outer = shell.saved(), ((shell.out, shell.piped_out), (shell.err, shell.piped_err))
     shell.out, shell.err = ((None, None) if part.kind == "&" else
                             (reaches(shell, redirect.stdout, redirect.outs, feeds),
                              reaches(shell, redirect.stderr, redirect.errs)))
+    shell.piped_out, shell.piped_err = (through_pipe(shell, redirect.stdout, redirect.outs, feeds),
+                                        through_pipe(shell, redirect.stderr, redirect.errs))
     subshell = part.kind in ("(", "&") or current is False
     if subshell or current is None:
         shell.ended_zero = succeeded and part.kind != "&"
@@ -1246,8 +1305,10 @@ def follow_compound(shell: Shell, part: Compound, ran: bool | None, succeeded: b
     if subshell:
         shell.restore(saved)
         return status
-    shell.out = shell.out if redirect.stdout == "1" and not redirect.outs else outer[0]
-    shell.err = shell.err if redirect.stderr == "2" and not redirect.errs else outer[1]
+    if redirect.stdout != "1" or redirect.outs:
+        shell.out, shell.piped_out = outer[0]
+    if redirect.stderr != "2" or redirect.errs:
+        shell.err, shell.piped_err = outer[1]
     if current is None:
         shell.merge(saved)
     return status
@@ -1260,16 +1321,17 @@ def follow_pipeline(shell: Shell, pipe: Pipeline, ran: bool | None, succeeded: b
     each in a subshell and zsh the last in the shell itself, and the log does not say which shell ran the call."""
     status, statuses, single = None, [], len(pipe.stages) == 1
     for number, part in enumerate(pipe.stages):
-        last, context = number == len(pipe.stages) - 1, shell.out
+        last, context = number == len(pipe.stages) - 1, (shell.out, shell.piped_out)
         if not last:
-            shell.out = onward(shell, pipe.stages[number + 1:], succeeded)
+            shell.out, shell.piped_out = onward(shell, pipe.stages[number + 1:], succeeded), True
         current = True if single else None if last else False
         if isinstance(part, Compound):
             status = follow_compound(shell, part, ran, succeeded and last, current, not last)
         else:
             status = follow_simple(shell, part, ran, succeeded and last, number > 0, current,
                                    single and pipe.op == "||", not last)
-        shell.out = shell.out if last else context
+        if not last:
+            shell.out, shell.piped_out = context
         statuses.append(status)
     status = status if status is not True or all(statuses) else None
     return None if status is None else status != pipe.negated
@@ -1301,18 +1363,18 @@ def follow_list(shell: Shell, pipes: list[Pipeline], context: bool | None, succe
 def parse(script: str, folder: str | None, workspace: Path, succeeded: bool | None = True,
           unmatched: bool = True) -> tuple[list[Command], str | None, bool]:
     """A Bash call's simple commands, the workspace folder the next call starts in, and whether part of it is opaque.
-    `succeeded` says the call ended with status zero (True) or another (False), or is None when the call ran apart
-    from what the log shows, so that no command in it is known to have run and a folder it may have moved to is
-    unknown; `unmatched` says its result notes that a glob matched no file, or may have lost that note. bash 3.2
-    refuses a whole call that holds `|&` or `&>>`, which zsh runs, so only status zero shows that any of it ran. The
-    CLI keeps the folder a call's shell ends in only when the call ended with status zero and no `exit` or `exec` ended
-    the shell first; otherwise the next call starts where this one did. A script the audit does not follow to its end
-    keeps its folder only when no word in it may move the shell."""
+    `succeeded` says the call ended with status zero (True) or another (False), or is None when the call ran apart from
+    what the log shows, so that no command in it is known to have run and a folder it may have moved to is unknown;
+    `unmatched` says its result notes that a glob matched no file or that no `]` closed one, or may have lost that note.
+    bash 3.2 refuses a whole call that holds an operator in REFUSED, which zsh runs, so only status zero shows that any
+    of it ran. The CLI keeps the folder a call's shell ends in only when the call ended with status zero and no `exit`
+    or `exec` ended the shell first; otherwise the next call starts where this one did. A script the audit does not
+    follow to its end keeps its folder only when no word in it may move the shell."""
     tokens, substituted, read = lexed(script)
     pipes, followed = structure(tokens)
     followed = followed and read
     shell = Shell(folder, workspace, bool(succeeded) and followed, succeeded is None, unmatched)
-    unseen, refused = False, any((operator, False) in tokens for operator in ("|&", "&>>"))
+    unseen, refused = False, any((operator, False) in tokens for operator in REFUSED)
     try:
         follow_list(shell, pipes, None if refused and not succeeded else True, shell.ended_zero)
     except Lost:
@@ -1576,8 +1638,8 @@ def audit(events_path: Path, workspace: Path, baseline_paths, changed_paths, tex
             # folder as no error, noting the nonzero status.
             readings = shared, own.get(step["agent"], ".")
             succeeded = None if apart else not (step["error"] or step["interpreted"])
-            # The shell's note that a glob matched no file, or the CLI's mark that it cut the output, which may have
-            # dropped that note; may_skip also allows a note the shell wrote where the agent may not see it.
+            # The shell's note that a glob matched no file or that no `]` closed one, or the CLI's mark that it cut the
+            # output, which may have dropped that note; may_skip also allows a note the agent may not see whole.
             unmatched = UNMATCHED.search(step["result"]) is not None
             start = readings[0] if readings[0] == readings[1] else None
             parsed, end, unfollowed = parse(script, start, workspace, succeeded, unmatched)

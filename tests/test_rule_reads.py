@@ -548,6 +548,18 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"cat {TAX} notes/*.txt 2>/dev/null; echo done", "tax rules\ndone", False)], (1, True, [], 2, False)),
     ([(f"cat {TAX} docs/adr/*.md; echo done", "tax rules\nthe lookup returns no match.\ndone", False)],
      (1, True, [], 2, False)),
+    # A pipe may cut the note where the shell's standard error goes into one; a stage's own `|&` leaves it alone.
+    ([(f"(cat {TAX} notes/*.txt; python -m pytest -q) 2>&1 | tail -3", "1 passed", False)],
+     (None, None, [], 2, False)),
+    ([(f"{{ cat {TAX} notes/*.txt; python -m pytest -q; }} |& head -2", "1 passed", False)],
+     (None, None, [], 2, False)),
+    ([(f"(exec 2>&1; cat {TAX} notes/*.txt) | tail -1", "line3", False)], (None, None, [], 2, False)),
+    ([(f"cat {TAX} notes/*.txt |& tail -1; echo done", "line3\ndone", False)], (1, True, [], 2, False)),
+    # zsh reads any `[` but a lone one as a pattern, and skips a command whose pattern no `]` closes, noting it.
+    ([(f"cat {TAX} notes/[draft.md; echo done", "(eval):1: bad pattern: notes/[draft.md\ndone", False)],
+     (None, None, [], 2, False)),
+    ([(f"exec 2>/dev/null; cat {TAX} notes/[draft.md; echo done", "done", False)], (None, None, [], 2, False)),
+    ([(f"cat {TAX} notes/[draft.md; echo done", "tax rules\ndone", False)], (1, True, [], 2, False)),
     # Globs may stay as written after `set -f`, zsh's `set -F`, `set -o noglob`, `setopt` or `shopt -o`, which fails a
     # read; zsh's `noglob` runs its command without them, and bash finds no such command.
     *[([(f"{options}; cat docs/adr/*.md; echo done", "tax rules\ndone", False)], (None, None, [], 2, False))
@@ -560,9 +572,14 @@ TAX = "docs/adr/0002-tax.md"
     # bash 3.2 refuses a whole call holding `|&`, which zsh runs: only status zero shows that it ran.
     ([(f"cat {TAX} |& head -5", "", True)], (None, None, [], 2, False)),
     ([(f"cat {TAX} |& head -5", "tax rules", False)], (1, True, [], 2, False)),
-    # So does it one holding `&>>`.
+    # So does it one holding `&>>`, or zsh's `>>&`, `&|` or `&!`.
     ([(f"cat {TAX}; python -m pytest -q &>> build/test.log",
        "bash: -c: line 1: syntax error near unexpected token `>'", True)], (None, None, [], 2, False)),
+    *[([(f"cat {TAX}; python -m pytest -q {operator}", f"bash: -c: line 1: syntax error near unexpected token `{near}'",
+         True)], (None, None, [], 2, False))
+      for operator, near in ((">>& build/test.log", "&"), ("&|", "|"), ("&!", "newline"))],
+    # zsh reads `>!` as `>|`, bash as a file named `!`: what the command reads and writes is unknown.
+    ([("printf x >! src/shop/orders.py", "", False), f"cat {TAX}"], (2, None, [1], 3, False)),
     # zsh's `chdir` moves like `cd`, which bash does not have; `cd` with two operands moves where the shell picks.
     ([("chdir docs/adr; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
     ([("chdir docs/adr && cat 0002-tax.md", "tax rules", False)], (1, True, [], 2, False)),
@@ -916,6 +933,10 @@ ADRS = {f"docs/adr/{name}.md": name for name in ("0001-cents", "0002-tax", "0003
     # A number names a descriptor only when it touches its redirection: fd 3 here, which cat never reads.
     ("cat README.md 3<docs/adr/0002-tax.md", [], False), ("head -n 3<docs/adr/0002-tax.md", [], False),
     ("head -n 3 <docs/adr/0002-tax.md", ["0002-tax"], False),
+    # awk reads its program from `-fFILE`; gawk also from `--file=FILE`, which other awks ignore, reading the first
+    # operand as the program.
+    ("awk -fprog.awk docs/adr/0002-tax.md", ["0002-tax"], False),
+    ("awk --file=prog.awk docs/adr/0002-tax.md", [], True),
 ])
 def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaque):
     found, result = bash_audit(tmp_path, command)
@@ -948,6 +969,7 @@ def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaqu
     # `tee` copies the text to its files, and /dev/stderr shows it.
     ("cat docs/adr/0002-tax.md | tee /dev/stderr | wc -l", True),
     ("cat docs/adr/0002-tax.md | tee notes.txt | wc -l", False),
+    ("cat docs/adr/0002-tax.md | node tools/x.js 2>/dev/null | wc -l", False),
 ])
 def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, command, content):
     # A search, a count or a file takes the output, as with grep on the file itself: opened, content unseen.
@@ -973,6 +995,10 @@ def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, 
     "cat docs/adr/0002-tax.md >&2 > notes.txt",
     # Git, like other programs, may show what a redirection gives its standard input.
     "git stripspace < docs/adr/0002-tax.md",
+    # `tee` copies to standard error what it reads: bash the file its redirection gives it, zsh the pipe and then that.
+    "cat docs/adr/0002-tax.md | tee /dev/stderr < README.md",
+    # A compound command or a program the audit does not know may show the text on its standard error.
+    "cat docs/adr/0002-tax.md | (tee /dev/stderr) | wc -l", "cat docs/adr/0002-tax.md | node tools/x.js | wc -l",
 ])
 def test_a_read_whose_output_may_reach_the_agent_shows_unknown_content(tmp_path, command):
     result = bash_audit(tmp_path, (command, "1"))[1]
@@ -1003,6 +1029,8 @@ def test_shell_globs_match_as_bash_and_zsh_read_them(tmp_path, command, sure, ma
     ("touch {src,tests}/shop/new.py", "src/shop/new.py"), ("touch {tests,src}/shop/new.py", "tests/shop/new.py"),
     ("echo '>' src/shop/x.py", None), ("echo x \\> src/shop/x.py", None),
     ("sed -i .bak 's/a/b/' src/shop/orders.py", "src/shop/orders.py"),
+    *[(f"printf x {operator} src/shop/orders.py", "src/shop/orders.py")
+      for operator in (">>&", ">&|", "&>|", ">>|", ">>&|", "&>>|")],
 ])
 def test_writes_are_read_as_the_shell_reads_them(tmp_path, command, written):
     first_edit = bash_audit(tmp_path, command)[1]["first_edit"]

@@ -522,17 +522,19 @@ though not inside a function. Two measures read a finished Claude trial:
   place, and `|&` sends standard error where standard output goes after the
   stage's own redirections; where bash and zsh disagree, the content is unknown.
   A program the audit does not know, given a read's output through a pipe, may
-  show it or not, and so may a read that names a file or whose own redirection
-  gives it another input, while a descriptor beyond the standard three may copy
-  the agent's output: each leaves the content unknown, and `tee` shows it
-  through /dev/stderr. A redirection that gives a rule file to another program's
-  or a compound command's standard input opens it and may show it; a read shows
-  it only where it names no other file and no pipe feeds it, as bash reads only
-  the last input a command's redirections give it and zsh each in turn, after
-  the pipe. The first edit is the first write under `src/` or `tests/` the log
-  shows happened: an editing tool call whose result came back without an error,
-  or a redirect, with or without a command, `tee`, `sed -i`, `rm`, `touch`, `cp`
-  or `mv` that the Bash call's status shows succeeded; `<>` may create its file,
+  show it or not, on its standard output or its standard error, and so may a
+  compound command, awk or sed whose own program names a descriptor file, and a
+  read that names a file or whose own redirection gives it another input, while
+  a descriptor beyond the standard three may copy the agent's output: each
+  leaves the content unknown, and `tee` shows it through /dev/stderr where it
+  reads the pipe. A redirection that gives a rule file to another program's or a
+  compound command's standard input opens it and may show it; a read shows it
+  only where it names no other file and no pipe feeds it, as bash reads only the
+  last input a command's redirections give it and zsh each in turn, after the
+  pipe. The first edit is the first write under `src/` or `tests/` the log shows
+  happened: an editing tool call whose result came back without an error, or a
+  redirect, with or without a command, `tee`, `sed -i`, `rm`, `touch`, `cp` or
+  `mv` that the Bash call's status shows succeeded; `<>` may create its file,
   and a command may write into it through the descriptor it opens, so it is a
   possible edit, never a seen one. A redirection without a command may show its
   input, as zsh runs `cat`, or a pager for a lone input, where bash only opens
@@ -558,15 +560,18 @@ though not inside a function. Two measures read a finished Claude trial:
   may have failed under `set -e` in a call or subshell that did not surely end
   with status zero, or whose redirection may have failed, to or from a file
   other than /dev/null or copying a descriptor beyond the standard three, or
-  with a glob where the call's result notes that a glob matched no file, which
-  zsh then skips, where the CLI cut that result, or where the shell's standard
-  error then went where the agent may not see the note, or after `set -f` or
-  another command that may leave globs as written, which fails a read, may not
-  have run, so a read there never counts and leaves an answer it could change
-  unknown. bash 3.2 refuses a whole call that holds `|&` or `&>>`, which zsh
-  runs, so only status zero shows that any of it ran. Shell words are read after
-  quoting, brace expansion and `*`, `?` and `[...]` globs, which match no
-  leading `.` of a name; bash reads `**` and `***` as `*`, and zsh's `**/` and
+  with a glob where the call's result notes that a glob matched no file or that
+  no `]` closed one, which zsh then skips, where the CLI cut that result, or
+  where the shell's standard error then went where the agent may not see the
+  note, or see it only in part through a pipe, or after `set -f` or another
+  command that may leave globs as written, which fails a read, may not have run,
+  so a read there never counts and leaves an answer it could change unknown.
+  bash 3.2 refuses a whole call that holds `|&`, `&>>` or one of zsh's own
+  operators, such as `>>&`, `&|` or `&!` ending a line, which zsh runs, so only
+  status zero shows that any of it ran, as zsh reads it. Shell words are read
+  after quoting, brace expansion and `*`, `?` and `[...]` globs, which match no
+  leading `.` of a name, and zsh reads a word that holds `[` as a pattern,
+  unless it is `[` alone; bash reads `**` and `***` as `*`, and zsh's `**/` and
   `***/` cross folders, so a file only one of them matches may have been read. A
   number that touches a redirection names a descriptor, as in `2>file`; zsh
   reads only one digit so, and `10>file` there is the word 10 and `>file`, so
@@ -598,11 +603,13 @@ though not inside a function. Two measures read a finished Claude trial:
   heredoc the command never ends, interpreter scripts given inline or on
   standard input, `pushd`, `popd`, `source`, `.`, `trap`, files named through a
   variable, brace expansions too large to follow, commands in an unknown folder,
-  lines that do not parse and syntax the audit does not follow, such as `case`
-  or a function. The audit follows nothing of a call after `eval`, `source`, `.`
-  or `trap`, which run code it does not follow, now or on a later signal, that
-  may move or end the shell or change the status it ends with, so the folder
-  after it is unknown. Wrappers such as `env`, `timeout` and `uv run`, and zsh's
+  awk given its program through gawk's `--file=`, `--source=` or `--exec=`,
+  which other awks ignore, lines that do not parse and syntax the audit does not
+  follow, such as `case`, a function or zsh's `>!`, which bash reads as a file
+  named `!`. The audit follows nothing of a call after `eval`, `source`, `.` or
+  `trap`, which run code it does not follow, now or on a later signal, that may
+  move or end the shell or change the status it ends with, so the folder after
+  it is unknown. Wrappers such as `env`, `timeout` and `uv run`, and zsh's
   `noglob` and `nocorrect`, which bash does not find, are looked through; each
   runs a program apart from the shell, so a command of the shell's own behind
   one, such as `cd` or `set`, changes nothing there and may not run at all.
