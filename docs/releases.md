@@ -1,6 +1,6 @@
 # Releases
 
-## 0.8.13 — rules scoped to paths
+## 0.8.14 — rules scoped to paths
 
 - A lessons entry may open with `id:`, `level:` (MUST, MUST NOT, SHOULD or SHOULD NOT), `paths:` (globs relative to the target folder, `!` excludes) and `superseded_by:` lines, and the `lessons` gate names each malformed one. Entries without them stay advisory and pass as before; the 30-entry and 12,000-byte caps are unchanged. HTML comments and fenced or indented code, such as an example entry, never open an entry or give one a field, and a comment or fence that never closes warns.
 - nicodeen reads, and never writes, the ADRs directly in `docs/adr/`, `doc/adr/` and `docs/decisions/` and the `.actual/rules/*.md` rule files. Only accepted or active ones, or those without a status, govern; a file it cannot read safely is skipped with a warning, and commented text and code are never a status or a rule. Quoted header values read `\"` and `''` as YAML does, so an escaped quote never ends a value early. Only template file names such as `template.md` or `adr-template.md` are left out, and one whose own status would let it govern warns. [Path-scoped rules](rules.md) describes the layouts.
@@ -9,6 +9,12 @@
 - The final implement postflight gains a required `rules` gate that checks Finish's recorded verdicts against the change as it then reads, each quote on the side of the change, added or removed, where the check found it. A lesson Learn writes after the check waits for the next run, and the gate names it, as it names a `conflicting` or `requires_decision` verdict whose rule stopped binding without the user's ruling. Runs set up before this release pass with a `pre-gate:` warning; with no MUST or MUST NOT rule in the target the gate reads no change and runs no Git. The postflight lists the `lessons` and `rules` gates' warnings, such as a skipped rule source or a waiting lesson, under `warnings`. The rules record's lock file stays out of commits, as the plan's other locks do.
 - Every Markdown reader, plan and section checks included, treats `<!--` and backticks in indented code as text, as Markdown renders them, so an example there no longer hides the text after it.
 - Every Markdown reader, plan and section checks included, reads headings as CommonMark does: up to three spaces may come before the `#`s, which a space, a tab or the line's end must follow, and closing `#`s leave the title. An indented `## Status` now retires an ADR and the rules under an indented `### Rules` count; four spaces still make indented code.
+
+No model trials were run for this release.
+
+## 0.8.13 — records hash the source tree only when a red run pairs
+
+- `implement-record-section` with a manual green typed at recording (`--verification-source attestation` or `inspection`, with no receipt) hashes the source tree only when a captured red run pairs with it, the one case the unchanged-since-red check needs that tree. It used to hash the whole target first, while holding the plan's state lock, so concurrent records in a large checkout waited behind each other's hash.
 
 No model trials were run for this release.
 
