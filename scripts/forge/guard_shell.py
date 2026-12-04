@@ -521,7 +521,8 @@ class _Posix(_Parser):
             value, self.pos = _ansi_c(text, after + 1)
             parts.append(("lit", value))
         elif not quoted and text.startswith('"', after):
-            self.pos = after  # `$"…"` reads as "…".
+            raise GuardError('a $"…" quote reads as its translation in bash, which expands what the locale\'s '
+                             "message catalog holds, and as $ and a quote in zsh and dash")
         elif match := _NAME.match(text, after):
             parts.append(("var" if quoted else "uvar", match.group()))
             self.pos = match.end()

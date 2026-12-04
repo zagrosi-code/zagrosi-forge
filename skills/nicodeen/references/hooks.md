@@ -298,13 +298,14 @@ The guard is best effort. It never gives full protection:
   `secret-read` denies a read of it only when a word of the command names a secret file, as in
   `cat $(echo .env)`, and `guard-tamper` denies a write to it only when the command names the config
   or a settings file, as in `echo x > "$(echo .claude/settings.json)"`, or runs `hooks`
-  followed by a word only the shell knows, as in `hooks $action`. So `cat "$(ls | head -1)"`
-  passes. `guard-tamper` follows what `find`, `Get-ChildItem` or `Get-Item` hands a command only
-  directly. It passes output kept in a variable or file for later, as in
-  `files=$(find . -name '*.json'); rm $files`, output another command, a function or a process
-  substitution passes on, and items a .NET method such as `$_.Delete()` changes.
-  `$(git rev-parse --show-toplevel)` counts as the project root when Git reports it from the
-  command's folder; from a nested repository or submodule it stays unknown.
+  followed by a word only the shell knows, as in `hooks $action`. A name written in backslash codes,
+  as in `cat "$(printf '\x2eenv')"`, counts as named, with octal codes read both as echo and as
+  printf reads them. So `cat "$(ls | head -1)"` and `cat "$(printf %s . env)"` pass. `guard-tamper`
+  follows what `find`, `Get-ChildItem` or `Get-Item` hands a command only directly. It passes output
+  kept in a variable or file for later, as in `files=$(find . -name '*.json'); rm $files`, output
+  another command, a function or a process substitution passes on, and items a .NET method such as
+  `$_.Delete()` changes. `$(git rev-parse --show-toplevel)` counts as the project root when Git
+  reports it from the command's folder; from a nested repository or submodule it stays unknown.
 - A folder or variable that a skipped branch, a failed `cd`, a loop pass, a function call or a
   PowerShell block may leave different is unknown, not either value, and so is the folder
   `find -execdir`, `sudo -i` or an npm or pnpm workspace runs a command in. The guard then
@@ -335,9 +336,11 @@ The guard is best effort. It never gives full protection:
   ASCII characters included. It denies the call when the quote holds an escape the two read
   differently, such as `\.` or `\c`, whose backslash bash keeps and zsh drops, a code past ASCII,
   which shells read by version and locale, or a NUL, and when a script `sh`, `dash` or `ash` runs
-  holds such a quote at all, since dash reads `$'a\'` as `$` and the quote `'a\'`. It denies the
-  PowerShell escapes `` `e `` and `` `u{…} ``, which Windows PowerShell reads as letters and
-  PowerShell 7 as an escape and a code point, and one that makes a NUL.
+  holds such a quote at all, since dash reads `$'a\'` as `$` and the quote `'a\'`. It denies a
+  `$"…"` quote, which bash reads as the locale's translation of its text, expanding what the
+  translation holds, and zsh and dash as `$` and a quote. It denies the PowerShell escapes `` `e ``
+  and `` `u{…} ``, which Windows PowerShell reads as letters and PowerShell 7 as an escape and a
+  code point, and one that makes a NUL.
 - A glob matches what bash before 5.2, such as macOS's bash 3.2, matches too: a part that starts
   with a dot, such as `.?`, `.*` or `.[.]`, also matches `.` and `..`, so `rm -rf .?/x` counts as
   deleting `../x`. A glob with more such parts than the guard reads denies the call.

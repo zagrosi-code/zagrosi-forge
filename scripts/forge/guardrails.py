@@ -2446,7 +2446,7 @@ def _written(context: _Context, client: Shell, paths: list[str], names: set[str]
     one, or a command other than a plain reader with a word holding one's name, as a copy or an interpreter's code
     may; while the call names one, also a redirect or such a command with a word only the shell knows. `names` are
     lowercase file names."""
-    named = any(name in _outside_messages(context) for name in names)
+    named = any(name in text for text in _outside_messages(context) for name in names)
     keys = {context.key(path) for path in paths}
     for shell in context.commands:
         if shell is client or shell.reading != client.reading:
@@ -2682,7 +2682,7 @@ def _secret_rule(context: _Context) -> Iterator[Finding]:
                       context.how_user(rule))
     for text in dict.fromkeys(opaque):
         yield Finding(rule, text, context.how_user(rule))
-    if unknown and (named := _named_secret(_outside_messages(context))):
+    if unknown and (named := next(filter(None, map(_named_secret, _outside_messages(context))), None)):
         yield Finding(rule, f"it reads a value only the shell knows, and the command names {_quoted(named)}, which "
                             "may hold secrets.", context.how_user(rule))
 
@@ -3627,13 +3627,29 @@ def _message_spans(context: _Context) -> set[tuple[int, int]]:
     return set.intersection(*(found.get(dialect, set()) for dialect in context.dialects))
 
 
-def _outside_messages(context: _Context) -> str:
+_HEX_CODE = r"\\(?:[xu]\{([0-9A-Fa-f]{1,8})\}|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|"
+_CODE_READINGS = (re.compile(_HEX_CODE + r"0([0-7]{0,3}))"), re.compile(_HEX_CODE + r"([0-7]{1,3}))"))
+
+
+def _outside_messages(context: _Context) -> list[str]:
     """The call's text, lowercased, with each commit message blanked: Git stores it as text and runs nothing from
-    it."""
+    it. Then the same text with its backslash codes of characters written out, as `$'…'`, echo, printf and most
+    interpreters read them, octal ones once as echo reads them and once as printf does, so a name a command writes
+    in codes, as in `cat "$(printf '\\x2eenv')"`, counts as named."""
     text = context.command_text
     for start, end in _message_spans(context):
         text = text[:start] + " " * (end - start) + text[end:]
-    return text.lower()
+    return list(dict.fromkeys(item.lower() for item in (text, *(code.sub(_coded, text) for code in _CODE_READINGS))))
+
+
+def _coded(match: re.Match[str]) -> str:
+    """The character a backslash code names, an octal one cut to a byte as shells cut it; a code no character
+    has stays as written."""
+    *digits, octal = match.groups()
+    if octal is not None:
+        return chr(int(octal or "0", 8) & 0xFF)
+    value = int(next(hexes for hexes in digits if hexes is not None), 16)
+    return chr(value) if value < 0xD800 or 0xE000 <= value <= 0x10FFFF else match[0]
 
 
 def _attached(word: str | None) -> list[str]:
@@ -4003,15 +4019,15 @@ def _traversed(context: _Context, shell: Shell, files: list[str]) -> Iterator[tu
 def _tamper_shell(context: _Context) -> Iterator[Finding]:
     rule = RULES[5]
     how = context.how_user(rule, "makes this change")
-    text = _outside_messages(context)
+    texts = _outside_messages(context)
     unsafe = [shell for shell in context.commands if _acts(shell) and not _tamper_safe(context, shell)]
     # The helper's `hooks <action>` and the words after it, as the shell splits them and its CLI reads them.
     actions = [(line[index + 1], line[index + 2:]) for line in map(_words, unsafe)
                for index, word in enumerate(line[:-1]) if word == "hooks"]
-    uninstalls = bool(re.search(_HOOKS_ACTION.format("uninstall"), text)) or any(
+    uninstalls = any(re.search(_HOOKS_ACTION.format("uninstall"), text) for text in texts) or any(
         name == "uninstall" for name, _ in actions)
-    installs = (bool(re.search(_HOOKS_ACTION.format("install"), text)) and _names_guard_flag(text)) or any(
-        name == "install" and _installs_guard(rest) for name, rest in actions)
+    installs = any(re.search(_HOOKS_ACTION.format("install"), text) and _names_guard_flag(text)
+                   for text in texts) or any(name == "install" and _installs_guard(rest) for name, rest in actions)
     if unsafe and uninstalls:
         yield Finding(rule, f"it removes {_policy.PRODUCT} hooks with hooks uninstall.", how)
     if unsafe and installs:
@@ -4020,7 +4036,7 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
         yield Finding(rule, "it runs hooks with an action only the shell knows, which may remove or install the "
                             "guard.", how)
     names = {"guardrails.json"} | {"/".join(re.split(r"[\\/]", item.path)[-2:]).lower() for item in context.guarded}
-    named = sorted(name for name in names if name in text.replace("\\", "/"))
+    named = sorted(name for name in names if any(name in text.replace("\\", "/") for text in texts))
     if named and unsafe:
         yield Finding(rule, f"it runs a command naming {named[0]} that is not a plain reader.", how)
     folders = {context.path.dirname(item.path) for item in context.guarded} | {context.path.dirname(

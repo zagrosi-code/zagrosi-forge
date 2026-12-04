@@ -617,10 +617,11 @@ def test_delete_rule_reads_powershell_parameters(guard, tree):
 
 
 @pytest.mark.parametrize("dot", [r"\u002e", r"\U0000002e", r"\x2e", r"\456", r"\56"])
-def test_delete_rule_reads_ansi_c_codes_as_bash_and_zsh_both_do(guard, tree, dot):
+def test_rules_read_ansi_c_codes_as_bash_and_zsh_both_do(guard, tree, dot):
     """`$'…'` reads `\\u`, `\\U`, `\\x` and octal codes, octal ones cut to a byte, as bash and zsh both do."""
     assert rules_of(denied(guard, tree, bash(f"rm -rf $'{dot}{dot}'", tree))) == ["delete-outside-project"]
     assert rules_of(denied(guard, tree, bash(f"cat $'{dot}env'", tree))) == ["secret-read"]
+    assert rules_of(denied(guard, tree, bash(f"echo x > $'{dot}claude/settings.json'", tree))) == ["guard-tamper"]
 
 
 @pytest.mark.parametrize("command", [
@@ -665,10 +666,40 @@ def test_delete_rule_denies_powershell_escapes_its_versions_read_differently(gua
     programs cut an argument at a NUL, so each denies the call."""
     for command in ('Remove-Item -Recurse -Force "`u{2E}`u{2E}"', "Remove-Item -Recurse -Force `u{2e}`u{2e}",
                     'Get-Content "`u{2E}env"', 'Get-Content ".`env"', 'Remove-Item "`u{62}uild"',
-                    'Remove-Item "`u{110000}"', 'Remove-Item -Recurse "..`0\\x"', "Remove-Item -Recurse ..`0"):
+                    'Remove-Item "`u{110000}"', 'Remove-Item -Recurse "..`0\\x"', "Remove-Item -Recurse ..`0",
+                    'Set-Content "`u{2E}claude/settings.json" x'):
         assert "a PowerShell escape" in denied(guard, tree, event("PowerShell", {"command": command}, tree)), command
     for command in ('Remove-Item -Recurse "build`tdir"', "Remove-Item -Recurse b`uild", 'Remove-Item "b`u"'):
         assert guard.decide(event("PowerShell", {"command": command}, tree), tree) is None, command
+
+
+@pytest.mark.parametrize("code", [r"\x2e", r"\056", r"\0056", r"\u002e", r"\U0000002e", r"\u{2e}"])
+def test_rules_read_names_written_in_codes_in_values_only_the_shell_knows(guard, tree, code):
+    """printf, echo -e, zsh's print, awk, Python, `${x@E}` and `printf -v` read backslash codes, so the value they make
+    is unknown, and a name the command writes in codes, octal ones as echo or printf reads them, counts as named."""
+    for verb, name, rule in (("rm -rf", "..", "delete-outside-project"), ("cat", ".env", "secret-read"),
+                             ("echo x >", ".claude/settings.json", "guard-tamper")):
+        coded = name.replace(".", code)
+        for command in (f"{verb} \"$(printf '{coded}')\"", f"{verb} \"$(echo -e '{coded}')\"",
+                        f"{verb} \"$(print '{coded}')\"", f"{verb} \"$(awk 'BEGIN {{ printf \"{coded}\" }}')\"",
+                        f"{verb} \"$(python3 -c 'print(\"{coded}\")')\"", f"x='{coded}'; {verb} \"${{x@E}}\"",
+                        f"printf -v x '{coded}'; {verb} \"$x\""):
+            assert rule in rules_of(denied(guard, tree, bash(command, tree))), command
+
+
+def test_rules_pass_codes_that_name_nothing_guarded(guard, tree):
+    for command in ("cat \"$(printf '%s' notes)\"", "echo \"$(printf '\\x41')\" > out.txt",
+                    "cat \"$(printf '\\U00110000')\" \"$(printf '\\ud800')\" \"$(printf '\\0')\""):
+        assert guard.decide(bash(command, tree), tree) is None, command
+
+
+def test_rules_deny_locale_quotes(guard, tree):
+    """Bash reads `$"…"` as the locale's translation of its text and expands that, and zsh and dash read `$` and a
+    quote, so the guard can't know its value."""
+    for command in ('rm -rf $"build"', 'cat $"notes"', 'echo x > $"notes"', 'echo $"hello"'):
+        assert 'a $"…" quote' in denied(guard, tree, bash(command, tree)), command
+    for command in ('echo "$"', 'echo "a$"b""', "echo '$\"x\"'", 'echo \\$"x"', 'cat <<EOF\n$"x"\nEOF'):
+        assert guard.decide(bash(command, tree), tree) is None, command
 
 
 @pytest.mark.parametrize("command", [
