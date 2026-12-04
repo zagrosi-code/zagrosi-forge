@@ -146,7 +146,7 @@ Start at the phase you need:
 
 - `project`: brief → specs (`project-manifest.md`, one `spec.md` each)
 - `plan`: spec → contract (`sections/index.md`, ordered tested sections)
-- `implement`: contract → code, tests, section records, [review map](skills/implement/references/review-map.md)
+- `implement`: contract → code, tests, section records, [review map](skills/implement/references/review-map.md), [review packet](docs/review-packet.md)
 - `usertest` (standard and deep): task outcomes and findings
 - `cleanup`: code → less code, behavior preserved
 

@@ -1,5 +1,13 @@
 # Releases
 
+## 0.8.4 — one page for the human reviewer
+
+- `review-packet` writes `review-packet.md` beside the review map: one page for the person who approves a change, composed from saved records with no model call and no network, so the same records give the same bytes. It lists what needs human eyes first (unproven, then weak, lines; unsupported and confirmed findings; integrity flags; manual evidence; sections whose record no longer holds or with no captured failing run first; user-test exhibits to view; the whole-change rulings), then what captured runs verified, one row per requirement from its sections to files and runs, and where the review map, attestation statement and delivery certificate live. Paths under the checkout or home folder and secrets the output filter knows never appear, and free text from records shows as code. Finish builds it after the review map, before the commit. See [review packet](review-packet.md).
+- Review findings carry their evidence. The reviewer cites `path:line` with a `- Quote:` copied from that file or a `- Receipt:` naming a captured run, and `review-findings check` marks each finding supported or unsupported, with reasons such as `quote-not-found`. Only supported findings enter the fix loop; an unsupported one is ruled disputed unless `review-findings confirm` runs a fresh check that fails on its own. The result shows the check's last output lines, and the latest check for a finding decides.
+- `usertest-exhibit` records a user test's screenshot, clip, transcript or response, kept outside the repository, with its requirements, commit, size and SHA-256; transcripts and responses are scanned for secrets first. Exhibits verify nothing: no receipt, record, journey or attestation reads them. `review-packet --bundle` copies the exhibits that still match their digests, with the packet, into a new folder outside the repository for a reviewer, leaves out and lists missing or changed ones, and lists the images and clips no scan reads; nothing is uploaded.
+
+No model trials were run for this release.
+
 ## 0.8.3 — concurrent commands wait for each other
 
 - A command that finds another nicodeen command holding local state now waits up to 60 seconds for it, retrying with backoff, instead of giving up after 5. Team commands from linked worktrees of one clone hold the team lock across their board fetch and push, and section records hold the plan's state lock for their whole command, so on a slow machine the second command failed with `team-local-busy` or "Timed out waiting for state lock" while the first was still working. Installs keep their 30-second wait.
