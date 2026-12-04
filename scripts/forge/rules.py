@@ -160,10 +160,10 @@ def _rank(entry: dict[str, Any]) -> tuple[Any, ...]:
             entry["line"])
 
 
-def select(rules: list[dict[str, Any]], touched: list[str], context: str, limit: int,
+def select(rules: list[dict[str, Any]], touched: list[str], context: str, limit: int | None,
            folders: set[str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The matching rules in rank order, split at the cap; a path match names the first touched path in sorted
-    order. `folders` names the touched paths that are folders."""
+    """The matching rules in rank order, split at the cap, which None lifts; a path match names the first touched
+    path in sorted order. `folders` names the touched paths that are folders."""
     touched = sorted(touched)
     vocabulary = words(" ".join(touched)) | words(context)
     matched = []
@@ -175,7 +175,8 @@ def select(rules: list[dict[str, Any]], touched: list[str], context: str, limit:
                             "text": rule["text"], "verdict_required": rule["level"] in BINDING,
                             "match": match})
     matched.sort(key=_rank)
-    return matched[:limit], matched[limit:]
+    cut = len(matched) if limit is None else limit
+    return matched[:cut], matched[cut:]
 
 
 # What the rules are selected for --------------------------------------------------------------------------------------
@@ -193,10 +194,15 @@ class Scope:
     folders: set[str] = field(default_factory=set)
 
 
-def _limit(value: str) -> int:
+def _limit(value: str) -> int | None:
+    """A cap from 1 to MAX_LIMIT, or None for `all`, which selects every match so any number of MUST rules can be
+    checked."""
     text = str(value).strip()
+    if text == "all":
+        return None
     if not (text.isascii() and text.isdigit() and len(text) <= 3 and 1 <= int(text) <= MAX_LIMIT):
-        raise RuleError("rules-bad-limit", f"--limit must be a whole number from 1 to {MAX_LIMIT}, not {value!r}.")
+        raise RuleError("rules-bad-limit", f"--limit must be a whole number from 1 to {MAX_LIMIT}, or all, not "
+                                           f"{value!r}.")
     return int(text)
 
 
@@ -478,7 +484,7 @@ def _must(count: int) -> str:
 
 
 def evaluate(planning_dir: Path, target_dir: Path, stage: str, current: Scope, rules: list[dict[str, Any]],
-             verdicts: list[dict[str, str]], limit: int, sides: dict[str, str] | None = None) -> dict[str, Any]:
+             verdicts: list[dict[str, str]], limit: int | None, sides: dict[str, str] | None = None) -> dict[str, Any]:
     """Each selected MUST or MUST NOT rule's verdict, judged, its quote held to the side in `sides` by rule id;
     the status and its summary."""
     selected, omitted = select(rules, current.touched, current.context, limit, current.folders)
@@ -610,7 +616,7 @@ def _record(planning_dir: Path) -> dict[str, Any] | None:
     if (not isinstance(record, dict) or set(record) != RECORD_KEYS or type(record["version"]) is not int
             or record["version"] != 1 or record["stage"] != "finish" or not isinstance(record["words"], str)
             or not isinstance(record["base"], (str, type(None))) or not isinstance(record["checked_at"], str)
-            or type(record["limit"]) is not int or not 1 <= record["limit"] <= MAX_LIMIT
+            or not (record["limit"] is None or (type(record["limit"]) is int and 1 <= record["limit"] <= MAX_LIMIT))
             or not _strings(record["touched"]) or not _strings(record["known"])
             or not isinstance(record["quoted"], dict)
             or not all(isinstance(side, str) and side in SIDES for side in record["quoted"].values())):
@@ -694,7 +700,7 @@ def add_commands(sub: Any, invoke_command: Any) -> None:
         parser.add_argument("--stage", choices=STAGES, required=action == "check")
         parser.add_argument("--target-dir")
         parser.add_argument("--words", default="", help="Text whose words unscoped rules match by title.")
-        parser.add_argument("--limit", default=str(DEFAULT_LIMIT), help=f"Rules to select, 1 to {MAX_LIMIT}.")
+        parser.add_argument("--limit", default=str(DEFAULT_LIMIT), help=f"Rules to select, 1 to {MAX_LIMIT}, or all.")
         parser.add_argument("--touched", action="append", default=[], help="A touched path; repeatable.")
         if action == "check":
             parser.add_argument("--verdicts", required=True, help='JSON file holding {"verdicts": [...]}.')

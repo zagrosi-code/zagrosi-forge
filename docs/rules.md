@@ -146,12 +146,14 @@ words it begins.
 
 Rules rank MUST and MUST NOT first, then path matches before title matches, deeper
 paths and more shared words first, then by level and source. `--limit` (1 to 50,
-default 8) caps the list; the rest are under `omitted`. Selection runs no model and
-no network, and the same inputs print the same JSON. Refusals print an `error_code`:
-`rules-path-outside`, `rules-bad-limit`, `rules-no-plan`, `rules-bad-config` when the
-plan's implementation config cannot be read, and `rules-bad-arguments` for a target
-that is not a folder or a planning directory without a stage. At Finish, the
-integrity scan's own codes pass through when Git cannot read the change.
+default 8) caps the list; the rest are under `omitted`, and `--limit all` lists
+every match, so any number of MUST rules can take verdicts. Selection runs no
+model and no network, and the same inputs print the same JSON. Refusals print an
+`error_code`: `rules-path-outside`, `rules-bad-limit`, `rules-no-plan`,
+`rules-bad-config` when the plan's implementation config cannot be read, and
+`rules-bad-arguments` for a target that is not a folder or a planning directory
+without a stage. At Finish, the integrity scan's own codes pass through when Git
+cannot read the change.
 
 ## Checking verdicts
 
@@ -195,8 +197,8 @@ governing rule has; and `rules-bad-rulings` for a Finish rulings log that is not
 regular UTF-8 file of at most 1 MiB.
 
 At Finish, `rules check --stage finish` records the verdicts in
-`implementation/code_review/rules.json`, with the base, words, limit and touched
-paths it selected with, and the side each `followed` quote lies on: an added or
+`implementation/code_review/rules.json`, with the base, words, limit (null for
+`all`) and touched paths it selected with, and the side each `followed` quote lies on: an added or
 removed line of the change, or a touched file's line, and refuses with
 `rules-write-failed` when it cannot write them. The plan stage records nothing.
 

@@ -695,6 +695,7 @@ def test_the_cap_moves_the_rest_to_omitted_and_runs_offline_identically(forge, c
 @pytest.mark.parametrize(("args", "error"), [
     (("--touched", "../outside.py"), "rules-path-outside"), (("--touched", "src/../.."), "rules-path-outside"),
     (("--limit", "0"), "rules-bad-limit"), (("--limit", "51"), "rules-bad-limit"), (("--limit", "two"), "rules-bad-limit"),
+    (("--limit", "All"), "rules-bad-limit"),
     (("--stage", "plan"), "rules-bad-arguments"),
 ])
 def test_select_refusals(forge, capsys, tmp_path, args, error):
@@ -1297,6 +1298,26 @@ def test_gate_enforces_the_recorded_verdicts(forge, capsys, tmp_path):
     assert rules_gate(payload)[1]["payload"]["next_action"] == "Fix each problem or record new verdicts, then run rules check --stage finish again."
 
 
+def test_limit_all_lets_the_gate_check_more_must_rules_than_the_largest_cap(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    count = forge.rules.MAX_LIMIT + 1
+    names = [f"R-LBL-{index:03d}" for index in range(1, count + 1)]
+    write(target, ".actual/rules/labels.md", "### Rules\n" + "".join(f"- **{name}** MUST: Keep rule {name}.\n"
+                                                                   for name in names))
+    verdicts = [verdict(name, "not_applicable", "Labels hold no such state.") for name in names]
+    setup(forge, capsys, planning, target)
+    code, payload = check(forge, capsys, planning, target, "finish", verdicts, "--limit", str(forge.rules.MAX_LIMIT))
+    assert code == 1 and payload["unchecked"] == names[-1:], payload  # the largest cap leaves one rule unchecked
+    code, payload = select(forge, capsys, target, "--touched", "src/labels.py", "--limit", "all")
+    assert code == 0 and ids(payload) == names and payload["omitted"] == [], payload
+    code, payload = check(forge, capsys, planning, target, "finish", verdicts, "--limit", "all")
+    record = json.loads((planning / "implementation/code_review/rules.json").read_text())
+    assert code == 0 and payload["summary"] == f"conforming: {count} MUST rules checked", payload
+    assert record["limit"] is None
+    code, payload = finish(forge, capsys, planning, target)
+    assert code == 0 and rules_gate(payload)[1]["payload"]["state"] == f"conforming: {count} MUST rules checked"
+
+
 def test_gate_warns_pre_gate_runs_and_refuses_a_bad_record(forge, capsys, tmp_path):
     target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
     write(target, ".nicodeen/lessons.md", RULES)
@@ -1322,13 +1343,14 @@ def test_gate_warns_pre_gate_runs_and_refuses_a_bad_record(forge, capsys, tmp_pa
     for bad in ({**good, "version": True}, {**good, "quoted": {"labels-pure": "sideways"}}, {**good, "touched": [1]},
                 {**good, "quoted": {"labels-pure": []}}, {**good, "seen": 1}, {**good, "verdicts": {}},
                 {**good, "limit": 0}, {**good, "limit": forge.rules.MAX_LIMIT + 1}, {**good, "version": 2},
-                {**good, "stage": "plan"}, {**good, "words": 1}):
+                {**good, "stage": "plan"}, {**good, "words": 1}, {**good, "limit": "all"},
+                {**good, "limit": True}):
         write(planning, "implementation/code_review/rules.json", json.dumps(bad))
         assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record", bad
     for bad in ('{"version": 1, "version": 1}', "[" * 100_000):
         write(planning, "implementation/code_review/rules.json", bad)
         assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record", bad[:30]
-    for limit in (1, forge.rules.MAX_LIMIT):  # each end of the range `rules check --limit` takes
+    for limit in (1, forge.rules.MAX_LIMIT, None):  # each end of the range `rules check --limit` takes, and all
         write(planning, "implementation/code_review/rules.json", json.dumps({**good, "limit": limit}))
         report = forge.rules.gate_report(planning, target)
         assert "error_code" not in report and report["state"].startswith("not checked: "), (limit, report)

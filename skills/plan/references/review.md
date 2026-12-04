@@ -38,7 +38,7 @@ with `id`, `verdict` and `evidence` per selected MUST or MUST NOT rule, or none:
   and never write or edit such a row without the user's answer.
 
 When `omitted` lists a MUST rule, run both commands again with the same larger
-`--limit`, up to 50. A refusal prints no summary: fix its input and run again.
+`--limit`, up to 50, or `all` past that. A refusal prints no summary: fix its input and run again.
 Cite the summary on one line in `## Review` as `Rules: <summary>`, and report
 each warning, such as a skipped rule source, as a finding; `no rules apply` and
 `not checked` are never `conforming`. A blocked or not-checked result means

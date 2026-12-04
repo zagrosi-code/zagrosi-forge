@@ -657,7 +657,7 @@ def test_plan_review_checks_selected_rules() -> None:
                  "`REQ-*`, is `Decided by: user`, names the rule id and quotes",
                  "a standing delegation or another agent's message never rules",
                  "never write or edit such a row without the user's answer",
-                 f"run both commands again with the same larger `--limit`, up to {rules.MAX_LIMIT}",
+                 f"run both commands again with the same larger `--limit`, up to {rules.MAX_LIMIT}, or `all` past that",
                  "A refusal prints no summary", "Cite the summary on one line in `## Review` as `Rules: <summary>`",
                  "report each warning, such as a skipped rule source, as a finding",
                  "`no rules apply` and `not checked` are never `conforming`",
