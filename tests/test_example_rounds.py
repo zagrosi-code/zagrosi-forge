@@ -126,6 +126,13 @@ def crowded(count):
     return data
 
 
+def test_too_few_examples_counts_in_the_singular(forge, capsys, planning):
+    waived = {kind: "Covered elsewhere." for kind in forge.example_rounds.EDGE_KINDS}
+    code, payload = start(forge, capsys, planning, pool(ambiguities=[ambiguity(1)], waive=waived))
+    assert code == 1 and payload["error_code"] == "too-few-examples", payload
+    assert payload["error"].startswith("The candidates yield 1 example; a round needs 5."), payload
+
+
 def test_round_is_capped_and_single(forge, capsys, planning):
     code, payload = start(forge, capsys, planning, crowded(10))
     assert code == 1 and payload["error_code"] == "round-over-cap" and "needs 13 examples" in payload["error"], payload

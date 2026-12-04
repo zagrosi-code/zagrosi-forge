@@ -75,6 +75,15 @@ PLAN_OUTPUTS = ("packets", "tdd-skeletons", "scores", "report.html", "trials")
 PROGRESS_FILES = ("nicodeen-progress.json", "forge-progress.json")
 
 
+# The lock files a plan keeps, relative to its implementation folder. A .gitignore there names exactly these, so
+# `git add -A` leaves them out of commits.
+PLAN_LOCKS = (".mutable-state.lock", *(f"{name}.lock" for name in PROGRESS_FILES), "debug.json.lock",
+              "code_review/integrity.json.lock", "code_review/exhibits.json.lock")
+# A findings record's lock sits beside its saved review, in code_review or a folder below it, and is named for the
+# review, so the .gitignore names those locks by this ending.
+FINDINGS_LOCK_SUFFIX = ".findings.json.lock"
+
+
 TEAM_REFS = ("refs/heads/nicodeen/team", "refs/heads/forge/team")
 
 
