@@ -233,14 +233,19 @@ def test_adr_text_is_capped_near_500_characters(forge, tmp_path):
 
 
 @pytest.mark.parametrize("extra", [0, 1])
-def test_sources_of_at_most_256_kib_are_read(forge, tmp_path, extra):
-    head = b"# Keep one ledger\n\n## Decision\n\nBalance every entry.\n\n## Consequences\n\n"
-    write(tmp_path, "docs/adr/0001-ledger.md", head + b"x" * (forge.rule_sources.MAX_BYTES - len(head) + extra))
+@pytest.mark.parametrize(("relative", "head", "key", "value"), [
+    ("docs/adr/0001-ledger.md", "# Keep one ledger\n\n## Decision\n\nBalance every entry.\n\n## Consequences\n\n",
+     "text", "Keep one ledger: Balance every entry."),
+    (".nicodeen/lessons.md", RULE + "\n", "id", "retry-idempotent"),
+], ids=["adr", "lessons"])
+def test_sources_of_at_most_256_kib_are_read(forge, tmp_path, relative, head, key, value, extra):
+    data = head.encode()
+    write(tmp_path, relative, data + b"x" * (forge.rule_sources.MAX_BYTES - len(data) + extra))
     rules, warnings = forge.rule_sources.load(tmp_path)
     if extra:
-        assert (rules, warnings) == ([], ["docs/adr/0001-ledger.md is skipped: it is over 256 KiB."])
+        assert (rules, warnings) == ([], [f"{relative} is skipped: it is over 256 KiB."])
     else:
-        assert [rule["text"] for rule in rules] == ["Keep one ledger: Balance every entry."] and warnings == []
+        assert [rule[key] for rule in rules] == [value] and warnings == []
 
 
 def test_adr_statuses_naming_both_kinds_warn_and_the_first_status_found_counts(forge, tmp_path):
@@ -490,7 +495,9 @@ def test_comment_and_code_span_openers_in_indented_code_are_text(forge, tmp_path
     rules, warnings = forge.rule_sources.load(tmp_path)
     assert [rule["id"] for rule in rules] == [None, "retry-idempotent", "R-REAL-001", "R-LAST-001"], rules
     assert warnings == []
-    assert forge.markdown.visible_markdown(opener + "REQ-001\n") == opener + "REQ-001\n"
+    # Indented code may also open the page, with no blank line before it.
+    for text in (opener + "REQ-001\n", "    <!--\n\nREQ-001\n"):
+        assert forge.markdown.visible_markdown(text) == text, text
 
 @pytest.mark.parametrize(("example", "ids", "warnings"), [
     ("```html\n<!--\n```\n", ["R-REAL-001"], []),

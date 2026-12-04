@@ -305,8 +305,10 @@ def test_code_spans_that_close_on_their_own_line_never_scan_past_it(modules, mon
     "-   Example:\n\n    ~~~\n    <!-- code -->\n<!-- note -->\n",
     "-   Example:\n\n    ~~~\n    x\nText <!-- note -->\n\n    <!-- code -->\n",
     "-   Text\n        - ~~~\n          <!-- note -->\n\n~~~\n<!-- code -->\n~~~\n",
+    "- ~~~\n  <!-- code -->\n\t ~~~\n  <!-- note -->\n",
 ], ids=["closes-at-the-item-content", "on-the-marker-line", "marker-three-columns-in", "nested-marker-line",
-        "ended-by-the-item", "item-ends-with-it", "marker-four-columns-in-continues-the-text"])
+        "ended-by-the-item", "item-ends-with-it", "marker-four-columns-in-continues-the-text",
+        "tab-indented-closing-fence"])
 def test_fences_in_list_items_open_and_close_at_the_item_content(modules, text):
     # A line less indented than the item ends the item and the fence in it, so indented code after it starts from
     # the page margin again.
