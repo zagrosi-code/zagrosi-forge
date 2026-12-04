@@ -93,9 +93,10 @@ In every source, HTML comments, fenced code and indented code, such as an exampl
 entry, are never a heading, a status, a rule or a rule line, and a lesson's text
 leaves out its comments. Indented code starts after a blank line, four columns past
 the margin or past the content of an open list item. A fence closes only at a line
-of its own character, at least as long as the opening, with nothing after it. A
-comment or fence that never closes runs to the end of the file, as Markdown renders
-it, and warns, except in an ADR or rule file that does not govern.
+of its own character, at least as long as the opening, with nothing after it, and
+nothing in code opens a comment. A comment or fence that never closes runs to the
+end of the file, as Markdown renders it, and warns, except in an ADR or rule file
+that does not govern.
 
 ## Globs
 

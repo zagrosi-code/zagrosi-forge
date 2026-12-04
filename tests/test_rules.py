@@ -373,6 +373,22 @@ def test_indented_code_never_counts_in_any_source(forge, tmp_path):
     assert [rule["id"] for rule in rules] == [None, "R-REAL-001", "ADR-0007"] and warnings == [], (rules, warnings)
 
 
+def test_comment_and_code_span_openers_in_indented_code_are_text(forge, tmp_path):
+    opener = "An example opens a comment:\n\n    <!--\n\n"
+    write(tmp_path, ".nicodeen/lessons.md", PLAIN + "\n" + opener + RULE)
+    write(tmp_path, ".actual/rules/guide.md", opener + "### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
+    # A backtick in code opens no code span, so the comment after it still hides the retired rule.
+    write(tmp_path, ".actual/rules/span.md", "### Rules\n\n    `\n\n<!--\n- **R-OLD-001** MUST: A retired rule.\n-->\n"
+          "- **R-LAST-001** MUST: Use `x` only.\n")
+    write(tmp_path, "docs/adr/0007-use-the-outbox.md", f"# 7. Use the outbox\n\n{opener}Status: Superseded\n")
+    report = forge.lessons.check(tmp_path)
+    assert report["entries"] == 2 and "warnings" not in report, report
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == [None, "retry-idempotent", "R-REAL-001", "R-LAST-001"], rules
+    assert warnings == []
+    assert forge.markdown.visible_markdown(opener + "REQ-001\n") == opener + "REQ-001\n"
+
+
 def test_tabs_expand_to_stops_four_columns_apart(forge, tmp_path):
     # After "-" and a tab an item's text starts at column 4, so a line indented eight columns is code; after "-"
     # and four spaces it starts at column 5, and the same line continues the item.

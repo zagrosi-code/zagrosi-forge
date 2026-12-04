@@ -181,48 +181,11 @@ def markdown_fence_closes(line: str, marker: str, minimum: int) -> bool:
 
 def markdown_visible_lines(text: str) -> tuple[list[str], list[tuple[str, int]]]:
     """`text`'s lines with HTML comments, fenced code and indented code blanked, so neither disabled text nor an
-    example forms or joins structure, and each comment or fence that never closes, which runs to the end as Markdown
-    renders it, by kind and the index of its opening line.
-
-    Indented code starts after a blank line, four columns past the innermost open list item's content; an item closes
-    only at a less indented line after a blank line. A line that may continue a paragraph, table or list item
-    therefore stays visible. A fence closes only at a line of its own character, at least as long, with nothing
-    after it."""
-    visible = visible_markdown(text)
-    lines: list[str] = []
-    fence, opened = None, 0
-    items: list[int] = []  # content columns of the open list items
-    code, after_blank = False, True
-    for index, line in enumerate(LINE_ENDING.split(visible)):
-        expanded = line.expandtabs(4)
-        indent = len(expanded) - len(expanded.lstrip(" "))
-        if fence:
-            if markdown_fence_closes(line, *fence):
-                fence = None
-            line = ""
-        elif expanded.strip():
-            if after_blank:
-                items = [column for column in items if column <= indent]
-            code = (after_blank or code) and indent >= (items[-1] if items else 0) + 4
-            if code:
-                line = ""
-            elif opening := markdown_fence_opening(line):
-                fence, opened, line = opening[:2], index, ""
-            elif marker := LIST_MARKER.match(expanded):
-                # A space or the line's end follows the marker: one to four spaces lead to the content; otherwise
-                # it starts one column past the marker.
-                rest = expanded[marker.end():]
-                gap = len(rest) - len(rest.lstrip(" "))
-                items.append(marker.end() + (gap if gap <= 4 and rest.strip() else 1))
-        after_blank = not expanded.strip()
-        lines.append(line)
-    # `visible_markdown` hides a comment that never closes to the end: its opener is the first hidden one with no
-    # `-->` after it.
-    last_close = text.rfind("-->")
-    comment = next((len(LINE_ENDING.findall(text, 0, match.start())) for match in re.finditer("<!--", text)
-                    if visible[match.start()] == " " and last_close < match.start() + 4), None)
-    return lines, [(kind, index) for kind, index in (("comment", comment), ("fence", opened if fence else None))
-                   if index is not None]
+    example forms or joins structure, and each comment or fence that never closes, as `_markdown_layout` reads
+    them."""
+    removed, code_lines, unclosed = _markdown_layout(text)
+    lines = LINE_ENDING.split(_blank_spans(text, removed))
+    return ["" if index in code_lines else line for index, line in enumerate(lines)], unclosed
 
 
 def markdown_h2_sections(text: str) -> list[tuple[str, str]]:
@@ -398,46 +361,103 @@ def code_span_end(text: str, run: str, position: int, next_line: int) -> int | N
     return None if any(markdown_fence_opening(row) for row in rows) else close.end()
 
 
-def visible_markdown(text: str) -> str:
-    """Remove HTML comments without treating code or escaped openers as comments."""
-    if "<!--" not in text:
-        return text
-    offset = skip = 0
-    fence = None
+def _indented_code(line: str, items: list[int], after_blank: bool, code: bool) -> tuple[list[int], bool]:
+    """The content columns of the list items still open at the non-blank `line`, and whether it is indented code:
+    after a blank line or more code, four columns past the innermost open item's content. An item closes only at a
+    less indented line after a blank line, so a line that may continue a paragraph, table or list item is not code."""
+    expanded = line.expandtabs(4)
+    indent = len(expanded) - len(expanded.lstrip(" "))
+    kept = [column for column in items if column <= indent] if after_blank else items
+    return kept, (after_blank or code) and indent >= (kept[-1] if kept else 0) + 4
+
+
+def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[tuple[str, int]]]:
+    """Read `text` line by line as Markdown lays out its blocks: the spans of its HTML comments, the indexes of its
+    fenced and indented code lines, and each comment or fence that never closes, which runs to the end as Markdown
+    renders it, by kind and the index of its opening line.
+
+    Nothing in code, or after an odd run of backslashes, opens a comment or a code span. A fence opens only at a line
+    that starts outside comments and code spans, and closes only at a line of its own character, at least as long,
+    with nothing after it. A line that opens with a comment is measured for indented code without it."""
     removed: list[tuple[int, int]] = []
-    for line in text.splitlines(keepends=True):
-        start, offset = offset, offset + len(line)
+    code_lines: set[int] = set()
+    unclosed: list[tuple[str, int]] = []
+    fence, opened = None, 0
+    items: list[int] = []  # content columns of the open list items
+    code, after_blank = False, True
+    start = skip = 0  # `skip`: where the comment or code span the scan is in ends
+    for index, line in enumerate(LINE_ENDING.split(text)):
+        end = start + len(line)
+        following = ending.end() if (ending := LINE_ENDING.match(text, end)) else end
+        visible = line
         if fence:
+            code_lines.add(index)
             if markdown_fence_closes(line, *fence):
                 fence = None
-            continue
-        if skip >= offset:
-            continue
-        opening = markdown_fence_opening(line) if skip <= start else None
-        if opening:
-            fence = opening[:2]
-            continue
-        for token in re.finditer(r"<!--|`+", line):
-            position = start + token.start()
-            if position < skip:
-                continue
-            escape_start = position
-            while escape_start and text[escape_start - 1] == "\\":
-                escape_start -= 1
-            if (position - escape_start) % 2:
-                continue
-            if token[0] == "<!--":
-                close = text.find("-->", position + 4)
-                skip = len(text) if close < 0 else close + 3
-                removed.append((position, skip))
-            elif (close := code_span_end(text, token[0], start + token.end(), offset)) is not None:
-                skip = close
+        else:
+            fresh = skip <= start  # the line starts outside comments and code spans
+            kept, indented = (_indented_code(line, items, after_blank, code) if fresh and line.strip()
+                              else (items, False))
+            if indented:
+                items, code = kept, True
+                code_lines.add(index)
+            elif fresh and (opening := markdown_fence_opening(line)):
+                items, code, fence, opened = kept, False, opening[:2], index
+                code_lines.add(index)
+            else:
+                for token in re.finditer(r"<!--|`+", line):
+                    position = start + token.start()
+                    if position < skip:
+                        continue
+                    escape_start = position
+                    while escape_start and text[escape_start - 1] == "\\":
+                        escape_start -= 1
+                    if (position - escape_start) % 2:
+                        continue
+                    if token[0] == "<!--":
+                        close = text.find("-->", position + 4)
+                        if close < 0:
+                            unclosed.append(("comment", index))
+                        skip = len(text) if close < 0 else close + 3
+                        removed.append((position, skip))
+                    elif (close := code_span_end(text, token[0], start + token.end(), following)) is not None:
+                        skip = close
+                overlapping = []
+                for low, high in reversed(removed):
+                    if high <= start:
+                        break
+                    overlapping.insert(0, (max(low, start) - start, min(high, end) - start))
+                visible = _blank_spans(line, overlapping)
+                if visible.strip():
+                    items, code = _indented_code(visible, items, after_blank, code)
+                    if code:
+                        code_lines.add(index)
+                    elif marker := LIST_MARKER.match(expanded := visible.expandtabs(4)):
+                        # A space or the line's end follows the marker: one to four spaces lead to the content;
+                        # otherwise it starts one column past the marker.
+                        rest = expanded[marker.end():]
+                        gap = len(rest) - len(rest.lstrip(" "))
+                        items.append(marker.end() + (gap if gap <= 4 and rest.strip() else 1))
+        after_blank = not visible.strip()
+        start = following
+    if fence:
+        unclosed.append(("fence", opened))
+    return removed, code_lines, unclosed
+
+
+def _blank_spans(text: str, spans: list[tuple[int, int]]) -> str:
+    """`text` with every character but line endings in the ordered, disjoint `spans` made a space."""
     parts = []
     previous = 0
-    for start, end in removed:
+    for start, end in spans:
         parts.extend((text[previous:start], re.sub(r"[^\r\n]", " ", text[start:end])))
         previous = end
     return "".join(parts) + text[previous:]
+
+
+def visible_markdown(text: str) -> str:
+    """Remove HTML comments without treating code or escaped openers as comments."""
+    return _blank_spans(text, _markdown_layout(text)[0]) if "<!--" in text else text
 
 
 ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=.*")
