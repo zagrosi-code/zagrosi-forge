@@ -49,6 +49,8 @@ install the checkout into Codex with `python3 scripts/zagrosi_skills.py install 
 nicodeen's own `mutation-gate` mutates sources the helper hash-checks, so its test
 command regenerates the runtime manifest first, such as
 `sh -c 'python3 tools/update_runtime_manifest.py >/dev/null && exec uv run --with pytest python -m pytest -q tests/test_red_runs.py'`.
+Leave out tests that read this checkout's Git, such as
+`tests/test_release_identity.py`: the gate's copy has no `.git`.
 
 ## Releases
 

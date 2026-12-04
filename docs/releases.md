@@ -1,6 +1,6 @@
 # Releases
 
-## 0.8.10 — rules scoped to paths
+## 0.8.11 — rules scoped to paths
 
 - A lessons entry may open with `id:`, `level:` (MUST, MUST NOT, SHOULD or SHOULD NOT), `paths:` (globs relative to the target folder, `!` excludes) and `superseded_by:` lines, and the `lessons` gate names each malformed one. Entries without them stay advisory and pass as before; the 30-entry and 12,000-byte caps are unchanged. HTML comments and fenced or indented code, such as an example entry, never open an entry or give one a field, and a comment or fence that never closes warns.
 - nicodeen reads, and never writes, the ADRs directly in `docs/adr/`, `doc/adr/` and `docs/decisions/` and the `.actual/rules/*.md` rule files. Only accepted or active ones, or those without a status, govern; a file it cannot read safely is skipped with a warning, and commented text and code are never a status or a rule. Only template file names such as `template.md` or `adr-template.md` are left out, and one whose own status would let it govern warns. [Path-scoped rules](rules.md) describes the layouts.
@@ -10,6 +10,15 @@
 - Every Markdown reader, plan and section checks included, treats `<!--` and backticks in indented code as text, as Markdown renders them, so an example there no longer hides the text after it.
 
 No model trials were run for this release.
+
+## 0.8.10 — statement mutants, hand-written wrong versions and seal totals
+
+- The built-in mutation gate adds statement mutants after its other operators: it drops a call whose result goes unused, deletes an assignment, `del`, `raise`, `break`, `await` or `yield`, empties a `for` loop's iterable, and swaps two adjacent statements, neither binding a name the other uses, when one may fail and the other records lasting state, such as journaling a delivery before sending it. Logging calls, `return`, `continue`, `assert`, imports and docstrings get none. Statement mutants fill only the slots the other operators leave within the 100-mutant cap, so every earlier mutant keeps its id.
+- Built-in receipts list `lines`, per changed file the ranges where every candidate mutant ran, and the final gate regenerates them. The review map proves a covered line there with no mutant as "executed; nothing to mutate", and a statement mutant, which drops or moves a whole statement, proves only its first line.
+- Builders can save hand-written wrong versions as unified diffs in `implementation/verification/wrong-versions/`. The gate runs up to 20 after the built-in mutants as `H001` onward with origin `hand-written`. They run beside the 100 built-in mutants, under their own cap, and never change which built-in mutants run. It counts them like built-in mutants, except that they never lift built-in mutants that fail the threshold on their own and never turn an untested change scored. Each must change a changed line, placed by its hunks' own line numbers, so equal lines nearby never move an edit; lines a diff only adds count for the line just before them, or the line after when only that one is changed, and lines it removes and adds back unchanged count for none. Receipts list the lines each one changes as `edited`. Invalid diffs are refused as `mutation-wrong-version-invalid`, and the final gate reads the folder again. The review map notes them in its reasons, survivors and sources line, proves or weakens only their `edited` lines, and shows a surviving one's unchanged lines as context.
+- `sealed-tests seal` prints `tests`, the number of marked tests, and `tests_per_requirement`, where a test naming two requirements counts for each, instead of `counts`. The plan record keeps `counts`.
+
+Built-in mutation receipts saved by an earlier release lack `lines` and statement mutants, so the final gate refuses them as `mutation-record-invalid`; run `mutation-gate` again. No model trials were run for this release.
 
 ## 0.8.9 — lock waiters never write into a held lock
 
