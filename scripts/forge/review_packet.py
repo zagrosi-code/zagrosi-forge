@@ -313,6 +313,11 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
             eyes.append(f"- {name} has no captured failing run before its passing run"
                         + (", only a declared one" if reds else "")
                         + ("; it was recorded before red runs were required." if entry["pre_gate"] else "."))
+        for item in entry.get("reanchors", []):
+            eyes.append(f"- {name}'s compatibility checks were re-anchored after its work started, binding its "
+                        "contract as it then stood; check that the checks still protect what callers rely on and "
+                        "that the contract still meets the request "
+                        f"({attestation_records.reanchor_summary(item, _code)}): {_summary(item['reason'], target)}")
     for item in data["amendments"]:
         eyes.append(f"- {item['section']}'s contract was amended after its work started; check that it still meets the "
                     f"request: {_summary(item['finding'], target) if item['finding'] else 'no finding was saved.'}")

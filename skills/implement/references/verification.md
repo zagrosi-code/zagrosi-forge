@@ -109,7 +109,9 @@ Ordinary verification preserves superseded receipt bytes under
 `implementation/verification/history/<receipt-stem>/<sha256>.json`, including
 bounded output tails. Identical bytes are stored once per scope; archives cannot
 establish run counts or cumulative execution time. Only current receipts determine
-completion. Archives are never pruned automatically.
+completion, but a [re-anchored](compatibility.md#re-anchor-after-review)
+compatibility pair is refused once a receipt it superseded leaves its history.
+Archives are never pruned automatically.
 
 ## Blocked or disputed
 

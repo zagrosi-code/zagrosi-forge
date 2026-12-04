@@ -490,6 +490,18 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="State-first baseline or done: the check after --.")
     p.set_defaults(func=invoke_command, handler=('scheduling', 'implement_progress'))
 
+    p = sub.add_parser("implement-reanchor", help="Re-anchor a required section's compatibility pair after review "
+                                                  "changed its Compatibility declaration.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir")
+    p.add_argument("--section", required=True)
+    p.add_argument("--reason", required=True, help="The review finding or ruling that changed the declaration: one "
+                                                   "printable line, not a placeholder.")
+    p.add_argument("--base", help="Only when the declaration adds source paths: the commit holding their original "
+                                  "source, HEAD or an ancestor authored and committed before activation that "
+                                  "reproduces every source hash the pair recorded.")
+    p.set_defaults(func=invoke_command, handler=('reanchor', 'implement_reanchor'))
+
     p = sub.add_parser("integrity-scan", help="List skipped, deleted or loosened tests and new suppressions since the implementation base.")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")
