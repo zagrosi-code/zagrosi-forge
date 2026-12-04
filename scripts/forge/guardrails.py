@@ -2863,15 +2863,24 @@ def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[t
         paths = [text for values in operands if (text := _single(values)) is not None]
         if "--pathspec-from-file" in options or len(paths) != len(operands):
             raise GuardError("an earlier git add names paths the guard cannot resolve")
-        if options.keys() & {"--dry-run", "--refresh", "--ignore-missing"} or options.keys() >= {
+        # Git runs -i and -p, and then -e, before it reads the other options, so naming no path they pick from the
+        # whole tree: -i among the tracked changes and the untracked files, -p and -e among the tracked changes.
+        picking = bool(options.keys() & {"--interactive", "--patch"})
+        if picking or "--edit" in options:
+            if picking and "--dry-run" in options:
+                continue  # Git refuses a dry run of an interactive add; -e ignores --dry-run.
+        elif options.keys() & {"--dry-run", "--refresh", "--ignore-missing"} or options.keys() >= {
                 "--all", "--update"} or not (paths or options.keys() & {"--all", "--update"}):
             continue  # Nothing staged: a dry run, `--refresh`, which updates only the index's file stats, or
             # `--ignore-missing` without --dry-run and -A with -u, which Git refuses.
         add, add_spec = _whole(add, ["--", *paths] if paths else [])
         forced = forced or "--force" in options
-        tracked = bool(options.keys() & {"--update", "--renormalize"})  # It stages tracked files only.
+        tracked = "--interactive" not in options if picking or "--edit" in options else bool(
+            options.keys() & {"--update", "--renormalize"})  # It stages tracked files only.
         untracked = [] if tracked else _untracked(context, add, add_spec, ignored="--force" in options)
-        if "--intent-to-add" in options:
+        if tracked and intents:  # The files it takes include the new ones an earlier `git add -N` records.
+            untracked = [path for path in _untracked(context, add, add_spec, ignored=True) if path in intents]
+        if "--intent-to-add" in options and not (picking or "--edit" in options):
             intents.extend(untracked)
             continue
         # A path that matches nothing stops the add before it stages anything, and so does a file --renormalize
@@ -2909,11 +2918,99 @@ def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[t
     return found
 
 
+_INDEX_MARKS = frozenset({"--assume-unchanged", "--no-assume-unchanged", "--skip-worktree", "--no-skip-worktree",
+                          "--fsmonitor-valid", "--no-fsmonitor-valid", "--force-remove"})  # update-index: no content.
+_INDEX_QUIET = frozenset({"--refresh", "--really-refresh", "-q", "--ignore-missing", "--unmerged",
+                          "--ignore-submodules", "--split-index", "--no-split-index", "--untracked-cache",
+                          "--no-untracked-cache", "--test-untracked-cache", "--force-untracked-cache", "--fsmonitor",
+                          "--no-fsmonitor", "--verbose"})  # update-index options that stage no content.
+
+
+_APPLY_STAGING = ("--cached", "--index", "--3way", "--intent-to-add")  # git apply options that write the index.
+_RESOLVERS = frozenset({"merge", "pull", "cherry-pick", "revert", "rebase", "am", "merge-index", "merge-one-file",
+                        "mergetool", "rerere"})  # They may stop, or finish, with a result staged and no commit.
+_STAGERS = frozenset({"apply", "update-index", "read-tree", "stash", "checkout", "reset", "restore", *_RESOLVERS})
+
+
+def _stages_unread(context: _Context, call: _GitCall) -> bool:
+    """Whether a Git command may stage content the guard doesn't read: a patch applied to the index, update-index
+    writing entries, read-tree, content checkout, reset or restore copy in from a tree other than HEAD's, a stash
+    applied, and a merge, pull, pick, revert, rebase, am or conflict resolver, but for --abort and --quit. What
+    stages nothing new, such as `git rm --cached`, `git mv`, unstaging, a switch or a patch applied to the work tree
+    alone, passes. A value only the shell knows that decides it is a GuardError."""
+    command, texts = call.command or "", call.texts()
+    if command in _RESOLVERS:
+        return texts[:1] not in (["--abort"], ["--quit"])
+    if command == "apply":
+        longs = [text.partition("=")[0] for text in texts if text and text.startswith("--") and len(text) > 2]
+        shorts = {char for text in texts if text and text[:1] == "-" and text[1:2] not in ("", "-")
+                  for char in re.split("[pC]", text[1:], maxsplit=1)[0]}  # -p and -C take a value.
+        if None in texts:
+            raise GuardError("git apply takes a word only the shell knows")
+        listing = bool({"--check", "--stat", "--numstat", "--summary"} & set(longs)) and not any(
+            "--apply".startswith(name) for name in longs)  # It lists instead of applying, unless --apply.
+        return not listing and bool(shorts & {"3", "N"} or any(
+            option.startswith(name) for name in longs for option in _APPLY_STAGING))  # Long options may be cut.
+    if command == "update-index":
+        marking, words = False, iter(texts)
+        for text in words:
+            if text is None:
+                raise GuardError("git update-index takes a word only the shell knows")
+            if text == "--":
+                return not marking and next(words, None) is not None
+            if text in _INDEX_MARKS:
+                marking = True  # The paths after it get a mark and keep their content.
+            elif text == "--index-version":
+                next(words, None)
+            elif (not marking and not text.startswith("-")) or (text.startswith("-") and text not in _INDEX_QUIET):
+                return True
+        return False
+    if command == "read-tree":
+        return not {"-n", "--dry-run"} & set(texts)
+    if command == "stash":
+        return (texts[0] if texts else "push") in (None, "apply", "pop", "branch")
+    if command not in ("checkout", "reset", "restore"):
+        return False
+    options, words, after = _split(call)
+    if command == "checkout" and options.keys() & {"-b", "-B", "--orphan"}:
+        return False  # A switch to a new branch, which keeps what is staged.
+    if command == "restore":
+        if None in words:
+            raise GuardError("git restore takes a word only the shell knows, which may be --staged or --source")
+        if "--staged" not in options:
+            return False  # It writes the work tree alone.
+        revision = _single(options["--source"]) if "--source" in options else "HEAD"
+    elif after or len(words) > 1 or options.keys() & {"--pathspec-from-file", "--patch", "-p"}:
+        revision = words[0] if words else "HEAD"
+        if not after and words and _commit(context, call, words[0], "tree") is None:
+            revision = "HEAD"  # Every word names a path, which Git reads from the index, or HEAD for reset.
+    else:
+        return False  # A switch, a reset of HEAD, or paths read from the index or HEAD.
+    return _commit(context, call, revision, "tree") != _commit(context, call, "HEAD", "tree")
+
+
+def _unread_before(context: _Context, call: _GitCall, before: list[_GitCall]) -> str | None:
+    """Why a commit is denied when a Git command before it in the call may stage content the guard doesn't read
+    into its index; None when none may."""
+    index = _index_of(context, call) if any(earlier.command in _STAGERS for earlier in before) else None
+    for earlier in before:
+        if earlier.command not in _STAGERS:
+            continue
+        why = f"it commits after `git {earlier.command}`, which may stage content the guard doesn't read"
+        try:
+            if _index_of(context, earlier) == index and _stages_unread(context, earlier):
+                return f"{why}."
+        except GuardError as exc:
+            return f"{why}: {_sentence(exc)}"
+    return None
+
+
 def _binary_rule(context: _Context) -> Iterator[Finding]:
     rule = RULES[4]
     if not context.shell_call:
         return
     adds: dict[str, list[tuple[_GitCall, bool]]] = {}  # Per reading of the call, the adds read so far.
+    others: dict[str, list[_GitCall]] = {}  # Per reading, the other Git commands read so far.
     limit = context.config.max_bytes()
     for shell in context.commands:
         call = context.git_call(shell)
@@ -2922,11 +3019,17 @@ def _binary_rule(context: _Context) -> Iterator[Finding]:
         if call.command in ("add", "stage"):
             adds.setdefault(shell.reading, []).append((call, shell.sure))
             continue
-        if call.command != "commit" or "--dry-run" in _settled(_commit_pairs(call)):
+        if call.command != "commit":
+            others.setdefault(shell.reading, []).append(call)
+            continue
+        if "--dry-run" in _settled(_commit_pairs(call)):
             continue
         try:
             if (top := _top(context, call)) is None:
                 continue  # Outside Git the commit fails on its own.
+            if why := _unread_before(context, call, others.get(shell.reading, [])):
+                yield Finding(rule, why, context.how_user(rule))
+                continue
             candidates = _commit_candidates(context, call, top, adds.get(shell.reading, []))
         except (GuardError, OSError) as exc:
             yield Finding(rule, f"Git could not list what it commits: {_sentence(exc)}", context.how_user(rule))

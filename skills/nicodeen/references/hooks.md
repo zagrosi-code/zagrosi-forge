@@ -109,19 +109,30 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   root or holds the home folder counts as an ordinary folder. Outside a Git work tree,
   `binary-commit` makes no decision.
 - `binary-commit` judges what the commit takes: what `git add` stages into the commit's index
-  earlier in the call, but not with `-n`, `--refresh` or `-N`, which stage no content, and the work
-  tree with `commit -a` or paths. Naming paths without `-i` or `-p`, a commit takes only the files
-  they match, those an earlier add stages included. An add that stages another work tree's files
-  into that index, as `--work-tree` can, is denied. Where `add -p`, `-i` or `-e`, or `commit -p`,
-  picks between the staged and the work tree version, either counts, and so does either where the
-  call may skip the add: after `&&` or `||`, in a branch, loop, function, substitution or
-  background list, or run by `find` or `xargs`, and where the add may stop before it stages
-  anything, as it does when a path it names matches nothing. It matches paths as Git does under
-  the global pathspec options, such as `--icase-pathspecs`, and `--attr-source`, and under the
+  earlier in the call, and the work tree with `commit -a` or paths. A plain add with `-n`,
+  `--refresh` or `-N` stages no content, but `add -i` and `-p` ignore `--refresh` and `-N` and
+  refuse `-n`, and `add -e` ignores all three. Naming no path, `add -i` may stage any change or
+  untracked file in the work tree, and `-p` or `-e` any tracked change. A later `add -u`, `-p` or
+  `-e` also takes the new files an earlier `add -N` records. Naming paths without `-i` or `-p`, a
+  commit takes only the files they match, those an earlier add stages included. An add that stages
+  another work tree's files into that index, as `--work-tree` can, is denied. Where `add -p`, `-i`
+  or `-e`, or `commit -p`, picks between the staged and the work tree version, either counts, and so
+  does either where the call may skip the add: after `&&` or `||`, in a branch, loop, function,
+  substitution or background list, or run by `find` or `xargs`, and where the add may stop before it
+  stages anything, as it does when a path it names matches nothing. It matches paths as Git does
+  under the global pathspec options, such as `--icase-pathspecs`, and `--attr-source`, and under the
   `GIT_*_PATHSPECS` and `GIT_ATTR_*` variables the hook inherits. A call that sets one of those
-  variables, or gives Git `core.attributesFile`, `core.excludesFile` or `core.ignoreCase` with
-  `-c`, is denied. A file is binary when its first 8,000 bytes hold a NUL byte, whatever its
-  attributes say.
+  variables, or gives Git `core.attributesFile`, `core.excludesFile` or `core.ignoreCase` with `-c`,
+  is denied. A file is binary when its first 8,000 bytes hold a NUL byte, whatever its attributes
+  say.
+- `binary-commit` denies a commit after a Git command that may stage content it doesn't read into
+  the commit's index: `git apply` to the index, `update-index` writing entries, `read-tree`, a
+  `checkout` or `reset` of paths or a `restore --staged` that copies them from a tree other than
+  HEAD's, `stash apply`, `pop` or `branch`, and `merge`, `pull`, `cherry-pick`, `revert`, `rebase`,
+  `am`, `mergetool`, `merge-index`, `merge-one-file` or `rerere` but for `--abort` and `--quit`,
+  since they may stop with a result staged. Unstaging, a switch, a reset that moves HEAD, `git mv`,
+  `git rm --cached`, index marks such as `--assume-unchanged`, a stash saved and a patch applied to
+  the work tree alone pass.
 - `force-push-default` reads what a push sends as Git does: its refspecs, `remote.<name>.push`,
   and `push.default` with the branch's upstream, so `push.default=upstream` on a branch that
   tracks `main` sends `main`, and `matching` sends every branch. It reads the push with HEAD where
@@ -334,7 +345,9 @@ The guard is best effort. It never gives full protection:
   folders without it knowing. It judges paths as they stand when the call starts, so a link or
   folder that changes before a command runs can send it elsewhere.
 - `binary-commit` reads the index and work tree when the call starts, so it misses files an earlier
-  command in the same call writes and index changes made by Git commands other than `git add`.
+  command in the same call writes, such as a patch `git apply` writes to the work tree for a later
+  `git add`. It reads what `git commit` records, not the commits `git merge`, `cherry-pick`,
+  `revert`, `rebase`, `am` or `stash` make on their own, nor what a commit hook stages.
 - A recursive read, such as `grep -r key .` or `tar -czf all.tgz .`, passes unless the folder
   itself is a secret folder such as `~/.ssh`, even when files inside hold secrets.
 - Git configuration the agent changes with `git config` or `git remote`, such as a remote URL, an

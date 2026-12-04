@@ -2020,11 +2020,95 @@ def test_binary_commit_reads_intent_to_add_entries_as_empty(guard, repo):
         assert "it commits " in denied(guard, repo, bash(command, repo)), command
 
 
+def test_binary_commit_reads_new_files_an_add_n_hands_a_later_tracked_add(guard, repo):
+    """A new file `git add -N` records counts as tracked for a later -u, -p or -e, which may stage its content."""
+    media(repo / "shot.png")
+    for command in ("git add -N shot.png && git add -u && git commit -m x",
+                    "git add -N shot.png; git add -p; git commit -m x",
+                    "git add -N . && git add -e shot.png && git commit -m x"):
+        assert '"shot.png"' in denied(guard, repo, bash(command, repo)), command
+    assert guard.decide(bash("git add -N shot.png && git add -u README.md && git commit -m x", repo), repo) is None
+
+
 def test_binary_commit_reads_changes_an_interactive_commit_may_pick(guard, repo):
     (repo / "README.md").write_bytes(b"\0" * (6 * 1024 * 1024))
     media(repo / "shot.png")
     assert '"README.md"' in denied(guard, repo, bash("git commit -p -m x", repo))
     assert '"shot.png"' in denied(guard, repo, bash("git commit --interactive -m x", repo))
+
+
+def test_binary_commit_reads_what_an_interactive_add_naming_no_path_may_pick(guard, repo):
+    """`git add -i` naming no path may stage any change or untracked file in the work tree, wherever it runs, and -p
+    or -e any tracked change. -i and -p ignore --refresh, --ignore-missing and -N and refuse -n; -e ignores -n."""
+    media(repo / "shot.png")
+    (repo / "nested").mkdir()
+    for command in ("printf '4\\n*\\n\\n7\\n' | git add -i; git commit -m x",
+                    "git add --interactive && git commit -m x", "git add -i --refresh && git commit -m x",
+                    "git add -i -N && git commit -m x"):
+        assert '"shot.png"' in denied(guard, repo, bash(command, repo)), command
+    assert '"shot.png"' in denied(guard, repo, bash("git add -i && git commit -m x", repo / "nested"))
+    for passing in ("git add -p && git commit -m x", "git add -e && git commit -m x", "git add -i -n; git commit -m x"):
+        assert guard.decide(bash(passing, repo), repo) is None, passing
+    (repo / "README.md").write_bytes(b"\0" * (6 * 1024 * 1024))
+    for command in ("git add -p && git commit -m x", "git add --patch --ignore-missing && git commit -m x",
+                    "git add -e && git commit -m x", "git add -e -n && git commit -m x"):
+        assert '"README.md"' in denied(guard, repo, bash(command, repo / "nested")), command
+
+
+def branch_with_a_binary(repo: Path) -> None:
+    """Branch `other`: main with a 6 MiB big.bin, and ../big.patch adding it."""
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "checkout", "-qb", "other")
+    git(repo, "add", "big.bin")
+    git(repo, "commit", "-qm", "big")
+    git(repo, "checkout", "-q", "main")
+    (repo.parent / "big.patch").write_text(git(repo, "diff", "--binary", "main", "other"), encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", [
+    "git apply --cached ../big.patch", "git apply --cach ../big.patch", "git apply --index ../big.patch",
+    "git apply -v3 ../big.patch", "git apply -N ../big.patch", "git apply --stat --app --cached ../big.patch",
+    'git apply "$patch"', "git update-index --add big.bin", "git update-index README.md",
+    "git update-index --chmod=+x README.md", "git update-index --index-info",
+    "git update-index --cacheinfo 100644,$(git rev-parse other:big.bin),big.bin",
+    "git update-index --assume-unchanged README.md --add big.bin", "git read-tree other",
+    "git restore --staged --source=other big.bin", "git restore -S -s other big.bin", "git restore -SW --sou=other .",
+    "git checkout other -- big.bin", "git checkout other big.bin", "git checkout -p other",
+    "git checkout --pathspec-from-file=list other", 'git restore --staged --source="$rev" big.bin', "git reset other -- big.bin",
+    "git reset other big.bin", "git reset -p other", "git merge --squash other", "git merge --no-commit other",
+    "git merge other", "git pull --ff-only", "git cherry-pick -n other", "git cherry-pick --continue",
+    "git revert -n HEAD", "git rebase other", "git am ../patches.mbox", "git mergetool", "git stash apply --index",
+    "git stash apply", "git stash pop", "git stash branch b", 'git stash "$verb"',
+])
+def test_binary_commit_denies_a_commit_after_git_staging_it_does_not_read(guard, repo, command):
+    """A Git command that may stage content the guard doesn't read into the commit's index, from a patch, a blob, a
+    tree other than HEAD's or a stash, or a merge, pick, revert, rebase or am that may stop with its result staged,
+    denies a commit after it in the call."""
+    branch_with_a_binary(repo)
+    for joined in (f"{command} && git commit -m x", f"{command}; git commit -am x"):
+        text = denied(guard, repo, bash(joined, repo))
+        assert f"it commits after `git {command.split()[1]}`, which may stage content the guard" in text, joined
+    assert guard.decide(bash(f"git commit -m x; {command}", repo), repo) is None  # Only what comes before counts.
+
+
+@pytest.mark.parametrize("command", [
+    "git apply ../big.patch", "git apply -p1 ../big.patch", "git apply --check --cached ../big.patch",
+    "git update-index --assume-unchanged README.md", "git update-index --refresh -q",
+    "git update-index --skip-worktree -- README.md", "git update-index --force-remove README.md",
+    "git read-tree -n other", "git restore --staged README.md", "git restore --source=other README.md",
+    "git checkout -- README.md", "git checkout HEAD -- README.md", "git checkout README.md", "git checkout other",
+    "git checkout -b new other", "git reset -- README.md", "git reset README.md", "git reset --soft other",
+    "git merge --abort", "git rebase --quit", "git stash", "git stash -u", "git stash push -m wip", "git stash list",
+    "git mv README.md moved.md", "git rm --cached README.md", "git switch other", "git status",
+    "git -C ../outside apply --cached ../big.patch", "git -C ../second read-tree other",
+])
+def test_binary_commit_passes_git_commands_that_stage_nothing_new(guard, repo, command):
+    """Unstaging, a switch, `git mv`, `git rm --cached`, index marks, a patch applied to the work tree alone, a
+    stash saved, and staging into another index or after the commit stage nothing the commit adds."""
+    branch_with_a_binary(repo)
+    git(repo.parent, "init", "-q", "second")  # Another repository, whose index the commit doesn't use.
+    for joined in (f"{command} && git commit -m x", f"{command}; git commit -am x", f"git commit -m x; {command}"):
+        assert guard.decide(bash(joined, repo), repo) is None, joined
 
 
 def test_binary_commit_passes_exact_renames(guard, repo):
