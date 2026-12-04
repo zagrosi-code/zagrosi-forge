@@ -276,4 +276,4 @@ def test_verdict_file_encoding_and_byte_limit(forge, capsys, project, format_cas
         assert (code, report["success"], report["status"]) == (0, True, "conforming")
     else:
         assert (code, report["success"], report["error_code"]) == (1, False, "rules-bad-verdicts")
-# nicodeen-sealed: nicodeen-canary-f9cb1f80f992a70415da9e20a78f0cac
+# nicodeen-sealed: nicodeen-canary-0c7d2f851bd85d774874c688b562ffae

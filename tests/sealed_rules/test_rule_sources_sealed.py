@@ -398,4 +398,4 @@ def test_unreadable_source_is_skipped_with_a_warning(forge, tmp_path):
         assert any(path.name in str(warning) for warning in warnings)
     finally:
         path.chmod(mode)
-# nicodeen-sealed: nicodeen-canary-f9cb1f80f992a70415da9e20a78f0cac
+# nicodeen-sealed: nicodeen-canary-0c7d2f851bd85d774874c688b562ffae

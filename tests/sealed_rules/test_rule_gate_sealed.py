@@ -263,4 +263,4 @@ def test_gate_reuses_review_words_for_unscoped_rules(forge, capsys, run):
     code, review = check_finish(forge, capsys, run, [followed()], "--words", "avocado ripeness")
     assert (code, review["status"]) == (1, "not_checked")
     assert final_gate(forge, capsys, run, 1)["state"] == review["summary"]
-# nicodeen-sealed: nicodeen-canary-f9cb1f80f992a70415da9e20a78f0cac
+# nicodeen-sealed: nicodeen-canary-0c7d2f851bd85d774874c688b562ffae
