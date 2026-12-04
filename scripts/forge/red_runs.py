@@ -172,14 +172,21 @@ def _tree(planning_dir: Path, target_dir: Path, section: str, green: dict) -> st
 
 def _pairing(planning_dir: Path, section: str, green: dict, tree: str) -> tuple[list[dict], ...]:
     """The section's receipts up to its green, their red runs, the reds of the green's check (any captured red, for a
-    manual green) and those of them that failed on the green's own tree."""
+    manual green) and those of them that failed on the green's own tree. A manual receipt is timed in whole seconds,
+    and a run ending in that second comes before it, as `precedes` reads records; a manual result typed at recording
+    has no time yet, so every receipt comes before it."""
     captured = green.get("source") == "captured"
-    start = _moment(green.get("started_at")) if captured else None
-    receipts = [data for data in _receipts(planning_dir, section)
-                if start is None or (_moment(data.get("finished_at")) or start) <= start]
+    start = _moment(green.get("started_at") if captured else green.get("completed_at"))
+    receipts = [data for data in _receipts(planning_dir, section) if start is None or _ends_by(data, start, captured)]
     reds = [data for data in receipts if red_problem(data) is None]
     pairing = [red for red in reds if not captured or red["command"] == green["command"]]
     return receipts, reds, pairing, [red for red in pairing if _digest(red) == tree]
+
+
+def _ends_by(data: dict, start: datetime, exact: bool) -> bool:
+    """Whether a receipt ended by a green's start; one with no end of its own, such as a manual one, is kept."""
+    end = _moment(data.get("finished_at"))
+    return end is None or precedes(end, start, exact)
 
 
 def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiver: list[str] | None) -> dict:

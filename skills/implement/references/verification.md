@@ -68,10 +68,11 @@ resume. After the change, rerun the same argv, with its `--journey` if any. A
 last section's full-suite `--integration` run pairs only with a full-suite red:
 after a targeted red, rerun the targeted check last and record that receipt.
 Recording pairs the green with the latest earlier red of that argv on another
-source tree, saved as `red_run`; a manual green pairs with any captured red. It
-refuses `missing-red-run` without one, and `unchanged-since-red` when the check
-also failed on the green's own tree: the check is flaky or reads something
-outside the tree, and only a changed tree lifts it. Completion and postflight
+source tree, saved as `red_run`; a manual green pairs with the latest captured
+red that ended by the second it was saved. It refuses `missing-red-run` without
+one, and `unchanged-since-red` when the check also failed earlier on the green's
+own tree: the check is flaky or reads something outside the tree, and only a
+changed tree lifts it. Completion and postflight
 refuse a saved red run or waiver that contradicts its green as
 `invalid-red-evidence`.
 
