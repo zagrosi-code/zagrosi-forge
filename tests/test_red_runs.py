@@ -234,7 +234,8 @@ def test_a_journey_red_is_rerun_as_that_journey(ws, capsys):
     assert f"--section {SECTION} --journey return -- {shlex.join(CHECK)}," in result["error"], result
 
 
-@pytest.mark.parametrize("receipt", ["[" * 100_000, "{", "[]", "null", "directory", "exit 127"])
+@pytest.mark.parametrize("receipt", [pytest.param("[" * 100_000, id="too-deep"), "{", "[]", "null", "directory",
+                                     "exit 127"])
 def test_entries_without_a_readable_red_keep_placeholders(ws, capsys, receipt):
     path = ws[1] / "implementation/verification" / f"{SECTION}.json"
     if receipt == "exit 127":

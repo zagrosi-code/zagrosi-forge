@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -158,6 +159,30 @@ def test_failed_atomic_write_preserves_existing_state(forge, tmp_path, monkeypat
     with pytest.raises(OSError, match="replacement failure"):
         forge.storage.write_json(path, {"value": "after"})
     assert path.read_bytes() == previous
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_atomic_write_waits_briefly_for_a_reader_to_close_the_file(forge, tmp_path, monkeypatch):
+    """Windows refuses to replace a file a reader holds open, as review-findings check may hold a receipt a capture
+    is saving; the write waits for the reader to close it, and fails only once the wait runs out."""
+    path = tmp_path / "state.json"
+    path.write_text('{"value":"before"}\n')
+    reader = path.open("rb")
+    threading.Timer(0.2, reader.close).start()
+    monkeypatch.setattr(forge.storage, "REPLACE_WAIT_SECONDS", 30.0)
+    forge.storage.write_json(path, {"value": "after"})  # on Windows, once the reader closes the file
+    assert json.loads(path.read_text()) == {"value": "after"}
+    calls = []
+
+    def refused(*args):
+        calls.append(args)
+        raise PermissionError("in use by another process")
+
+    monkeypatch.setattr(forge.storage.os, "replace", refused)
+    monkeypatch.setattr(forge.storage, "REPLACE_WAIT_SECONDS", 0.05)
+    with pytest.raises(PermissionError, match="in use"):
+        forge.storage.write_json(path, {"value": "again"})
+    assert len(calls) > 1 and json.loads(path.read_text()) == {"value": "after"}
     assert list(tmp_path.iterdir()) == [path]
 
 
