@@ -573,6 +573,9 @@ def test_a_fence_that_never_closes_in_a_governing_source_warns(forge, tmp_path):
     (".actual/rules/indent.md", "---\nmetadata:\n    scope:\n  actual:\n---\n", "inconsistent indentation"),
     (".actual/rules/list.md", "---\nmetadata:\n  - scope: x\n---\n", "puts a mapping in a list"),
     (".actual/rules/quote.md", "---\nmetadata: 'open\n---\n", "unterminated quoted value"),
+    # A lone quote ends the value early, whether it follows the opening quote or comes before the closing one.
+    (".actual/rules/quote-start.md", "---\nmetadata: ''b'\n---\n", "unterminated quoted value"),
+    (".actual/rules/quote-end.md", "---\nmetadata: 'a''\n---\n", "unterminated quoted value"),
     (".actual/rules/nest.md", "---\nmetadata: [a, [b]]\n---\n", "nests a flow collection"),
     (".actual/rules/deep.md", "---\nmetadata:\n" + "".join(f"{'  ' * (depth + 1)}k{depth}:\n" for depth in range(40))
      + "---\n", "nests deeper than 32 levels"),
