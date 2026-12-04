@@ -263,7 +263,9 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     progress = _storage.progress_path(planning / "implementation")
     if progress.is_file():
         events = state.validate_implementation_progress(_storage.load_json(progress), progress).get("events", [])
-        worked.update(event.get("section") for event in events if isinstance(event, dict))
+        # Only a hand edit saves a section that is not text, such as a list; it names no section.
+        worked.update(section for event in events
+                      if isinstance(event, dict) and isinstance(section := event.get("section"), str))
     receipts = planning / "implementation" / "verification"
     if receipts.is_dir():
         worked.update(path.stem for path in receipts.glob("*.json"))

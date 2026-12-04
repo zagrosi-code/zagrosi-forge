@@ -137,7 +137,7 @@ TEST_MANIFEST = {
     "test_quality_gates.py": "db02ad5d06d439438c0f68bb261330358953f7ccd31a18ccc42751de404dbc37",
     "test_qwen_kimi_hosts.py": "f45d0007ec9545ba3821822c43bab9057418dedf6e2ceb15379050bebd6635a1",
     "test_reanchor_disclosure.py": "1c1903c4d431b3c25b0de125af33af2e74a12e1e1b8f23088d1d218ea2cc09d8",
-    "test_reanchor_hardening.py": "c74bebd8b6b4ac01fec811442059ed6616883e0d1c5f46850da3e2d6b747bbf7",
+    "test_reanchor_hardening.py": "0a2980c4289daff4dd1f93558f204ba46429e1406b8d7b7cbff0badcd7fde34e",
     "test_red_runs.py": "70e8b884473d272c521c416ac5ca2b34563b5f8c699edfda1065dd40c34aa9c5",
     "test_release.py": "544ce255694af8ce624bd2ba96ab9f9cacd2507d09393047a890dcb457228935",
     "test_release_bump.py": "a00ef4639d1998c715fd8f40d80cb36b70e8c2131226506881bc1549bb93e7ac",
