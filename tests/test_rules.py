@@ -595,6 +595,14 @@ def test_unreadable_sources_are_skipped_with_a_warning(forge, tmp_path, relative
         reason in warnings[0], warnings
 
 
+def test_an_empty_quoted_header_value_reads_as_empty_text(forge, tmp_path):
+    write(tmp_path, ".actual/rules/empty.md", "---\nmetadata:\n  scope:\n    root: ''\n    paths: ['src/**']\n---\n"
+          "# Empty\n\n### Rules\n\n- **R-EMP-001** MUST: Keep it.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert warnings == [] and [(rule["id"], rule["root"], rule["paths"]) for rule in rules] == [
+        ("R-EMP-001", "", ["src/**"])], (rules, warnings)
+
+
 @pytest.mark.parametrize("link", [".actual/rules/linked.md", ".actual/rules", "docs/adr"])
 def test_linked_sources_are_skipped(forge, tmp_path, link):
     outside, target = tmp_path / "outside", tmp_path / "target"
@@ -776,6 +784,13 @@ def test_the_cap_moves_the_rest_to_omitted_and_runs_offline_identically(forge, c
 def test_select_refusals(forge, capsys, tmp_path, args, error):
     code, payload = select(forge, capsys, tmp_path, *args)
     assert code == 1 and not payload["success"] and payload["error_code"] == error, payload
+
+
+def test_check_requires_a_verdicts_file(forge, capsys, tmp_path):
+    with pytest.raises(SystemExit) as raised:
+        forge.entrypoint.main(["rules", "check", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path),
+                               "--stage", "finish"])
+    assert raised.value.code == 2 and "the following arguments are required: --verdicts" in capsys.readouterr().err
 
 
 def test_select_refuses_a_plan_without_a_section_index(forge, capsys, tmp_path):

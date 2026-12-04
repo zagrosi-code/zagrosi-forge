@@ -308,6 +308,12 @@ def test_state_first_notes_and_drafts_read_indented_headings(modules, tmp_path):
     assert last == {"heading": "2026-12-04 | user | asked | host", "text": "Keep edges."}
 
 
+def test_state_first_notes_keep_the_line_right_under_their_heading(modules, tmp_path):
+    state_first = modules.state_first
+    (tmp_path / state_first.NOTES).write_text(f"{state_first.NOTES_HEADER}\n## Hand note\nKeep edges.\nTrim both.\n")
+    assert state_first.latest_notes(tmp_path) == [{"heading": "Hand note", "text": "Keep edges.\nTrim both."}]
+
+
 @pytest.mark.parametrize("depth", ["lean", "standard", "deep"])
 @pytest.mark.parametrize("hidden_artifact", ["spec.md", "codex-plan.md"])
 def test_hidden_requirement_cannot_disagree_between_traceability_and_packet(tmp_path, capsys, depth, hidden_artifact):
