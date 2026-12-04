@@ -1,4 +1,4 @@
-"""Optional packet reviewers using native authentication; no provider SDKs or retries."""
+"""Explicit packet reviewers using native CLIs, provider APIs or custom adapters."""
 from __future__ import annotations
 
 import argparse
@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import uuid
 
+from . import provider_http
 from .child_process import execute
 from .output import print_json
 from .provider_preflight import check_cli
@@ -79,7 +80,7 @@ def provider_status(args: argparse.Namespace) -> int:
                 except (ValueError, TypeError):
                     row["authentication"] = "unknown"
         rows.append(row)
-    return print_json({"success": True, "providers": rows,
+    return print_json({"success": True, "providers": rows, "api_reviewers": provider_http.status(),
                        "note": "CLI compatibility means review arguments were accepted by help, not model access. Availability and login status do not prove model access. Gemini authentication is checked by its next request."})
 
 
@@ -128,6 +129,10 @@ def review_command(provider: str, model: str | None, workspace: Path, adapter: s
 def provider_review(args: argparse.Namespace) -> int:
     report = {"schema": "forge-provider-review-v1", "success": False, "provider": args.provider,
               "requested_model": args.model, "observed_models": [], "model_identity": "unreported"}
+    transport = "api" if args.provider in provider_http.ENDPOINTS else "cli"
+    if args.adapter:
+        transport = "adapter"
+    report["transport"] = transport
     failure_kind = "invalid_request"
     recovery = "Correct the packet, output path or review options before retrying."
     try:
@@ -142,12 +147,17 @@ def provider_review(args: argparse.Namespace) -> int:
             packet = stream.read(PACKET_LIMIT + 1)
         if not packet.strip() or len(packet) > PACKET_LIMIT:
             raise ValueError(f"Supply a nonempty packet of at most {PACKET_LIMIT} bytes; split by responsibility if larger")
-        prompt = REVIEW_INSTRUCTION + packet.decode("utf-8")
+        packet_text = packet.decode("utf-8")
         report["input_sha256"] = hashlib.sha256(packet).hexdigest()
         with tempfile.TemporaryDirectory(prefix="forge-review-") as directory:
             workspace = Path(directory)
-            argv = review_command(args.provider, args.model, workspace, args.adapter)
-            result = execute(argv, workspace, prompt=prompt, timeout=args.timeout, output_limit=OUTPUT_LIMIT)
+            if transport == "api":
+                result = provider_http.request(args.provider, args.model, REVIEW_INSTRUCTION, packet_text,
+                                               workspace, args.timeout, OUTPUT_LIMIT, execute)
+            else:
+                argv = review_command(args.provider, args.model, workspace, args.adapter)
+                result = execute(argv, workspace, prompt=REVIEW_INSTRUCTION + packet_text,
+                                 timeout=args.timeout, output_limit=OUTPUT_LIMIT)
         report["review_id"] = uuid.uuid4().hex
         report.update({key: result[key] for key in ("returncode", "seconds", "timed_out")})
         if result.get("termination_error"):
@@ -158,6 +168,8 @@ def provider_review(args: argparse.Namespace) -> int:
             failure_kind, recovery = "timeout", "Reduce the packet or explicitly choose a larger --timeout before retrying."
             raise ValueError(f"Provider review exceeded its {args.timeout:g}-second timeout (exit {result['returncode']}); no retry was attempted.")
         if result["returncode"]:
+            if transport == "api":
+                raise provider_http.failure(args.provider, result)
             failure_kind, recovery = "request_failed", "Inspect the native CLI's request settings, service status and model access before retrying."
             reported = None if result.get("stdout_truncated") else provider_error(args.provider, result["stdout"])
             if reported:
@@ -171,8 +183,13 @@ def provider_review(args: argparse.Namespace) -> int:
         if result.get("stdout_truncated") or result.get("stderr_truncated"):
             failure_kind, recovery = "output_limit", "Split the packet by responsibility to request shorter complete reviews."
             raise ValueError("Provider output exceeded the limit; incomplete reviews are rejected")
-        failure_kind, recovery = "invalid_output", "Check the native CLI or adapter's review format; partial or tool-using reviews cannot be accepted."
-        report.update(review_output(args.provider, result["stdout"]))
+        failure_kind = "invalid_output"
+        if transport == "api":
+            recovery = "Check the API response format and request a complete text-only review."
+            report.update(provider_http.review_output(args.provider, result["stdout"]))
+        else:
+            recovery = "Check the native CLI or adapter's review format; partial or tool-using reviews cannot be accepted."
+            report.update(review_output(args.provider, result["stdout"]))
         models = report["observed_models"]
         if models:
             report["model_identity"] = "reported"
@@ -183,7 +200,9 @@ def provider_review(args: argparse.Namespace) -> int:
         report["success"] = True
     except (OSError, ValueError, TypeError, RecursionError) as exc:
         report["error"] = str(exc)
-        if isinstance(exc, ExecutableUnavailable):
+        if isinstance(exc, provider_http.RequestFailure):
+            failure_kind, recovery = exc.kind, exc.recovery
+        elif isinstance(exc, ExecutableUnavailable):
             failure_kind, recovery = "executable_unavailable", "Install the selected native CLI or correct the adapter executable path."
         report.update(failure_kind=failure_kind, recovery=recovery)
     try:

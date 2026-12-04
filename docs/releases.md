@@ -1,5 +1,12 @@
 # Releases
 
+## 0.8.17 — run workflows and review code with more providers
+
+- Run the seven nicodeen skills in Grok Build, Gemini CLI or OpenCode. The [workflow guide](provider-workflows.md) covers setup, discovery and launching a task in a separate repository with your chosen model.
+- `provider-review` now accepts `grok`, `mistral` and `deepseek` with an exact model ID. Each sends the bounded review packet to the provider's HTTPS API. `provider-status` reports whether the corresponding credential variable is set, without contacting the service. See [API reviewers](../skills/nicodeen/references/providers.md#api-reviewers).
+
+Grok Build 1.0.100, Gemini CLI 0.62.0 and OpenCode 1.17.3 and 2.4.4 each ran the packaged team-status helper in a disposable repository using a scripted local model. API review tests use local responses. Live model access depends on your account.
+
 ## 0.8.16 — Finish lists every kept amendment and re-anchor, and re-anchor bases read their own attributes
 
 - `whole_change_review.amendments` and `whole_change_review.reanchors` list what each section's live compatibility pair keeps as well as what progress saved, so an event progress lost, anywhere in an amendment chain, no longer hides an amendment or re-anchor from the whole-change review; event fields are checked to be text before use as keys. A `reanchored` event whose `superseded` a hand edit made other than text, such as a list, names no re-anchor, where it stopped amendment and re-anchor runs with `TypeError`.

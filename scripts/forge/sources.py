@@ -32,7 +32,7 @@ TEST_MANIFEST = {
     "test_benchmark_forge.py": "f9514c55d4a0786dde357860b5b091c0ca88ca82aa7d8617a2d42d609d187536",
     "test_build_measurements.py": "79e5d29bbeb3b01ac0a80a63a00a17272b6f3fb315dd016d4fa4c4fa60e41184",
     "test_cache_publication.py": "218df403a40b42fe170ee816d0dd5de2df7f58106ac79e7d4dd55983f0698aff",
-    "test_capabilities.py": "b44acf631723c9f7f526576978f00f88751a042fb58d8e140eb478b348ed0de1",
+    "test_capabilities.py": "c64c12e4719653796b53d4c83dfcd96563116b0defc89e070e15e0d7c9a54222",
     "test_certificates.py": "f08364c27cedc21e7f7ee49fa021aa4f9a8e179a47907026964158d179241e69",
     "test_ci_coverage.py": "37853b7c1c2d9e07556f38fbab01f5175ab8fca92660e4e8cc7a5fa054919bb6",
     "test_claude_plugin.py": "95a90ff0c362bd8b1d908e63e95088ff57475b594c1dd0e60b2f89eaabe62d23",
@@ -119,7 +119,8 @@ TEST_MANIFEST = {
     "test_plan_names.py": "3c8b8f0937aead5e1b41bab3150d47865eadab2676f7ad1e080388cb0fd14bea",
     "test_planning_contract.py": "e26980221abcbb00f59a589e76e7a97fbfd6ab309d1ec9a478ec55380c494d2a",
     "test_portable_gate_batch.py": "a6846a59a8fd19bbf0b3de1f31b44193a7a75e84bc9f9a6eb266087587fd753d",
-    "test_pretty_workflows.py": "d895138a93f83068a1b143388cd6d04ae9ec75e629c32b8940d0d0d89bbd92f3",
+    "test_portable_providers.py": "4978ce5d7ac02fd7dbb02ad502d87a08f3684017657cae847812609b10a5e2e5",
+    "test_pretty_workflows.py": "652af3605112149391cbb938a0e586fee78cc117e0bc743c7f2b1bea5f7e549c",
     "test_project_commands.py": "a5399b4966e9c0d942b88341c648b5cb4e04b0262f10a7c8b581ac6d08d909e0",
     "test_project_contracts.py": "4e3e147ff5ef51c0eec3fc3661d154f29bc264570d6ec3214f47ebd407dbec9c",
     "test_project_session_validation.py": "4b0df28adbb0817d732f2b5e250c26727a15785fd9f31c2a5a2498e9de8cf3ca",
@@ -196,6 +197,7 @@ TEST_MANIFEST = {
     "test_workflow_admission.py": "57ced365ac021268cbe2545879c1451851aecd70f4baba0debd0eec3c217a4ab",
     "test_workflow_efficiency.py": "d8ea889a04eb89e0f971722bed1c2faf027397f14b1648f3ce026aebcff17200",
     "test_workflow_handoff.py": "a2b1b718471be6968dbbe260ef795a191e456f95266f3bc6ea25c597de157017",
+    "test_workflow_providers.py": "53183fe751c3b1271e00f2a5672893e8f040f2f486bdb560381e186ea3c85d48",
     "test_workflow_sequences.py": "9a32ad1ddcd8981c2f4731c4cc8852de4a21c070c214da176b232cbe9a4605df",
     "test_zagrosi_skills.py": "85ced0971c37a2138adc21d2621f02b614fcb60d1848c6be10f0bf9e977831b4"
 }

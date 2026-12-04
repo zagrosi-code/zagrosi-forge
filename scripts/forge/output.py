@@ -518,14 +518,21 @@ def format_pretty(payload: dict[str, Any]) -> str:
                     lines.append(f"    {cli['reason']}")
             if provider.get("login_argv"):
                 lines.append(f"    Login: {pretty_command(provider['login_argv'])}")
+        for reviewer in payload.get("api_reviewers", []):
+            state = "set" if reviewer["credential_configured"] else "unset"
+            lines.append(f"  {reviewer['provider']}: {reviewer['credential_env']} {state}; authentication: unchecked")
         if payload.get("note"):
             lines.append(payload["note"])
     elif payload.get("schema") == "forge-provider-review-v1":
+        transport = payload.get("transport")
+        model_default = {"api": "required", "adapter": "adapter default"}.get(transport, "native default")
         lines = [f"{_policy.PRODUCT} PROVIDER REVIEW", f"Request: {plain_status(payload.get('success'))}",
                  f"Provider: {payload.get('provider')}",
-                 f"Requested model: {payload.get('requested_model') or 'native default'}",
+                 f"Requested model: {payload.get('requested_model') or model_default}",
                  f"Observed models: {', '.join(payload.get('observed_models') or []) or 'unreported'}",
                  f"Model identity: {payload.get('model_identity', 'unreported')}"]
+        if transport:
+            lines.append(f"Transport: {transport}")
         for key, label in (("failure_kind", "Failure"), ("recovery", "Recovery"), ("provider_error", "Provider error"),
                            ("termination_error", "Process cleanup")):
             if payload.get(key):

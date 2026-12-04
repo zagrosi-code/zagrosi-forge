@@ -11,14 +11,13 @@
 </picture>
 </p>
 
-**Highly habit-forming.** nicodeen is a Claude Code and Codex plugin that takes a
-task from brief to tested, reviewed change. One puff at a time: focused context,
-targeted checks, one integration result.
+**Highly habit-forming.** nicodeen takes a task from brief to tested, reviewed change.
+Run it in Codex, Claude Code, [Grok Build, Gemini CLI or OpenCode](docs/provider-workflows.md).
 
 - **Plans first:** requirements, owned files and proving tests; [examples](skills/nicodeen/references/examples.md) settle ambiguity.
 - **Builds test-first** with sealed tests, a mutation gate and [attestations](docs/attestations.md); any session or host resumes it from disk.
 - **Behavior-preserving cleanup:** passing checks run before edits and replay unchanged after.
-- **Optional second opinions:** Codex or Claude review one packet; one agent writes.
+- **Optional second opinions:** Send one review packet to the models you choose.
 
 ## What it looks like
 
@@ -117,14 +116,14 @@ planning-only requests stop at the plan.
 
 ## Multiple models
 
-Ask for independent Codex or Claude reviews:
+For example, ask for independent reviews:
 
 ```text
 Implement this feature with independent Codex and Claude reviews. Keep one writer.
 ```
 
-nicodeen uses each CLI's login and default model, or one you name; missing
-access is reported, never silently replaced. See [provider setup](skills/nicodeen/references/providers.md).
+Codex, Claude and Gemini use their CLI login. Grok, Mistral and DeepSeek use
+an API key and an explicit model. See [provider setup](skills/nicodeen/references/providers.md).
 
 ## Teams
 
@@ -159,7 +158,7 @@ and coordination, `deep` suits high-risk work; acceptance and verification never
 
 ### Resume and compatibility
 
-Resume in either host with `status` or `next-section`; changed code or contracts
+Resume with `status` or `next-section`; changed code or contracts
 need fresh verification.
 
 [Detached execution](skills/implement/references/detached-frozen.md) needs
@@ -183,10 +182,9 @@ Python script on your machine.
   Claude Code settings, redacted.
 - **Teams (opt-in):** after you join, nicodeen commands fetch `refs/heads/nicodeen/team`
   (Forge-era boards: `refs/heads/forge/team`) from your remote, and team updates push [what teammates see](docs/collaboration.md#what-teammates-see).
-- **Reviews (opt-in):** `provider-review` sends a packet of at most 256 KiB (skills
-  forbid credentials in it) to `codex`, `claude` or `gemini` under your login, with
-  tools, MCP and extensions off, or to any `--adapter` program you choose,
-  unrestricted. Provider terms apply.
+- **Reviews (opt-in):** `provider-review` sends up to 256 KiB to your selected CLI
+  or provider API for a tool-free review. Custom `--adapter` programs run with
+  your account permissions. Exclude credentials from packets. Provider terms apply.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
   which never push, run checks or call models; other commands keep your host's prompt.
 - **Install:** the Codex installer writes under `CODEX_HOME` (default `~/.codex`);

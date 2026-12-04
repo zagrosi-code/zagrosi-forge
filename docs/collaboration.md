@@ -1,7 +1,6 @@
 # Work together with nicodeen
 
-nicodeen lets engineers using Codex and Claude Code see active tasks and reserve
-work before editing. Separate clones and linked worktrees share one small Git
+Engineers using nicodeen can see active tasks and reserve work before editing. Separate clones and linked worktrees share one small Git
 board. No extra account, hosted service, daemon or installed hook is required.
 
 ## Start in three steps

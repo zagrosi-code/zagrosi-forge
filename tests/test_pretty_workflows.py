@@ -107,6 +107,8 @@ def test_provider_status_displays_readiness_without_auth_calls(forge, monkeypatc
         pytest.fail("Listing availability must not call a native CLI.")
 
     monkeypatch.setattr(forge.providers, "execute", forbidden)
+    monkeypatch.setenv("XAI_API_KEY", "local-test-secret")
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
     code, pretty = invoke(forge, capsys, "provider-status", "--pretty")
     assert code == 0
     assert "codex" in pretty and "gemini" in pretty and "claude" in pretty
@@ -114,6 +116,18 @@ def test_provider_status_displays_readiness_without_auth_calls(forge, monkeypatc
     assert "unchecked" in pretty
     assert "codex login" in pretty and "claude auth login" in pretty
     assert "do not prove model access" in pretty
+    assert "grok: XAI_API_KEY set" in pretty
+    assert "mistral: MISTRAL_API_KEY unset" in pretty
+    assert "local-test-secret" not in pretty
+
+
+def test_api_review_requires_a_model_in_the_readable_report(forge):
+    pretty = forge.output.format_pretty({
+        "schema": "forge-provider-review-v1", "provider": "grok", "transport": "api",
+        "success": False, "requested_model": None, "observed_models": [],
+    })
+    assert "Transport: api" in pretty
+    assert "Requested model: required" in pretty
 
 
 @pytest.mark.parametrize("identity,observed", [
