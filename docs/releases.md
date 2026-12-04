@@ -7,6 +7,17 @@
 
 No model trials were run for this release.
 
+## 0.8.12 — helper fixes for Direct reports, lock files and wording
+
+- `build-report` reads a Direct record, where it stopped with `'sections'`: its red runs, baseline and green check count under `section-01-direct` and its final suite under `integration`.
+- When files change after a passing final suite, the message for a state-first plan or Direct record names up to ten of them, with how many more, from the tree saved with the status; once the status has moved on it only says files changed.
+- A plan's lock files stay out of commits: taking one writes `implementation/.gitignore`, which names only nicodeen's lock files, findings records' locks under `code_review/` included, and itself under a header line, so `git add -A` leaves them out. A `.gitignore` there without that header is never changed and still counts as source; delete the header line to keep your own rules. A file nicodeen cannot keep only warns: the lock still guards the plan.
+- More counts of one read in the singular, such as `in 1 file`, `1 requirement` and `fewer than 1 item`, through the shared `output.plural`.
+- Failure summaries are saved as `nicodeen-report-*.json` in the temporary folder.
+- `--version` prints `nicodeen` and the version in `pyproject.toml`, which both plugin manifests copy; a missing or invalid version exits 1 with the reason on stderr.
+
+No model trials were run for this release.
+
 ## 0.8.11 — contract amendments, clearer plan gates and sealed tests under unittest discovery
 
 - `implement-progress --stage amended --reason '{review finding}'` records a contract change that review, or a ruling on a disputed section, made after activation. The amended plan must pass admission, and a contract edited while the run checks it or waits for the lock is refused. A section with a compatibility pair keeps its origin, baseline, checks and declaration and appends the change, with its finding, to the pair's `amendments`, so its candidate must be captured again against the amended contract. The progress event is saved first: if a run stops before it binds the pair, setup, capture, record and status refuse with `amendment-unbound` and next-section names the rerun, which needs `--reason` only if the contract changed again. Amendment events progress lost return from the pair, each named. An unrecorded contract change is still refused, now naming the command; a chain that does not link the activation contract to the current one fails closed; every refusal has its own code and changes nothing. At Finish, `status` lists each amendment with its finding under `whole_change_review.amendments`, for the whole-change review, and the review packet lists each one under Needs human eyes. See [amend after review](../skills/implement/references/compatibility.md#amend-after-review).

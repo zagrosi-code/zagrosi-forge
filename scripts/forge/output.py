@@ -95,7 +95,7 @@ def _format_context_attribution(payload: dict[str, Any]) -> list[str]:
             location += f":{span[0]}-{span[1]}"
         reason = part.get("reason")
         reason = f" ({reason.replace('_', ' ')})" if isinstance(reason, str) else ""
-        lines.append(f"  - {part['words']} words: {location}{reason}")
+        lines.append(f"  - {plural(part['words'], 'word')}: {location}{reason}")
         cause = part.get("cause")
         if isinstance(cause, dict) and all(isinstance(cause.get(key), str) for key in ("origin", "link")):
             anchor = cause.get("anchor")
@@ -165,7 +165,7 @@ def format_direct(payload: dict[str, Any]) -> list[str]:
         lines.append(f"Request: {payload['request']}")
     if scope := payload.get("scope"):
         risky = f"; risk-term paths: {', '.join(scope['risky_paths'])}" if scope.get("risky_paths") else ""
-        lines.append(f"Scope: {scope.get('lines')} of {scope.get('limit')} lines in {len(scope.get('files') or [])} files{risky}")
+        lines.append(f"Scope: {scope.get('lines')} of {scope.get('limit')} lines in {plural(len(scope.get('files') or []), 'file')}{risky}")
     for name, step in (payload.get("steps") or {}).items():
         if step:
             state = step.get("outcome") or "recorded"
@@ -650,8 +650,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
         if payload.get("exhibits_not_here"):
             lines.append(f"Exhibits not here: {', '.join(payload['exhibits_not_here'])}")
         if isinstance(bundle := payload.get("bundle"), dict):
-            count = len(bundle.get("exhibits") or [])
-            lines += [f"Bundle: {bundle.get('path')} ({count} exhibit{'' if count == 1 else 's'})",
+            lines += [f"Bundle: {bundle.get('path')} ({plural(len(bundle.get('exhibits') or []), 'exhibit')})",
                       f"Unscanned: {', '.join(bundle.get('unscanned') or []) or 'none'}", str(bundle.get("note", ""))]
     elif "next_action" in payload:
         lines = [
@@ -698,7 +697,7 @@ def failure_summary(payload: dict[str, Any], *, pretty: bool = False) -> dict[st
 
     report = None
     try:
-        descriptor, name = tempfile.mkstemp(prefix="forge-report-", suffix=".json")
+        descriptor, name = tempfile.mkstemp(prefix=f"{_policy.PRODUCT}-report-", suffix=".json")
         report = Path(name)
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, sort_keys=True)

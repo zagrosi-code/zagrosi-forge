@@ -102,3 +102,28 @@ retire_when: the re-anchor pins attributes to the base commit, such as with `--a
 applies_when: changing how `attestation_records` reads re-anchor history
 retire_when: a missing superseded receipt gets the named refusal a changed one gets
 attest-build and review-packet name the archive path through `Cannot read`, not the re-anchor that needs it, and the disclosure test matches that text loosely.
+
+## A singular check must not match its plural
+applies_when: a test asserts how a count reads, such as `in 1 file` or `1 requirement`
+retire_when: output tests compare whole rendered lines by default
+`"in 1 file" in text` also passes on `in 1 files`; compare a whole line from `text.splitlines()`.
+
+## Plan lock ignore file has open gaps
+applies_when: changing storage.file_lock, _ignore_plan_locks, owns_plan_ignore, policy.PLAN_LOCKS, policy.FINDINGS_LOCK_SUFFIX or a plan lock path
+retire_when: real plan commands in a Git repository leave no lock or temp file for `git add -A`, a failed ignore write has a test, and the writer decides ownership through `owns_plan_ignore`
+`test_every_plan_lock_is_listed` sees call sites, not lock paths; only a failed read is tested, on POSIX; atomic-write temp files a killed process leaves are not ignored.
+
+## Refused commands may add only lock machinery to a plan
+applies_when: adding a file that taking a plan lock writes, or changing lock files under `implementation/`
+retire_when: one shared test helper defines lock machinery for every no-mutation check
+`test_team_workflows.files()` skips lock files and the lock ignore file; run tests/test_team_workflows.py in the section that changes locking, not only at Finish.
+
+## Some counts beside zero-valued flags still read in the plural
+applies_when: changing count messages in scoring.py, context.py or proof_inputs.py
+retire_when: `score --max-files 0` says owns 1 file and a zero word budget says 1 word
+They skip `output.plural`; proof_inputs keeps its internal `patches for files` invariant on purpose.
+
+## build-report reads index errors by key
+applies_when: changing the states `sections.check_section_progress` returns, or `build_measurements._sections`
+retire_when: `_sections` falls back to a sentence when an `invalid_index` state carries no errors
+Today the manifest parser always adds an error, so the KeyError cannot happen.

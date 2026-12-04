@@ -256,6 +256,26 @@ def test_commands_leave_only_a_home_path_bare_never_the_temp_folder(forge, tmp_p
     assert forge.review_packet._command(argv, tmp_path / "repo") == "`~/'a b.py' '~\\c d.py' '~/x' '$TMPDIR/x'`"
 
 
+def test_review_map_line_counts_one_changed_line(forge):
+    data = {"collected": {"plan": {"sections": []}, "sections": {}, "integration": {"kind": "none"}},
+            "current": {}, "target": Path("."), "integrity": None, "findings": [],
+            "map": {"summary": {"proven": 0, "measured": 1}, "mutation": {"loaded": False},
+                    "coverage": {"source": "integration"}}}
+    assert "- Review map: 0 of 1 changed line proven by integration coverage." in forge.review_packet._verified(data)
+
+
+def test_packet_head_counts_one_unproven_line(forge):
+    integration = {"kind": "attestation", "outcome": "passed"}
+    data = {"planning": "plan", "target": Path("."), "current": {}, "integrity": None, "findings": [],
+            "unchecked": [], "amendments": [], "files": {}, "exhibits": [], "map_state": "current",
+            "collected": {"plan": {"sections": [], "requirements": []}, "sections": {}, "finish_review": None,
+                          "integration": integration},
+            "map": {"summary": {"score": 50, "proven": 1, "weak": 0, "unproven": 1, "measured": 2},
+                    "mutation": {"loaded": False}, "coverage": {"source": "integration"}, "files": [],
+                    "hotspots": []}}
+    assert "Review map: 50% proven (1 proven, 0 weak, 1 unproven line)." in forge.review_packet.render(data)
+
+
 def test_packet_is_stable_across_the_statement_that_covers_it(forge, tmp_path):
     repo = finished(forge, tmp_path)
     assert packet(forge, repo)[0] == 0

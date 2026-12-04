@@ -268,6 +268,13 @@ def test_schema_validator_reports_paths_and_rejects_bool_integers(runtime):
             errors("x", unsupported)
 
 
+def test_schema_validator_counts_one_in_the_singular(runtime):
+    errors = runtime.json_schema.errors
+    assert errors([], {"type": "array", "minItems": 1}) == ["/: fewer than 1 item"]
+    assert errors([], {"type": "array", "minItems": 2}) == ["/: fewer than 2 items"]
+    assert errors("", {"type": "string", "minLength": 1}) == ["/: shorter than 1 character"]
+
+
 @pytest.mark.parametrize("version", ["v1", "v2"])
 def test_schema_files_match_pinned_digests(runtime, monkeypatch, version):
     records = runtime.attestation_records

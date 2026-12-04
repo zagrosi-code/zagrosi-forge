@@ -92,6 +92,30 @@ class ZagrosiArgumentParser(argparse.ArgumentParser):
         super().error(message)
 
 
+class VersionAction(argparse.Action):
+    """`--version`: the release pyproject.toml holds, which both plugin manifests copy."""
+
+    def __init__(self, option_strings: list[str], dest: str, **kwargs: Any) -> None:
+        super().__init__(option_strings, dest, nargs=0, default=argparse.SUPPRESS, **kwargs)
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> NoReturn:
+        from .doctor import release_version
+        from .storage import current_plugin_root
+
+        findings: list[_models.Finding] = []
+        version = release_version(current_plugin_root(), findings)
+        if version is None:
+            parser.exit(1, f"{findings[0].path}: {findings[0].message}\n")
+        parser._print_message(f"{_policy.PRODUCT} {version}\n", sys.stdout)  # as argparse's own version action
+        parser.exit()
+
+
 class SingleHandoffSectionAction(argparse.Action):
     def __call__(
         self,
@@ -810,6 +834,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = ZagrosiArgumentParser(description=f"Helpers for {_policy.PRODUCT} skills")
     parser.add_argument("--pretty", action="store_true", help="Print a human-readable report instead of JSON.")
+    parser.add_argument("--version", action=VersionAction, help=f"Print the {_policy.PRODUCT} version and exit.")
     sub = parser.add_subparsers(dest="command", required=True)
     worker = sub.add_parser("gate-batch")
     worker.set_defaults(func=invoke_command, handler=('gates', 'gate_batch_worker'))
