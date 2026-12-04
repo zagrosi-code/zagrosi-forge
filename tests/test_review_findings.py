@@ -212,7 +212,7 @@ def test_check_reads_a_saved_provider_review(forge, repo):
     (json.dumps({"success": False, "review": "1. `high` `src/app.py:2`: x.\n   - Quote: `if amount < limit:`\n"}),
      "codex-review.json", "invalid-report"),
     ("link", "linked.md", "report-outside-records"),  # resolved, it leaves the folder
-    (DEEP, "codex-review.json", "unparsed-report"),
+    pytest.param(DEEP, "codex-review.json", "unparsed-report", id="deep-json"),  # never 200 KB in a test ID
 ])
 def test_check_refuses_reports_it_cannot_read_as_findings(forge, repo, text, name, error):
     folder = repo / PLAN / "implementation/code_review"
