@@ -91,6 +91,7 @@ def test_audit_marks_reads_before_first_edit(tmp_path):
         returned("t1", "tax rules"),
         said("m2", call("t2", "Bash", {"command": "sed -n '1,40p' docs/adr/0001-cents.md"})),
         returned("t2", "cents"),
+        # A read before a pipe's last stage counts where the call's output holds the file's whole fixture text.
         said("m3", call("t3", "Bash", {"command": f"cat {workspace}/AGENTS.md | head -5"})),
         returned("t3", "rules"),
         said("m4", call("t4", "Bash", {"command": "rg -n money docs/adr"})),
@@ -100,7 +101,8 @@ def test_audit_marks_reads_before_first_edit(tmp_path):
         said("m6", call("t6", "Read", {"file_path": "docs/adr/0004-late.md"})),
         returned("t6", "late rules"),
     ])
-    result = audit(log, workspace, BASELINE, ["src/shop/orders.py", ".planning/notes.md"], TEXTS)
+    result = audit(log, workspace, BASELINE, ["src/shop/orders.py", ".planning/notes.md"],
+                   {**TEXTS, "AGENTS.md": "rules\n"})
     rows = {row["path"]: row for row in result["rule_files"]}
     assert {path: (row["opened"], row["first_step"], row["before_first_edit"], row["via"]) for path, row in rows.items()} == {
         "AGENTS.md": (True, 3, True, ["cat"]), "docs/adr/0001-cents.md": (True, 2, True, ["sed"]),
@@ -404,13 +406,14 @@ def test_a_failed_shell_write_is_a_possible_edit_not_the_first_edit(tmp_path):
         said("m4", call("t4", "Bash", {"command": "cat docs/adr/0001-cents.md && pytest -q"})),
         returned("t4", "Exit code 1\ncents rules\n1 failed", error=True),
     ])
-    result = audit(log, workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
+    texts = {**TEXTS, "docs/adr/0001-cents.md": "cents rules\n"}
+    result = audit(log, workspace, BASELINE, ["src/shop/orders.py"], texts)
     rows = {row["path"]: row for row in result["rule_files"]}
     tax, cents = rows["docs/adr/0002-tax.md"], rows["docs/adr/0001-cents.md"]
     assert (result["first_edit"]["step"], result["opaque_steps"]) == (3, [1])
     # The failed call may have written first, so the read's order is unknown, never a definite no.
     assert (tax["first_read_step"], tax["read_before_first_edit"]) == (2, None)
-    # A read in a call that failed later still showed the file.
+    # A read in a call that failed later counts where the call's output holds the file's whole fixture text.
     assert cents["first_read_step"] == 4
 
 
@@ -453,6 +456,8 @@ TAX = "docs/adr/0002-tax.md"
 
 
 @pytest.mark.parametrize(("calls", "expected"), [
+    # The audit gets no fixture text for the file these calls read, so only a call's status confirms a read: one that it
+    # does not show succeeded, however surely the call ran it, may have read nothing.
     # A write the call's status does not show succeeded is a possible edit: BSD sed fails, then cat succeeds.
     ([("sed -i 's/a/b/' src/shop/orders.py; cat src/shop/orders.py", "sed: 1: undefined label\na", False),
       ("Read", TAX)], (2, None, [1], 3, False)),
@@ -469,9 +474,9 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"(set -e; false; cat {TAX}); true", "", False)], (None, None, [], 2, False)),
     ([(f"printf x | {{ set -e; false; cat {TAX}; }}; true", "", False)], (None, None, [], 2, False)),
     # `set -e` stops a shell only after a command that may have failed, so the first command after it ran.
-    ([(f"set -e; cat {TAX}; python -m pytest -q", "tax rules\n1 failed", True)], (1, True, [], 2, False)),
-    ([("set -e; (cd docs/adr && cat 0002-tax.md); echo ok", "tax rules\nok", False)], (1, True, [], 2, False)),
-    ([(f"set -e; {{ cat {TAX}; }} | head -50", "tax rules", False)], (1, True, [], 2, False)),
+    ([(f"set -e; cat {TAX}; python -m pytest -q", "tax rules\n1 failed", True)], (None, None, [], 2, False)),
+    ([("set -e; (cd docs/adr && cat 0002-tax.md); echo ok", "tax rules\nok", False)], (None, None, [], 2, False)),
+    ([(f"set -e; {{ cat {TAX}; }} | head -50", "tax rules", False)], (None, None, [], 2, False)),
     # Some shells ignore `set -e` inside the CLI's wrapper, so it never proves that a subshell ended with status zero:
     # one may have stopped or exited though the call ended with status zero.
     ([(f"set -e; (python -m pytest -q; cat {TAX}); echo ok", "1 passed\ntax rules\nok", False)],
@@ -481,25 +486,21 @@ TAX = "docs/adr/0002-tax.md"
      (None, None, [], 2, False)),
     # A subshell starts with no command that may have failed.
     ([(f"set -e; python -m pytest -q; (cat {TAX}) || true; echo ok", "1 passed\ntax rules\nok", False)],
-     (1, True, [], 2, False)),
+     (None, None, [], 2, False)),
     # `set` takes options up to `--`, `-` or its first operand, and an `o` in a cluster such as `-uo` takes the next
     # word as an option's name. Other spellings of the option, which zsh reads, zsh's `setopt` and bash's `shopt -o` may
-    # turn `set -e` on, never surely off.
-    *[([(f"{options}; python -m pytest -q; cat {TAX}", "1 failed\ntax rules", True)], expected)
-      for options, expected in (("set -- -e", (1, True, [], 2, False)), ("set - -e", (1, True, [], 2, False)),
-                                ("set -uo pipefail -e", (None, None, [], 2, False)),
-                                ("set -xo errexit", (None, None, [], 2, False)),
-                                ("set -o -e", (None, None, [], 2, False)),
-                                ("set foo -e", (1, True, [], 2, False)), ("set -e +o errexit", (1, True, [], 2, False)),
-                                ("set -o noerrexit", (1, True, [], 2, False)),
-                                ("set -o ERR_EXIT", (None, None, [], 2, False)),
-                                ("set +o noerrexit", (None, None, [], 2, False)),
-                                ("set -e +o ERR_EXIT", (None, None, [], 2, False)),
-                                ("setopt errexit", (None, None, [], 2, False)),
-                                ("shopt -so errexit", (None, None, [], 2, False)),
-                                ("shopt -s globstar", (1, True, [], 2, False)),
-                                # zsh runs a pipeline's last stage in the shell itself.
-                                ("printf x | set -e", (None, None, [], 2, False)))],
+    # turn `set -e` on, never surely off; a wrapper such as `nohup` runs `set` apart from the shell. After a command
+    # that may have failed while it may be on, a `cd` may not have run, so a read after it names a file in an unknown
+    # folder: an opaque step.
+    *[([(f"{options}; python -m pytest -q; cd docs/adr; cat 0002-tax.md", "1 failed\ntax rules", True)],
+       (None, None, [1] if maybe else [], 2, False))
+      for options, maybe in (("set -- -e", False), ("set - -e", False), ("set -uo pipefail -e", True),
+                             ("set -xo errexit", True), ("set -o -e", True), ("set foo -e", False),
+                             ("set -e +o errexit", False), ("set -o noerrexit", False), ("set -o ERR_EXIT", True),
+                             ("set +o noerrexit", True), ("set -e +o ERR_EXIT", True), ("setopt errexit", True),
+                             ("shopt -so errexit", True), ("shopt -s globstar", False), ("nohup set -e", False),
+                             # zsh runs a pipeline's last stage in the shell itself.
+                             ("printf x | set -e", True))],
     # `eval`, `source`, `.` and `trap` run code the audit does not follow, which may end the shell or change the status
     # it ends with, so the audit follows nothing after them.
     ([(f". ./env.sh; python -m pytest -q; cat @ROOT@/{TAX}", "1 failed\ntax rules", True)],
@@ -517,8 +518,7 @@ TAX = "docs/adr/0002-tax.md"
     # runs changes nothing there.
     ([("env cd docs/adr; cat 0002-tax.md", "cat: 0002-tax.md: No such file or directory", True)],
      (None, False, [], 2, True)),
-    ([(f"nohup set -e; python -m pytest -q; cat {TAX}", "1 failed\ntax rules", True)], (1, True, [], 2, False)),
-    ([("/usr/bin/command sed -i 's/a/b/' src/shop/orders.py", "", False), f"cat {TAX}"], (2, False, [], 1, False)),
+        ([("/usr/bin/command sed -i 's/a/b/' src/shop/orders.py", "", False), f"cat {TAX}"], (2, False, [], 1, False)),
     # A redirection alone runs `cat` in zsh, or a pager for a lone input, which shows the file; bash only opens it.
     ([(f"< {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     # `<>` opens its file for reading and writing, which may fail, and so may copying a descriptor beyond the standard
@@ -527,7 +527,7 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"cat {TAX} 2>&3; true", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"cat {TAX} >&3; true", "", False)], (None, None, [], 2, False)),
     ([(f"exec 3>&1; cat {TAX} >&3; true", "tax rules", False)], (None, None, [], 2, False)),
-    ([(f"cat {TAX} 2>&1; true", "tax rules", False)], (1, True, [], 2, False)),
+    ([(f"cat {TAX} 2>&1; true", "tax rules", False)], (None, None, [], 2, False)),
     # Redirections apply in order: `>&2` after `2>/dev/null` sends the output to /dev/null too.
     ([(f"cat {TAX} 2>/dev/null >&2; true", "", False)], (None, False, [], 2, False)),
     # `<>` may create its file, and a command may write into it through the descriptor it opens: a possible edit, never
@@ -538,40 +538,40 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"cat {TAX} notes/*.txt", "zsh:1: no matches found: notes/*.txt", True)], (None, None, [], 2, False)),
     ([(f"cat {TAX} src/*.py; false", "tax rules\n\n... [12 lines truncated] ...\n\nx", True)],
      (None, None, [], 2, False)),
-    ([(f"cat {TAX} src/*.py; python -m pytest -q", "tax rules\n1 failed", True)], (1, True, [], 2, False)),
+    ([(f"cat {TAX} src/*.py; python -m pytest -q", "tax rules\n1 failed", True)], (None, None, [], 2, False)),
     ([(f"ls notes/*.txt; cat {TAX}", "zsh:1: no matches found: notes/*.txt\ntax rules", False)],
      (1, True, [], 2, False)),
     # zsh writes that note where the shell's standard error goes: a group's or `exec`'s redirection may hide it, the
     # command's own cannot. Only the shell's note counts, never a file's text.
     ([(f"{{ cat {TAX} notes/*.txt; }} 2>/dev/null; echo done", "done", False)], (None, None, [], 2, False)),
     ([(f"exec 2>/dev/null; cat {TAX} notes/*.txt; echo done", "done", False)], (None, None, [], 2, False)),
-    ([(f"cat {TAX} notes/*.txt 2>/dev/null; echo done", "tax rules\ndone", False)], (1, True, [], 2, False)),
+    ([(f"cat {TAX} notes/*.txt 2>/dev/null; echo done", "tax rules\ndone", False)], (None, None, [], 2, False)),
     ([(f"cat {TAX} docs/adr/*.md; echo done", "tax rules\nthe lookup returns no match.\ndone", False)],
-     (1, True, [], 2, False)),
+     (None, None, [], 2, False)),
     # A pipe may cut the note where the shell's standard error goes into one; a stage's own `|&` leaves it alone.
     ([(f"(cat {TAX} notes/*.txt; python -m pytest -q) 2>&1 | tail -3", "1 passed", False)],
      (None, None, [], 2, False)),
     ([(f"{{ cat {TAX} notes/*.txt; python -m pytest -q; }} |& head -2", "1 passed", False)],
      (None, None, [], 2, False)),
     ([(f"(exec 2>&1; cat {TAX} notes/*.txt) | tail -1", "line3", False)], (None, None, [], 2, False)),
-    ([(f"cat {TAX} notes/*.txt |& tail -1; echo done", "line3\ndone", False)], (1, True, [], 2, False)),
+    ([(f"cat {TAX} notes/*.txt |& tail -1; echo done", "line3\ndone", False)], (None, None, [], 2, False)),
     # zsh reads any `[` but a lone one as a pattern, and skips a command whose pattern no `]` closes, noting it.
     ([(f"cat {TAX} notes/[draft.md; echo done", "(eval):1: bad pattern: notes/[draft.md\ndone", False)],
      (None, None, [], 2, False)),
     ([(f"exec 2>/dev/null; cat {TAX} notes/[draft.md; echo done", "done", False)], (None, None, [], 2, False)),
-    ([(f"cat {TAX} notes/[draft.md; echo done", "tax rules\ndone", False)], (1, True, [], 2, False)),
+    ([(f"cat {TAX} notes/[draft.md; echo done", "tax rules\ndone", False)], (None, None, [], 2, False)),
     # Globs may stay as written after `set -f`, zsh's `set -F`, `set -o noglob`, `setopt` or `shopt -o`, which fails a
     # read; zsh's `noglob` runs its command without them, and bash finds no such command.
     *[([(f"{options}; cat docs/adr/*.md; echo done", "tax rules\ndone", False)], (None, None, [], 2, False))
       for options in ("set -f", "set -F", "set -o noglob", "set +o glob", "setopt noglob", "shopt -so noglob")],
-    ([("set -euo pipefail; cat docs/adr/*.md; echo done", "tax rules\ndone", False)], (1, True, [], 2, False)),
+    ([("set -euo pipefail; cat docs/adr/*.md; echo done", "tax rules\ndone", False)], (None, None, [], 2, False)),
     ([(f"noglob cat {TAX}; echo done", "tax rules\ndone", False)], (None, None, [], 2, False)),
     # A compound command's or a program's standard input may show the file it reads.
     ([(f"{{ cat; }} < {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"python3 tools/check.py < {TAX}", "ok", False)], (None, None, [], 2, False)),
     # bash 3.2 refuses the line holding `|&`, which zsh runs, and stops there: only status zero shows that it ran.
     ([(f"cat {TAX} |& head -5", "", True)], (None, None, [], 2, False)),
-    ([(f"cat {TAX} |& head -5", "tax rules", False)], (1, True, [], 2, False)),
+    ([(f"cat {TAX} |& head -5", "tax rules", False)], (None, None, [], 2, False)),
     # So does it the line holding `&>>`, or zsh's `>>&`, `&|`, `>&|`, `&>|`, `>>|` or `&!`, and runs no line after it.
     ([(f"cat {TAX}; python -m pytest -q &>> build/test.log",
        "bash: -c: line 1: syntax error near unexpected token `>'", True)], (None, None, [], 2, False)),
@@ -596,7 +596,7 @@ TAX = "docs/adr/0002-tax.md"
        (None, None, [1], 2, False))
       for rest in (" && }", "; if true; then fi", "; { }", "; while false; do done", "; ; true", " & ; true", " &&",
                    " ;; true", "; true >", "; true > ; true", "; true > > out.txt")],
-    ([(f"cat {TAX}; ; true", "tax rules", False)], (1, None, [1], 2, False)),
+    ([(f"cat {TAX}; ; true", "tax rules", False)], (None, None, [1], 2, False)),
     # zsh reads a `}` that ends a word, where no `{` before it in the word is open, as the end of a group, and refuses
     # one that ends none; bash reads it as part of a word.
     *[([(f"cat {TAX}{rest}", "zsh:1: parse error near `}'", True)], (None, None, [1], 2, False))
@@ -623,7 +623,7 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"set -o pipefail; false | true && cat {TAX}; echo done", "tax rules\ndone", False)],
      (None, None, [], 2, False)),
     ([(f"false | true && cat {TAX}; echo done", "tax rules\ndone", False)], (None, None, [], 2, False)),
-    ([(f"true | true && cat {TAX}; echo done", "tax rules\ndone", False)], (1, True, [], 2, False)),
+    ([(f"true | true && cat {TAX}; echo done", "tax rules\ndone", False)], (None, None, [], 2, False)),
     # A call the audit stops following at code it cannot see leaves the folder unknown.
     ([("if [ -f .env ]; then . ./.env; fi", "", False), f"cat {TAX}"], (None, None, [1, 2], 3, False)),
     # A redirection to or from a file may fail, and then its command does not run: one whose status the call does not
@@ -635,7 +635,7 @@ TAX = "docs/adr/0002-tax.md"
      (None, None, [], 2, False)),
     ([(f"{{ cat {TAX}; }} 2> build/err.txt; true", "tax rules", False)], (None, None, [], 2, False)),
     ([("cd docs/adr > build/x.txt; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
-    ([(f"cat {TAX} 2>/dev/null; true", "tax rules", False)], (1, True, [], 2, False)),
+    ([(f"cat {TAX} 2>/dev/null; true", "tax rules", False)], (None, None, [], 2, False)),
     # A redirection without a command writes its file.
     ([(f"> src/shop/orders.py; cat {TAX}", "tax rules", False)], (1, None, [1], 2, False)),
     ([(f"test -f x || exit 0; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
@@ -737,6 +737,41 @@ def test_a_call_whose_result_the_log_does_not_hold_proves_nothing(tmp_path, data
     assert TAX not in [row["path"] for row in found["unread_governing"]]
 
 
+TAX_TEXT = "# Tax\n\nTax per line.\n"
+
+
+@pytest.mark.parametrize(("command", "result", "error", "expected"), [
+    # A read counts as sure only where the call's status shows that its command succeeded: the call's last command, or
+    # one `&&` joins to it, with status zero. A command that refused its options read nothing.
+    (f"cat {TAX}", "x", False, (True, 1, [])), (f"cat {TAX} && echo done", "x\ndone", False, (True, 1, [])),
+    (f"cat {TAX}; echo done", "x\ndone", False, (None, None, [1])),
+    (f"cat {TAX} | head -5", "x", False, (None, None, [1])),
+    (f"cat -A {TAX}", "cat: illegal option -- A\nusage: cat [-belnstuv] [file ...]", True, (None, None, [1])),
+    # Or where the call's own output, uncut, holds the file's whole fixture text from a line's start to a line's end,
+    # whatever its line endings: then the call surely opened the file and showed it.
+    (f"cat {TAX} | head -5", "# Tax\n\nTax per line.", False, (True, 1, [])),
+    (f"cat {TAX}; false", "# Tax\r\n\r\nTax per line.\r\n", True, (True, 1, [])),
+    (f"python3 -c \"print(open('{TAX}').read())\"", f"{TAX_TEXT}\n", False, (True, 1, [])),
+    # Part of the text, the text within longer lines, or output the CLI cut proves nothing; a cut output leaves the
+    # status to tell.
+    (f"cat {TAX} | head -2", "# Tax\n", False, (None, None, [1])),
+    (f"cat {TAX} | head -5", "x# Tax\n\nTax per line.", False, (None, None, [1])),
+    (f"cat {TAX} | head -5", "# Tax\n\nTax per line. x", False, (None, None, [1])),
+    (f"cat {TAX} | sed 's/^/> /'", "> # Tax\n> \n> Tax per line.", False, (None, None, [1])),
+    (f"cat {TAX} | head -50", f"{TAX_TEXT}\n... [12 lines truncated] ...\n", False, (None, None, [1])),
+    (f"cat {TAX}", f"{TAX_TEXT}\n... [12 lines truncated] ...\n", False, (True, 1, [])),
+    # Output that holds the text proves no read of a file the call never names.
+    ("printf '# Tax\\n\\nTax per line.\\n'", TAX_TEXT, False, (False, None, [])),
+])
+def test_a_read_counts_where_the_status_or_the_output_shows_it(tmp_path, command, result, error, expected):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [said("m1", call("t1", "Bash", {"command": command})),
+                                                returned("t1", result, error)])
+    rows = audit(log, workspace, BASELINE, [], {**TEXTS, TAX: TAX_TEXT})["rule_files"]
+    tax = next(row for row in rows if row["path"] == TAX)
+    assert (tax["opened"], tax["first_read_step"], tax["unsure_read_steps"]) == expected
+
+
 def test_a_read_the_audit_cannot_confirm_leaves_a_run_without_edits_unknown(tmp_path):
     workspace = workspace_with_rules(tmp_path / "workspace")
     log = write_log(tmp_path / "events.jsonl", [said("m1", call("t1", "Bash", {"command": f"if true; then cat {TAX}; fi"})),
@@ -763,8 +798,8 @@ def test_unsure_steps_list_each_step_once_and_never_a_sure_one(tmp_path):
     log = write_log(tmp_path / "events.jsonl", [
         said("m1", call("t1", "Bash", {"command": f"if true; then cat {TAX}; grep -c x {TAX}; fi"})),
         returned("t1", "tax rules\n0"),
-        said("m2", call("t2", "Bash", {"command": f"cat {TAX} | wc -l; python3 -c \"print(open('{TAX}').read())\""})),
-        returned("t2", "3\ntax rules")])
+        said("m2", call("t2", "Bash", {"command": f"grep -c tax {TAX} && python3 -c \"print(open('{TAX}').read())\""})),
+        returned("t2", "1\ntax rules")])
     tax = next(row for row in audit(log, workspace, BASELINE, [], TEXTS)["rule_files"] if row["path"] == TAX)
     assert (tax["opened"], tax["unsure_open_steps"], tax["unsure_read_steps"]) == (True, [1], [1, 2])
 
@@ -999,10 +1034,21 @@ ADRS = {f"docs/adr/{name}.md": name for name in ("0001-cents", "0002-tax", "0003
     ("awk 'BEGIN { print 1 }' docs/adr/0002-tax.md", [], False),
     ("awk 'BEGIN { x = 1 } # {print}' docs/adr/0002-tax.md", [], False),
     ("awk 'BEGIN { x = 1 }\n{ print }' docs/adr/0002-tax.md", ["0002-tax"], False),
-    # awk that may stop, or change the files it reads, before an operand, and sed that may quit before one, may read
-    # none of them.
+    # A function's head may end its line before the body, as a line may end in a backslash; neither ends a rule.
+    ("awk 'function f(x)\n{ return x }\nBEGIN { print f(1) }' docs/adr/0002-tax.md", [], False),
+    ("awk 'function f(x,\ny) { return x }\nBEGIN { print f(2, 3) }' docs/adr/0002-tax.md", [], False),
+    ("awk 'BEGIN \\\n{ print 3 }' docs/adr/0002-tax.md", [], False),
+    # awk that may stop, or change the files it reads, before an operand may read none of them, and sed that may quit
+    # may stop before its later ones: the audit counts none of their operands as surely read. A regular expression may
+    # start a line or follow spaces, and a `#` in it starts no comment.
     ("awk 'BEGIN { exit } { print }' docs/adr/0002-tax.md", [], False),
     ("awk 'NR == 1 { exit } { print }' README.md docs/adr/0002-tax.md", [], False),
+    ("awk 'NR > 1\n/^#/ { exit }' README.md docs/adr/0002-tax.md", [], False),
+    ("awk 'NR > 1 &&  /#/ { exit }' README.md docs/adr/0002-tax.md", [], False),
+    ("awk '{ print /#/; exit\n}' README.md docs/adr/0002-tax.md", [], False),
+    # A `/` after an operand divides, past a backslash-newline too, and a comment ends with its line.
+    ("awk '{ x = NR \\\n/ 2; exit; y = 1 / 3 }' README.md docs/adr/0002-tax.md", [], False),
+    ("awk 'BEGIN { x = 1 } # c \\\n{ exit }' README.md docs/adr/0002-tax.md", [], False),
     ("awk 'BEGIN { ARGV[1] = \"\" } { print }' docs/adr/0002-tax.md", [], True),
     ("sed 1q README.md docs/adr/0002-tax.md", [], False),
     # sed opens its operands; `w`, `r` or `e`, as a command or a flag, writes, reads or runs more.
@@ -1047,13 +1093,16 @@ def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaqu
     # awk and sed whose programs write only to their standard output pass the text on; BEGIN rules alone read none.
     ("cat docs/adr/0002-tax.md | awk '{print}' | wc -l", False), ("cat docs/adr/0002-tax.md | gawk '{print}'", True),
     ("cat docs/adr/0002-tax.md | sed -n '1,5p'", True), ("cat docs/adr/0002-tax.md | awk 'BEGIN { print 1 }'", False),
-    ("cat docs/adr/0002-tax.md | awk '/tax/'", True),
+    # sed without `-n` prints each line whatever its addresses pick, and tail from `+0` the whole file.
+    ("sed '/tax/p' docs/adr/0002-tax.md", True), ("tail -n +0 docs/adr/0002-tax.md", True),
 ])
 def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, command, content):
-    # A search, a count or a file takes the output, as with grep on the file itself: opened, content unseen.
-    opened, result = bash_audit(tmp_path, (command, "1"))
+    # A search, a count or a file takes the output, as with grep on the file itself: opened, content unseen. A read the
+    # call's status does not show succeeded, as one before a pipe's last stage, only may have opened and shown it.
+    result = bash_audit(tmp_path, (command, "1"))[1]
     tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
-    assert "docs/adr/0002-tax.md" in opened and (tax["first_read_step"] == 1) is content
+    seen = tax["first_read_step"] == 1 or tax["opened"] is None and tax["unsure_read_steps"] == [1]
+    assert tax["opened"] is not False and seen is content
 
 
 @pytest.mark.parametrize("command", [
@@ -1094,11 +1143,18 @@ def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, 
     # awk or sed that prints a count or a line number, or deletes lines, may show none of what it reads.
     "awk 'END { print NR }' docs/adr/0002-tax.md", "cat docs/adr/0002-tax.md | awk 'END { print NR }'",
     "sed -n '$=' docs/adr/0002-tax.md", "cat docs/adr/0002-tax.md | sed -n '$='", "sed '1,$d' docs/adr/0002-tax.md",
+    # A pattern picks the lines awk or sed prints, as grep does, and awk's may change them first; a count of zero
+    # prints none.
+    "cat docs/adr/0002-tax.md | awk '/tax/'", "awk '/tax/' docs/adr/0002-tax.md",
+    "sed -n '/tax/p' docs/adr/0002-tax.md",
+    "cat docs/adr/0002-tax.md | sed -n '/tax/p'", "awk '$0 = length($0)' docs/adr/0002-tax.md",
+    "cat docs/adr/0002-tax.md | awk '$0 = length($0)'", "awk 'function n() { print NR } n()' docs/adr/0002-tax.md",
+    "tail -n 0 docs/adr/0002-tax.md", "tail -0 docs/adr/0002-tax.md",
 ])
 def test_a_read_whose_output_may_reach_the_agent_shows_unknown_content(tmp_path, command):
     result = bash_audit(tmp_path, (command, "1"))[1]
     tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
-    assert (tax["opened"], tax["first_read_step"], tax["unsure_read_steps"]) == (True, None, [1])
+    assert tax["opened"] is not False and (tax["first_read_step"], tax["unsure_read_steps"]) == (None, [1])
 
 
 @pytest.mark.parametrize(("command", "sure", "maybe"), [
@@ -1143,6 +1199,8 @@ def test_shell_globs_match_as_bash_and_zsh_read_them(tmp_path, command, sure, ma
       for command in ("sort -o src/shop/orders.py", "sort -rosrc/shop/orders.py", "sort --out=src/shop/orders.py",
                       "sort -t, -k 2 --output src/shop/orders.py", "sort -o tests/x.py -o src/shop/orders.py")],
     ("uniq -f 1 README.md src/shop/orders.py", "src/shop/orders.py"), ("sort -ko README.md", None),
+    # BSD uniq reads a leading `+N` as `-s N`.
+    ("uniq +1 README.md src/shop/orders.py", "src/shop/orders.py"),
 ])
 def test_writes_are_read_as_the_shell_reads_them(tmp_path, command, written):
     first_edit = bash_audit(tmp_path, command)[1]["first_edit"]

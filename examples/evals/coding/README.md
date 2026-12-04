@@ -534,34 +534,45 @@ though not inside a function. Two measures read a finished Claude trial:
   /dev/stderr where it reads the pipe. awk whose rules are all BEGIN rules and
   functions reads no input unless its program may do more than print; awk that
   may end or turn to other input first, with `exit`, `getline` or a change to
-  ARGV, and sed that may quit may read none of its operands, and one that may
-  print something other than what it reads leaves their content unknown. A
-  redirection that gives a rule file to another program's or a compound
-  command's standard input opens it and may show it; a read shows it only where
-  it names no other file and no pipe feeds it, as bash reads only the last input
-  a command's redirections give it and zsh each in turn, after the pipe. The
-  first edit is the first write under `src/` or `tests/` the log shows happened:
-  an editing tool call whose result came back without an error, or a redirect,
-  with or without a command, `tee`, `sed -i`, `rm`, `touch`, `cp`, `mv`, or the
-  output file of `sort -o` or `uniq`, that the Bash call's status shows
-  succeeded; `<>` may create its file, and a command may write into it through
-  the descriptor it opens, so it is a possible edit, never a seen one, as is
-  `sed -i` on each of its operands where the audit cannot read its script. A
-  redirection without a command may show its input, as zsh runs `cat`, or a
-  pager for a lone input, where bash only opens the file. A call that returned
-  zero shows only that its last pipeline succeeded, unless `||` joined it, and
-  each before it that `&&` joined, unless `exit` or `exec` may have ended it
-  first; a write anywhere else may have failed, so it makes the step opaque. The
-  CLI logs a grep without matches, a diff that found differences and a find that
-  could not read a folder as no error but notes the nonzero status, which the
-  audit counts as nonzero; the log seldom holds that note for a subagent's call,
-  where such a status reads as zero. An `exit` with a nonzero status, or with
-  none right after `||`, never ran in a shell or subshell that ended with status
-  zero, and `exec` with a command runs that command. Some shells ignore `set -e`
-  inside the CLI's wrapper, so it never shows that a command succeeded. It may
-  be on after `set -e`, `set -o errexit`, another spelling of that option zsh
-  reads, `setopt` or `shopt -o`, and only `set +e` or `set +o errexit` surely
-  turns it off. A pipeline succeeded surely only when each stage did, since
+  ARGV, may read none of its operands, and sed that may quit may stop before its
+  later ones, so neither surely reads any. awk shows what it reads only where
+  every other rule prints each record with `print` and no pattern, and sed only
+  where it prints with `p` alone and prints each line, without -n, or picks
+  lines only by number. A pattern picks the lines either prints, as grep does,
+  so it leaves their content unknown, and so does a count of zero given to head
+  or tail, as in `tail -n 0`, which prints nothing. A redirection that gives a
+  rule file to another program's or a compound command's standard input opens it
+  and may show it; a read shows it only where it names no other file and no pipe
+  feeds it, as bash reads only the last input a command's redirections give it
+  and zsh each in turn, after the pipe. The first edit is the first write under
+  `src/` or `tests/` the log shows happened: an editing tool call whose result
+  came back without an error, or a redirect, with or without a command, `tee`,
+  `sed -i`, `rm`, `touch`, `cp`, `mv`, or the output file of `sort -o` or
+  `uniq`, that the Bash call's status shows succeeded; `<>` may create its file,
+  and a command may write into it through the descriptor it opens, so it is a
+  possible edit, never a seen one, as is `sed -i` on each of its operands where
+  the audit cannot read its script. A redirection without a command may show its
+  input, as zsh runs `cat`, or a pager for a lone input, where bash only opens
+  the file. A call that returned zero shows only that its last pipeline
+  succeeded, unless `||` joined it, and each before it that `&&` joined, unless
+  `exit` or `exec` may have ended it first; a write anywhere else may have
+  failed, so it makes the step opaque. A read anywhere else, such as one in a
+  pipe's earlier stage, one a `;` or `||` follows or one in a call that failed,
+  may have read nothing: it never counts and leaves an answer it could change
+  unknown, unless the step's own output, which the CLI did not cut, holds the
+  file's whole fixture text from a line's start to a line's end, line endings
+  and the newlines that end the text set aside, which proves that the step
+  opened and read the file, whatever its status. The CLI logs a grep without
+  matches, a diff that found differences and a find that could not read a folder
+  as no error but notes the nonzero status, which the audit counts as nonzero;
+  the log seldom holds that note for a subagent's call, where such a status
+  reads as zero. An `exit` with a nonzero status, or with none right after `||`,
+  never ran in a shell or subshell that ended with status zero, and `exec` with
+  a command runs that command. Some shells ignore `set -e` inside the CLI's
+  wrapper, so it never shows that a command succeeded. It may be on after
+  `set -e`, `set -o errexit`, another spelling of that option zsh reads,
+  `setopt` or `shopt -o`, and only `set +e` or `set +o errexit` surely turns it
+  off. A pipeline succeeded surely only when each stage did, since
   `set -o pipefail` may be on. A call without a logged result, and a Bash call
   sent to the background or moved there by the CLI, shows nothing: its reads
   never count and its writes are possible edits. A command after `&&` or `||`

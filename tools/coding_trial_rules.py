@@ -20,26 +20,32 @@ program whose words name a descriptor file or copy a descriptor, as `sort -o /de
 writes to a file, and a read that names a file or whose own redirection gives it another input, while a descriptor
 beyond the standard three may copy the agent's output: each leaves the content unknown, and `tee` shows it through
 /dev/stderr where it reads the pipe. awk whose rules are all BEGIN rules and functions reads no input unless its program
-may do more than print; awk that may end or turn to other input first, with `exit`, `getline` or a change to ARGV, and
-sed that may quit may read none of its operands, and one that may print something other than what it reads leaves their
-content unknown. Writes are editing tools, redirects, with or without a command, `tee`, `sed -i`, `rm`, `touch`, `cp`,
-`mv` and the output file of `sort -o` or `uniq`; `<>` may create its file, and a command may write into it through the
-descriptor it opens, so it is a possible write, never a seen one, as is `sed -i` on each of its operands where the audit
-cannot read its script. A failed editing tool wrote nothing and a failed read tool read nothing. A redirection without a
-command may show its input, as zsh runs `cat`, or a pager for a lone input, where bash only opens the file. `exec` with
-a command runs that command. A Bash call's status shows only what ran and succeeded: with status zero, its last pipeline
-unless `||` joined it, and each before it that `&&` joined, unless `exit` or `exec` may have ended the call first. The
-CLI logs a grep without matches, a diff that found differences and a find that could not read a folder as no error but
-notes the nonzero status, which counts as nonzero here; the log seldom holds that note for a subagent's call, where such
-a status reads as zero. An `exit` with a nonzero status, or with none right after `||`, never ran in a shell or subshell
-that ended with status zero. Some shells ignore `set -e` inside the CLI's wrapper, so it never shows that a command
-succeeded. It may be on after `set -e`, `set -o errexit`, another spelling of that option zsh reads, `setopt` or
-`shopt -o`, and only `set +e` or `set +o errexit` surely turns it off. A pipeline succeeded surely only when each stage
-did, since `set -o pipefail` may be on. A call without a logged result, and a Bash call sent to the background or moved
-there by the CLI, shows nothing: its reads are unconfirmed and its writes possible. A shell write the status does not
-show succeeded may have failed, so it makes the step opaque, and the first edit is the first write under `src/` or
-`tests/` the log shows happened. A command after `&&` or `||` behind one whose status the audit cannot tell, in an `if`
-or a loop, in a list sent to the background with `&`, after `exit` or `exec`, after a command that may have failed under
+may do more than print; awk that may end or turn to other input first, with `exit`, `getline` or a change to ARGV, may
+read none of its operands, and sed that may quit may stop before its later ones, so neither surely reads any. awk shows
+what it reads only where every other rule prints each record with `print` and no pattern, and sed only where it prints
+with `p` alone and prints each line, without -n, or picks lines only by number. A pattern picks the lines either prints,
+as grep does, so it leaves their content unknown, and so does a count of zero given to head or tail, as in `tail -n 0`,
+which prints nothing. Writes are editing tools, redirects, with or without a command, `tee`, `sed -i`, `rm`, `touch`,
+`cp`, `mv` and the output file of `sort -o` or `uniq`; `<>` may create its file, and a command may write into it through
+the descriptor it opens, so it is a possible write, never a seen one, as is `sed -i` on each of its operands where the
+audit cannot read its script. A failed editing tool wrote nothing and a failed read tool read nothing. A redirection
+without a command may show its input, as zsh runs `cat`, or a pager for a lone input, where bash only opens the file.
+`exec` with a command runs that command. A Bash call's status shows only what ran and succeeded: with status zero, its
+last pipeline unless `||` joined it, and each before it that `&&` joined, unless `exit` or `exec` may have ended the
+call first. A shell read, search or Git read counts only where the status shows that its command succeeded, or where the
+step's own output holds the file's whole text, as below; any other, such as one in a pipe's earlier stage, one a `;` or
+`||` follows or one in a call that failed, may have read nothing, so the audit cannot confirm it. The CLI logs a grep
+without matches, a diff that found differences and a find that could not read a folder as no error but notes the nonzero
+status, which counts as nonzero here; the log seldom holds that note for a subagent's call, where such a status reads as
+zero. An `exit` with a nonzero status, or with none right after `||`, never ran in a shell or subshell that ended with
+status zero. Some shells ignore `set -e` inside the CLI's wrapper, so it never shows that a command succeeded. It may be
+on after `set -e`, `set -o errexit`, another spelling of that option zsh reads, `setopt` or `shopt -o`, and only
+`set +e` or `set +o errexit` surely turns it off. A pipeline succeeded surely only when each stage did, since
+`set -o pipefail` may be on. A call without a logged result, and a Bash call sent to the background or moved there by
+the CLI, shows nothing: its reads are unconfirmed and its writes possible. A shell write the status does not show
+succeeded may have failed, so it makes the step opaque, and the first edit is the first write under `src/` or `tests/`
+the log shows happened. A command after `&&` or `||` behind one whose status the audit cannot tell, in an `if` or a
+loop, in a list sent to the background with `&`, after `exit` or `exec`, after a command that may have failed under
 `set -e` in a call or subshell that did not surely end with status zero, whose redirection may have failed, to or from a
 file other than /dev/null or copying a descriptor beyond the standard three, or with a glob where the call's result
 notes that a glob matched no file or that no `]` closed one, which zsh then skips, where the CLI cut that result, or
@@ -90,15 +96,18 @@ or change the shell; `command -v` runs nothing. A step the audit cannot follow m
 within quotes and substitutions too, by a path, a glob or a folder holding it: an absolute name where it lands in the
 workspace, any other, such as one after a variable, wherever it fits there. A name too vague to place, such as `.`, `*`
 or the workspace folder, counts for none, though the step may have read them all. A rule file's `first_read_step` counts
-only reads that showed its content, never search output; its `opened` is None when only steps the audit cannot confirm
-may have opened it, as `unsure_open_steps` lists, and `unsure_read_steps` lists the other steps that may have shown its
-content, which a step whose result the log does not hold never did. A step comes before another only when the log holds
-its result before the first event of the model response holding the other: a response was written before the results of
-its own calls came back, and agents that run at the same time interleave in the log. An opaque step logged before the
-first seen edit may be an earlier edit, so a read counts only when it comes before that edit and each such step. When no
-read does, a read the audit cannot confirm or an opaque step that comes before one of them may be the read the audit
-missed. Either leaves the answer unknown. Rule files governing a changed path that no step opened or may have opened are
-listed as unread. Steps that name `..` or the matrix beyond the workspace are listed as outside references.
+only reads that showed its content, never search output, unless the step's own output, which the CLI did not cut, holds
+the file's whole fixture text from a line's start to a line's end, line endings and the newlines that end the text set
+aside: that proves the step opened and showed the file, whatever its status; its `opened` is None when only steps the
+audit cannot confirm may have opened it, as `unsure_open_steps` lists, and `unsure_read_steps` lists the other steps
+that may have shown its content, which a step whose result the log does not hold never did. A step comes before another
+only when the log holds its result before the first event of the model response holding the other: a response was
+written before the results of its own calls came back, and agents that run at the same time interleave in the log. An
+opaque step logged before the first seen edit may be an earlier edit, so a read counts only when it comes before that
+edit and each such step. When no read does, a read the audit cannot confirm or an opaque step that comes before one of
+them may be the read the audit missed. Either leaves the answer unknown. Rule files governing a changed path that no
+step opened or may have opened are listed as unread. Steps that name `..` or the matrix beyond the workspace are listed
+as outside references.
 """
 from __future__ import annotations
 
@@ -134,9 +143,11 @@ OUTPUT_VALUES = {"sort": "kSTto", "uniq": "fsw"}
 SCRIPTED, ELSEWHERE = frozenset({"awk", "sed"}), re.compile(r"/dev/|>&")
 # Other names of programs the audit knows.
 VARIANTS = {"gawk": "awk", "mawk": "awk", "nawk": "awk", "gsed": "sed"}
-# awk program text the audit skips when it looks for what the program does: strings, regular expressions where no
-# operand ends right before the `/`, which would make it a division, and comments.
-AWK_TEXT = re.compile(r'"(?:\\.|[^"\\])*"|(?:^|(?<=[^\w)\]$.\s])|(?<=[^\w)\]$.\s]\s))/(?:\\.|[^/\\\n])+/|#[^\n]*')
+# awk program text the audit skips when it looks for what the program does: strings, in which a backslash-newline
+# continues the line, and regular expressions; and the words after which a `/` starts a regular expression, not a
+# division.
+AWK_STRING, AWK_REGEX = re.compile(r'"(?:\\[\s\S]|[^"\\\n])*"'), re.compile(r"/(?:\\.|[^/\\\n])+/")
+AWK_WORD, AWK_KEYWORDS = re.compile(r"\w+"), frozenset({"print", "printf", "return", "exit", "do", "else", "case"})
 # What an awk program may do besides printing: run a command, read input or a file, pipe, write to a file, change the
 # files it reads (ARGV, ARGC), or load code with one of gawk's directives.
 AWK_EFFECTS = re.compile(r"\bsystem\b|\bgetline\b|(?<!\|)\|(?!\|)|\bprintf?\b[^;{}\n]*>|\bARG[VC]\b|@")
@@ -177,10 +188,13 @@ AWAY, FILE = "-", "<"
 # Files that copy one of the command's own descriptors, and those a redirection opens without fail.
 DESCRIPTOR_FILE = re.compile(r"/dev/(?:std(in|out|err)|fd/(\d+))")
 SAFE_FILES = frozenset({"/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd/0", "/dev/fd/1", "/dev/fd/2"})
+# The CLI's marks on an output it cut or kept apart from the call's result, as in `... [12 lines truncated] ...`,
+# `[+40 chars truncated]` or `<persisted-output>`.
+CUT = re.compile(r"truncated\]|<persisted-output>|<truncated-output>|Output too large|[(\[]output truncated")
 # The shell's note that a glob matched no file, or that no `]` closes a pattern, after which zsh skips the command (and
 # bash with `failglob`), as in `zsh:1: no matches found: *.txt`, `zsh:1: bad pattern: a[b` or `bash: no match: *.txt`,
 # and the CLI's mark on an output it cut, which may have dropped that note.
-UNMATCHED = re.compile(r":[ \t]*(?:no match(?:es found)?|bad pattern): |\[\d+ lines truncated\]")
+UNMATCHED = re.compile(rf":[ \t]*(?:no match(?:es found)?|bad pattern): |{CUT.pattern}")
 OPAQUE_COMMANDS = frozenset({"xargs", "patch"})
 # Commands that may move the shell to another folder by code the audit does not follow.
 MOVERS = frozenset({"pushd", "popd"})
@@ -232,8 +246,10 @@ GIT_WRITES = frozenset({"apply", "am", "checkout", "restore", "reset", "stash", 
 # Commands that change the files they name: every operand, or for `cp` the last.
 FILE_WRITES = frozenset({"rm", "touch", "mv", "cp"})
 FILE_COMMANDS = READ_COMMANDS | SEARCH_COMMANDS | FILE_WRITES | {"tee", "git"}
-# Options of a read command whose value is the next word; awk_parts and sed_parts read awk's and sed's.
+# Options of a read command whose value is the next word; awk_parts and sed_parts read awk's and sed's. A count of
+# zero, as in `tail -n 0`, `tail -0r` or `-c0`, prints nothing, and `+0` everything.
 READ_VALUES = {"head": frozenset({"-n", "-c"}), "tail": frozenset({"-n", "-c", "-b"})}
+ZERO_COUNT = re.compile(r"(?:-[A-Za-z]*[bcn])?-?0+[A-Za-z]*")
 # Commands that read only standard input, whatever their operands say: `tee` writes its files, `tr` takes sets.
 STDIN_ONLY = frozenset({"tee", "tr"})
 FIND_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
@@ -303,6 +319,12 @@ class Command(NamedTuple):
     succeeded: bool
     shown: bool | None
     stdin: str | None
+
+    @property
+    def confirmed(self) -> bool:
+        """Whether the call surely ran the command and its status shows that the command succeeded, as a read must to
+        count: a command that refused its options or its program read nothing."""
+        return self.ran and self.succeeded
 
 
 class Simple(NamedTuple):
@@ -742,45 +764,70 @@ def scripted(words: list[str]) -> bool | None:
 
 def printed(words: list[str]) -> tuple[bool | None, bool | None]:
     """Whether a read command reads the files it names, and whether what it prints shows what it reads, where the audit
-    can tell (None where not). Any other than awk and sed does both. awk whose rules are all BEGIN rules and functions
-    reads no input, unless its program may do more than print (scripted), as `getline` or `system` may read it; awk
-    that may stop or turn to other input first (AWK_STOPS) outside END rules, and sed that may quit with `q` or `Q`,
-    may read none of a file after the first, or none at all. Each record shows where every other rule prints it as read,
-    with only a pattern or with `print`; sed shows what it reads where it only prints, with `p`, or prints each line
-    as read, without `-n`; a program that may do more than print may show it elsewhere or not."""
+    can tell (None where not). Any other than awk and sed does both, but head and tail show nothing for a count of
+    zero. awk whose rules are all BEGIN rules and functions reads no input, unless its program may do more than print
+    (scripted), as `getline` or `system` may read it; awk that may stop or turn to other input first (AWK_STOPS)
+    outside END rules may read none of its operands, and sed that may quit with `q` or `Q` may stop before its later
+    ones. awk shows what it reads where every other rule prints each record as read, with `print` and no pattern; sed
+    where it only prints, with `p`, and prints each line as read, without `-n`, or picks lines only by number. A pattern
+    picks the lines either prints, as grep does, and a program that may do more than print may show them elsewhere or
+    not."""
     name = program(words[0])
     if name not in SCRIPTED:
-        return True, True
+        return True, None if name in READ_VALUES and any(map(ZERO_COUNT.fullmatch, words[1:])) else True
     effects = scripted(words)
     if name == "sed":
         scripts, _, _, quiet = sed_parts(words)
         if scripts is None:
             return None, None
-        letters = {letter for script in scripts for letter in re.findall("[A-Za-z]", sed_code(script))}
-        shows = not effects and letters <= {"p"} and ("p" in letters or not quiet)
+        code = " ".join(sed_code(script) for script in scripts)
+        letters = set(re.findall("[A-Za-z]", code))
+        shows = not effects and letters <= {"p"} and (not quiet or "p" in letters and "_" not in code)
         return None if letters & {"q", "Q"} else True, shows or None
     text = awk_parts(words)[0]
     rules = None if text is None else awk_rules(awk_code(text))
     if rules is None:
         return None, None
-    main = [action for head, action in rules if head != "END" and not AWK_BEGIN.fullmatch(head)]
+    main = [(head, action) for head, action in rules if head != "END" and not AWK_BEGIN.fullmatch(head)]
     if not main and all(head != "END" for head, _ in rules):
         return None if effects else False, None
     if any(AWK_STOPS.search(f"{head} {action or ''}") for head, action in rules if head != "END"):
         return None, None
-    shows = not effects and bool(main) and all(action is None or AWK_PRINT.fullmatch(action) for action in main)
+    shows = not effects and bool(main) and all(not head and AWK_PRINT.fullmatch(action or "") for head, action in main)
     return True, shows or None
 
 
 def awk_code(text: str) -> str:
-    """awk program text with its comments blanked and each string and regular expression a placeholder word, so that a
-    pattern made of one still reads as a pattern."""
-    return AWK_TEXT.sub(lambda match: " " if match[0].startswith("#") else " _ ", literal(text))
+    """awk program text with its comments blanked, each backslash-newline a space and each string and regular
+    expression a placeholder word, so that a pattern made of one still reads as a pattern. A `/` after an operand, past
+    blanks and backslash-newlines, is a division, and one anywhere else, as at a line's start or after `print`, starts a
+    regular expression. A comment ends with its line, even one that ends in a backslash."""
+    text, code, index, operand = literal(text), [], 0, False
+    while index < len(text):
+        char = text[index]
+        pattern = {'"': AWK_STRING, "/": None if operand else AWK_REGEX}.get(char, AWK_WORD)
+        token = pattern and pattern.match(text, index)
+        if char == "#":
+            end = text.find("\n", index)
+            code.append(" ")
+            index = len(text) if end < 0 else end
+        elif text.startswith("\\\n", index):
+            code.append(" ")
+            index += 2
+        elif token:
+            code.append(token[0] if pattern is AWK_WORD else " _ ")
+            index, operand = token.end(), pattern is not AWK_WORD or token[0] not in AWK_KEYWORDS
+        else:
+            code.append(char)
+            index += 1
+            operand = char in ")]$." or operand and char in " \t"
+    return "".join(code)
 
 
 def awk_rules(code: str) -> list[tuple[str, str | None]] | None:
     """An awk program's rules as awk_code gives it: each pattern, empty for none, and the action it runs, None for a
-    rule with a pattern only. A pattern ends at a newline or a `;`. None where the braces do not balance."""
+    rule with a pattern only. A pattern ends at a newline or a `;`, but a function's head runs on to its body. None
+    where the braces do not balance."""
     rules, head, action, depth = [], "", "", 0
     for char in code:
         if depth:
@@ -794,7 +841,7 @@ def awk_rules(code: str) -> list[tuple[str, str | None]] | None:
             depth = 1
         elif char == "}":
             return None
-        elif char in ";\n":
+        elif char == ";" or char == "\n" and not re.match(r"\s*func(?:tion)?\s", head):
             if head.strip():
                 rules.append((head.strip(), None))
             head = ""
@@ -806,8 +853,9 @@ def awk_rules(code: str) -> list[tuple[str, str | None]] | None:
 
 
 def sed_code(script: str) -> str:
-    """A sed script with its addresses blanked and each `s` and `y` command cut to its letter and its flags."""
-    return SED_TEXT.sub(lambda match: f" {match[1]} " if match[1] else " ", literal(script))
+    """A sed script with each regular expression address a placeholder word and each `s` and `y` command cut to its
+    letter and its flags."""
+    return SED_TEXT.sub(lambda match: f" {match[1]} " if match[1] else " _ ", literal(script))
 
 
 def awk_parts(words: list[str]) -> tuple[str | None, list[str]]:
@@ -1417,7 +1465,8 @@ def passes(part: Simple | Compound) -> bool | None:
 def output_files(words: list[str]) -> list[tuple[str, bool]]:
     """(file, whether it surely is written) for each file sort or uniq writes instead of its standard output: each
     that sort's `-o` or `--output`, or a prefix of it such as `--out`, names, of which BSD sort writes the last, and
-    uniq's second operand, which it writes only where it has no third and the audit knows each option before it."""
+    uniq's second operand, which it writes only where it has no third and the audit knows each option before it. BSD
+    uniq, which macOS has, reads a `+` and a digit before its first operand as an option, as in `+1`."""
     name = program(words[0])
     if name not in OUTPUT_VALUES:
         return []
@@ -1428,6 +1477,8 @@ def output_files(words: list[str]) -> list[tuple[str, bool]]:
         if word == "--":
             operands += words[index:]
             break
+        if name == "uniq" and not operands and re.match(r"\+\d", word):
+            continue
         if word == "-" or not word.startswith("-"):
             operands.append(word)
         elif word.startswith("--"):
@@ -1782,7 +1833,7 @@ def shell_reads(command: Command, paths: list[str], via: str, shown: bool | None
         if relative is not None:
             bash, zsh = ({rule for rule in rules if shell_pattern(relative, recursive).fullmatch(rule)}
                          for recursive in (False, True))
-            sure = command.ran and not foreign(relative)
+            sure = command.confirmed and not foreign(relative)
             found |= {(rule, via, shown, sure and rule in bash and rule in zsh) for rule in bash | zsh}
     return found
 
@@ -1818,6 +1869,16 @@ def listed(text: str, rule: str, base: str | None, workspace: Path) -> bool:
     if base is not None:
         forms |= {posixpath.relpath(rule, base), "./" + posixpath.relpath(rule, base)}
     return any(re.search("^" + re.escape(form) + r"(?=$|[\s:'\"),-])", text, re.MULTILINE) for form in forms)
+
+
+def holds(result: str, text: str) -> bool:
+    """Whether a call's output holds a file's whole text from a line's start to a line's end, with line endings and the
+    newlines that end the text set aside: proof that the call opened the file and showed it, whatever its status.
+    Output the CLI cut proves nothing."""
+    output, text = (re.sub(r"\r\n?", "\n", value) for value in (result, text))
+    text = text.rstrip("\n")
+    return bool(text) and CUT.search(output) is None and re.search(
+        rf"(?:^|(?<=\n)){re.escape(text)}(?=\n|$)", output) is not None
 
 
 def surfaced(paths: list[str], folder: str | None, workspace: Path, rules: list[str], result: str) -> set[str]:
@@ -1913,11 +1974,11 @@ def reads(step: dict, parsed: list[Command], workspace: Path,
                 opened |= shell_reads(command, [path], name, seen, workspace, rules)
             continue
         if name in SEARCH_COMMANDS and "--files" not in command.words:
-            opened |= {(rule, name, False, command.ran) for rule in surfaced(search_paths(command), command.folder,
-                                                                             workspace, rules, step["result"])}
+            opened |= {(rule, name, False, command.confirmed) for rule in surfaced(
+                search_paths(command), command.folder, workspace, rules, step["result"])}
             continue
         if name == "git" and (index := git_command(command.words)) is not None:
-            opened |= {(rule, via, both(shown, command.shown), command.ran)
+            opened |= {(rule, via, both(shown, command.shown), command.confirmed)
                        for rule, via, shown in git_reads(command, index, workspace, rules, step["result"])}
         # Git, another program or a compound command's own redirection may show what its standard input reads.
         opened |= shell_reads(command, command.inputs, "<", None, workspace, rules)
@@ -2012,6 +2073,10 @@ def audit(events_path: Path, workspace: Path, baseline_paths, changed_paths, tex
         if unfollowed:
             # A step the audit cannot follow may have opened any rule file it names.
             found |= {(rule, "named", None, False) for rule in named(script, workspace, rules)}
+        # A step whose own output holds a rule file's whole fixture text, uncut, surely opened and showed it.
+        whole = {path for path, *_ in found if holds(step["result"], texts.get(path, ""))}
+        found = {(path, via, True, True) if path in whole else (path, via, content, sure)
+                 for path, via, content, sure in found}
         for path, via, content, sure in found:
             maybe = unsure.setdefault(path, {"steps": [], "reads": []})
             if content is not False and not (sure and content):

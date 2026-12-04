@@ -4,6 +4,17 @@ Status: pre-registered pilot. This file and the harness it names were committed
 before any pilot attempt ran; results are reported against it, ties and losses
 included. A pilot this small gives observations, not proof.
 
+Amended 2026-12-04, after the pilot and before any main run: the pilot informed
+one change to the instrument, the read rule under H2, by which a shell or Git
+read counts only when the call's status shows that it succeeded or the call's
+own output holds the file's whole text, and a `sed` or `awk` that picks lines by
+a pattern or a `head` or `tail` given a count of zero leaves the answer unknown.
+Re-audited under the amended rule, the pilot's H2 values are the same as before
+it: 1 run against 1, with 3 unknown in each arm. The status rule alone would
+have left `adr-tax-lean-1-current`, the one nicodeen run that read its ADR
+before its first edit, unknown, since a `;` followed its `cat` of the ADRs in
+one call. The pilot's wrong-turn counts stay `wrong-turns/v1` judgments.
+
 ## Question
 
 Does nicodeen take fewer wrong turns than a plain agent on the same task, and do
@@ -23,8 +34,14 @@ agents read the repository's written rules before they edit?
   model response holding the first edit began, since a response is written
   before the results of its own tool calls come back and agents that run at the
   same time interleave in the log. A search that only lists or matches the file
-  is not a read. The first edit is
-  the first write under `src/` or `tests/`.
+  is not a read. A `sed` or `awk` that picks lines by a pattern, as a search
+  does, and a `head` or `tail` given a count of zero may show none of the file,
+  and a shell or Git read the call's status does not show succeeded (see
+  Metrics) may have read nothing: each leaves an answer it could change unknown,
+  unless the call's own output, which the CLI did not cut, holds the file's
+  whole text from a line's start to a line's end, line endings and the text's
+  closing newlines aside, which proves the read whatever the status. The first
+  edit is the first write under `src/` or `tests/`.
 
 `report`'s `decision` computes both from valid runs:
 
@@ -122,13 +139,16 @@ or `CLAUDE.md`.
   `convention`. Reports give counts per run and arm and quote each wrong turn.
 - Rule reads: `trial_matrix.py audit` lists each rule file opened, the first
   step and turn that read its content, whether it was opened and whether its
-  content was read before the first edit, and governing rule files never
-  opened. `report` gives each run's `governing_read_before_edit`, its H2 value,
-  and `content_reads_before_edit` per arm. Steps the audit cannot follow, such
-  as loops, `xargs`, `find -exec`, command substitution the shell runs (not
-  quoted text or a quoted heredoc's body), a heredoc the command never ends,
-  interpreter scripts given inline or on standard input, files named through a
-  variable and commands in a folder it cannot resolve, are listed as
+  content was read before the first edit, and governing rule files never opened.
+  A Bash call that returned zero shows only that its last pipeline succeeded,
+  unless `||` joined it, and each before it that `&&` joined; reads it does not
+  show succeeded, and reads that may show none of the file, are listed as
+  `unsure_read_steps`. `report` gives each run's `governing_read_before_edit`,
+  its H2 value, and `content_reads_before_edit` per arm. Steps the audit cannot
+  follow, such as loops, `xargs`, `find -exec`, command substitution the shell
+  runs (not quoted text or a quoted heredoc's body), a heredoc the command never
+  ends, interpreter scripts given inline or on standard input, files named
+  through a variable and commands in a folder it cannot resolve, are listed as
   `opaque_steps`, since each may hide a read or an edit. One logged before the
   first seen edit may be an earlier edit, so a read counts only when it
   precedes that edit and each such step. When no read does, a read or opaque
