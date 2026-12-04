@@ -299,6 +299,8 @@ def test_docs_waiver_covers_prose_files_only(ws, capsys):
     assert code == 1 and "an inspection green and --red-waiver manual" in result["error"], result
 
 
+# Names with backslashes, such as repo\requirements.txt, pin that either separator splits folders; every name here is
+# relative on each platform, so the waiver rule alone decides it.
 @pytest.mark.parametrize("path,prose", [("README", True), ("docs/README", True), ("requirements.txt", False),
                                         ("requirements-dev.txt", False), ("requirements/base.txt", False),
                                         ("constraints.txt", False), ("CMakeLists.txt", False), ("notes.txt", True),
