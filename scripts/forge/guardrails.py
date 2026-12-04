@@ -19,7 +19,7 @@ import stat
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import cached_property
@@ -463,37 +463,57 @@ class _Context(ShellReader):
             raise GuardError("Git may run with variables the guard does not know, which may move it")
         if moved := sorted(name for name in shell.environment if GIT_ENVIRONMENT.fullmatch(name)):
             raise GuardError(f"the command sets {moved[0]} for Git, which the guard does not follow")
-        cwd, options, index = shell.cwd, [], 1
-        while index < len(shell.argv) and (text := shell.text(index)) != "--":
+        words = [shell.text(index) for index in range(1, len(shell.argv))]
+        cwd, options, index = self._git_options(words, shell.cwd)
+        call = _GitCall(cwd, tuple(options), words[index] if index < len(words) else None, shell.argv[index + 2:])
+        for _ in range(NESTING_LIMIT):
+            if call.command is None or call.command in _GIT_COMMANDS or call.cwd is None or self._known(call):
+                return call
+            text = self._alias(call, call.command)
+            if text.startswith("!"):
+                raise GuardError(f"the Git alias {call.command} runs a shell command the guard does not read")
+            if not text.strip():
+                correct = self.git(call, "config", "--get", "help.autocorrect").stdout.decode("utf-8", "replace")
+                if correct.strip().lower() not in _NO_AUTOCORRECT:
+                    raise GuardError(f"git {call.command} is no command Git knows, and help.autocorrect may run one")
+                return call
+            words = _git_alias_words(text, call.command)
+            cwd, options, index = self._git_options(words, call.cwd)
+            call = replace(call, cwd=cwd, options=call.options + tuple(options),
+                           command=words[index] if index < len(words) else None,
+                           args=[[Value(word)] for word in words[index + 1:]] + call.args)
+        raise GuardError(f"Git aliases nest deeper than {NESTING_LIMIT} levels")
+
+    def _alias(self, call: _GitCall, name: str) -> str:
+        """The text of the alias Git runs for `name`: the last value, in the order Git reads its configuration, of
+        `alias.<name>`, its name in any case, or of `alias.<name>.command`, its name as given; empty when none."""
+        listed = self.git(call, "config", "--null", "--get-regexp", r"^alias\.")
+        keys = {f"alias.{name}.command", *([f"alias.{name.lower()}"] if "." not in name else [])}
+        text = ""
+        for item in listed.stdout.decode("utf-8", "replace").split("\0") if not listed.returncode else []:
+            key, _, value = item.partition("\n")
+            text = value if key in keys else text
+        return text
+
+    def _git_options(self, words: Sequence[str | None], cwd: str | None) -> tuple[str | None, list[str], int]:
+        """Git's global options at the start of `words`, as Git reads them from its command line or an alias: the
+        folder `-C` moves to, the options the guard repeats in pairs, and where the subcommand starts."""
+        options, index = [], 0
+        while index < len(words) and (text := words[index]) != "--":
             if text is None:
                 raise GuardError("a word before Git's subcommand is a value only the shell knows")
             if not text.startswith("-"):
                 break
             name, equals, attached = text.partition("=") if text.startswith("--") else (text, "", "")
-            value = attached if equals else shell.text(index + 1)
+            value = attached if equals else words[index + 1] if index + 1 < len(words) else None
             index += 1 if equals or name not in _GIT_VALUES else 2
             if name in _GIT_VALUES and value is None:
                 raise GuardError(f"git {name} takes a value only the shell knows")
             if name == "-C":
                 cwd = self.resolve(value or "", cwd, follow=True) if cwd else None
-            elif name in _GIT_VALUES and name != "--attr-source":
+            elif name in _GIT_VALUES and name not in ("--attr-source", "--shallow-file"):
                 options += [name, value or ""]
-        command = shell.text(index) if index < len(shell.argv) else None
-        call = _GitCall(cwd, tuple(options), command, shell.argv[index + 1:])
-        for _ in range(NESTING_LIMIT):
-            if call.command is None or call.command in _GIT_COMMANDS or cwd is None or self._known(call):
-                return call
-            alias = self.git(call, "config", "--get", f"alias.{call.command}")
-            words = alias.stdout.decode("utf-8", "replace").split() if not alias.returncode else []
-            if words and words[0].startswith("!"):
-                raise GuardError(f"the Git alias {call.command} runs a shell command the guard does not read")
-            if not words:
-                correct = self.git(call, "config", "--get", "help.autocorrect").stdout.decode("utf-8", "replace")
-                if correct.strip().lower() not in _NO_AUTOCORRECT:
-                    raise GuardError(f"git {call.command} is no command Git knows, and help.autocorrect may run one")
-                return call
-            call = replace(call, command=words[0], args=[[Value(word)] for word in words[1:]] + call.args)
-        raise GuardError(f"Git aliases nest deeper than {NESTING_LIMIT} levels")
+        return cwd, options, index
 
     def _known(self, call: _GitCall) -> bool:
         """Whether Git runs the subcommand as itself, which no alias or correction replaces: a builtin, one of its
@@ -516,7 +536,33 @@ class _GitCall:
                 for values in self.args]
 
 
-_GIT_VALUES = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"})
+def _git_alias_words(text: str, alias: str) -> list[str]:
+    """The words Git splits an alias into: at runs of spaces, tabs and line ends outside quotes, with single and
+    double quotes grouping and a backslash outside single quotes keeping the next character. An open quote or a
+    backslash at the end, which Git rejects, is a GuardError."""
+    words, quote, index = [""], "", 0
+    while index < len(text):
+        char = text[index]
+        index += 1
+        if not quote and char in " \t\n\r":
+            while index < len(text) and text[index] in " \t\n\r":
+                index += 1
+            words.append("")
+        elif not quote and char in "'\"" or char == quote:
+            quote = "" if quote else char
+        else:
+            if char == "\\" and quote != "'":
+                if index == len(text):
+                    raise GuardError(f"the Git alias {alias} ends with a backslash, which Git rejects")
+                char, index = text[index], index + 1
+            words[-1] += char
+    if quote:
+        raise GuardError(f"the Git alias {alias} leaves a quote open, which Git rejects")
+    return words
+
+
+_GIT_VALUES = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                         "--shallow-file"})
 _GIT_SETTINGS = re.compile(r"(?:remote|branch|push|url|alias)\.", re.IGNORECASE)  # The -c keys the guard repeats.
 _GIT_INCLUDES = re.compile(r"include(?:if)?\.", re.IGNORECASE)  # -c keys that read another configuration file.
 _NO_AUTOCORRECT = frozenset({"", "0", "false", "no", "off", "never", "show", "prompt"})

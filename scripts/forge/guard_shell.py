@@ -24,6 +24,7 @@ NESTING_LIMIT = 8
 LOOP_PASSES = 4  # Passes of a loop body past the first before the guard stops following its state.
 CANDIDATES = 64  # Values one word may take before it counts as unresolvable.
 GLOB_LIMIT = 4096  # Paths one wildcard may match before it counts as unresolvable.
+PRINTED_LIMIT = 1024 * 1024  # Characters printf may pipe into a shell for the guard to read.
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DECLARATIONS = frozenset({"export", "declare", "typeset", "local", "readonly"})
 _STACK_COMMANDS = frozenset({"pushd", "popd", "dirs", "push-location", "pop-location"})
@@ -2196,10 +2197,11 @@ class ShellReader:
         """Where a cd goes, and the names the shell may then give the folder. cd folds `..` against the folder's
         name before links resolve, unless -P sends it along the physical path, which a POSIX shell also takes
         after `set -P` or zsh's CHASE_LINKS, and bash and zsh where the folded one fails, as after a name that is
-        no folder; a folder the ways reach differently is unknown. So is one that does not exist or cannot be
-        entered, since the commands after a failed cd still run, unless `&&` follows. So are `-`, the last folder,
-        zsh's `+N` and `cd old new`, which read the saved folders or the path, an option the guard does not read,
-        and a name CDPATH may find elsewhere."""
+        no folder. On Windows that path folds `..` before links, as Windows and Cygwin do, or after them, as zsh's
+        CHASE_LINKS and WSL's bash do. A folder the ways reach differently is unknown. So is one that does not
+        exist or cannot be entered, since the commands after a failed cd still run, unless `&&` follows. So are
+        `-`, the last folder, zsh's `+N` and `cd old new`, which read the saved folders or the path, an option the
+        guard does not read, and a name CDPATH may find elsewhere."""
         operands: list[str | None] = []
         physical = False
         for index in range(1, len(shell.argv)):
@@ -2226,6 +2228,8 @@ class ShellReader:
                 return _NOWHERE
             folder = self.resolve(path, None, follow=True) or path
             entered.append((folder, folder))
+            if self.nt and shell.dialect == "posix" and not self.remote(path):
+                entered.append((chased := self._chased(path), chased))
             sure = self.remote(folder) or self._enterable(path)
         if not physical:
             bases = [None] if self.absolute(text, None) else state.pwd
@@ -2245,6 +2249,17 @@ class ShellReader:
         if not sure and not chained or len({self.key(folder) for folder, _ in entered}) != 1:
             return _NOWHERE
         return entered[0][0], tuple(sorted({self._canonical(name) for _, name in entered}))
+
+    def _chased(self, path: str) -> str:
+        """A Windows path as a POSIX system resolves it: each `..` climbs from where the links before it lead."""
+        parts = re.split(r"[\\/]+", path)
+        current = parts[0] + self.path.sep
+        for part in parts[1:]:
+            if part == "..":
+                current = self.path.dirname(self.path.realpath(current))
+            elif part not in ("", "."):
+                current = self.path.join(current, part)
+        return self.path.realpath(current)
 
     @staticmethod
     def _enterable(path: str) -> bool:
@@ -2314,8 +2329,8 @@ class ShellReader:
         elif name in ("eval", "invoke-expression", "iex"):
             inner = self._evaluated(shell, depth, state)
         else:
-            dialect, text = self._interpreted(shell)
-            inner = self._script(shell, text, dialect, depth, state)
+            dialect, texts = self._interpreted(shell)
+            inner = self._script(shell, texts, dialect, depth, state)
         if inner:
             if depth > NESTING_LIMIT:  # Shell text checks its depth as it parses; wrappers count here.
                 raise GuardError(f"commands nest deeper than {NESTING_LIMIT} levels")
@@ -2326,16 +2341,15 @@ class ShellReader:
             if not walked and (command.cwd is not None or command.argv):
                 yield from self.unwrap(command, depth + 1, state)
 
-    def _interpreted(self, shell: Shell) -> tuple[str, str | None]:
-        """The dialect and text of the shell text a shell runs; None when there is none to read."""
+    def _interpreted(self, shell: Shell) -> tuple[str, list[str]]:
+        """The dialect and text of the shell text a shell runs, once for each way shells may print it; none when
+        there is none to read."""
         name = shell.program
         if name in self.SHELLS:
-            return "posix", self._shell_script(shell)
-        if name in ("pwsh", "powershell"):
-            return "pwsh", self._pwsh_script(shell)
-        if name == "cmd":
-            return "cmd", self._cmd_script(shell)
-        return "posix", None
+            return "posix", self._shell_scripts(shell)
+        dialect, text = ("pwsh", self._pwsh_script(shell)) if name in ("pwsh", "powershell") else (
+            ("cmd", self._cmd_script(shell)) if name == "cmd" else ("posix", None))
+        return dialect, [] if text is None else [text]
 
     def _evaluated(self, shell: Shell, depth: int, state: _State) -> list[Shell]:
         """What eval or Invoke-Expression runs in the calling shell, changing `state`. Prefix assignments last
@@ -2351,11 +2365,14 @@ class ShellReader:
         state.exported = state.exported | shell.prefixed
         return list(self.walk(parse(text, "posix" if posix else "pwsh", depth), state, depth))
 
-    def _script(self, shell: Shell, text: str | None, dialect: str, depth: int, state: _State) -> list[Shell]:
-        """The commands of shell text a new shell runs, from the state `_child` gives it."""
-        if text is None:
-            return []
-        return list(self.walk(parse(text, dialect, depth), self._child(shell, state, dialect), depth))
+    def _script(self, shell: Shell, texts: list[str], dialect: str, depth: int, state: _State) -> list[Shell]:
+        """The commands of shell text a new shell runs, from the state `_child` gives it; of each text when shells
+        may print what it reads in more than one way, none of them sure to run."""
+        commands = [command for text in texts
+                    for command in self.walk(parse(text, dialect, depth), self._child(shell, state, dialect), depth)]
+        for command in commands if len(texts) > 1 else []:
+            command.sure = False
+        return commands
 
     def _child(self, shell: Shell, state: _State, dialect: str) -> _State:
         """A new shell's state: the folder `shell` runs in and the variables the caller exports, with the values
@@ -2514,7 +2531,7 @@ class ShellReader:
         the arguments, one for each that find -exec or xargs fills with them, and when that one comes last, since
         `+` and xargs hand on several, every later one and `$@` and `$*` once they hold only such files."""
         found = _shell_operands(shell)
-        if found is None or not found[1]:
+        if found is None or "c" not in found[1]:
             return {}
         arguments = shell.argv[found[0] + 1:]  # $0 and on, after the script.
         bound: dict[str, list[str]] = {}
@@ -2528,24 +2545,30 @@ class ShellReader:
         return bound
 
     @staticmethod
-    def _shell_script(shell: Shell) -> str | None:
+    def _shell_scripts(shell: Shell) -> list[str]:
         """The text `sh -c` runs, its first operand whatever options come between, or the script a shell reads
-        from stdin: a here-document, or `cat` of one or `echo` of known words piped into it."""
+        from stdin, given no operand or `-s`: a here-document, or `cat` of one or `echo` or `printf` of known
+        words piped into it, once for each way shells print those. None when there is none to read."""
         if (found := _shell_operands(shell)) is None:
-            return None
-        index, command = found
-        if command:
-            return shell.text(index)
-        if index < len(shell.argv):
-            return None  # A script file stays unread.
-        if shell.stdin:
-            return shell.stdin[0].text if len(shell.stdin) == 1 else None
-        feed = shell.feed
-        if feed is not None and feed.program == "cat" and feed.stdin and len(feed.stdin) == 1 and len(feed.argv) == 1:
-            return feed.stdin[0].text
-        if feed is not None and feed.program in ("echo", "printf") and (words := feed.texts()) is not None:
-            return " ".join(word for word in words if not (feed.program == "echo" and re.fullmatch(r"-[neE]+", word)))
-        return None
+            return []
+        (index, flags), feed = found, shell.feed
+        if "c" in flags:
+            text = shell.text(index)
+        elif index < len(shell.argv) and "s" not in flags:
+            return []  # A script file stays unread.
+        elif shell.stdin:
+            text = shell.stdin[0].text if len(shell.stdin) == 1 else None
+        elif feed is None or (words := feed.texts()) is None:
+            return []
+        elif feed.program == "echo":
+            return _echoed(words)
+        elif feed.program == "printf":
+            text = _printed(words)
+        elif feed.program == "cat" and not words and feed.stdin and len(feed.stdin) == 1:
+            text = feed.stdin[0].text
+        else:
+            return []
+        return [] if text is None else [text]
 
     @staticmethod
     def _pwsh_script(shell: Shell) -> str | None:
@@ -2623,22 +2646,157 @@ def find_parts(shell: Shell) -> tuple[bool, list[list[Value] | None], int]:
     return follow, starts, index
 
 
-def _shell_operands(shell: Shell) -> tuple[int, bool] | None:
-    """Where a shell's operands start, after its options, and whether `-c` makes the first one the script it runs;
+def _shell_operands(shell: Shell) -> tuple[int, str] | None:
+    """Where a shell's operands start, after its options, which `--` or a lone `-` ends, and the letters of the
+    options it sets: `c` makes the first operand the script it runs, and `s` reads it from stdin before operands.
     None when an option is a value only the shell knows."""
-    index, command = 1, False
+    index, flags = 1, ""
     while index < len(shell.argv):
         text = shell.text(index)
         if text is None:
             return None
-        if text == "--":
-            return index + 1, command
-        if not text.startswith(("-", "+")) or text in ("-", "+"):
+        if text in ("--", "-"):
+            return index + 1, flags
+        if not text.startswith(("-", "+")) or text == "+":
             break
         letters = "" if text.startswith("--") else text[1:]
-        command |= text.startswith("-") and "c" in letters
+        flags += letters if text.startswith("-") else ""
         index += 2 if text in ("--rcfile", "--init-file") else 1 + sum(letter in "oO" for letter in letters)
-    return index, command
+    return index, flags
+
+
+_ESCAPES = {"\\": "\\", "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+_CONVERSION = re.compile(r"%[-+ #0]*(?:\*|\d*)(?:\.(?:\*|\d*))?.?", re.DOTALL)
+_INTEGER = re.compile(r"%([-+ 0]*)(\d{0,4})(?:\.(\d{0,4}))?([diu])")
+
+
+def _echoed(words: list[str]) -> list[str]:
+    """What echo of known words prints, once for each way shells print it: bash takes leading `-n`, `-e` and `-E`
+    options and reads escapes after `-e`; zsh takes those and a lone `-` and reads escapes unless `-E`; dash
+    takes only a first `-n`, and a POSIX sh such as macOS's none, both reading escapes."""
+    printed: dict[str, None] = {}
+    for shell in ("bash", "zsh", "dash", "sh"):
+        index, escapes = 0, shell != "bash"
+        while shell in ("bash", "zsh") and index < len(words):
+            if shell == "zsh" and words[index] == "-":
+                index += 1
+                break
+            if not re.fullmatch(r"-[neE]+", words[index]):
+                break
+            if switches := words[index][1:].replace("n", ""):
+                escapes = switches[-1] == "e"
+            index += 1
+        if shell == "dash" and words[:1] == ["-n"]:
+            index = 1
+        text = " ".join(words[index:])
+        printed[_unescaped(text, argument=True)[0] if escapes else text] = None
+    return list(printed)
+
+
+def _printed(words: list[str]) -> str:
+    """What printf of known words prints, for formats bash, zsh and dash print alike: escapes, `%%` and the
+    conversions `_converted` reads, the format repeated while arguments remain. An option is a GuardError."""
+    if words[:1] == ["--"]:
+        words = words[1:]
+    elif words[:1] and words[0].startswith("-"):
+        raise GuardError(f"printf takes {words[0]} before text it pipes into a shell, which shells read differently")
+    template, arguments = (words[0], words[1:]) if words else ("", [])
+    parts, text, start = [], "", 0  # Each conversion and the text before it.
+    for found in _CONVERSION.finditer(template):
+        text += _unescaped(template[start:found.start()], argument=False)[0]
+        start = found.end()
+        if found[0] == "%%":
+            text += "%"
+        else:
+            parts.append((text, found[0]))
+            text = ""
+    out, size = [], 0
+    for piece in _formatted(parts, text + _unescaped(template[start:], argument=False)[0], arguments):
+        if (size := size + len(piece)) > PRINTED_LIMIT:
+            raise GuardError(f"printf pipes over {PRINTED_LIMIT} characters into a shell, more than the guard reads")
+        out.append(piece)
+    return "".join(out)
+
+
+def _formatted(parts: list[tuple[str, str]], tail: str, arguments: list[str]) -> Iterator[str]:
+    """The pieces printf prints: each conversion after the text before it, then the format's tail, the format
+    repeated while arguments remain, until `\\c` in a `%b` argument ends the output."""
+    used = 0
+    while True:
+        before = used
+        for text, conversion in parts:
+            argument = arguments[used] if used < len(arguments) else ""
+            used = min(used + 1, len(arguments))
+            printed, stopped = _converted(conversion, argument)
+            yield from (text, printed)
+            if stopped:
+                return
+        yield tail
+        if used in (before, len(arguments)):
+            return
+
+
+def _converted(conversion: str, argument: str) -> tuple[str, bool]:
+    """What one printf conversion prints of its argument, as bash, zsh and dash all print it, and whether `\\c` in
+    a `%b` argument ends the output: `%s` with a width or precision, `%b`, `%c` and `%d`, `%i` or `%u`. Another
+    conversion or argument is a GuardError."""
+    if conversion == "%b":
+        return _unescaped(argument, argument=True)
+    if re.fullmatch(r"%-?\d{0,4}(?:\.\d{0,4})?s", conversion):
+        return conversion % argument, False
+    if re.fullmatch(r"%-?\d{0,4}c", conversion):
+        if not argument or not argument[0].isascii():  # zsh and dash print a NUL for none; each prints one byte.
+            raise GuardError(f"printf pipes {conversion} of an empty or non-ASCII argument into a shell, which the "
+                             "guard does not read")
+        return f"{conversion[:-1]}s" % argument[0], False
+    if found := _INTEGER.fullmatch(conversion):
+        return _integer(*found.groups(), argument), False
+    raise GuardError(f"printf pipes text into a shell with {conversion}, which the guard does not read")
+
+
+def _integer(flags: str, width: str, precision: str | None, kind: str, argument: str) -> str:
+    """A plain decimal number as C's printf, and so each shell, prints it: a precision pads its digits with zeros
+    and turns the 0 flag off, a zero one prints no digit of 0, `%u` takes no sign, and no argument reads as 0.
+    Another argument, which zsh reads in decimal and the others in octal or hex, or not at all, is a GuardError."""
+    if not re.fullmatch(r"\+?(?:0|[1-9]\d{0,17})" if kind == "u" else r"[-+]?(?:0|[1-9]\d{0,17})", argument or "0"):
+        raise GuardError(f"printf pipes {argument!r} through %{kind} into a shell, which shells read differently")
+    value, places = int(argument or "0"), int(precision or "0")
+    digits = "" if precision is not None and not places and not value else str(abs(value)).zfill(places)
+    sign = "-" if value < 0 else "" if kind == "u" else "+" if "+" in flags else " " if " " in flags else ""
+    size = int(width or "0")
+    if "-" in flags:
+        return (sign + digits).ljust(size)
+    if "0" in flags and precision is None:
+        return sign + digits.zfill(size - len(sign))
+    return (sign + digits).rjust(size)
+
+
+def _unescaped(text: str, *, argument: bool) -> tuple[str, bool]:
+    """`text` with the backslash escapes bash, zsh and dash print alike replaced, and whether `\\c` ends the output
+    in it. In printf's format 1 to 3 octal digits follow the backslash; in echo's text or a `%b` argument `\\0`
+    leads 0 to 3, and `\\c` ends the output. Other letters keep their backslash, but one those shells print
+    differently, or a NUL character, which they read differently, is a GuardError."""
+    out, index = [], 0
+    while index < len(text):
+        char, after = text[index], text[index + 1:index + 2]
+        index += 1
+        if char != "\\" or not after:
+            out.append(char)
+        elif after in _ESCAPES:
+            out.append(_ESCAPES[after])
+            index += 1
+        elif after == "c" and argument:
+            return "".join(out), True
+        elif found := re.match(r"0([0-7]{0,3})" if argument else r"([0-7]{1,3})", text[index:]):
+            if not (value := int(found[1] or "0", 8) & 0xFF):
+                raise GuardError("echo or printf pipes a NUL character into a shell, which shells read differently")
+            out.append(chr(value))
+            index += found.end()
+        elif after in "1234567cxuUeE'\"?":
+            raise GuardError(f"echo or printf pipes \\{after} into a shell, which shells print differently")
+        else:
+            out.append(char)  # The backslash stays, and the next character reads as usual.
+    return "".join(out), False
 
 
 def _list_end(script: list, index: int) -> str | None:

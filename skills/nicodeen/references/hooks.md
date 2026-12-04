@@ -135,7 +135,8 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
 - On Windows, paths compare without case across drive letters, UNC shares, both separators, MSYS
   `/c/…`, `%VAR%` and `$env:` variables, trailing dots and `:stream` suffixes. `PowerShell` calls
   read as PowerShell. Codex `Bash` calls read as both a POSIX shell and PowerShell; Claude Code's
-  run Git Bash, so they read as a POSIX shell only.
+  run Git Bash, so they read as a POSIX shell only. A `bash` that PowerShell starts may be Git
+  Bash's or WSL's, so the folder its script runs in stays unknown.
 
 ### Config
 
@@ -250,13 +251,20 @@ The guard is best effort. It never gives full protection:
   shells. A POSIX shell may take the physical path instead, as after `set -P` or zsh's
   `CHASE_LINKS`, so a folder the two reach differently is unknown, as is where `..` leads from a
   folder the host may have started the shell in by a link's name. PowerShell's own commands and
-  Windows fold `..` in every path that way, so past a link their relative paths are unknown.
+  Windows fold `..` in every path that way, so past a link their relative paths are unknown. On
+  Windows a POSIX shell's physical path folds `..` before a link, as Git Bash does, or after it, as
+  WSL's bash does, so there too a folder the two reach differently is unknown.
 - The guard doesn't judge text only the shell knows, as in `eval "$X"` or `bash -c "$X"`. After
   code that runs in the shell but that it can't read, such as a `source`d file, `eval "$X"`, a
   `.ps1` script or a cmd `call`, every folder and variable is unknown, so it denies later relative
   deletes and reads and every Git command in the call. A virtual environment's activate script is
   the exception: named by a path, in a `bin` or `Scripts` folder whose parent holds `pyvenv.cfg`, as
   in `source .venv/bin/activate`, it sets only `PATH` and its own variables.
+- Of output piped into a shell, the guard reads only what `echo`, `printf` or `cat` of a
+  here-document pipes straight into it, each way bash, zsh and dash print that. It denies the call
+  when `printf` takes an option, a conversion other than `%s`, `%b`, `%c`, `%d`, `%i`, `%u` or
+  `%%`, or an argument those shells read differently, such as `012` for `%d`, or the text holds an
+  escape such as `\x41` or `\c` that those shells print differently.
 - In cmd and PowerShell a bare command name can run a batch file or script found on `PATH`, which
   can change the folder. The guard reads only names ending in `.bat`, `.cmd` or `.ps1`, and cmd
   `call`, that way.
