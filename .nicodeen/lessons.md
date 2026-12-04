@@ -92,3 +92,8 @@ The pre-registered validity rule excludes a run without the runner's records (`r
 applies_when: auditing a saved trial matrix again after the audit changes
 retire_when: trial logs record paths relative to the workspace
 Logs record absolute paths, so a copy at another path no longer matches its workspace and every read lands outside it. Move the copy back to the original path, or audit in place.
+
+## Reproduce the CLI's Bash behavior before the audit models it
+applies_when: changing how tools/coding_trial_rules.py follows a Bash call's status, folder or pipeline stages
+retire_when: the event log records each Bash call's exit status and the folder it ended in
+Three review waves came from guessed shell behavior. The CLI logs a grep without matches as no error and notes status 1 only in `tool_use_result.returnCodeInterpretation`, which subagent results seldom carry; it keeps a call's end folder only after status zero; and zsh runs a pipeline's last stage in the shell itself. Try the case in a scratch call and count it in saved logs before encoding it.

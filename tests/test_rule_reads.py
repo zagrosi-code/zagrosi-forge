@@ -468,6 +468,17 @@ TAX = "docs/adr/0002-tax.md"
     # A subshell's `set -e` may stop it though the call ended with status zero: its own status is what counts.
     ([(f"(set -e; false; cat {TAX}); true", "", False)], (None, None, [], 2, False)),
     ([(f"printf x | {{ set -e; false; cat {TAX}; }}; true", "", False)], (None, None, [], 2, False)),
+    # `set -e` stops a shell only after a command that may have failed, so the first command after it ran.
+    ([(f"set -e; cat {TAX}; python -m pytest -q", "tax rules\n1 failed", True)], (1, True, [], 2, False)),
+    ([("set -e; (cd docs/adr && cat 0002-tax.md); echo ok", "tax rules\nok", False)], (1, True, [], 2, False)),
+    ([(f"set -e; {{ cat {TAX}; }} | head -50", "tax rules", False)], (1, True, [], 2, False)),
+    # Under `set -e`, a subshell whose failure would have stopped a shell that ended with status zero did not fail.
+    ([(f"set -e; (python -m pytest -q; cat {TAX}); echo ok", "1 passed\ntax rules\nok", False)],
+     (1, True, [], 2, False)),
+    ([(f"set -e; (test -f x || exit 1; cat {TAX}); echo ok", "tax rules\nok", False)], (1, True, [], 2, False)),
+    # Unless `||` tests the compound holding it, which keeps `set -e` from stopping anything inside.
+    ([(f"set -e; {{ (test -f x || exit 1; cat {TAX}); echo hi; }} || true; echo ok", "tax rules\nhi\nok", False)],
+     (None, None, [], 2, False)),
     ([(f"test -f x || exit 0; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"if true; then exit; fi; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"test -f x || exit 1; cat {TAX}", "", True)], (None, None, [], 2, False)),
@@ -602,6 +613,10 @@ def test_unsure_steps_list_each_step_once_and_never_a_sure_one(tmp_path):
     # A glob in one part may match a rule file in any folder, not only a folder.
     (["find . -maxdepth 1 -name 'AGENTS*' -exec cat {} +"], RULES[:1]),
     (["cd docs/adr", 'for f in 000*; do cat "$f"; done'], RULES[1:]),
+    (["find . -name '0002-tax.m?' -exec cat {} +"], RULES[2:3]),
+    (["find . -name '000[12]*' -exec cat {} +"], RULES[1:3]),
+    # And a glob may match a folder holding one.
+    (["find do* -type f -exec cat {} +"], RULES[1:]),
     # A glob no rule file matches names none.
     (["find . -name '*.py' -exec cat {} +"], []),
     # Nor does a name too vague to place: `.`, `*` or the workspace folder, though the step may have read them all.

@@ -528,13 +528,15 @@ though not inside a function. Two measures read a finished Claude trial:
   as zero. An
   `exit` with a nonzero status, or with none right after `||`, never ran in a
   shell or subshell that ended with status zero, and `exec` with a command runs
-  that command. A call without a logged result, and a
+  that command. Under `set -e`, a subshell that no `&&`, `||`, `!`, `if` or
+  loop tests, in a shell that ended with status zero, ended with status zero
+  too, since its failure would have stopped that shell. A call without a logged result, and a
   Bash call sent to the background or moved there by the CLI, shows nothing: its
   reads never count and its writes are possible edits. A command after `&&` or
   `||` behind one whose status the audit cannot tell, in an `if` or a loop, in a
-  list sent to the background with `&`, after `exit` or `exec`, or after
-  `set -e` in a call or subshell that did not surely end with status zero may
-  not have run, so a read there never counts and
+  list sent to the background with `&`, after `exit` or `exec`, or after a
+  command that may have failed under `set -e` in a call or subshell that did
+  not surely end with status zero may not have run, so a read there never counts and
   leaves an answer it could change unknown. Shell words are read after quoting,
   brace expansion and `*`, `?` and `[...]` globs; quoted text may span lines,
   and command, arithmetic and process substitution and an array's values stand
