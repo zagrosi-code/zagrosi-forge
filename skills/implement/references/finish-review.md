@@ -89,7 +89,8 @@ Give the reviewer:
 - each compatibility re-anchor `whole_change_review.reanchors` lists with its
   finding: it changes what the checks protect after work started and binds the
   contract as it stands, so ask whether the checks still protect what callers
-  rely on and the contract still meets the request
+  rely on and the contract still meets the request; both lists read each
+  section's compatibility pair as well as progress, so a lost event hides neither
 - the saved diff, the new-file list and any edits left out
 - the checks run, with results
 - the integrity scan's flags

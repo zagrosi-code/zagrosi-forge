@@ -47,11 +47,15 @@ def statement_name(planning_path: str) -> str:
     return f"{EVIDENCE}/{planning_path}.intoto.json"
 
 
-def _run_git(target: Path, *args: str, data: bytes | None = None, literal: bool = True) -> subprocess.CompletedProcess:
+def _run_git(target: Path, *args: str, data: bytes | None = None, literal: bool = True,
+             environment: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """Git in `target` only: no inherited repository, pathspec setting, prompt, lazy fetch, replacement, lock refresh
-    or glob. Pass `literal=False` for commands that take paths, not pathspecs, and refuse any pathspec setting."""
+    or glob. Pass `literal=False` for commands that take paths, not pathspecs, and refuse any pathspec setting, and
+    `environment` for variables the caller sets itself, such as a temporary `GIT_INDEX_FILE`, which win over the
+    prompt and lazy-fetch settings above them."""
     env = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV and key not in PATHSPEC_ENV}
     env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+    env.update(environment or {})
     if literal:
         env["GIT_LITERAL_PATHSPECS"] = "1"
     try:
@@ -66,10 +70,22 @@ def _failed(result: subprocess.CompletedProcess, command: str) -> EvidenceError:
     return EvidenceError("not-git", f"git {command} failed: {detail}")
 
 
-def _git(target: Path, *args: str, data: bytes | None = None) -> bytes:
-    result = _run_git(target, *args, data=data)
+def _command(args: tuple[str, ...]) -> str:
+    """The Git command `args` run: the first argument past global options, such as --attr-source, and the values
+    `-c` and `-C` take."""
+    rest = iter(args)
+    for arg in rest:
+        if arg in ("-c", "-C"):
+            next(rest, None)
+        elif not arg.startswith("-"):
+            return arg
+    return args[0]
+
+
+def _git(target: Path, *args: str, data: bytes | None = None, environment: dict[str, str] | None = None) -> bytes:
+    result = _run_git(target, *args, data=data, environment=environment)
     if result.returncode:
-        raise _failed(result, args[0])
+        raise _failed(result, _command(args))
     return result.stdout
 
 
@@ -297,20 +313,25 @@ def _runs(predicate: dict):
             yield from ((pointer(f"{where}/{field}", index), run) for index, run in enumerate(entry[field]))
 
 
-def _times(predicate: dict):
-    """Each time the schema defines, with its JSON pointer; fields it leaves open, such as extensions, stay unread."""
+def _times(predicate: dict, v1: bool):
+    """Each time the schema defines, with its JSON pointer; fields it leaves open, such as extensions and every
+    section field v1 does not define, stay unread."""
     yield "/built_at", predicate["built_at"]
     yield "/finish_review/recorded_at", predicate["finish_review"]["recorded_at"]
-    yield from ((f"{pointer('/sections', name)}/recorded_at", entry["recorded_at"])
-                for name, entry in predicate["sections"].items())
+    for name, entry in predicate["sections"].items():
+        where = pointer("/sections", name)
+        yield f"{where}/recorded_at", entry["recorded_at"]
+        if not v1:
+            yield from ((f"{pointer(f'{where}/reanchors', index)}/reanchored_at", item["reanchored_at"])
+                        for index, item in enumerate(entry.get("reanchors", [])))
     for where, run in _runs(predicate):
         yield from ((f"{where}/{key}", run[key]) for key in RUN_TIMES[run["kind"]] if run.get(key) is not None)
 
 
-def _time_errors(predicate: dict) -> list[str]:
+def _time_errors(predicate: dict, v1: bool) -> list[str]:
     """Times the schema's pattern admits but the calendar does not, such as month 13, then runs timed backwards."""
     errors = []
-    for where, text in _times(predicate):
+    for where, text in _times(predicate, v1):
         try:
             moment(text)
         except ValueError as exc:
@@ -396,7 +417,7 @@ def statement_errors(statement) -> list[str]:
     predicate, v1 = statement.get("predicate"), is_v1(statement)
     if found := predicate_errors(predicate, predicate_type):
         return [f"schema: {error}" for error in found]
-    if found := _time_errors(predicate):
+    if found := _time_errors(predicate, v1):
         return found
     subjects = statement.get("subject")
     # Any other subject or digest would be a claim nothing here checks.
