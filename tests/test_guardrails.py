@@ -836,6 +836,49 @@ def test_delete_rule_follows_a_link_only_with_a_trailing_separator(guard, tree, 
         assert ", the home folder." in denied(guard, tree, bash(command, tree)), command
 
 
+def test_delete_rule_folds_dot_dot_against_the_name_cd_gives_a_folder(guard, tree, monkeypatch):
+    """cd folds `..` against the name the shell gives its folder before links resolve, so past `alias`, a link to
+    the project's `sub`, `cd ..` leaves the project, while a command's own paths resolve physically."""
+    work, sub = tree.parent, tree / "sub"
+    try:
+        (work / "alias").symlink_to(sub, target_is_directory=True)
+        (tree / "out").symlink_to(work / "outside", target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlinks unavailable")
+    (work / "elsewhere").mkdir()
+    monkeypatch.setenv("OLDPWD", str(tree / "build"))  # What the host's shell last left, not this call's.
+    named = shlex.quote(str(work / "alias"))
+    for command in ("cd ../alias && cd .. && rm -rf victim", "cd ../alias; cd ..; rm -rf victim",
+                    'cd ../alias && cd "$PWD/.." && rm -rf victim', "cd ../alias && cd $(pwd)/.. && rm -rf victim",
+                    "cd ../alias && cd ~+/.. && rm -rf victim",
+                    "pushd ../alias && pushd ~ && popd && cd .. && rm -rf victim",
+                    "cd ../alias && bash -c 'cd .. && rm -rf victim'", "cd ../alias && (cd .. && rm -rf victim)",
+                    "cd out/../elsewhere && rm -rf victim", "cd nonexist/../sub; rm -rf ../victim",
+                    f'PWD={shlex.quote(str(tree / "build"))}; cd .. && rm -rf "$PWD"', 'cd ~ && rm -rf "$OLDPWD"',
+                    "set -P; cd out/.. && rm -rf victim", "setopt chase_links; cd out/.. && rm -rf victim"):
+        assert "- delete-outside-project: it deletes " in denied(guard, tree, bash(command, tree)), command
+    for command in ("Set-Location ../alias; Set-Location ..; Remove-Item -Recurse victim",
+                    "Set-Location ../alias; Remove-Item -Recurse ../victim"):
+        payload = event("PowerShell", {"command": command}, tree)
+        assert "- delete-outside-project: it deletes " in denied(guard, tree, payload), command
+    # A shell may name the folder it starts in as the host or an inherited PWD does.
+    for command in (f"PWD={named} bash -c 'cd .. && rm -rf victim'",
+                    f"export PWD={named}; bash -c 'cd .. && rm -rf victim'"):
+        assert "- delete-outside-project: it deletes " in denied(guard, tree, bash(command, sub)), command
+    started = bash("cd .. && rm -rf victim", work / "alias")
+    assert "- delete-outside-project: it deletes " in denied(guard, tree, started)
+    assert guard.decide(bash("cd .. && rm -rf victim", sub), tree) is None
+    monkeypatch.setenv("PWD", str(work / "alias"))
+    assert "- delete-outside-project: it deletes " in denied(guard, tree, bash("cd .. && rm -rf victim", sub))
+    monkeypatch.delenv("PWD")
+    if os.name == "nt":  # Windows folds `..` in any path against the name, so the rest stay unknown there.
+        return
+    for command in ("cd ../alias && rm -rf ../victim", "cd ../alias && rm -rf ~+/../victim",
+                    "cd sub/../sub; rm -rf ../victim", 'cd sub && rm -rf "$OLDPWD/build"',
+                    "cd ../alias && cd -P .. && rm -rf victim", "cd ../alias && bash -c 'rm -rf ../victim'"):
+        assert guard.decide(bash(command, tree), tree) is None, command
+
+
 @pytest.fixture
 def windows(monkeypatch, tmp_path):
     """A simulated Windows host: `H` C:\\Users\\me, temp under it, and `R` C:\\work\\app."""
@@ -1703,12 +1746,14 @@ def test_guard_tamper_denies_git_discards_of_changed_settings(guard, settings):
     (settings / ".claude/settings.json").write_text('{"permissions": {"allow": ["x"]}}\n', encoding="utf-8")
     for command in ("git stash", "git stash push -m wip", "git reset --hard", "git checkout -f main", "git restore .",
                     "git switch --discard-changes main", "git checkout .",
-                    "git checkout --orphan x --no-orphan -f main"):
+                    "git checkout --orphan x --no-orphan -f main", "git checkout -b new -f", "git checkout -B new -f",
+                    "git checkout -f --orphan new", "git checkout -fb new main"):
         assert "would discard uncommitted changes" in tamper_line(denied(guard, settings, bash(command, settings))), command
     # Naming a settings file outside the readers' list is denied whatever Git would do.
     assert "naming .claude/settings.json" in tamper_line(denied(guard, settings, bash(
         "git checkout -- .claude/settings.json", settings)))
-    for command in ("git stash list", "git stash show", "git restore --staged .", "git reset", "git clean -fd"):
+    for command in ("git stash list", "git stash show", "git restore --staged .", "git reset", "git clean -fd",
+                    "git checkout -b new", "git checkout -B new -f --no-force"):
         assert guard.decide(bash(command, settings), settings) is None, command
     git(settings, "checkout", "--", ".claude/settings.json")
     (settings / ".claude/settings.local.json").write_text("{}\n", encoding="utf-8")

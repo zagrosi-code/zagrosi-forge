@@ -7,6 +7,8 @@
 - Each denial is logged, redacted, in a `guardrails/` folder in the active run's state folder or else the project's `.nicodeen/`; that folder ignores itself in Git, and receipts never read it. `hooks self-test` probes every rule through the installed entry, and `hooks uninstall --guardrails` removes only the guard.
 - The [hooks reference](../skills/nicodeen/references/hooks.md#limits) lists what the guard can't see, such as Codex Code Mode `exec` and `apply_patch` before Codex 0.123.
 
+No model trials were run for this release.
+
 ## 0.8.12 — helper fixes for Direct reports, lock files and wording
 
 - `build-report` reads a Direct record, where it stopped with `'sections'`: its red runs, baseline and green check count under `section-01-direct` and its final suite under `integration`.

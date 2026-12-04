@@ -903,6 +903,7 @@ class Shell:
     prefixed: frozenset[str] = frozenset()  # Of those, the ones its prefix or a wrapper sets; "*" all after env -i.
     heads: tuple[str | None, ...] = ()  # Per argument, the text an unknown one that stays one word starts with.
     listed: frozenset[int] = frozenset()  # The arguments a PowerShell comma joins to the one before.
+    pwd: tuple[str, ...] = ()  # The names the shell that runs it gives its folder: see `_Place`.
     # It runs whenever the call does: not after `&&` or `||`, in a branch, loop, function, block, substitution or
     # background list, and not as what find or xargs runs.
     sure: bool = True
@@ -928,41 +929,58 @@ class Shell:
         return texts
 
 
+# A folder and the names a shell in it may give it, which `cd ..` folds before links resolve: its physical path,
+# unless a link lies on the way. All unknown when the folder is None; when no name is known, so is `cd ..`.
+_Place = tuple[str | None, tuple[str, ...]]
+_NOWHERE: _Place = (None, ())
+
+
 @dataclass
 class _State:
     cwd: str | None
     variables: dict[str, list[str] | None] = field(default_factory=dict)
     exported: set[str] = field(default_factory=set)  # Names later commands get in their environment; "*" any.
-    stack: list[str | None] = field(default_factory=list)  # Folders pushd saved, newest last; more may lie below.
+    stack: list[_Place] = field(default_factory=list)  # Folders pushd saved, newest last; more may lie below.
     functions: dict[str, tuple[list, ...]] = field(default_factory=dict)  # "dialect name": the bodies it may run.
     opaque: bool = False  # Code the guard did not read ran in this shell: see `obscure`.
+    pwd: tuple[str, ...] = ()  # The names the shell may give its folder.
+
+    @property
+    def place(self) -> _Place:
+        return (self.cwd, self.pwd) if self.cwd else _NOWHERE
+
+    def move(self, place: _Place) -> None:
+        self.cwd, self.pwd = place if place[0] else _NOWHERE
 
     def copy(self) -> _State:
         return _State(self.cwd, dict(self.variables), set(self.exported), list(self.stack), dict(self.functions),
-                      self.opaque)
+                      self.opaque, self.pwd)
 
     def adopt(self, other: _State) -> None:
         """Become `other`, for callers that hold this state."""
-        self.cwd, self.variables, self.exported = other.cwd, other.variables, other.exported
+        self.cwd, self.variables, self.exported, self.pwd = other.cwd, other.variables, other.exported, other.pwd
         self.stack, self.functions, self.opaque = other.stack, other.functions, other.opaque
 
     def obscure(self) -> None:
         """Forget the folder, the saved folders and every variable, and take any variable the script sets no value
         to afterwards, and any it exports, as unknown: code the guard did not read may have changed them, or
         defined a function under any command's name, so every command after it obscures the state again."""
-        self.cwd, self.stack, self.opaque = None, [], True
+        self.move(_NOWHERE)
+        self.stack, self.opaque = [], True
         self.variables = {name: None for name in self.variables}
         self.exported = self.exported | {"*"}
 
     def join(self, *others: _State) -> _State:
         """What this state and the others agree on, when the shell may be in any of them: a folder, variable or
-        saved folder they disagree on is unknown, a name any of them exports stays exported, and a function name
-        may run the body any of them gives it, or nothing where one gives none. Saved folders count from the
-        newest, and below the fewest any folder may lie."""
+        saved folder they disagree on is unknown, a folder they share may have any name one gives it, a name any
+        of them exports stays exported, and a function name may run the body any of them gives it, or nothing
+        where one gives none. Saved folders count from the newest, and below the fewest any folder may lie."""
         joined = self.copy()
         for other in others:
             if joined.cwd != other.cwd:
-                joined.cwd = None
+                joined.move(_NOWHERE)
+            elif joined.pwd != other.pwd:
+                joined.pwd = tuple(sorted({*joined.pwd, *other.pwd})) if joined.pwd and other.pwd else ()
             for name in joined.variables.keys() | other.variables.keys():
                 if joined.variables.get(name, _UNSET) != other.variables.get(name, _UNSET):
                     joined.variables[name] = None
@@ -970,7 +988,7 @@ class _State:
             joined.opaque |= other.opaque
             if joined.stack != other.stack:
                 depth = min(len(joined.stack), len(other.stack))
-                joined.stack = [mine if mine == theirs else None for mine, theirs in
+                joined.stack = [mine if mine == theirs else _NOWHERE for mine, theirs in
                                 zip(joined.stack[len(joined.stack) - depth:], other.stack[len(other.stack) - depth:])]
             for name in joined.functions.keys() | other.functions.keys():
                 bodies = joined.functions.get(name, ([],))
@@ -1351,6 +1369,8 @@ class ShellReader:
         home = ((self.env.get("USERPROFILE") or self.env.get("HOMEDRIVE", "") + self.env.get("HOMEPATH", ""))
                 if self.nt else self.env.get("HOME") or os.path.expanduser("~"))
         self.home = self.resolve(home, None, follow=True) if home else None
+        # A shell may name the folder it starts in as the host does, as an inherited PWD does, or by its path.
+        self.pwd = self._names(self.cwd, [cwd, self.env.get("PWD")])
         self._temps: list[str] | None = None
         self._fed: dict[str, Shell] = {}  # The value standing for each item a lister hands a loop: see `_sentinel`.
 
@@ -1597,11 +1617,11 @@ class ShellReader:
         command = self.data.get("command")
         if isinstance(command, list) and command and all(isinstance(word, str) for word in command):
             argv = [Word([("lit", word)]) for word in command]
-            return list(self.walk([[Command(argv, [], "posix")]], _State(self.cwd)))
+            return list(self.walk([[Command(argv, [], "posix")]], _State(self.cwd, pwd=self.pwd)))
         if not isinstance(command, str):
             raise GuardError("tool_input.command is not a string or a list of strings")
         return [shell for dialect in self.dialects
-                for shell in self.walk(parse(command, dialect, 0, spans=True), _State(self.cwd))]
+                for shell in self.walk(parse(command, dialect, 0, spans=True), _State(self.cwd, pwd=self.pwd))]
 
     @property
     def dialects(self) -> tuple[str, ...]:
@@ -1795,10 +1815,13 @@ class ShellReader:
                 listed.add(len(argv))
             argv.extend(fields)
             heads.extend(head if values is None else None for values in fields)
-        return Shell(argv, redirects, state.cwd, command.dialect, feed,
+        # The kernel finds a POSIX command's paths from the physical folder, while PowerShell's own commands and
+        # Windows fold `..` against the folder's name first, so past a link their relative paths are unknown.
+        cwd = state.cwd if state.pwd == (state.cwd,) or command.dialect == "posix" and not self.nt else None
+        return Shell(argv, redirects, cwd, command.dialect, feed,
                      self.values(command.stdin, state, command.dialect) if command.stdin else None,
                      environment=frozenset(prefixed | state.exported), heads=tuple(heads), prefixed=frozenset(prefixed),
-                     listed=frozenset(listed))
+                     listed=frozenset(listed), pwd=state.place[1])
 
     def _declared(self, word: Word, builtin: str, state: _State) -> str:
         """The name a declaration's word other than a plain assignment gives. A quoted or expanded NAME=value
@@ -1874,8 +1897,8 @@ class ShellReader:
                 elif kind == "raw":
                     pieces = self._raw(value, index == 0, state, dialect)
                 elif kind in ("var", "uvar", "sub", "usub"):
-                    texts = self.variable(value, state, dialect) if kind in ("var", "uvar") else (
-                        None if (output := self._substitution(value, state)) is None else [output])
+                    texts = (self.variable(value, state, dialect) if kind in ("var", "uvar")
+                             else self._substitution(value, state))
                     expanded = [] if texts is None else [
                         (text, glob.escape(text), False) if kind in ("var", "sub") else self._unquoted(text, state, split)
                         for text in texts]
@@ -1910,17 +1933,18 @@ class ShellReader:
             if None in found.values():
                 return None
             text = re.sub(r"%([A-Za-z_][\w()]*)%", lambda match: found[match[1]] or "", text)
-        head = ""
+        heads: list[str] | None = [""]
         if first and dialect in ("posix", "pwsh") and text.startswith("~"):
             if re.match(r"~(?:$|/)" if not self.nt else r"~(?:$|[/\\])", text):
-                if (home := self._home(state)) is None:
-                    return None
-                head, text = home, text[1:]
-            elif dialect == "posix" and re.match(r"~\+(?:$|/)", text) and state.cwd:
-                head, text = state.cwd, text[2:]
+                home = self._home(state)
+                heads, text = None if home is None else [home], text[1:]
+            elif dialect == "posix" and re.match(r"~\+(?:$|/)", text):
+                heads, text = self.variable("PWD", state, "posix"), text[2:]
             elif dialect == "posix":
                 return None  # ~user and ~- name folders the guard cannot know.
-        return [(head + text, glob.escape(head) + text, wild(text))]
+        if not heads:
+            return None
+        return [(head + text, glob.escape(head) + text, wild(text)) for head in heads]
 
     def variable(self, name: str, state: _State, dialect: str) -> list[str] | None:
         return self._plain(self._variable(name, state, dialect))
@@ -1937,11 +1961,11 @@ class ShellReader:
             if key in state.variables:
                 return state.variables[key]
             return {"pwsh:home": [self.home] if self.home else None,
-                    "pwsh:pwd": [state.cwd] if state.cwd else None}.get(key)
+                    "pwsh:pwd": list(state.place[1]) or None}.get(key)
         if name in state.variables:
             return state.variables[name]
         if name == "PWD":
-            return [state.cwd] if state.cwd else None
+            return list(state.place[1]) or None
         found = None if state.opaque else self.env.get(name.upper() if self.nt else name)
         return None if found is None else [found]
 
@@ -1980,24 +2004,25 @@ class ShellReader:
             name = lowered if lowered.startswith("env:") else "pwsh:" + lowered.split(":", 1)[-1]
         state.variables[name] = values
 
-    def _substitution(self, script: list, state: _State) -> str | None:
-        """`$(pwd)` names the current folder; `$(git rev-parse --show-toplevel)` the project root, when Git finds it
-        from the current folder and the command exports no variable that moves Git; and `$(cat <<'EOF' … EOF)`
-        gives a here-document or here-string that expands nothing, trailing newlines cut. Other output is unknown."""
+    def _substitution(self, script: list, state: _State) -> list[str] | None:
+        """`$(pwd)` gives each name the shell may give its folder; `$(git rev-parse --show-toplevel)` the project
+        root, when Git finds it from the current folder and the command exports no variable that moves Git; and
+        `$(cat <<'EOF' … EOF)` gives a here-document or here-string that expands nothing, trailing newlines cut.
+        Other output is unknown."""
         if len(script) == 1 and len(script[0]) == 1 and isinstance(script[0][0], Command):
             command = script[0][0]
             words = [word.plain() for word in command.words]
             if len(words) == 1 and words[0] and _program(words[0]) in ("pwd", "get-location", "gl"):
-                return state.cwd
+                return list(state.place[1]) or None
             if (words == ["git", "rev-parse", "--show-toplevel"] and not command.redirects and not command.stdin
                     and state.cwd and not state.opaque
                     and not any(name == "*" or GIT_ENVIRONMENT.fullmatch(name) for name in state.exported)
                     and (top := self.toplevel(state.cwd)) and self.key(top) == self.key(self.target)):
-                return self.target  # A nested repository or submodule stays unknown.
+                return [self.target]  # A nested repository or submodule stays unknown.
             stdin = command.stdin.parts if command.stdin else []
             if (words == ["cat"] and not command.redirects and not command.stdin_expands and len(stdin) == 1
                     and stdin[0][0] == "lit"):
-                return stdin[0][1].rstrip("\n")
+                return [stdin[0][1].rstrip("\n")]
         return None
 
     def effects(self, shell: Shell, state: _State, chained: bool) -> None:
@@ -2012,7 +2037,7 @@ class ShellReader:
         elif shell.argv and (name is None or name in ("source", ".")
                              or shell.dialect == "pwsh" and name.endswith(".ps1")
                              or shell.dialect == "cmd" and (name == "call" or name.endswith((".bat", ".cmd")))):
-            if self._activates(shell, state):
+            if self._activates(shell):
                 for variable in _VENV_VARIABLES:
                     state.variables[variable if shell.dialect == "posix" else "env:" + variable.lower()] = None
                     state.exported.add(variable)
@@ -2024,19 +2049,20 @@ class ShellReader:
               and _reorders(shell)):
             state.stack = []  # +N and -N rotate or drop saved folders, -c clears them and -StackName picks a stack;
             if name != "dirs" and not (shell.dialect == "posix" and "-n" in texts):  # -n leaves the folder.
-                state.cwd = None
+                self._moved(shell, state, _NOWHERE)
         elif name in ("pushd", "push-location") and len(shell.argv) == 1:
             if shell.dialect == "posix":  # Alone, pushd swaps the folder with the newest saved one.
-                state.cwd, state.stack = ((state.stack[-1], [*state.stack[:-1], state.cwd]) if state.stack
-                                          else (None, state.stack))
+                saved = state.stack[-1] if state.stack else _NOWHERE
+                state.stack = [*state.stack[:-1], state.place] if state.stack else state.stack
+                self._moved(shell, state, saved)
             elif shell.dialect == "pwsh":  # Push-Location saves the folder and stays; cmd's pushd lists them.
-                state.stack.append(state.cwd)
+                state.stack.append(state.place)
         elif name in ("cd", "chdir", "pushd", "set-location", "sl", "push-location"):
             if name in ("pushd", "push-location"):
-                state.stack.append(state.cwd)
-            state.cwd = self._directory(shell, state, chained)
+                state.stack.append(state.place)
+            self._moved(shell, state, self._directory(shell, state, chained))
         elif name in ("popd", "pop-location"):
-            state.cwd = state.stack.pop() if state.stack else None
+            self._moved(shell, state, state.stack.pop() if state.stack else _NOWHERE)
         elif shell.dialect == "posix" and name in (*_SETTERS, "printf", "print"):
             for variable in _set_names(shell):
                 state.variables[variable] = None
@@ -2056,13 +2082,13 @@ class ShellReader:
                 state.variables[variable] = self._loop_values(shell, state)
                 self._inherited(variable, state)
 
-    def _activates(self, shell: Shell, state: _State) -> bool:
+    def _activates(self, shell: Shell) -> bool:
         """Whether a sourced, dot-sourced or called script is a virtual environment's activate script: one the
         command names by a path, in a `bin` or `Scripts` folder whose parent holds `pyvenv.cfg`."""
         text = shell.text(1) if shell.program in ("source", ".", "call") else shell.text(0)
         if not text or not re.search(r"[\\/]" if self.nt else "/", text):
             return False  # A bare name may be found on PATH.
-        path = self.resolve(text, state.cwd)
+        path = self.resolve(text, shell.cwd)
         if path is None or self.remote(path):
             return False
         folder = self.path.dirname(path)
@@ -2093,11 +2119,26 @@ class ShellReader:
                     values.append(value.text)
         return values[:CANDIDATES] if len(values) <= CANDIDATES else None
 
-    def _directory(self, shell: Shell, state: _State, chained: bool) -> str | None:
-        """Where a cd goes: `..` folds before links resolve, as cd does unless -P. A folder that does not exist or
-        cannot be entered leaves the folder unknown, since the commands after a failed cd still run, unless `&&`
-        follows. So do `-`, the last folder, zsh's `+N` and `cd old new`, which read the saved folders or the
-        path, an option the guard does not read, and a name CDPATH may find elsewhere."""
+    def _moved(self, shell: Shell, state: _State, place: _Place) -> None:
+        """Enter `place`. The shell's PWD then names it again, and a POSIX shell sets OLDPWD to the name it gave
+        the folder it left, unless the script set PWD itself, which shells read differently."""
+        if shell.dialect == "pwsh":
+            state.variables.pop("pwsh:pwd", None)
+        elif shell.dialect == "posix":
+            left = list(state.pwd) if state.cwd and state.pwd and "PWD" not in state.variables else None
+            state.variables.pop("PWD", None)
+            state.variables["OLDPWD"] = left if place[0] else None
+            self._inherited("OLDPWD", state)
+        state.move(place)
+
+    def _directory(self, shell: Shell, state: _State, chained: bool) -> _Place:
+        """Where a cd goes, and the names the shell may then give the folder. cd folds `..` against the folder's
+        name before links resolve, unless -P sends it along the physical path, which a POSIX shell also takes
+        after `set -P` or zsh's CHASE_LINKS, and bash and zsh where the folded one fails, as after a name that is
+        no folder; a folder the ways reach differently is unknown. So is one that does not exist or cannot be
+        entered, since the commands after a failed cd still run, unless `&&` follows. So are `-`, the last folder,
+        zsh's `+N` and `cd old new`, which read the saved folders or the path, an option the guard does not read,
+        and a name CDPATH may find elsewhere."""
         operands: list[str | None] = []
         physical = False
         for index in range(1, len(shell.argv)):
@@ -2109,19 +2150,84 @@ class ShellReader:
                       or shell.dialect == "cmd" and lowered == "/d"):
                 operands.append(text)
         if not operands:
-            return state.cwd if shell.dialect == "cmd" else self._home(state)
+            if shell.dialect == "cmd":
+                return state.place
+            operands = [self._home(state)]
         text = operands[0]
         if (len(operands) > 1 or text is None or text[:1] in ("-", "+") or shell.dialect == "cmd" and text[:1] == "/"
                 or shell.dialect == "posix" and self._searched(text, state)):
-            return None
-        absolute = self.absolute(text, state.cwd)
-        if absolute is None:
-            return None
-        folder = self.resolve(absolute if physical else self.path.normpath(absolute), None, follow=True)
-        if folder is None or (not chained and not self.remote(folder)
-                              and not (os.path.isdir(folder) and os.access(folder, os.X_OK))):
-            return None
-        return folder
+            return _NOWHERE
+        entered: list[tuple[str, str]] = []  # Each folder it may enter, with the name the shell then gives it.
+        sure = True  # Each way surely enters its folder.
+        if physical or shell.dialect == "posix":
+            path = self.absolute(text, state.cwd)
+            if path is None:
+                return _NOWHERE
+            folder = self.resolve(path, None, follow=True) or path
+            entered.append((folder, folder))
+            sure = self.remote(folder) or self._enterable(path)
+        if not physical:
+            bases = [None] if self.absolute(text, None) else state.pwd
+            if not bases:
+                return _NOWHERE  # The folder's name is unknown, so where `..` climbs is too.
+            for base in bases:
+                path = self.absolute(text, base)
+                if path is None:
+                    return _NOWHERE
+                name = self.path.normpath(path)
+                folder = self.resolve(name, None, follow=True) or name
+                entered.append((folder, name))
+                sure = sure and (self.remote(folder) or self._enterable(name)
+                                 and (shell.dialect != "posix" or self._climbs(path)))
+        # A cd that may fail leaves the folder unknown, unless the commands after it run only once it succeeds,
+        # as when an earlier command makes the folder.
+        if not sure and not chained or len({self.key(folder) for folder, _ in entered}) != 1:
+            return _NOWHERE
+        return entered[0][0], tuple(sorted({self._canonical(name) for _, name in entered}))
+
+    @staticmethod
+    def _enterable(path: str) -> bool:
+        """Whether the system enters the folder `path` names, resolving it as it goes."""
+        return os.path.isdir(path) and os.access(path, os.X_OK)
+
+    def _climbs(self, path: str) -> bool:
+        """Whether each `..` in an absolute path follows a folder, as bash and zsh check before they fold it."""
+        parts = re.split(r"[\\/]+" if self.nt else "/+", path)
+        current = parts[0] + self.path.sep
+        for part in parts[1:]:
+            if part == "..":
+                if not os.path.isdir(current):
+                    return False
+                current = self.path.dirname(current)
+            elif part not in ("", "."):
+                current = self.path.join(current, part)
+        return True
+
+    def _names(self, folder: str | None, texts: Iterable[Any]) -> tuple[str, ...]:
+        """The names a shell in `folder` may give it: its path, and each absolute path among `texts`, such as the
+        PWD it inherits, that names the same folder."""
+        if folder is None:
+            return ()
+        names = {folder}
+        for text in texts:
+            if isinstance(text, str) and (path := self.absolute(text, None)) and not self.remote(path):
+                name = self.path.normpath(path)
+                if self.key(self.path.realpath(name)) == self.key(folder):
+                    names.add(self._canonical(name))
+        return tuple(sorted(names))
+
+    def _canonical(self, name: str) -> str:
+        """The physical path of the folder `name` names when `..` climbs through the same folders from both, as it
+        does unless a link or junction lies on the way; otherwise `name`."""
+        if self.remote(name):
+            return name
+        logical, real = name, (physical := self.path.realpath(name))
+        while self.key(self.path.realpath(logical)) == self.key(real):
+            parent, real_parent = self.path.dirname(logical), self.path.dirname(real)
+            if parent == logical or real_parent == real:  # A root.
+                return physical if parent == logical and real_parent == real else name
+            logical, real = parent, real_parent
+        return name
 
     def _searched(self, text: str, state: _State) -> bool:
         """Whether cd may find a relative name through CDPATH, or zsh's cdpath, rather than in the folder."""
@@ -2200,8 +2306,13 @@ class ShellReader:
         it gave them, the functions `export -f` passes, which only bash surely reads, and the parameters that
         stand for the files a lister finds. A value a prefix or wrapper sets stays unknown; after `env -i`, sudo or
         code the guard did not read, so does any variable the command sets no value to, and when bash first runs
-        the file BASH_ENV names, everything."""
-        child = _State(shell.cwd, exported=set(shell.environment))
+        the file BASH_ENV names, everything. It names its folder as its caller did, by the PWD it inherits when
+        that names the folder, or by the folder's path."""
+        folder = shell.cwd or (self.resolve(shell.pwd[0], None, follow=True) if shell.pwd else None)
+        inherited = None if "PWD" in shell.prefixed else (
+            self._variable("PWD", state, "posix") if shell.dialect == "posix" else self._exported("PWD", state))
+        child = _State(folder, exported=set(shell.environment),
+                       pwd=() if inherited is None else self._names(folder, [*shell.pwd, *inherited]))
         for name in shell.environment - {"*"}:
             if name.startswith("function "):
                 if dialect == "posix" and (bodies := state.functions.get(f"posix {name[9:]}")):
@@ -2282,7 +2393,8 @@ class ShellReader:
             fed = [Value("{}", feed=shell.feed or Shell([], [], None, shell.dialect))]
             argv = [_placed(values, placeholder, fed) for values in argv] if placeholder else [*argv, fed]
         return [Shell(argv, [], cwd, shell.dialect, shell.feed, environment=frozenset(environment),
-                      prefixed=shell.prefixed | (environment - shell.environment))] if argv else []
+                      prefixed=shell.prefixed | (environment - shell.environment),
+                      pwd=shell.pwd if cwd == shell.cwd else (cwd,) if cwd else ())] if argv else []
 
     def _positional(self, shell: Shell) -> dict[str, list[str]]:
         """The parameters `sh -c SCRIPT NAME ARG…` sets to each file a lister finds: `$0` for NAME, `$1` on for
@@ -2374,7 +2486,7 @@ class ShellReader:
                 argv = [_placed(shell.argv[position], "{}", [Value("{}", feed=shell)])
                         for position in range(index + 1, end)]
                 if argv:
-                    commands.append(Shell(argv, [], shell.cwd, shell.dialect, shell))
+                    commands.append(Shell(argv, [], shell.cwd, shell.dialect, shell, pwd=shell.pwd))
                 index = end
             index += 1
         return commands

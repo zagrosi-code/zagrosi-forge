@@ -242,6 +242,12 @@ The guard is best effort. It never gives full protection:
   that depend on it, reads of relative paths, which on Windows include paths naming no drive, such
   as `/etc/hosts`, and writes of names that could be the config, a settings file or, on Windows,
   the guard's interpreter.
+- `cd` folds `..` against the name the shell gives its folder, which differs from the folder's path
+  past a link, and the guard follows that name through `pushd`, `$PWD`, `~+`, `$(pwd)` and new
+  shells. A POSIX shell may take the physical path instead, as after `set -P` or zsh's
+  `CHASE_LINKS`, so a folder the two reach differently is unknown, as is where `..` leads from a
+  folder the host may have started the shell in by a link's name. PowerShell's own commands and
+  Windows fold `..` in every path that way, so past a link their relative paths are unknown.
 - The guard doesn't judge text only the shell knows, as in `eval "$X"` or `bash -c "$X"`. After
   code that runs in the shell but that it can't read, such as a `source`d file, `eval "$X"`, a
   `.ps1` script or a cmd `call`, every folder and variable is unknown, so it denies later relative

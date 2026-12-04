@@ -1982,8 +1982,9 @@ def _rewrite(context: _Context, call: _GitCall) -> _Rewrite:
         revision = _commit(context, call, words[0]) if words and words[0] not in ("HEAD", "@") else None
         return _Rewrite({"tracked"}, revision)
     if command == "checkout":
-        if options.keys() & {"-b", "-B", "--orphan"}:
-            return _Rewrite(set(), _commit(context, call, words[0]) if words else None)  # A new branch at a start.
+        forced = "--force" in options
+        if options.keys() & {"-b", "-B", "--orphan"}:  # A new branch at a start, which -f checks out over changes.
+            return _Rewrite({"tracked"} if forced else set(), _commit(context, call, words[0]) if words else None)
         if "--" in call.texts():
             revision = _commit(context, call, words[0], "tree") if words else None
             return _Rewrite({"tracked"}, revision, words[1:] + after + unread)
@@ -1991,7 +1992,6 @@ def _rewrite(context: _Context, call: _GitCall) -> _Rewrite:
         if revision is None and words:
             return _Rewrite({"tracked"}, None, words + unread)  # Paths, checked out from the index.
         paths = words[1:] + unread
-        forced = "--force" in options
         return _Rewrite({"tracked"} if paths or forced else set(), revision, paths)
     if command == "switch":
         kinds = {"tracked"} if options.keys() & {"--force", "--discard-changes"} else set()
