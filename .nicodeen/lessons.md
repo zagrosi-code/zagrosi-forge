@@ -108,7 +108,7 @@ applies_when: proving that a test kills a mutation-gate survivor, or applying a 
 retire_when: the mutation gate's output lists each survivor's id and mutated line
 The gate's survivor list gives only path, line and description, and one line can hold several mutants with the same description, such as two `or -> and` edits. Take the survivor's `id` and `mutated` line from the receipt's `mutants` and apply exactly that edit.
 
-## The lock guard checks only the calls its run makes
-applies_when: changing review-findings confirm, plan_run_locks or test_every_plan_lock_is_listed in tests/test_mutable_state_safety.py, or a PLAN_IGNORE_RULES pattern
-retire_when: plan_run_locks runs review-findings confirm, the guard matches `code_review/**/` as Git does, and its `locks ={` line reads `locks = {`
-Confirm's two `_state_lock` calls are outside the run, so a path renamed there still passes and the 0.8.14 note's "any one call" overstates the guard. `fnmatch` needs a folder under `code_review/` where Git needs none, so a review saved straight in `code_review/` fails the guard though Git ignores its lock.
+## A new caller of a lock site that takes a path needs a command in plan_run_locks
+applies_when: adding a call to `review_findings._state_lock` or `scheduling._save_amendment`
+retire_when: test_every_plan_lock_is_listed finds every caller of those sites itself
+Those sites lock the path their caller passes, and the guard in tests/test_mutable_state_safety.py sees only the calls its run makes, so a caller no command in plan_run_locks reaches can rename a plan lock unnoticed, as confirm and review-packet could until they joined the run.

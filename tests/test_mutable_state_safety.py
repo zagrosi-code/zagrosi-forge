@@ -2,7 +2,6 @@
 
 import ast
 import errno
-import fnmatch
 import inspect
 import json
 import os
@@ -262,6 +261,17 @@ def staged(repo):
                           text=True).stdout.split()
 
 
+def ignore_rules(repo, paths):
+    """The ignore rule Git ignores each path by, without its leading slash, or None: Git matches it, so `**/` spans
+    zero folders or more."""
+    names = {path.relative_to(repo).as_posix(): path for path in paths}
+    result = subprocess.run(["git", "check-ignore", "--verbose", "--non-matching", "-z", "--stdin"], cwd=repo,
+                            input="\0".join(names), capture_output=True, text=True, check=False)
+    assert result.returncode in (0, 1), result.stderr  # 1: no path is ignored
+    fields = result.stdout.split("\0")  # source, line, rule and path for each path, a rule left empty when none applies
+    return {names[fields[at + 3]]: fields[at + 2].removeprefix("/") or None for at in range(0, len(fields) - 1, 4)}
+
+
 def lock_sites(module):
     """(module, innermost function) for each file_lock or update_json_locked call in a runtime module."""
     sites = set()
@@ -292,16 +302,23 @@ def plan_run_locks(runtime, repo, evidence, monkeypatch):
     planning = repo / PLAN
     record_section(runtime, repo)
     finish(runtime, repo)
-    review = planning / "implementation/code_review/round-2/whole-change-review.md"
-    review.parent.mkdir(parents=True)
+    # A review saved straight in code_review/, as most are, and one in a round's folder.
+    reviews = (planning / "implementation/code_review/whole-change-review.md",
+               planning / "implementation/code_review/round-2/whole-change-review.md")
+    reviews[1].parent.mkdir(parents=True)
     # A finding citing a capture that stopped while pending makes the check try the plan's verification lock too.
     stopped = planning / "implementation/verification/stopped.json"
     stopped.write_text(json.dumps({"version": 1, "source": "captured", "outcome": "pending"}), encoding="utf-8")
-    review.write_text(f"1. `low` `source.py:1`: the value is fixed.\n   - Receipt: `{PLAN}/implementation/verification/"
-                      "stopped.json`\n", encoding="utf-8")
+    for review in reviews:
+        review.write_text(f"1. `low` `source.py:1`: the value is fixed.\n   - Receipt: `{PLAN}/implementation/"
+                          "verification/stopped.json`\n", encoding="utf-8")
     plan = ("--planning-dir", str(planning), "--target-dir", str(repo))
     for command in (("integrity-scan", *plan, "--base", git(repo, "rev-parse", "HEAD")),
-                    ("review-findings", "check", "--report", str(review), *plan),
+                    *(("review-findings", "check", "--report", str(review), *plan) for review in reviews),
+                    # Confirm locks the record before and after its run; the packet reads each record under its lock.
+                    ("review-findings", "confirm", "--report", str(reviews[0]), *plan, "--finding", "F1", "--",
+                     sys.executable, "-c", "raise SystemExit(1)"),
+                    ("review-packet", *plan),
                     ("usertest-exhibit", *plan, "--evidence-dir", str(evidence), "--file", "home.png", "--req", "REQ-001"),
                     ("debug-record", *plan, "--symptom", "The check fails", "--", sys.executable, "-c",
                      "raise SystemExit(3)")):
@@ -330,15 +347,17 @@ def test_every_plan_lock_is_listed(runtime, tmp_path, monkeypatch):
     plan = (repo / PLAN).resolve()
     taken = {site: {path for path in paths if path.is_relative_to(plan)}
              for site, paths in plan_run_locks(runtime, repo, evidence, monkeypatch).items()}
-    # Each lock by the name it matches, so a path renamed at one of a site's calls fails even when another call keeps
-    # the site covered. Only an older plan takes the Forge-era progress lock.
-    matched = {site: {next((name for name in LOCK_SITES.get(site, ())
-                            if fnmatch.fnmatchcase(path.relative_to(plan).as_posix(), f"implementation/{name}")), None)
-                      for path in paths} for site, paths in taken.items()}
-    assert all(None not in names for names in matched.values()), taken
+    # Each lock by the rule Git ignores it by, so a path renamed at one of a site's calls fails even when another call
+    # keeps the site covered. Only an older plan takes the Forge-era progress lock.
+    rules = ignore_rules(repo.resolve(), set().union(*taken.values()))
+    # A findings record's lock straight in code_review/ matches `**/` as one in a round's folder does.
+    assert [rules.get(plan / f"implementation/code_review/{folder}whole-change-review.findings.json.lock")
+            for folder in ("", "round-2/")] == ["code_review/**/*.findings.json.lock"] * 2, rules
+    matched = {site: {rules[path] for path in paths} for site, paths in taken.items()}
+    assert all(names <= LOCK_SITES.get(site, set()) for site, names in matched.items()), taken
     assert all(matched.get(site, set()) >= names - {"forge-progress.json.lock"}
                for site, names in LOCK_SITES.items()), matched
-    locks ={path.relative_to(repo.resolve()).as_posix() for paths in taken.values() for path in paths}
+    locks = {path.relative_to(repo.resolve()).as_posix() for paths in taken.values() for path in paths}
     assert all((repo / name).is_file() for name in locks)
     assert not locks & set(staged(repo)), sorted(locks & set(staged(repo)))
 
