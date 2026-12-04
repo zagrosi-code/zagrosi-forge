@@ -630,6 +630,17 @@ def test_delete_rule_reads_folders_and_variables_a_powershell_block_may_change(g
         assert guard.decide(event("PowerShell", {"command": passing}, tree), tree) is None, passing
 
 
+def test_delete_rule_reads_a_powershell_script_block_alone_as_a_value(guard, tree):
+    """A script block or hash table alone is a value PowerShell prints without running it, so the folder stays
+    known after it; `&`, `.` and `.Invoke()` run the block, so after those the folder is unknown."""
+    for passing in ("{ Get-Date }; Remove-Item -Recurse build", "@{ a = 1 }; Remove-Item -Recurse build"):
+        assert guard.decide(event("PowerShell", {"command": passing}, tree), tree) is None, passing
+    for command in ("& { Get-Date }; Remove-Item -Recurse build", ". { Get-Date }; Remove-Item -Recurse build",
+                    "{ Get-Date }.Invoke(); Remove-Item -Recurse build"):
+        text = denied(guard, tree, event("PowerShell", {"command": command}, tree))
+        assert "a path the guard cannot resolve" in text, command
+
+
 @pytest.mark.parametrize("command, why", [
     ("Get-ChildItem ~ | Remove-Item -Recurse -Force", "the home folder"),
     ("Get-ChildItem | Remove-Item -Recurse -Force", "the project root"),
@@ -766,7 +777,6 @@ def test_delete_rule_passes_wrapped_project_deletes(guard, tree, monkeypatch, co
     ("printf '%-3s-rf ~' rm | sh", "the home folder"),
     ("echo 'true\\nrm -rf ~' | sh", "the home folder"),
     ("echo -e 'true\\nrm -rf ~' | bash", "the home folder"),
-    ("echo - rm -rf ~ | zsh", "the home folder"),
     ("echo 'rm -rf build\\c; rm -rf ~' | sh", "the home folder"),
     ("echo 'rm -rf ~' | sh -", "the home folder"),
     ("sh -c - 'rm -rf ~'", "the home folder"),
@@ -781,6 +791,15 @@ def test_delete_rule_reads_text_echo_and_printf_pipe_into_a_shell(guard, tree, c
     """printf's format and echo's options and escapes print the text each way bash, zsh and dash do, which a
     shell reads from stdin after a lone `-` or with `-s` before its operands."""
     assert why in denied(guard, tree, bash(command, tree)), command
+
+
+def test_delete_rule_reads_echo_text_the_shell_expands_first(guard, tree):
+    """zsh's echo takes a lone `-` as the end of its options. Unquoted, `~` expands before echo runs, and on Windows
+    the guard reads it as the home folder's Windows path, whose backslashes zsh's and dash's echo read as escapes,
+    such as `\\U`, where bash's prints them as written, so there the text cannot be read."""
+    text = denied(guard, tree, bash("echo - rm -rf ~ | zsh", tree))
+    assert ("which shells print differently; write the command directly" if os.name == "nt"
+            else "- delete-outside-project: it deletes ") in text
 
 
 @pytest.mark.parametrize("command", [
@@ -1570,10 +1589,12 @@ def test_binary_commit_reads_optional_values_prefixes_and_relative_paths(guard, 
     "find . -name none -exec git add data.bin \\;; git commit -m x",
     "echo $(false && git add data.bin); git commit -m x",
     "git add --no-dry-run --dry-run data.bin && git commit -m x", "git commit -a --no-all -m x",
+    "git add data.bin typo; git commit -m x", "git add -u data.bin typo || git commit -m x",
 ])
 def test_binary_commit_keeps_a_staged_binary_an_add_may_leave(guard, repo, command):
     """A dry run, a refresh, `--ignore-missing` without --dry-run and `-N` stage no content, an interactive add may
-    stage none, and the call may skip an add."""
+    stage none, an add naming a path that matches nothing stops before it stages any, and the call may skip an
+    add."""
     (repo / "data.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
     git(repo, "add", "data.bin")
     (repo / "data.bin").write_text("small\n", encoding="utf-8")
@@ -1659,6 +1680,54 @@ def test_binary_commit_passes_exact_renames(guard, repo):
     assert guard.decide(bash("git commit -m x", repo), repo) is None
 
 
+def test_binary_commit_drops_a_staged_file_whose_deletion_is_surely_staged(guard, repo):
+    """A staged file deleted from the work tree leaves the commit where `add -u`, `-A`, a path or `commit -a` surely
+    stages its deletion; where the add may not run or may stop, or the file is still there, the staged file counts."""
+    media(repo / "shot.png")
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "add", "shot.png", "big.bin")
+    (repo / "shot.png").unlink()
+    (repo / "big.bin").unlink()
+    (repo / "README.md").write_text("docs\n", encoding="utf-8")
+    for passing in ("git add -u; git commit -m cleanup", "git commit -am cleanup", "git add -A && git commit -m x",
+                    "git add shot.png big.bin && git commit -m x", "git add shot.png big.bin; git commit -m x",
+                    "git commit -m x shot.png big.bin README.md", "git add --no-all -A; git commit -m x",
+                    "git add --ignore-removal -u; git commit -m x"):
+        assert guard.decide(bash(passing, repo), repo) is None, passing
+    # Git keeps a deleted file staged with --no-all or --ignore-removal, and stages nothing where a path matches
+    # nothing, --renormalize finds a file deleted, or -A meets -u.
+    for command in ("false && git add -u; git commit -m x", "git add -n -u && git commit -m x", "git commit -m x",
+                    "git add -u shot.png big.bin typo; git commit -m x",
+                    "git add --no-all shot.png big.bin; git commit -m x", "git add --ignore-removal .; git commit -m x",
+                    "git add --renormalize .; git commit -m x", "git add -A -u; git commit -m x"):
+        assert rules_of(denied(guard, repo, bash(command, repo))) == ["binary-commit"], command
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    text = denied(guard, repo, bash("git add -u; git commit -m x", repo))
+    assert '"big.bin"' in text and '"shot.png"' not in text
+
+
+def test_binary_commit_reads_pathspecs_in_the_modes_git_reads_them(guard, repo):
+    """Git's global pathspec options set how an add or commit matches its paths, and the guard matches them alike;
+    an add naming no path stages the whole tree in any mode."""
+    media(repo / "shot.png")
+    for command in ("git --icase-pathspecs add '*.PNG'; git commit -m x",
+                    "git --literal-pathspecs add -A; git commit -m x",
+                    "git add shot.png; git --icase-pathspecs commit -m x '*.PNG'"):
+        assert '"shot.png"' in denied(guard, repo, bash(command, repo)), command
+    for passing in ("git --literal-pathspecs add '*.png'; git commit -m x",
+                    "git --noglob-pathspecs add '*.png'; git commit -m x",
+                    "git add shot.png; git --literal-pathspecs commit -m x '*.png'"):
+        assert guard.decide(bash(passing, repo), repo) is None, passing
+
+
+def test_binary_commit_reads_objects_as_stored_whatever_replaces_them(guard, repo):
+    """`git replace` changes what Git shows for an object, not what a commit stores."""
+    (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
+    git(repo, "add", "big.bin")
+    git(repo, "replace", git(repo, "rev-parse", ":big.bin").strip(), git(repo, "rev-parse", "HEAD:README.md").strip())
+    assert "6.0 MiB binary" in denied(guard, repo, bash("git commit -m x", repo))
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows file names hold no newline")
 def test_binary_commit_reads_staged_sizes_whatever_the_name(guard, repo):
     """Git's batch reads one name per line, so the guard asks for each staged file's size by its object."""
@@ -1668,10 +1737,23 @@ def test_binary_commit_reads_staged_sizes_whatever_the_name(guard, repo):
     assert "6.0 MiB binary" in denied(guard, repo, bash("git commit -m x", repo))
 
 
-def test_binary_commit_denies_a_staged_size_git_cannot_read(guard, repo):
+def test_binary_commit_denies_a_staged_size_git_cannot_read(guard, repo, monkeypatch):
+    """A missing object, or a size Git's answer does not hold as a number, denies rather than counting as none."""
     git(repo, "update-index", "--add", "--cacheinfo", f"100644,{'1' * 40},ghost.bin")
     text = denied(guard, repo, bash("git commit -m x", repo))
     assert rules_of(text) == ["binary-commit"] and 'Git could not read the size of "ghost.bin"' in text
+    git(repo, "update-index", "--force-remove", "ghost.bin")
+    (repo / "data.bin").write_bytes(b"\0" * 1024)
+    git(repo, "add", "data.bin")
+    assert guard.decide(bash("git commit -m x", repo), repo) is None
+    read = guard._Context.git_text
+
+    def garbled(self, call, *args, data=None):
+        text = read(self, call, *args, data=data)
+        return text.replace(" blob ", " blob x") if args[0] == "cat-file" else text
+
+    monkeypatch.setattr(guard._Context, "git_text", garbled)
+    assert 'Git could not read the size of "data.bin"' in denied(guard, repo, bash("git commit -m x", repo))
 
 
 def test_binary_commit_reads_earlier_adds_through_the_commit_pathspecs(guard, repo):
@@ -1686,7 +1768,8 @@ def test_binary_commit_reads_earlier_adds_through_the_commit_pathspecs(guard, re
                     "git add -N shots && git commit -m x README.md", "git add -N shots && git commit -i -m x README.md",
                     "git add shots; git commit --only --amend -m x", "git add -f ignored.png; git commit -m x shots"):
         assert guard.decide(bash(passing, repo), repo) is None, passing
-    for command in ("git add shots; git commit -m x shots", "git add shots; git commit -m x '*.png'",
+    for command in ("git add shots; git commit -m x", "git add shots; git commit -m x shots",
+                    "git add shots; git commit -m x '*.png'",
                     "git add shots; cd shots && git commit -m x shot.png",
                     "git add shots && git commit -i -m x README.md",
                     "git add -N shots && git commit -m x shots/shot.png",

@@ -115,7 +115,8 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   into that index, as `--work-tree` can, is denied. Where `add -p`, `-i` or `-e`, or `commit -p`,
   picks between the staged and the work tree version, either counts, and so does either where the
   call may skip the add: after `&&` or `||`, in a branch, loop, function, substitution or
-  background list, or run by `find` or `xargs`.
+  background list, or run by `find` or `xargs`, and where the add may stop before it stages
+  anything, as it does when a path it names matches nothing.
 - `guard-tamper` also judges what a command reaches below the folders it names: `find -delete`,
   recursive deletes, `rsync --delete`, `del /s`, `git rm`, and what a command does with the files
   `find`, `Get-ChildItem` or `Get-Item` hand it: through `-exec`, `xargs` or a pipe, past

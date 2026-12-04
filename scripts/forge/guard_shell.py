@@ -91,6 +91,7 @@ class Command:
     stdin: Word | None = None  # A here-document or here-string.
     nested: list[list] = field(default_factory=list)  # Scripts an unquoted here-document's expansions run.
     stdin_expands: bool = False  # The here-document's body holds text the shell expands before the command reads it.
+    called: bool = False  # PowerShell's call operator `&` runs it.
 
     def _all_words(self) -> tuple[Word, ...]:
         return (*self.words, *(target for _, target in self.redirects), *((self.stdin,) if self.stdin else ()))
@@ -577,6 +578,8 @@ class _Pwsh(_Parser):
                 self.pos += 1  # The call operator before a command; after one, a background job.
                 if command.words:
                     end_pipeline("&")
+                else:
+                    command.called = True
             elif char == ",":
                 self.pos += 1
                 listed = bool(command.words)
@@ -1093,6 +1096,12 @@ def _slice(script: list, start: tuple[int, int], stop: tuple[int, int]) -> list:
         return [Pipeline((), None, head.keywords[offset:position])]
     return [Pipeline(head, head.operator, head.keywords[offset:], head.certain, head.negated), *script[first + 1:last],
             Pipeline((), None, tail.keywords[:position])]
+
+
+def _value(command: Command) -> bool:
+    """Whether a PowerShell command is a script block or hash table alone, a value it prints without running."""
+    return (command.dialect == "pwsh" and not command.called and not command.redirects and len(command.words) == 1
+            and [kind for kind, _ in command.words[0].parts] == ["block"])
 
 
 def _pwsh_function(command: Command) -> tuple[str, list] | None:
@@ -1817,7 +1826,8 @@ class ShellReader:
                 continue
             yield shell
             yield from self.unwrap(shell, depth + 1, member)
-            self.effects(shell, member, chained and position == len(pipeline) - 1)
+            if not _value(item):
+                self.effects(shell, member, chained and position == len(pipeline) - 1)
             if member.functions:
                 yield from self._call(shell, member, depth)
             if member.opaque:  # Any command may be a function code the guard did not read defined.
