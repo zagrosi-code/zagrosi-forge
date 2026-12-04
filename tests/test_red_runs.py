@@ -281,21 +281,22 @@ def retime(path, **times):
     path.write_text(json.dumps({**json.loads(path.read_text()), **{key: time.isoformat() for key, time in times.items()}}))
 
 
-# How far back a capture moves the inspection, and the runs before it, so a failure captured after the inspection
-# also ends before the recording.
-EARLIER = {"inspection": (5, ("completed_at",)), "captured": (10, ("started_at", "finished_at"))}
-
-
 def later_failure(ws, capsys, tree):
-    """Capture the check failing after the inspection, on another tree or the inspected one, then restore that tree."""
+    """Capture the check failing after the inspection, on another tree or the inspected one, then restore that tree.
+    The inspection moves back 5 s and the captured runs that ended by its second 10 s, so the failure ends seconds
+    after the inspection yet before the recording."""
     if tree == "another":
         (ws[2] / "notes.txt").write_text("edited\n")
     assert verify(ws, capsys)[1]["outcome"] == "failed"
     (ws[2] / "notes.txt").write_text("inspected\n")
+    inspection = archived(ws, "inspection")
+    second = datetime.fromisoformat(json.loads(inspection.read_text())["completed_at"])
     for path in (ws[1] / "implementation/verification/history" / SECTION).glob("*.json"):
         data = json.loads(path.read_text())
-        seconds, keys = EARLIER[data["source"]]
-        retime(path, **{key: datetime.fromisoformat(data[key]) - timedelta(seconds=seconds) for key in keys})
+        if data["source"] == "captured" and datetime.fromisoformat(data["finished_at"]).replace(microsecond=0) <= second:
+            retime(path, **{key: datetime.fromisoformat(data[key]) - timedelta(seconds=10)
+                            for key in ("started_at", "finished_at")})
+    retime(inspection, completed_at=second - timedelta(seconds=5))
 
 
 @pytest.mark.parametrize("tree", ["another", "inspected"])
@@ -336,7 +337,8 @@ def test_an_inspection_with_only_a_later_failure_has_no_red_run(ws, capsys):
 
 
 def test_a_typed_manual_green_pairs_with_the_red_before_its_record(ws, capsys):
-    """A red timed after the recording, as a clock stepping back leaves it, never stands as the record's red run."""
+    """A red timed after the recording, as a clock stepping back leaves it, never stands as the record's red run, nor
+    blocks the green as unchanged when it failed on the green's own tree."""
     assert verify(ws, capsys)[1]["outcome"] == "failed"
     red = json.loads(current_receipt(ws).read_text())
     (ws[2] / "notes.txt").write_text("edited\n")
@@ -344,8 +346,7 @@ def test_a_typed_manual_green_pairs_with_the_red_before_its_record(ws, capsys):
     failure = json.loads(current_receipt(ws).read_text())
     retime(current_receipt(ws), **{key: datetime.fromisoformat(failure[key]) + timedelta(seconds=60)
                                    for key in ("started_at", "finished_at")})
-    verdict(ws, 0)
-    code, result = record(ws, capsys, receipt=False)
+    code, result = record(ws, capsys, receipt=False)  # Typed on the tree the later red failed on.
     assert code == 0, result
     assert result["record"]["red_run"]["finished_at"] == red["finished_at"]
 
