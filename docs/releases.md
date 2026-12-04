@@ -1,5 +1,14 @@
 # Releases
 
+## 0.8.18 — re-anchor bases take time by their files, a re-anchor names a restore that keeps all work, and Finish lists a hand-edited change once
+
+- `implement-reanchor --base` gives its one checkout a minute for each file it writes, up to ten minutes, where it shared the minute every other Git call gets, so a slow smudge filter gets up to ten minutes across many files, a stuck one is refused within ten minutes, and no file count can overflow the timeout.
+- The re-anchor's `next_action` and [re-anchor after review](../skills/implement/references/compatibility.md#re-anchor-after-review) name a restore for the fresh baseline that keeps all work: commit every uncommitted change first, new files included, never with a bare `git stash`; restore in the target with `git --literal-pathspecs --attr-source=<base> checkout --no-overlay <base> -- <paths>`, which reads the base's attributes, removes files the section added under a declared folder and a declared move's destination, and matches no other file; then bring the work back with `git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`, even after a refused baseline, for the candidate. Without `--base`, it names the commit activation started from.
+- An amended event carries its step's time, as an event saved again does, where it kept the time its run started, before any lock wait. `whole_change_review.amendments` and `whole_change_review.reanchors` list a change once when a hand edit left its saved event naming no step or superseded receipt: the pair's copy equal to that event's section, finding and time drops, one copy for each such event. Saved events never merge, so two changes saved in one second with one finding both list.
+- The Stop hook reads a progress event whose section a hand edit made a list, or anything but text, as naming no section, where it raised `TypeError` and exited without blocking.
+
+No model trials were run for this release.
+
 ## 0.8.16 — Finish lists every kept amendment and re-anchor, and re-anchor bases read their own attributes
 
 - `whole_change_review.amendments` and `whole_change_review.reanchors` list what each section's live compatibility pair keeps as well as what progress saved, so an event progress lost, anywhere in an amendment chain, no longer hides an amendment or re-anchor from the whole-change review; event fields are checked to be text before use as keys. A `reanchored` event whose `superseded` a hand edit made other than text, such as a list, names no re-anchor, where it stopped amendment and re-anchor runs with `TypeError`.
