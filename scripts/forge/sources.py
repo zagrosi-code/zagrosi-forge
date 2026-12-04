@@ -175,7 +175,7 @@ TEST_MANIFEST = {
     "test_trial_realism.py": "6697ec7495d5cad90ed4061093c6daf696bec76896ac2eb1dbc9841103da084e",
     "test_trial_workspaces.py": "de9d430219737d225d3510ceee690e8018742dd1e47a712c8bc7d89f2a812ca5",
     "test_typescript_contract.py": "56505d33575982a78c65601b31e2791fd744e4e3de9a5652e2f1b30390ced3dc",
-    "test_usage_lines.py": "01528a1428e253a053c544daf63653dd0cea3af5223d3c9dcf5369204080d0ba",
+    "test_usage_lines.py": "60554d5d4cc5db9b20db234f71f2ed8f94f08e6ef603338da648231ef4d297b9",
     "test_usertest_exhibits.py": "24a23cd9887023598ddf428663d2aa43cbfd39d1916b1f6e2dffe427ebcf3cc8",
     "test_verification_allowance.py": "810afedd1a0695b43b219c40d2d719f994ba0a6b4d9b882b8d10250dfc5bf2f2",
     "test_verification_contracts.py": "2548cfffb72861896f2878a2a5ab30d614ccd10b488805c8a4bb039019bde833",
