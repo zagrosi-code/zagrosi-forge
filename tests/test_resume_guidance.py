@@ -267,7 +267,7 @@ def test_outcome_waits_for_compatibility_activation(tmp_path, capsys):
     dispute = ("implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "disputed",
                "--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")
     code, payload = run(*dispute)
-    assert (code, payload["error_code"]) == (1, "outcome-evidence") and "--section" in payload["error"], payload
+    assert (code, payload["error_code"]) == (1, "section-not-activated") and "--section" in payload["error"], payload
     assert not (planning / "implementation/nicodeen-progress.json").exists()
     assert run("implement-setup", "--sections-dir", str(planning / "sections"), "--target-dir", str(target), "--flight", "off")[0] == 0
     assert run(*dispute)[0] == 0

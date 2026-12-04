@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import (attestation, attestation_records, exhibits, integrity, mutable_inputs, output, provenance,
+from . import (actions, attestation, attestation_records, exhibits, integrity, mutable_inputs, output, provenance,
                review_findings, review_map, state, state_first, storage, verification)
 from .attestation_records import EvidenceError
 from .ownership import extract_section_owned_paths
@@ -169,6 +169,7 @@ def gather(planning: Path, target: Path) -> dict:
             "map_state": map_state, "files": _section_files(planning, target, names), "findings": found,
             "unchecked": _unchecked(planning, found),
             "integrity": integrity.postflight_report(planning, target),
+            "amendments": actions.whole_change_review(planning).get("amendments", []),
             "exhibits": [(item, *_exhibit_file(item)) for item in exhibits.load(planning)]}
 
 
@@ -312,6 +313,9 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
             eyes.append(f"- {name} has no captured failing run before its passing run"
                         + (", only a declared one" if reds else "")
                         + ("; it was recorded before red runs were required." if entry["pre_gate"] else "."))
+    for item in data["amendments"]:
+        eyes.append(f"- {item['section']}'s contract was amended after its work started; check that it still meets the "
+                    f"request: {_summary(item['finding'], target) if item['finding'] else 'no finding was saved.'}")
     for item, _, presence in data["exhibits"]:
         name = f"Exhibit {item['id']} {_code(item['name'])}"
         if presence == "missing":
