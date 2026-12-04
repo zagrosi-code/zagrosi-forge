@@ -67,11 +67,11 @@ never infer or extend a cap yourself.
    and relevant callers. Resolve assumptions that contradict the source first.
    For required [compatibility checks](references/compatibility.md), activate the
    section and capture its passing baseline before source edits.
-2. Test changed behavior first; confirm meaningful failure. Reuse refactor coverage;
-   inspect cosmetic changes. If a meaningful test fails in mutable mode, save its
-   result before source edits with `implement-progress --planning-dir "{planning_dir}" --section
-   "{section}" --stage red --command "{test command}" --result "{observed failure}"`.
-   Prose alone is not a recovery checkpoint.
+2. Test changed behavior first: before source edits, capture the check failing for
+   the missing behavior, not a setup or collection error, with step 4's
+   `implement-verify` (a [red run](references/verification.md#red-runs)); the green
+   reruns that argv after the change. Docs, config, refactors whose check passed
+   before the change, and hand-checked sections take `--red-waiver` instead.
 3. Avoid speculative layers. Preserve validation, authorization, integrity,
    ownership, and rollback.
 4. Capture targeted checks with `implement-verify --planning-dir "{planning_dir}"

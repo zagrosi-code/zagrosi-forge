@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 import json
 import re
 import shlex
 
 from . import policy as _policy
+
+# Words that stand in for a value without giving one.
+PLACEHOLDERS = frozenset({"", "none", "n/a", "tbd", "todo", "pending"})
+
+
+def substantive(value: Any) -> TypeGuard[str]:
+    """A string that says something: neither blank nor a placeholder such as TBD."""
+    return isinstance(value, str) and value.strip().lower() not in PLACEHOLDERS
+
 
 def word_count(text: str) -> int:
     return len(re.findall(r"\b\w+\b", text))
@@ -313,7 +322,7 @@ def passing_review(text: str, *, allow_legacy: bool = False) -> bool:
         return False
     reviewed = fields["reviewed"]
     substantive_scope = bool(reviewed) and all(
-        value.strip("`*. ").lower() not in {"", "none", "n/a", "tbd", "todo", "pending"}
+        value.strip("`*. ").lower() not in PLACEHOLDERS
         for value in reviewed
     )
     if not allow_legacy:
@@ -552,7 +561,7 @@ def verification_gaps(text: str) -> list[str]:
         if key == "case" and (not cases or cases[-1].get("case") != value):
             cases.append({"name": _case_name(raw)})
         record = cases[-1] if cases and key in {"case", "expected", "command"} else fields
-        if value.lower().rstrip(".") in {"", "none", "n/a", "tbd", "todo", "pending"}:
+        if value.lower().rstrip(".") in PLACEHOLDERS:
             return [f"`{label}:` has no actual value."]
         if key in record and record[key] != value:
             return [f"`{label}:` appears twice with different values; keep one." if record is fields else

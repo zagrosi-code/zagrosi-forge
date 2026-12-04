@@ -344,3 +344,4 @@ def test_finish_measures_work_after_setup_when_the_starting_tree_is_dirty(forge,
     assert "before/base.py" not in report["touched"]
     assert ids(report["rules"]) == ["AFTER"]
 # nicodeen-sealed: nicodeen-canary-d7caff715541e938630cfa104024c0fc
+# nicodeen-sealed: nicodeen-canary-772e711e45d4aa263da26d72a30789d5

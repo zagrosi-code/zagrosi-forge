@@ -62,6 +62,7 @@ def capture_run(forge, capsys, target, plan):
         ("implement-record-section", "--sections-dir", plan / "sections", "--target-dir", target,
          "--section", SECTION, "--review-status", "pass", "--flight", "off",
          "--verification-source", "attestation", "--verification-outcome", "passed",
+         "--red-waiver", "manual", "Section checks were verified by attestation.",
          "--verification", "Targeted checks passed"),
         ("implement-verify", "--planning-dir", plan, "--target-dir", target, "--source",
          "attestation", "--outcome", "passed", "--evidence", "Full suite passed"),
@@ -81,3 +82,4 @@ def finish_run(forge, capsys, target, plan):
     capture_run(forge, capsys, target, plan)
     return postflight(forge, capsys, target, plan)
 # nicodeen-sealed: nicodeen-canary-d7caff715541e938630cfa104024c0fc
+# nicodeen-sealed: nicodeen-canary-772e711e45d4aa263da26d72a30789d5

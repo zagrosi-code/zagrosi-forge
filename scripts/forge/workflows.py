@@ -444,6 +444,9 @@ def deep_implement_record_section(args: argparse.Namespace) -> int:
     if detached:
         from . import detached_record as _detached_record
 
+        if args.red_waiver:
+            return _output.print_json({"success": False, "error_code": "invalid-red-waiver",
+                                       "error": "Detached records keep their pinned evidence contract; drop --red-waiver."}, 1)
         args.profile = args.profile or "solo"
         return _detached_record.detached_implement_record_section(args)
     return _mutable_lifecycle(args, _mutable_record_section)
@@ -539,6 +542,12 @@ def _mutable_record_section(args: argparse.Namespace) -> int | Callable[[], int]
             "section": args.section,
             "findings": [finding.to_dict() for finding in findings],
         }, 1)
+    from . import red_runs
+
+    try:
+        section_record.update(red_runs.proof(planning_dir, target_dir, args.section, section_record, args.red_waiver))
+    except red_runs.RedRunError as exc:
+        return _output.print_json({"success": False, "error_code": exc.code, "error": str(exc), "section": args.section}, 1)
 
     from . import team_workflow
 

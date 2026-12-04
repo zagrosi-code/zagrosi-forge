@@ -8,27 +8,37 @@ job checks it offline; GitHub can sign it without keys.
 
 The subject is the Git tree of the commit without the statements under `.nicodeen/evidence/` or
 Forge-era `.forge/evidence/` (`gitTree` digest), so committing a statement does not change what it
-attests. Other files in those folders stay source. The predicate, which keeps its Forge-era id,
-`https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1`, records:
+attests. Other files in those folders stay source. The predicate, whose id keeps its Forge-era prefix,
+`https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v2`, records:
 
 - the plan's requirements and manifest sections, and which sections cover each requirement;
 - each section's red runs (failed captures and declared `red` events saved before its green run; a
-  capture that exits 126 or 127 never ran, so it is not red), late red runs (saved after it and
-  before the integration run, such as Finish fixes), its green run, review verdict (`pass`, `fixed`,
-  or `deferred` to the Finish review on a `lean` plan with several sections), recorded notes
-  (deviations), compatibility mode and journeys;
+  capture that exits 125, 126, 127 or 130, or that carries a capture error such as inputs changing
+  while it ran, gave no verdict, so it is not red), late red runs (saved after it and before the
+  integration run, such as Finish fixes), its green run, its red-run `waiver` if any (`kind`,
+  `reason` and a refactor's `coverage`), `pre_gate` (true for a record saved before the red-run
+  gate, with neither red run nor waiver), review verdict (`pass`, `fixed`, or `deferred` to the
+  Finish review on a `lean` plan with several sections), recorded notes (deviations), compatibility
+  mode and journeys;
 - the integration run and the Finish whole-change rulings with the reviewer's model;
 - the SHA-256 of every planning file and receipt it was lifted from.
 
 A captured run carries its argv, exit code, times and digests of the source snapshot and output
-tails. A declared red carries only the text it was saved with: for red evidence with an exit code,
-run the failing test with `implement-verify --section` before the fix; its receipt is kept as red
-when the passing capture replaces it. The schema is
-[scripts/forge/schemas/forge-evidence-v1.schema.json](../scripts/forge/schemas/forge-evidence-v1.schema.json);
-consumers ignore fields they do not know.
+tails. A declared red carries only the text it was saved with and proves no red run: capture the
+failing test with `implement-verify --section` before the fix, then rerun the same argv after it;
+its receipt is kept as red when the passing capture replaces it. The schema is
+[scripts/forge/schemas/forge-evidence-v2.schema.json](../scripts/forge/schemas/forge-evidence-v2.schema.json);
+consumers ignore fields they do not know. Statements built before the red-run gate are `.../evidence/v1`
+([schema](../scripts/forge/schemas/forge-evidence-v1.schema.json)), without `pre_gate` or `waiver`;
+verify still reads them.
 
 It does not prove that the tests are good or that the records are true. Receipts are local files an
 agent wrote; a signature proves only which workflow published the statement from which commit.
+Records keep whole seconds, so a red run that ended in the second a manual green was recorded counts
+as before it. A red run pairs with its green by argv, source digests and times; no run ID links the
+two. A waiver, its coverage and a `pre_gate` label are the builder's word, and a v1 type reads every
+section as pre-gate: recollection, which `--require-records` demands, shows only that the statement
+matches its records.
 
 ## Build and verify locally
 
@@ -52,7 +62,8 @@ with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupporte
 `external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
 path with characters other than letters, digits, `.`, `_`, `-` and `/`), `unproven-sections`
 (blocked or disputed sections, each named with its reason, wait for the user's ruling), `incomplete-sections`,
-`failed-integration`, `stale-integration` (also when a capture failed after the integration run),
+`failed-integration`, `stale-integration` (also when a red run or declared `red` event comes after
+the integration run),
 `missing-finish-review`, `invalid-record` (also a run that finishes before it starts),
 `invalid-schema` (the schema file differs from its pinned digest), `invalid-predicate`,
 `untracked-record` (some records committed, others not) or `converted-record` (Git converts a
@@ -76,9 +87,12 @@ digest is the `gitTree` in `source.tree`), `invalid-time` (a date the calendar l
 finishes before it starts), `duplicate-requirement` and `duplicate-section` (a name listed twice),
 `unbuilt-section`, `unknown-section`, `uncovered-requirement`,
 `unknown-requirement`, `failed-green`, `failed-integration`, `invalid-red` (a red run that passed or
-never ran), `red-after-green`, `late-red-out-of-order` and `uncovered-deferred-review` (a `deferred`
-section the Finish rulings, saved after its record by a review that ran, do not declare as
-`{model}: Reviewed: section-01-api, section-02-ui.`). Against the
+gave no verdict), `no-red-run` (no waiver, and no captured red of the green's argv on another source
+tree, or for a manual green no captured red at all), `unchanged-since-red` (a captured red of the
+green's argv on the green's own tree), `invalid-waiver` (a waiver on a pre-gate section, or a
+`manual` one beside a captured green), `red-after-green`, `late-red-out-of-order` and
+`uncovered-deferred-review` (a `deferred` section the Finish rulings, saved after its record by a
+review that ran, do not declare as `{model}: Reviewed: section-01-api, section-02-ui.`). Against the
 checkout: `tree-mismatch` when HEAD's tree without statements differs from the subject,
 `dirty-worktree` for changed files, including skip-worktree and assume-unchanged ones but not
 untracked bytecode in `__pycache__/`, and `invalid-evidence-path` for a statement name that holds
@@ -90,7 +104,14 @@ planning folder is in the checkout, verify rehashes every listed record (`missin
 the records no longer collect); `records_checked` says it did, and the errors say whether they
 matched. Recollection needs the
 release that built the statement; another release checks the digests and warns
-`recollect-skipped`. A section without red runs warns `no-red-run`; a checkout without the planning
+`recollect-skipped`, though releases before the red-run gate refuse a v2 statement as
+`invalid-statement`. Pre-gate sections only warn, labelled `(pre-gate)`: `no-red-run`
+without any red run and `unchanged-since-red`. Sections that releases before the gate collected,
+every v1 section and any without `pre_gate`, read as pre-gate, keep their reds' exact-time order
+and only warn `invalid-red` for a red run that exited 125 or 130, as those releases collected
+them; in v1, fields it does not define, such as `waiver`, go unread. This release builds only v2,
+so recollection refuses a v1 statement that names it (`recollect-mismatch: predicateType`). A
+checkout without the planning
 folder warns `records-not-checked`. `--require-records` turns `records-not-checked` and
 `recollect-skipped` into errors. Verify only reads data: it never runs a recorded command.
 
@@ -152,14 +173,18 @@ jobs:
         run: |
           python3 nicodeen/scripts/zagrosi_skills.py attest-verify --target-dir repo --require-records --changed-since "$BEFORE" --predicate-output "$RUNNER_TEMP/predicate.json" > "$RUNNER_TEMP/report.json" || { cat "$RUNNER_TEMP/report.json"; exit 1; }
           echo "statement=$(jq -r '.statements[0].statement // empty' "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
+          echo "type=$(jq -r '.statements[0].predicate_type // empty' "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
       - if: steps.verify.outputs.statement != ''
         uses: actions/attest@v4
         with:
           subject-path: ${{ steps.verify.outputs.statement }}
-          predicate-type: https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1
+          predicate-type: ${{ steps.verify.outputs.type }}
           predicate-path: ${{ runner.temp }}/predicate.json
 ```
 
+The job signs each predicate as its statement's own type, which verify reports as `predicate_type`:
+a statement built before the red-run gate stays `.../evidence/v1`. Releases before the gate report
+no type and refuse v2 statements, so move the pin and this workflow together.
 Both jobs run the same checks. `--require-records` makes CI recollect every predicate: without it, a
 statement that names another release is checked only against record digests. Drop it only if
 planning folders are not committed. `--predicate-output` allows one changed statement, so a pull
@@ -176,11 +201,12 @@ predicate is the statement's own, whose `source.tree` names the Git tree.
 
 ## Check a signed statement
 
-At the commit that last changed the statement (`git log -1 --format=%H -- STATEMENT`):
+At the commit that last changed the statement (`git log -1 --format=%H -- STATEMENT`); the check
+reads the statement's own type with `jq`:
 
 ```bash
 gh attestation verify .nicodeen/evidence/planning/feature.intoto.json --repo OWNER/REPO \
-  --predicate-type https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1 \
+  --predicate-type "$(jq -r .predicateType .nicodeen/evidence/planning/feature.intoto.json)" \
   --signer-workflow OWNER/REPO/.github/workflows/nicodeen-evidence.yml --source-ref refs/heads/main
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .nicodeen/evidence/planning/feature.intoto.json
 ```
@@ -193,9 +219,10 @@ on GitHub-hosted runners.
 
 A certificate turns a verified statement into one HTML page a client can read: what was delivered
 (the Git tree, plan, nicodeen version and dates), each requirement with the work items (sections)
-covering it, each work item's failing run before the change, passing run after it and late red
-runs, the integration run, the Finish rulings with the reviewer's model, the records' SHA-256, and
-what the certificate does not prove. A panel gives the statement's SHA-256 and the commands that
+covering it, each work item's failing run before the change (or, first, the waiver recorded
+instead, or a pre-gate label), passing run after it and late red runs, the integration run, the
+Finish rulings with the reviewer's model, the records' SHA-256, and what the certificate does not
+prove. A panel gives the statement's SHA-256 and the commands that
 recheck it. The page embeds the statement as inert JSON, so the one file is both the report and
 its proof.
 

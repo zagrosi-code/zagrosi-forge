@@ -399,3 +399,4 @@ def test_unreadable_source_is_skipped_with_a_warning(forge, tmp_path):
     finally:
         path.chmod(mode)
 # nicodeen-sealed: nicodeen-canary-d7caff715541e938630cfa104024c0fc
+# nicodeen-sealed: nicodeen-canary-772e711e45d4aa263da26d72a30789d5

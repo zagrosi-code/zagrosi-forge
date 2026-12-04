@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from forge_test_helpers import load_zagrosi_module
+from forge_test_helpers import MANUAL_WAIVER, load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
 
 
@@ -381,7 +381,7 @@ def finish(forge, capsys, planning, target):
     code, payload = invoke(forge, capsys, "implement-record-section", "--sections-dir", sections, "--target-dir",
                            str(target), "--section", SECTION, "--review-status", "pass", "--flight", "off",
                            "--verification-source", "attestation", "--verification-outcome", "passed",
-                           "--verification", "Targeted checks passed")
+                           "--verification", "Targeted checks passed", *MANUAL_WAIVER)
     assert code == 0, payload
     code, payload = invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning), "--target-dir",
                            str(target), "--source", "attestation", "--outcome", "passed", "--evidence",
