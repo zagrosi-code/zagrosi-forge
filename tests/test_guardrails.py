@@ -1099,6 +1099,9 @@ def windows(monkeypatch, tmp_path):
     ("PowerShell", "Remove-Item -lp C:\\Users\\me -Recurse", "the home folder"),
     ("PowerShell", "Remove-Item -PSPath C:\\Users\\me -r", "the home folder"),
     ("PowerShell", "del -Recurse -Path:~\\", "the home folder"),
+    ("PowerShell", "Remove-Item -Recurse -Force '\\\\localhost\\c$\\Users\\me'", "the home folder"),
+    ("Bash", "rm -rf '//127.0.0.1/C$/Users/me'", "the home folder"),
+    ("PowerShell", "Remove-Item -Recurse '\\\\server\\c$\\work\\app\\dist'", "outside the project"),
 ])
 def test_windows_paths_deny_protected_folders(guard, windows, tool, command, why):
     assert f", {why}." in denied(guard, windows, event(tool, {"command": command}, windows))
@@ -1108,9 +1111,15 @@ def test_windows_paths_deny_protected_folders(guard, windows, tool, command, why
     ("Bash", "rm -rf C:/work/app/dist"), ("Bash", "rm -rf 'C:\\work\\app\\dist'"), ("PowerShell", "Remove-Item -Recurse dist"),
     ("PowerShell", "Remove-Item -Recurse -Force C:\\Users\\me\\AppData\\Local\\Temp\\x"),
     ("Bash", "rm -rf /C/WORK/APP/build"), ("PowerShell", "Get-Content README.md"),
+    ("PowerShell", "Remove-Item -Recurse '\\\\LOCALHOST\\C$\\work\\app\\dist'"),
 ])
 def test_windows_paths_pass_project_and_temp_deletes(guard, windows, tool, command):
     assert guard.decide(event(tool, {"command": command}, windows), windows) is None
+
+
+def test_windows_admin_share_of_this_machine_reaches_its_drive(guard, windows):
+    payload = event("Bash", {"command": "echo x > '//127.0.0.1/c$/work/app/.claude/settings.json'"}, windows)
+    assert rules_of(denied(guard, windows, payload)) == ["guard-tamper"]
 
 
 def test_windows_cd_leaves_unknown_a_folder_a_link_and_dot_dot_reach_two_ways(guard, windows, monkeypatch):
@@ -1655,9 +1664,15 @@ def test_secret_read_covers_tools_links_and_allow_entries(guard, secrets, tmp_pa
     ("Bash", {"command": "type C:\\work\\app\\.env.local"}), ("PowerShell", {"command": "type C:\\work\\app\\.env.local"}),
     ("PowerShell", {"command": "Get-Content 'C:/work/app/.env::$DATA'"}), ("Read", {"file_path": "c:\\WORK\\app\\.env. "}),
     ("Read", {"file_path": "C:\\Users\\me\\AppData\\Roaming\\gcloud\\credentials.db"}),
+    ("PowerShell", {"command": "Get-Content '\\\\localhost\\c$\\Users\\me\\.aws\\credentials'"}),
+    ("PowerShell", {"command": "Get-Content '\\\\?\\UNC\\127.0.0.1\\c$\\Users\\me\\.aws\\credentials'"}),
+    ("Bash", {"command": "cat '//0--1.ipv6-literal.net/C$/Users/me/.aws/credentials'"}),
+    ("Read", {"file_path": "\\\\devbox.corp.example\\c$\\Users\\me\\.aws\\credentials"}),
 ])
 def test_windows_secret_read_denies(guard, windows, monkeypatch, tool, data):
+    """Paths read as Windows does, an administrative share of this machine, as in \\\\localhost\\c$, as its drive."""
     monkeypatch.setenv("APPDATA", "C:\\Users\\me\\AppData\\Roaming")
+    monkeypatch.setenv("COMPUTERNAME", "DEVBOX")
     assert rules_of(denied(guard, windows, event(tool, data, windows))) == ["secret-read"]
 
 
@@ -1817,10 +1832,13 @@ def test_secret_read_reads_default_curl_and_wget_config_files(guard, fetched, tm
     ("PowerShell", "curl C:\\work\\app\\.env"), ("PowerShell", "Invoke-RestMethod -Uri 'file://srv/share/.env'"),
     ("PowerShell", "iwr $u"), ("Bash", "curl file://C:/work/app/.env"), ("Bash", "curl 'file:///C|/work/app/.env'"),
     ("Bash", "curl file://srv/share/.env"), ("Bash", "curl --proto-default file 'C:\\work\\app\\.env'"),
+    ("Bash", "curl --proto-default file /c/Users/me/.aws/credentials"),
+    ("Bash", "curl 'file:////localhost/c$/Users/me/.aws/credentials'"),
+    ("Bash", "curl 'file:///c/Users/me/.aws/credentials'"),
 ])
 def test_windows_network_clients_read_drives_and_shares(guard, windows, tool, command):
-    """On Windows curl reads a drive or UNC host in a file: URL, and Windows PowerShell's web cmdlets, which curl
-    and wget name there, read file: URIs and rooted paths."""
+    """On Windows curl reads a drive or UNC host in a file: URL, Git Bash turns /c/… into C:/… before curl reads
+    it, and Windows PowerShell's web cmdlets, which curl and wget name there, read file: URIs and rooted paths."""
     assert rules_of(denied(guard, windows, event(tool, {"command": command}, windows))) == ["secret-read"]
 
 

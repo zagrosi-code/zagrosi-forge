@@ -175,9 +175,10 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   integrity check, the guard denies every call, unlogged, until nicodeen is reinstalled or, in a
   nicodeen checkout, `python3 tools/update_runtime_manifest.py` runs.
 - On Windows, paths compare without case across drive letters, UNC shares, both separators, MSYS
-  `/c/…`, `%VAR%` and `$env:` variables, trailing dots and `:stream` suffixes. `PowerShell` calls
-  read as PowerShell. Codex `Bash` calls read as both a POSIX shell and PowerShell; Claude Code's
-  run Git Bash, so they read as a POSIX shell only. Each reading is judged on its own: a
+  `/c/…`, `%VAR%` and `$env:` variables, trailing dots and `:stream` suffixes, and a drive's
+  administrative share on this machine, as in `\\localhost\c$`, reads as the drive. `PowerShell`
+  calls read as PowerShell. Codex `Bash` calls read as both a POSIX shell and PowerShell; Claude
+  Code's run Git Bash, so they read as a POSIX shell only. Each reading is judged on its own: a
   `git add` or `git switch` one reading runs doesn't count for a commit or push in the other. A
   `bash` that PowerShell starts may be Git Bash's or WSL's, so the folder its script runs in stays
   unknown.
@@ -276,6 +277,9 @@ The guard is best effort. It never gives full protection:
   cmdlets, `scp` and `rsync`, so `gh gist create .env` passes. It reads curl and wget config files
   as they stand when the call starts, and follows only the writes to them that a redirect makes or
   a command naming them may make.
+- On Windows, another share, or this machine named by an address other than `localhost`, `127.x.x.x`
+  or its computer name, reads as another machine's path, so the guard can't tell it reaches the
+  project, the home folder or a secret there.
 - The guard reads commands as written. A path the shell builds as it runs, as in
   `cat $(ls -a | grep env)`, is unknown: `delete-outside-project` and `binary-commit` deny it.
   `secret-read` denies a read of it only when a word of the command names a secret file, as in

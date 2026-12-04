@@ -2222,7 +2222,9 @@ def _url_scheme(text: str, nt: bool) -> str | None:
 def _file_url_paths(url: str, nt: bool, as_file: bool) -> list[str]:
     """The local paths a curl file: URL reads, both with `.` and `..` folded as curl folds them and as written: its
     host empty, localhost or 127.0.0.1, on Windows a drive or a UNC host too; its query and fragment dropped and
-    `%XX` decoded. A URL without a scheme reads as one only when `as_file`, under --proto-default file."""
+    `%XX` decoded. A URL without a scheme reads as one only when `as_file`, under --proto-default file. On Windows
+    each path also stays as written, since Git Bash turns an argument such as /c/Users into C:/Users before curl
+    reads it."""
     scheme = _url_scheme(url, nt)
     if scheme == "file":
         rest = url[5:]
@@ -2253,7 +2255,7 @@ def _file_url_paths(url: str, nt: bool, as_file: bool) -> list[str]:
     for form in dict.fromkeys((rest, _dedotted(rest))):
         text = unquote(form, errors="surrogateescape")
         if text and "\0" not in text:
-            found.append(text.replace("/", "\\") if nt else text)
+            found += [text, text.replace("/", "\\")] if nt else [text]
     return found
 
 

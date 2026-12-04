@@ -1330,18 +1330,29 @@ def _brace_words(parts: list[tuple[str, Any]]) -> list[list[tuple[str, Any]]]:
 
 def _windows_path(text: str) -> str | None:
     """A Windows path in one spelling: device prefixes, MSYS `/c/…`, forward slashes, stream suffixes, and the
-    trailing dots and spaces Windows ignores, all removed. A device path naming no drive, such as a volume GUID,
-    is None."""
+    trailing dots and spaces Windows ignores, all removed, and a drive's administrative share on this machine, as
+    in `\\\\localhost\\c$`, read as the drive. A device path naming no drive, such as a volume GUID, is None."""
     if match := re.match(r"[\\/]{2}[?.][\\/](UNC[\\/])?", text, re.IGNORECASE):
         text = ("\\\\" if match[1] else "") + text[match.end():]
         if not match[1] and not re.match(r"[A-Za-z]:", text):
             return None
     elif match := re.match(r"/(?:cygdrive/)?([A-Za-z])(?=/|$)", text):
         text = f"{match[1].upper()}:{text[match.end():] or '/'}"
+    if (share := re.match(r"[\\/]{2}([^\\/]+)[\\/]([A-Za-z])\$(?=[\\/]|$)", text)) and _this_machine(share[1]):
+        rest = text[share.end():] or "\\"
+        text = f"{share[2].upper()}:{rest}"
     drive, rest = ntpath.splitdrive(text.replace("/", "\\"))
     parts = [part if part in (".", "..") else part.split(":")[0].rstrip(". ") for part in rest.split("\\")]
     return drive + "\\".join(parts)
 
+
+
+def _this_machine(host: str) -> bool:
+    """Whether a UNC host names this machine: localhost, a 127.x.x.x address, ::1 as Windows writes it in a UNC
+    path, or the computer's name, alone or with its domain."""
+    host, name = host.lower(), os.environ.get("COMPUTERNAME", "").lower()
+    return bool(re.fullmatch(r"localhost|127(?:\.\d{1,3}){3}|0--1\.ipv6-literal\.net", host)) or bool(
+        name and (host == name or host.startswith(name + ".")))
 
 @dataclass(frozen=True)
 class Target:
