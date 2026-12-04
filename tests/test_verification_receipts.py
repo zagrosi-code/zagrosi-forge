@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from forge_test_helpers import ROOT, declare_test_command, write_test_command
+from forge_test_helpers import MANUAL_WAIVER, ROOT, declare_test_command, seed_red, write_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -67,7 +67,7 @@ def test_explicit_unsuccessful_outcomes_cannot_close_a_section(workspace, capsys
 def test_manual_evidence_retains_its_source(workspace, capsys, source):
     code, result = invoke(workspace, capsys, *record_args(
         workspace, "--verification", "Checked Unicode and empty-label cases", "--verification-source", source,
-        "--verification-outcome", "passed"))
+        "--verification-outcome", "passed", *MANUAL_WAIVER))
     assert code == 0
     assert result["record"]["verification_result"]["source"] == source
     assert "exit_code" not in result["record"]["verification_result"]
@@ -75,8 +75,9 @@ def test_manual_evidence_retains_its_source(workspace, capsys, source):
 
 @pytest.mark.parametrize("exit_code", [0, 3])
 def test_captured_exit_status_overrides_output_text(workspace, capsys, exit_code):
-    code, result = invoke(workspace, capsys, *verify_args(workspace, "--section", SECTION, "--", sys.executable,
-                                                        "-c", f"print('passed'); raise SystemExit({exit_code})"))
+    check = [sys.executable, "-c", f"print('passed'); raise SystemExit({exit_code})"]
+    seed_red(workspace[1], SECTION, check)
+    code, result = invoke(workspace, capsys, *verify_args(workspace, "--section", SECTION, "--", *check))
     assert (code == 0) is (exit_code == 0)
     assert result["exit_code"] == exit_code
     code, record = invoke(workspace, capsys, *record_args(workspace, "--verification-receipt", result["receipt_path"]))
@@ -204,7 +205,8 @@ def test_changed_inputs_invalidate_final_receipt(workspace, capsys, change):
 def test_postflight_requires_and_reuses_integration_receipt(workspace, capsys, monkeypatch):
     forge, planning, target = workspace
     code, _ = invoke(workspace, capsys, *record_args(workspace, "--verification", "Targeted cases passed",
-                                                  "--verification-source", "attestation", "--verification-outcome", "passed"))
+                                                  "--verification-source", "attestation", "--verification-outcome", "passed",
+                                                  *MANUAL_WAIVER))
     assert code == 0
     args = ["postflight", "--phase", "implement", "--planning-dir", str(planning), "--target-dir", str(target), "--strict"]
     code, result = invoke(workspace, capsys, *args)
@@ -219,6 +221,7 @@ def test_postflight_requires_and_reuses_integration_receipt(workspace, capsys, m
 
 def test_one_full_run_can_record_section_and_final_integration(workspace, capsys, monkeypatch):
     forge, planning, target = workspace
+    seed_red(planning, SECTION, [sys.executable, "-c", "pass"])
     code, result = invoke(workspace, capsys, *verify_args(workspace, "--section", SECTION, "--integration", "--",
                                                         sys.executable, "-c", "pass"))
     assert code == 0 and result["integration_receipt_path"]
@@ -242,6 +245,7 @@ def test_postflight_uses_saved_target_from_another_directory(workspace, capsys, 
     current.mkdir()
     monkeypatch.chdir(current)
     active = forge, planning, target
+    seed_red(planning, SECTION, [sys.executable, "-c", "pass"])
     code, verified = invoke(active, capsys, *verify_args(active, "--section", SECTION, "--integration", "--",
                                                         sys.executable, "-c", "pass"))
     assert code == 0
@@ -274,6 +278,7 @@ def test_generated_reports_preserve_receipt_but_nested_source_changes_do_not(tmp
     source.parent.mkdir()
     source.write_text("value = 1\n")
     workspace = forge, planning, tmp_path
+    seed_red(planning, SECTION, [sys.executable, "-c", "pass"])
     code, result = invoke(workspace, capsys, *verify_args(workspace, "--section", SECTION, "--integration", "--",
                                                         sys.executable, "-c", "pass"))
     assert code == 0

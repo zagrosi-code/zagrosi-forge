@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from forge_test_helpers import ROOT, run_cmd, run_raw, without_user_excludes
+from forge_test_helpers import MANUAL_WAIVER, ROOT, run_cmd, run_raw, without_user_excludes
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_verification_symlinks import symlink
@@ -21,7 +21,7 @@ def setup_args(planning, target=None):
 def record_args(planning, target=None, section=SECTION):
     args = ["implement-record-section", "--sections-dir", str(planning / "sections"),
             "--section", section, "--review-status", "pass", "--verification-source", "attestation",
-            "--verification-outcome", "passed", "--verification", "Targeted label checks passed",
+            "--verification-outcome", "passed", "--verification", "Targeted label checks passed", *MANUAL_WAIVER,
             "--flight", "off"]
     return [*args, "--target-dir", str(target)] if target is not None else args
 
@@ -224,6 +224,7 @@ LOCK_SITES = {
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
     ("review_findings.py", "_state_lock"): {".mutable-state.lock", "code_review/**/*.findings.json.lock"},
+    ("scheduling.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("scheduling.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("usage.py", "_add"): set(),
     ("verification.py", "_verification_lock"): {".mutable-state.lock"},

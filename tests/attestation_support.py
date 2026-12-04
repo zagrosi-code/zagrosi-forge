@@ -22,6 +22,8 @@ RULINGS = "Whole-change rulings: test-model: No findings."
 LATER = "2999-01-01T00:00:00+00:00"
 # Every capture runs the plan's declared test_command, as integration must; the exit code comes from the environment.
 CHECK = (sys.executable, "-c", "import os; raise SystemExit(int(os.environ['NICODEEN_TEST_EXIT']))")
+# A section recorded without a red run waives it: the fixture changes only settings.
+WAIVER = ("config", "Fixture settings only")
 
 
 def forge():
@@ -95,15 +97,29 @@ def add_section(repo: Path, name: str = SECOND) -> None:
 
 
 def record_section(runtime, repo: Path, *, red: bool = True, section: str = SECTION, review: str = "pass") -> None:
-    """Red first (captured and declared) unless `red` is false, then green, then the section record."""
+    """Red first (captured and declared), then the change, then green and the section record.
+
+    Without `red`, the green alone, recorded with WAIVER."""
     if red:
         check(runtime, repo, 1, "--section", section)
         declare_red(runtime, repo, "pytest tests/test_labels.py", section)
+        # The green reruns the red check on a changed tree; a prose note changes it without adding code to review.
+        (repo / f"{section}.md").write_text("Labels change.\n")
     green = check(runtime, repo, 0, "--section", section)
     code, result = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"),
                        "--target-dir", str(repo), "--section", section, "--review-status", review, "--flight", "off",
-                       "--notes", "Deferred: Unicode labels.", "--verification-receipt", green["receipt_path"])
+                       "--notes", "Deferred: Unicode labels.", "--verification-receipt", green["receipt_path"],
+                       *([] if red else ("--red-waiver", *WAIVER)))
     assert code == 0, result
+
+
+def as_pre_gate(repo: Path, section: str = SECTION) -> None:
+    """Strip the section record's red run or waiver, as records saved before the red-run gate lack both."""
+    path = repo / PLAN / "implementation/zagrosi_implement_state.json"
+    saved = json.loads(path.read_text())
+    for field in ("red_run", "red_waiver"):
+        saved["completed_sections"][section].pop(field, None)
+    path.write_text(json.dumps(saved, indent=2, sort_keys=True) + "\n")
 
 
 def finish(runtime, repo: Path, rulings: str = RULINGS, *, late_red: bool = False) -> None:

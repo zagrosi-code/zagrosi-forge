@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from forge_test_helpers import seed_red
 from test_verification_receipts import SECTION, invoke, record_args, verify_args, workspace
 
 
@@ -37,6 +38,8 @@ def test_return_and_reopen_require_independent_current_cases(workspace, capsys):
     assert [r["id"] for r in trace["coverage"]["REQ-001"]["journeys"]] == ["return", "reopen"]
     code, wrong = capture(workspace, capsys, rows[0], *rows[1]["argv"])
     assert code == 1 and "command" in wrong["error"].lower()
+    for row in rows:
+        seed_red(workspace[1], SECTION, row["argv"])
     code, first = capture(workspace, capsys, rows[0])
     assert code == 0, first
     args = record_args(workspace, "--verification-receipt", first["receipt_path"])
@@ -75,6 +78,7 @@ def test_failed_retry_replaces_a_previously_passing_journey(workspace, capsys):
     row = case("return", argv=[sys.executable, "-c",
                "from pathlib import Path; raise SystemExit(Path('../external-failure').exists())", "test_return"])
     declare(workspace, [row])
+    seed_red(workspace[1], SECTION, row["argv"])
     code, first = capture(workspace, capsys, row)
     assert code == 0, first
     assert invoke(workspace, capsys, *record_args(workspace, "--verification-receipt", first["receipt_path"]))[0] == 0
@@ -84,6 +88,8 @@ def test_failed_retry_replaces_a_previously_passing_journey(workspace, capsys):
     code, status = invoke(workspace, capsys, "journey-status", "--planning-dir", str(workspace[1]),
                           "--target-dir", str(workspace[2]), "--section", SECTION)
     assert code == 0 and status["journeys"][0]["status"] == "failed"
+    # A pass on the tree that failed would prove no change, so the retry reruns after one.
+    (workspace[2] / "source.py").write_text("value = 2\n")
     assert invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))[0] == 0
     code, report = invoke(workspace, capsys, "postflight", "--phase", "implement", "--planning-dir",
                           str(workspace[1]), "--target-dir", str(workspace[2]), "--strict")

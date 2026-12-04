@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from forge_test_helpers import seed_red
 from test_compact_plan import SECTION
 from test_compatibility_checks import COMMAND
 from test_verification_diagnostics import compatibility_inputs, declared_command, fake_executor, saved_receipt  # declared_command is autouse
@@ -262,6 +263,7 @@ def test_exhausted_paired_receipts_remain_reusable_until_inputs_change(workspace
     execute = forge.child_process.execute
     calls, process = fake_executor(forge, monkeypatch)
     process["seconds"] = 1
+    seed_red(planning, SECTION, COMMAND)
     code, verified = verify(workspace, capsys, "--section", SECTION, "--integration", "--allowance-seconds", "1")
     assert code == 0
     assert_account(workspace, 1, measured=1)

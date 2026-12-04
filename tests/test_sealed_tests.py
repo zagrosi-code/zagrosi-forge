@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import MANUAL_WAIVER, ROOT
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -99,7 +99,7 @@ def record(forge, capsys, p):
     code, recorded = invoke(forge, capsys, "implement-record-section", "--sections-dir", p.planning / "sections",
                             "--target-dir", p.target, "--section", SECTION, "--review-status", "pass",
                             "--verification-source", "attestation", "--verification-outcome", "passed",
-                            "--verification", "python3 -m unittest discover", "--depth", "standard", "--flight", "off")
+                            "--verification", "python3 -m unittest discover", *MANUAL_WAIVER, "--depth", "standard", "--flight", "off")
     assert code == 0, recorded
 
 
@@ -127,11 +127,26 @@ def plan_gates(forge, capsys, p):
     return status, {gate["name"]: gate for gate in result["gates"]}
 
 
+def test_seal_totals_count_each_marked_test_once(forge, capsys, project):
+    spec = project.planning / "spec.md"
+    spec.write_text(spec.read_text() + "REQ-002: Keep normalized labels unchanged when normalized again.\n")
+    (project.stage / SEALED).write_text(
+        "# nicodeen-req: tags follow each test\n"  # a marker comment naming no requirement marks no test
+        + SEALED_TEST.replace("test_edges(self):  # nicodeen-req: REQ-001",
+                              "test_edges(self):  # nicodeen-req: REQ-001 REQ-002")
+        + "\n    def test_again(self):  # nicodeen-req: REQ-002\n"
+          "        self.assertEqual(normalize(normalize('Ada')), 'Ada')\n")
+    code, result = seal(forge, capsys, project)
+    assert code == 0, result
+    assert result["tests"] == 3 and result["tests_per_requirement"] == {"REQ-001": 2, "REQ-002": 2}
+    assert "counts" not in result and config(project)["sealed_tests"]["counts"] == result["tests_per_requirement"]
+
+
 def test_seal_records_only_commitment_and_counts(forge, capsys, project):
     code, result = seal(forge, capsys, project)
     assert code == 0, result
     saved = config(project)["sealed_tests"]
-    assert result["counts"] == saved["counts"] == {"REQ-001": 2}
+    assert result["tests_per_requirement"] == saved["counts"] == {"REQ-001": 2} and result["tests"] == 2
     assert result["commitment"] == saved["commitment"] and saved["files"] == 1 and saved["mutation_threshold"] == 0.6
     assert saved["ref"].startswith("refs/nicodeen/sealed/") and saved["author"] == "codex:test-model"
     assert git(project.target, "cat-file", "-t", saved["ref"]) == "blob"
@@ -266,7 +281,7 @@ def test_commitment_tamper_is_refused(forge, capsys, project, tamper, expected):
     status, blocked = invoke(forge, capsys, "implement-record-section", "--sections-dir", project.planning / "sections",
                              "--target-dir", project.target, "--section", SECTION, "--review-status", "pass",
                              "--verification-source", "attestation", "--verification-outcome", "passed",
-                             "--verification", "python3 -m unittest discover", "--depth", "standard")
+                             "--verification", "python3 -m unittest discover", *MANUAL_WAIVER, "--depth", "standard")
     assert status == 1 and blocked["blocking_gates"] == ["sealed-tests"], blocked
 
 
@@ -316,7 +331,7 @@ def test_implement_setup_pins_the_seal(forge, capsys, project, change):
     status, blocked = invoke(forge, capsys, "implement-record-section", "--sections-dir", project.planning / "sections",
                              "--target-dir", project.target, "--section", SECTION, "--review-status", "pass",
                              "--verification-source", "attestation", "--verification-outcome", "passed",
-                             "--verification", "python3 -m unittest discover", "--depth", "standard")
+                             "--verification", "python3 -m unittest discover", *MANUAL_WAIVER, "--depth", "standard")
     assert status == 1 and blocked["blocking_gates"] == ["sealed-tests"], blocked
     status, refused = seal(forge, capsys, project, "--reseal-reason", "start over")
     assert status == 1 and refused["error_code"] == "sealed-missing", refused

@@ -186,13 +186,15 @@ def _open_rulings(payload: dict[str, Any]) -> list[str]:
     return rulings
 
 
-def run_view(planning: Path) -> dict[str, Any] | None:
-    """Section, next action, owned files and open rulings as status reads them; None without a Forge run."""
+def run_view(planning: Path, *, check_fresh: bool = True) -> dict[str, Any] | None:
+    """Section, next action, owned files and open rulings as status reads them; None without a Forge run.
+    `check_fresh=False` skips hashing the source tree for a started section's next action in a section plan, which
+    may then read a stale green as fresh; Direct and state-first status still hash the tree for their own checks."""
     from . import status
 
     if not planning.is_dir() or status.detached(str(planning)):
         return None
-    payload = status.status_payload(str(planning))
+    payload = status.status_payload(str(planning), check_fresh=check_fresh)
     mode = payload.get("mode")
     if mode is None and not payload.get("files") and "debug" not in payload:
         return None
@@ -313,7 +315,7 @@ def answer(hook: str, event: dict[str, Any], planning: Path | None) -> dict[str,
         if reason:
             return {"decision": "block", "reason": f"{reason} {note}" if note else reason}
         return {"systemMessage": note} if note else None  # A warning both hosts show; the stop goes ahead.
-    view = run_view(planning)
+    view = run_view(planning, check_fresh=hook == "compact")  # The scope line shows no next action.
     text = (brief_text(view) if hook == "compact" else scope_line(view)) if view else None
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}} if text else None
 

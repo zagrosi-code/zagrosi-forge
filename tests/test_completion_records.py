@@ -18,6 +18,7 @@ from detached_test_support import (
 )
 from forge_test_helpers import (
     DETACHED_POSIX_ONLY,
+    MANUAL_WAIVER,
     load_zagrosi_module,
     run_cmd,
     run_raw,
@@ -57,7 +58,7 @@ def test_implement_setup_and_record(tmp_path: Path) -> None:
         "--review-status",
         "pass",
         "--verification-outcome", "passed", "--verification-source", "attestation", "--verification",
-        "pytest -q",
+        "pytest -q", *MANUAL_WAIVER,
     )
     assert record["success"] is True
     assert "postflight" not in record
@@ -102,7 +103,7 @@ def test_implement_record_section_refreshes_traceability_matrix(tmp_path: Path) 
         "--review-status",
         "pass",
         "--verification-outcome", "passed", "--verification-source", "attestation", "--verification",
-        "pytest -q",
+        "pytest -q", *MANUAL_WAIVER,
         "--commit",
         "abc123",
         "--flight",
@@ -148,7 +149,7 @@ def test_implement_record_section_stores_evidence_and_refreshes_traceability(tmp
         "--review-artifact",
         "implementation/code_review/section-01-foundation-decisions.md",
         "--verification-outcome", "passed", "--verification-source", "attestation", "--verification",
-        "uv run pytest",
+        "uv run pytest", *MANUAL_WAIVER,
         "--flight",
         "off",
     )
@@ -216,7 +217,7 @@ def test_implementation_state_reuses_substantive_legacy_review(tmp_path: Path) -
         "--review-artifact",
         "implementation/code_review/section-01-foundation-review.md",
         "--verification-outcome", "passed", "--verification-source", "attestation", "--verification",
-        "uv run pytest",
+        "uv run pytest", *MANUAL_WAIVER,
         "--flight",
         "off",
     )
@@ -396,7 +397,7 @@ def test_section_record_flight_defers_state_lint_while_sections_remain(tmp_path:
     planning = two_sections(tmp_path / "plan")
     record = run_cmd("implement-record-section", "--sections-dir", str(planning / "sections"), "--section", SECTION,
                      "--review-status", "pass", "--verification-outcome", "passed", "--verification-source",
-                     "attestation", "--verification", "pytest -q", "--flight", "strict")
+                     "attestation", "--verification", "pytest -q", *MANUAL_WAIVER, "--flight", "strict")
 
     assert record["recorded"] is True and record["postflight"]["success"] is True
     progress_gate = next(gate for gate in record["postflight"]["gates"] if gate["name"] == "implementation-progress")
@@ -419,7 +420,7 @@ def test_lean_implementation_uses_machine_record_and_one_final_gate(tmp_path: Pa
         "--review-status",
         "pass",
         "--verification-outcome", "passed", "--verification-source", "attestation", "--verification",
-        "pytest tests/test_zagrosi_skills.py -q",
+        "pytest tests/test_zagrosi_skills.py -q", *MANUAL_WAIVER,
         "--flight",
         "off",
     )
@@ -467,7 +468,7 @@ def test_progress_saved_after_capture_keeps_integration_receipt(tmp_path: Path) 
     sections = planning / "sections"
     run_cmd("implement-record-section", "--sections-dir", str(sections), "--target-dir", str(tmp_path),
             "--section", "section-01-lean-default", "--review-status", "pass", "--verification-outcome", "passed",
-            "--verification-source", "attestation", "--verification", "pytest tests/test_zagrosi_skills.py -q",
+            "--verification-source", "attestation", "--verification", "pytest tests/test_zagrosi_skills.py -q", *MANUAL_WAIVER,
             "--flight", "off")
     run_cmd("implement-verify", "--planning-dir", str(planning), "--target-dir", str(tmp_path),
             "--source", "attestation", "--outcome", "passed", "--evidence", "Full test suite passed")
@@ -637,7 +638,7 @@ def test_lean_record_rejects_incomplete_review_or_verification(tmp_path: Path) -
         "--review-status",
         "blocked",
         "--verification-outcome", "passed", "--verification-source", "attestation", "--verification",
-        "pytest -q",
+        "pytest -q", *MANUAL_WAIVER,
         "--flight",
         "off",
     )
@@ -706,7 +707,7 @@ def record_attested(forge, capsys, planning: Path, section: str, status: str, *e
     return invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
                   "--target-dir", str(planning.parent), "--section", section, "--review-status", status,
                   "--verification-outcome", "passed", "--verification-source", "attestation",
-                  "--verification", "pytest -q", "--flight", "off", *extra)
+                  "--verification", "pytest -q", *MANUAL_WAIVER, "--flight", "off", *extra)
 
 
 @pytest.mark.parametrize("depth", ["lean", "fast"])

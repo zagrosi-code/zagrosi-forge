@@ -14,7 +14,7 @@ import tempfile
 import pytest
 
 from detached_test_support import make_detached_record_fixture
-from forge_test_helpers import DETACHED_POSIX_ONLY, load_zagrosi_module
+from forge_test_helpers import DETACHED_POSIX_ONLY, load_zagrosi_module, seed_red
 from test_compact_plan import SECTION
 from test_direct import CHECK, FIX, REQUEST, RULINGS, SUITE, git as direct_git, step
 from test_state_first import ready, write_workspace
@@ -646,6 +646,7 @@ def built(surfaces, capsys, tmp_path):
     plan_start = json.loads((planning / "zagrosi_plan_config.json").read_text())["created_at"]
     started = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())["created_at"]
     claude_transcript(tmp_path, assistant("p1", later(plan_start), 10), assistant("s1", later(started), 20))
+    seed_red(planning, SECTION, [sys.executable, "-c", "pass"])
     receipt = run("implement-verify", "--planning-dir", str(planning), "--target-dir", str(target), "--section", SECTION,
                   "--integration", "--", sys.executable, "-c", "pass")
     # Agent view: usage passes through it unchanged.

@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import (attestation, attestation_records, exhibits, integrity, mutable_inputs, output, provenance,
+from . import (actions, attestation, attestation_records, exhibits, integrity, mutable_inputs, output, provenance,
                review_findings, review_map, state, state_first, storage, verification)
 from .attestation_records import EvidenceError
 from .ownership import extract_section_owned_paths
@@ -169,6 +169,7 @@ def gather(planning: Path, target: Path) -> dict:
             "map_state": map_state, "files": _section_files(planning, target, names), "findings": found,
             "unchecked": _unchecked(planning, found),
             "integrity": integrity.postflight_report(planning, target),
+            "amendments": actions.whole_change_review(planning).get("amendments", []),
             "exhibits": [(item, *_exhibit_file(item)) for item in exhibits.load(planning)]}
 
 
@@ -183,12 +184,24 @@ def _run(run: dict | None, target: Path) -> str:
 def _verdicts(runs: list[dict]) -> list[dict]:
     """Failing runs that show a check failing: declared ones, and captured ones whose exit code is the check's own
     verdict, never a pass whose child processes escaped or a cancelled run."""
-    return [run for run in runs if run["kind"] != "captured" or run["exit_code"] not in review_findings.NO_VERDICT]
+    return [run for run in runs if run["kind"] != "captured" or run["exit_code"] not in verification.NO_VERDICT]
 
 
-def _reds(runs: list[dict]) -> str:
+def _reds(runs: list[dict], waiver: dict | None = None) -> str:
+    """Failing runs by kind, after the waiver a section records instead of a red run, as `_waiver` shows it."""
     kinds = {kind: sum(run["kind"] == kind for run in _verdicts(runs)) for kind in ("captured", "declared")}
-    return ", ".join(f"{count} {kind}" for kind, count in kinds.items() if count) or "none"
+    shown = [] if waiver is None else [f"waived ({waiver['kind']})"]
+    return ", ".join(shown + [f"{count} {kind}" for kind, count in kinds.items() if count]) or "none"
+
+
+def _waiver(entry: dict, target: Path) -> dict[str, str] | None:
+    """The kind and reason of the waiver a section records instead of a red run, ready to show, or None without one.
+    The packet renders records that no longer hold, so a garbled field shows as unreadable."""
+    if (waiver := entry.get("waiver")) is None:
+        return None
+    kind, reason = (waiver.get(key) if isinstance(waiver, dict) else None for key in ("kind", "reason"))
+    return {"kind": _code(kind) if isinstance(kind, str) else "unreadable",
+            "reason": _summary(reason, target) if isinstance(reason, str) else "unreadable"}
 
 
 def _counts(saved_map: dict | None) -> dict[str, dict[str, int]]:
@@ -294,9 +307,15 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
             eyes.append(f"- {name} passed on {entry['green']['kind']} evidence, not a captured run: "
                         f"{_summary(evidence, target)}")
         reds = _verdicts(entry["red"])
-        if not any(run["kind"] == "captured" for run in reds):
+        if (waiver := _waiver(entry, target)) is not None:
+            eyes.append(f"- {name} waives its red run ({waiver['kind']}) on the builder's word: {waiver['reason']}")
+        elif not any(run["kind"] == "captured" for run in reds):
             eyes.append(f"- {name} has no captured failing run before its passing run"
-                        + (", only a declared one." if reds else "."))
+                        + (", only a declared one" if reds else "")
+                        + ("; it was recorded before red runs were required." if entry["pre_gate"] else "."))
+    for item in data["amendments"]:
+        eyes.append(f"- {item['section']}'s contract was amended after its work started; check that it still meets the "
+                    f"request: {_summary(item['finding'], target) if item['finding'] else 'no finding was saved.'}")
     for item, _, presence in data["exhibits"]:
         name = f"Exhibit {item['id']} {_code(item['name'])}"
         if presence == "missing":
@@ -375,7 +394,7 @@ def _requirements(data: dict) -> list[str]:
         rows.append("| " + " | ".join(_cell(cell) for cell in (
             requirement, ", ".join(covering), ", ".join(shown) or "none",
             _each(entries, lambda entry: _run(entry["green"], data["target"])),
-            _each(entries, lambda entry: _reds(entry["red"])),
+            _each(entries, lambda entry: _reds(entry["red"], _waiver(entry, data["target"]))),
             _each(entries, lambda entry: _reds(entry["late_red"])),
             _each(entries, lambda entry: ", ".join(map(_code, entry["journeys"])) or "none"))) + " |")
     return rows

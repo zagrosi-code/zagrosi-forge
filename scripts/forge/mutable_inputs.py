@@ -22,6 +22,12 @@ def cache_artifact(name: str) -> bool:
     return name.endswith(BYTECODE_SUFFIXES) or not CACHE_DIRECTORIES.isdisjoint(PurePosixPath(name).parts)
 
 
+def in_tool_folder(name: str) -> bool:
+    """Whether a relative POSIX path lies inside a cache, dependency or environment folder, such as `__pycache__`,
+    `node_modules` or `.venv`; the file's own name never counts."""
+    return not _IGNORED_SOURCE_DIRECTORIES.isdisjoint(PurePosixPath(name).parts[:-1])
+
+
 def cached_bytecode(name: str) -> bool:
     """Bytecode in a `__pycache__` folder, by its relative POSIX path. Python loads it only for the source beside
     that folder, so, unlike a sourceless `.pyc` elsewhere, it never stands in for a missing module."""
@@ -324,8 +330,9 @@ def source_identities(target_dir: Path, paths: dict[Path, list[str]], observed: 
     return identities
 
 
-def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
-    """Forge's own records in a planning directory: neither receipts nor provenance maps count them as code.
+def written_records(planning_dir: Path, names: list[str]) -> set[Path]:
+    """The records nicodeen writes in a planning directory: configuration, state, progress, locks, verification and
+    review records, scores and section files, without plan documents such as `decisions.md` or `traceability.md`.
 
     A directory in the set covers everything inside it.
     """
@@ -340,11 +347,17 @@ def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
     ignore = planning_dir / "implementation" / ".gitignore"
     if storage.owns_plan_ignore(ignore):  # a user's own ignore file stays a source input
         records.add(ignore)
-    records.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
     records.update(planning_dir / name for name in (
-        "zagrosi_plan_config.json", "deep_plan_config.json", "traceability.md", "forge-report.md",
+        "zagrosi_plan_config.json", "deep_plan_config.json", "forge-report.md",
     ))
     return records
+
+
+def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
+    """nicodeen's own records in a planning directory, plan documents included: neither receipts nor provenance maps
+    count them as code. A directory in the set covers everything inside it."""
+    return written_records(planning_dir, names) | {
+        path for path in artifacts.planning_artifacts(planning_dir).values() if path}
 
 
 def plan_files(planning_dir: Path, names: list[str]) -> set[Path]:

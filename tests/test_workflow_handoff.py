@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, declare_test_command, write_test_command
+from forge_test_helpers import ROOT, declare_test_command, seed_red, write_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -24,6 +24,7 @@ def complete_plan(forge, capsys, planning: Path, target: Path, depth: str = "lea
     code, payload = invoke(forge, capsys, *setup)
     assert code == 0, payload
     declare_test_command(planning, sys.executable, "-c", "pass")
+    seed_red(planning, SECTION, [sys.executable, "-c", "pass"])
     code, receipt = invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning),
                            "--target-dir", str(target), "--section", SECTION, "--integration",
                            "--", sys.executable, "-c", "pass")
@@ -249,6 +250,7 @@ def test_status_says_why_test_command_cannot_bind(tmp_path, capsys, monkeypatch,
                            "--target-dir", str(target), "--depth", "lean", "--flight", "off")
     assert code == 0, payload
     verify = ("implement-verify", "--planning-dir", str(planning), "--target-dir", str(target))
+    seed_red(planning, SECTION, [sys.executable, "-c", "pass"])
     code, receipt = invoke(forge, capsys, *verify, "--section", SECTION, "--", sys.executable, "-c", "pass")
     assert code == 0, receipt
     code, recorded = invoke(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),

@@ -70,11 +70,19 @@ def whole_change_review(planning_dir: Path) -> dict:
     try:
         path = storage.progress_path(path)  # DEC-003: this run's progress name; both names fail closed.
         progress = state.validate_implementation_progress(storage.load_json(path), path) if path.exists() else {}
-        events = [event for event in progress.get("events", [])
-                  if isinstance(event, dict) and event.get("stage") == "review" and isinstance(event.get("notes"), str)
+        saved_events = [event for event in progress.get("events", []) if isinstance(event, dict)]
+        events = [event for event in saved_events
+                  if event.get("stage") == "review" and isinstance(event.get("notes"), str)
                   and event["notes"].startswith((WHOLE_CHANGE_FINDINGS, WHOLE_CHANGE_RULINGS))]
     except (OSError, ValueError) as exc:
         return {**review, "state": "unreadable", "error": str(exc), "path": str(path)}
+    # An amendment can loosen a contract after its code exists, so the review and the packet list each one. Only a
+    # hand edit saves a finding that is not text; it reads as none.
+    if amendments := [{"section": event.get("section"),
+                       "finding": reason if isinstance(reason := event.get("reason"), str) else None,
+                       "timestamp": event.get("timestamp")}
+                      for event in saved_events if event.get("stage") == "amended"]:
+        review["amendments"] = amendments
     rulings = [event for event in events if event["notes"].startswith(WHOLE_CHANGE_RULINGS)]
     if deferred and rulings:
         latest = rulings[-1]
@@ -131,6 +139,12 @@ def plan_commands(planning_dir: Path, depth: str, target_dir: Path, *, detached:
     return commands
 
 
+def verify_command(planning_dir: Path, target_dir: Path | str, section: str, *tail: str) -> list[str]:
+    """implement-verify for one section; the tail holds its options, then `--` and the check's argv."""
+    return command("implement-verify", "--planning-dir", str(planning_dir), "--target-dir", str(target_dir),
+                   "--section", section, *tail)
+
+
 def implementation_commands(planning_dir: Path, section: str | None = None, *, target_dir: Path | None = None,
                             pending: bool = False, profile: str | None = None) -> dict:
     target = str(mutable_inputs.target_directory(planning_dir, target_dir))
@@ -141,6 +155,7 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
                                        "--depth", depth, "--profile", profile, "--strict")}
     payload = {"commands": commands}
     if section:
+        from .red_runs import WAIVER_HELP, current_red
         from .verification import receipt_path
 
         # A deferred review has no section reviewer to name; the whole-change review at Finish covers it.
@@ -155,15 +170,18 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
         )
         fill = ("changed files and the models that wrote the section" if deferred else
                 "pass/fixed review, changed files, and the models that wrote and reviewed the section")
-        payload["record_inputs"] = (f"Capture the authorized targeted checks with verify_section, then replace record "
+        payload["record_inputs"] = (f"Capture the authorized targeted checks with verify_section: failing before the "
+                                    f"change (a red run), then the same argv passing after it. Then replace record "
                                     f"placeholders with actual {fill}: the ID the host reports, else the model passed, "
                                     "else host default. The receipt must still match current inputs.")
-        commands["verify_section"] = command("implement-verify", "--planning-dir", str(planning_dir),
-                                             "--target-dir", target, "--section", section, "--", "<command>", "<argument>")
+        # After a red run, the green reruns it on the changed tree.
+        commands["verify_section"] = verify_command(planning_dir, target, section,
+                                                    *(current_red(planning_dir, section) or ["--", "<command>", "<argument>"]))
         payload["record_options"] = {"--test-file": "Repeat for actual changed test files.",
                                      "--commit": "Existing commit only; follow the user's Git authorization.",
                                      "--notes": "One string holding every justified review deferral; the whole-change review at Finish reports them.",
-                                     "manual_evidence": "Replace --verification-receipt with --verification-source attestation|inspection --verification-outcome passed --verification TEXT. This labels manual evidence, not captured execution."}
+                                     "manual_evidence": "Replace --verification-receipt with --verification-source attestation|inspection --verification-outcome passed --verification TEXT. This labels manual evidence, not captured execution.",
+                                     "--red-waiver": f"Only when no captured check can fail first: {WAIVER_HELP}."}
         from . import compatibility
 
         progress = compatibility.status(planning_dir, Path(target), section)
@@ -174,10 +192,8 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
                                             "--target-dir", target, "--section", section, "--depth", depth, "--profile", profile)
             payload["next_action"] = "activate this section before changing source, then capture caller checks against the original code"
         elif stage in {"baseline", "candidate"}:
-            commands[f"verify_{stage}"] = command(
-                "implement-verify", "--planning-dir", str(planning_dir), "--target-dir", target,
-                "--section", section, "--stage", stage, "--", *progress.get("command", ["<command>", "<argument>"]),
-            )
+            commands[f"verify_{stage}"] = verify_command(planning_dir, target, section, "--stage", stage, "--",
+                                                          *progress.get("command", ["<command>", "<argument>"]))
             payload["next_action"] = ("capture caller checks against the unchanged original source before implementation"
                                       if stage == "baseline" else "implement the section, then rerun the unchanged caller checks and verify the requested change")
         elif stage == "blocked":

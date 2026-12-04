@@ -161,7 +161,11 @@ def _retry(action: Callable[[], None], timeout_seconds: float, transient: Callab
 
 @contextmanager
 def exclusive_lock(descriptor: int, timeout_seconds: float, busy: Callable[[], Exception]):
-    """Hold an OS lock on descriptor, retrying with capped backoff; raise busy() once the wait runs out."""
+    """Hold an OS lock on descriptor, open for writing, retrying with capped backoff; raise busy() once the wait runs
+    out. Windows locks the first byte, and other systems flock the whole file.
+
+    Windows refuses a write onto a byte another handle has locked, so an empty lock file gets its first byte only once
+    this lock is held; the byte stays for older helpers, which write it before locking when they find the file empty."""
     try:
         _retry(lambda: _lock_first_byte(descriptor), timeout_seconds, lambda exc: exc.errno in _LOCK_BUSY)
     except OSError as exc:
@@ -169,6 +173,8 @@ def exclusive_lock(descriptor: int, timeout_seconds: float, busy: Callable[[], E
             raise
         raise busy() from exc
     try:
+        if os.fstat(descriptor).st_size == 0:
+            os.write(descriptor, b"\0")
         yield
     finally:
         _lock_first_byte(descriptor, release=True)
@@ -232,14 +238,10 @@ def file_lock(path: Path, timeout_seconds: float = LOCK_WAIT_SECONDS):
     """Lock a stable sibling inode; the OS releases it when its owner exits."""
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_name(f"{path.name}.lock")
-    with lock_path.open("a+b") as handle:
-        if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
-        with exclusive_lock(handle.fileno(), timeout_seconds,
-                            lambda: TimeoutError(f"Timed out waiting for state lock: {lock_path}")):
-            _ignore_plan_locks(lock_path)
-            yield
+    with lock_path.open("a+b") as handle, exclusive_lock(
+            handle.fileno(), timeout_seconds, lambda: TimeoutError(f"Timed out waiting for state lock: {lock_path}")):
+        _ignore_plan_locks(lock_path)
+        yield
 
 
 def update_json_locked(path: Path, default_factory, mutator,
