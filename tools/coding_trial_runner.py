@@ -76,19 +76,49 @@ def require_effort(host: str, effort: str) -> str:
     return effort
 
 
+def within(path: str, folder: str) -> bool:
+    """Whether an absolute path is a folder or lies inside it, as given or with links resolved."""
+    if not os.path.isabs(path):
+        return False
+    for form in {os.path.normpath(path), os.path.realpath(path)}:
+        for root in {os.path.normpath(folder), os.path.realpath(folder)}:
+            try:
+                if os.path.commonpath([form, root]) == root:
+                    return True
+            except ValueError:  # Another drive on Windows.
+                continue
+    return False
+
+
 def writer_environment(host: str, environ) -> tuple[dict, list[str]]:
     """The writer's environment and the inherited names it drops.
 
     Claude auto-memory is on by default and keyed by the workspace path, so a second session in the same
     workspace would read what the first one saved; it stays off for every Claude writer. A Claude writer also gets
     no OpenAI or Codex settings and a Codex home on the null device, so a Codex CLI on PATH finds no sign-in and the
-    writer cannot start model runs outside the trial's budget.
+    writer cannot start model runs outside the trial's budget. The launching shell's PWD and OLDPWD stay out too: they
+    name the folder the trial started from, not the workspace the writer runs in. So does every path into that folder,
+    such as VIRTUAL_ENV, or an entry of a list like PATH, unless the folder holds the home folder, where the CLI's own
+    paths live; passed-through Claude settings keep theirs.
     """
     if host != "claude":
         return dict(environ), []
-    removed = sorted(name for name in environ if name.startswith(("OPENAI_", "CODEX_")) or (
-        name.startswith(("CLAUDE", "ANTHROPIC_")) and not CLAUDE_PASSTHROUGH.fullmatch(name)))
+    removed = [name for name in environ if name in ("PWD", "OLDPWD") or name.startswith(("OPENAI_", "CODEX_"))
+               or (name.startswith(("CLAUDE", "ANTHROPIC_")) and not CLAUDE_PASSTHROUGH.fullmatch(name))]
     environment = {name: value for name, value in environ.items() if name not in removed}
+    launched = environ.get("PWD", "")
+    if os.path.isabs(launched) and not within(environ.get("HOME") or os.path.expanduser("~"), launched):
+        for name, value in list(environment.items()):
+            entries = value.split(os.pathsep)
+            kept = [entry for entry in entries if not within(entry, launched)]
+            if CLAUDE_PASSTHROUGH.fullmatch(name) or len(kept) == len(entries):
+                continue
+            if kept:
+                environment[name] = os.pathsep.join(kept)
+            else:
+                del environment[name]
+                removed.append(name)
+    removed.sort()
     environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     environment["CODEX_HOME"] = os.devnull
     return environment, removed

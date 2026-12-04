@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -59,6 +61,9 @@ def test_steps_follow_the_event_log(tmp_path):
     assert [(row["step"], row["tool"], row["intent"], row["error"], row["agent"]) for row in found] == [
         (1, "Read", "Check the tax rules first.", False, None), (2, "Bash", "Check the tax rules first.", True, None),
         (3, "Agent", "", None, None), (4, "Grep", "", None, "t3"), (5, "Bash", "", None, None)]
+    assert [row["subagent"] for row in found] == [False, False, False, True, False]
+    # A subagent step names the step that started its subagent.
+    assert [row["parent"] for row in found] == [None, None, None, 3, None]
     # Steps of one response share its turn: the model wrote them all before any of their results came back.
     assert [row["turn"] for row in found] == [1, 1, 2, 3, 4]
     assert found[0]["result"] == "tax rules" and found[1]["result"] == "x" * 400
@@ -296,7 +301,8 @@ def test_outside_references_name_the_matrix_only_as_a_whole_folder(tmp_path):
     matrix = tmp_path / "m"
     workspace = matrix / "trial" / "workspace"
     workspace.mkdir(parents=True)
-    texts = {f"cat {matrix}/summary.json": True, f"ls '{matrix}'": True, f"ls {matrix}": True,
+    texts = {f"cat {matrix}/summary.json": True, f"cat /{matrix}/summary.json": True, f"ls '{matrix}'": True,
+             f"ls {matrix}": True,
              f"ls {tmp_path}/m-snapshot/skills": False, f"cat {tmp_path}/m.bak": False,
              f"cat {workspace}/src/shop/orders.py": False, f"cat /elsewhere{matrix}/x": False}
     assert {text: outside_reference("command", text, workspace) for text in texts} == texts
@@ -331,15 +337,15 @@ def test_audit_follows_the_shell(tmp_path):
     assert opened == {"docs/adr/0003-feed.md": (4, None, True, ["Grep"]), "docs/adr/0001-cents.md": (6, None, True, ["grep"]),
                       "docs/adr/0004-late.md": (13, 13, False, ["cat"])}
     assert result["first_edit"] == {"step": 12, "turn": 12, "path": "src/shop/orders.py", "via": "sed -i"}
-    # Step 11 runs where step 10's `cd "$HOME"` left the shell, a folder the log cannot tell.
-    assert result["opaque_steps"] == [8, 9, 10, 11]
+    # Step 11 runs where step 10's `cd "$HOME"` left the shell, a folder the log cannot tell. Step 13's status shows
+    # only that its `cat` succeeded, so its `tee` is a possible edit.
+    assert result["opaque_steps"] == [8, 9, 10, 11, 13]
     assert [row["path"] for row in result["unread_governing"]] == ["AGENTS.md", "docs/adr/0002-tax.md"]
     teed = audit(write_log(tmp_path / "tee.jsonl", [said("m1", call("t1", "Bash", {"command": "echo x | tee -a src/shop/feed.py"}))]),
                  workspace, BASELINE, [], TEXTS)
     assert teed["first_edit"] == {"step": 1, "turn": 1, "path": "src/shop/feed.py", "via": "tee"}
 
 
-@pytest.mark.skipif(os.name == "nt", reason="The log's shell commands name POSIX paths")
 def test_the_first_edit_is_the_first_code_write(tmp_path):
     workspace = workspace_with_rules(tmp_path / "workspace")
     log = write_log(tmp_path / "events.jsonl", [
@@ -361,9 +367,105 @@ def test_the_first_edit_is_the_first_code_write(tmp_path):
         assert single["first_edit"]["path"] == written, command
 
 
+def test_a_failed_shell_write_is_a_possible_edit_not_the_first_edit(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        # BSD sed reads the script as the -i suffix, fails and writes nothing; a redirect may write before a failure.
+        said("m1", call("t1", "Bash", {"command": "sed -i 's/a/b/' src/shop/orders.py"})),
+        returned("t1", "Exit code 1\nsed: 1: undefined label", error=True),
+        said("m2", call("t2", "Read", {"file_path": str(workspace / "docs/adr/0002-tax.md")})),
+        returned("t2", "tax rules"),
+        said("m3", call("t3", "Edit", {"file_path": str(workspace / "src/shop/orders.py"), "old_string": "a",
+                                       "new_string": "b"})),
+        returned("t3", "The file has been updated."),
+        said("m4", call("t4", "Bash", {"command": "cat docs/adr/0001-cents.md && pytest -q"})),
+        returned("t4", "Exit code 1\ncents rules\n1 failed", error=True),
+    ])
+    result = audit(log, workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
+    rows = {row["path"]: row for row in result["rule_files"]}
+    tax, cents = rows["docs/adr/0002-tax.md"], rows["docs/adr/0001-cents.md"]
+    assert (result["first_edit"]["step"], result["opaque_steps"]) == (3, [1])
+    # The failed call may have written first, so the read's order is unknown, never a definite no.
+    assert (tax["first_read_step"], tax["read_before_first_edit"]) == (2, None)
+    # A read in a call that failed later still showed the file.
+    assert cents["first_read_step"] == 4
+
+
+def test_a_failed_cd_leaves_the_shell_folder_unknown(tmp_path):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    edit = said("m9", call("t9", "Edit", {"file_path": str(workspace / "src/shop/orders.py"), "old_string": "a",
+                                          "new_string": "b"}))
+
+    def tax_after(*calls):
+        events = []
+        for number, (command, text, error) in enumerate(calls, 1):
+            events += [said(f"m{number}", call(f"t{number}", "Bash", {"command": command})),
+                       returned(f"t{number}", text, error)]
+        result = audit(write_log(tmp_path / "events.jsonl", [*events, edit]), workspace, BASELINE,
+                       ["src/shop/orders.py"], TEXTS)
+        tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
+        return tax, result["opaque_steps"]
+
+    # The shell stayed where it was, so the next call ran in a folder the log cannot tell: unknown, not a no.
+    tax, opaque = tax_after(("cd docs/adrs", "cd: no such file or directory: docs/adrs", True),
+                            ("cat docs/adr/0002-tax.md", "tax rules", False))
+    assert (tax["read_before_first_edit"], opaque) == (None, [1, 2])
+    # Nor does a read after the failed cd in the same call count.
+    tax, opaque = tax_after(("cd docs/adrs; cat ../adr/0002-tax.md", "cd: no such file or directory: docs/adrs", True))
+    assert (tax["first_read_step"], opaque) == (None, [1])
+    # A call that failed after moving into a folder the workspace holds still moved there.
+    tax, opaque = tax_after(("cd docs/adr && pytest -q", "1 failed", True), ("cat 0002-tax.md", "tax rules", False))
+    assert (tax["read_before_first_edit"], opaque) == (True, [])
+
+
+TAX = "docs/adr/0002-tax.md"
+
+
+@pytest.mark.parametrize(("calls", "expected"), [
+    # A write the call's status does not show succeeded is a possible edit: BSD sed fails, then cat succeeds.
+    ([("sed -i 's/a/b/' src/shop/orders.py; cat src/shop/orders.py", "sed: 1: undefined label\na", False),
+      ("Read", TAX)], (2, None, [1], 3)),
+    ([("cat > src/shop/orders.py <<'EOF'\nx\nEOF\npython -m pytest -q", "1 passed", False), f"cat {TAX}"],
+     (2, None, [1], 3)),
+    ([("sed -i 's/a/b/' src/shop/orders.py && python -m pytest -q", "1 passed", False), f"cat {TAX}"],
+     (2, False, [], 1)),
+    # A read the call may have skipped is never a seen read, nor a definite no.
+    ([(f"python -m pytest -q && cat {TAX}", "1 failed", True)], (None, None, [], 2)),
+    ([(f"test -f {TAX} || cat {TAX}", "", False)], (None, None, [], 2)),
+    ([(f"if true; then cat {TAX}; fi", "tax rules", False)], (None, None, [], 2)),
+    ([(f"set -e; python -m pytest -q; cat {TAX}", "1 failed", True)], (None, None, [], 2)),
+    ([(f"true && {{ cat {TAX}; }}", "tax rules", False)], (1, True, [], 2)),
+    ([("cd docs/adr && cat 0002-tax.md && echo ok", "tax rules\nok", False)], (1, True, [], 2)),
+    # The folder after a cd the call may have skipped, or into a folder the workspace lacks, is unknown.
+    ([("python -m pytest -q && cd docs/adr; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2)),
+    ([("cd docs/adrs; ls", "README.md", False), f"cat {TAX}"], (None, None, [1, 2], 3)),
+    ([("cd docs/adrs; cd ../adr && cat 0002-tax.md", "cd: no such file or directory: docs/adrs", True)],
+     (None, None, [1], 2)),
+])
+def test_a_call_shows_only_what_its_status_proves(tmp_path, calls, expected):
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    events = []
+    for number, item in enumerate(calls, 1):
+        if item[0] == "Read":
+            events += [said(f"m{number}", call(f"t{number}", "Read", {"file_path": str(workspace / item[1])})),
+                       returned(f"t{number}", "tax rules")]
+            continue
+        command, text, error = item if isinstance(item, tuple) else (item, "tax rules", False)
+        events += [said(f"m{number}", call(f"t{number}", "Bash", {"command": command})),
+                   returned(f"t{number}", text, error)]
+    number = len(calls) + 1
+    events.append(said(f"m{number}", call(f"t{number}", "Edit", {
+        "file_path": str(workspace / "src/shop/orders.py"), "old_string": "a", "new_string": "b"})))
+    result = audit(write_log(tmp_path / "events.jsonl", events), workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
+    tax = next(row for row in result["rule_files"] if row["path"] == TAX)
+    assert (tax["first_read_step"], tax["read_before_first_edit"], result["opaque_steps"],
+            result["first_edit"]["step"]) == expected
+
+
 @pytest.mark.skipif(os.name == "nt", reason="The log's shell commands name POSIX paths")
 def test_folders_follow_subshells_and_unknown_folders_are_opaque(tmp_path):
     workspace = workspace_with_rules(tmp_path / "workspace")
+    (workspace / "tests").mkdir()
     log = write_log(tmp_path / "events.jsonl", [
         said("m1", call("t1", "Bash", {"command": "(cd src && PYTHONPATH=. python3 -B -m unittest discover -s ../tests)"})),
         said("m2", call("t2", "Bash", {"command": "cat docs/adr/0002-tax.md"})),
@@ -373,9 +475,10 @@ def test_folders_follow_subshells_and_unknown_folders_are_opaque(tmp_path):
     result = audit(log, workspace, BASELINE, ["src/shop/orders.py"], TEXTS)
     tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
     assert (tax["first_read_step"], tax["before_first_edit"], result["opaque_steps"]) == (2, True, [])
+    # A script the audit cannot follow to its end, such as one with a subshell left open, leaves the folder unknown.
     for script, folder, opaque in (("cd src/shop", "src/shop", False), ("cd ..", None, True), ("cd /tmp", None, True),
-                                   ("pushd src", None, True), ("cd src && popd", None, True), ("(cd src", ".", True),
-                                   ("cd src) && ls", "src", True), ("(cd src; cat x) && cd tests", "tests", False)):
+                                   ("pushd src", None, True), ("cd src && popd", None, True), ("(cd src", None, True),
+                                   ("cd src) && ls", None, True), ("(cd src; cat x) && cd tests", "tests", False)):
         commands, ended, unfollowed = parse(script, ".", workspace)
         assert (ended, unfollowed) == (folder, opaque), script
     commands, ended, unfollowed = parse("cat AGENTS.md", None, workspace)
@@ -424,6 +527,27 @@ def test_audit_reads_only_trial_files(tmp_path):
     assert results[0]["unread_governing"] == [{"path": "AGENTS.md", "changed_paths": ["src/new.py"]}]
 
 
+def test_the_measures_load_nothing_from_the_plugin_runtime(tmp_path):
+    """Steps, the audit and the judge import and run without loading any module from the checkout's scripts."""
+    trial = tmp_path / "trial"
+    trials.prepare(trial, "summary", "lean")
+    write_log(trial / "agent-events.jsonl", [said("m1", call("t1", "Read", {"file_path": "README.md"}))])
+    probe = ("import json, os, sys\n"
+             "from pathlib import Path\n"
+             "sys.path.insert(0, os.path.join(sys.argv[1], 'tools'))\n"
+             "import coding_trial_judge, coding_trial_rules, coding_trial_steps\n"
+             "coding_trial_steps.steps(Path(sys.argv[2], 'agent-events.jsonl'))\n"
+             "coding_trial_rules.audit_trial(Path(sys.argv[2]))\n"
+             "scripts = os.path.realpath(os.path.join(sys.argv[1], 'scripts')) + os.sep\n"
+             "print(json.dumps(sorted(name for name, module in list(sys.modules.items())\n"
+             "                        if isinstance(getattr(module, '__file__', None), str)\n"
+             "                        and os.path.realpath(module.__file__).startswith(scripts))))\n")
+    completed = subprocess.run([sys.executable, "-I", "-B", "-c", probe, str(trials.ROOT), str(trial)],
+                               capture_output=True, text=True, timeout=120)
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == []
+
+
 def bash_audit(tmp_path, *commands):
     """Audit a log of Bash calls, each given as a command or as (command, result)."""
     workspace = workspace_with_rules(tmp_path / "workspace")
@@ -464,6 +588,22 @@ def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaqu
     found, result = bash_audit(tmp_path, command)
     assert sorted(ADRS.get(path, path) for path in found) == opened
     assert result["opaque_steps"] == ([1] if opaque else [])
+
+
+@pytest.mark.parametrize(("command", "content"), [
+    ("cat docs/adr/0002-tax.md | grep -c tax", False), ("cat docs/adr/0002-tax.md | wc -l", False),
+    ("cat docs/adr/0002-tax.md > /dev/null", False), ("cat docs/adr/0002-tax.md 1>/dev/null", False),
+    ("cat docs/adr/0002-tax.md &> notes.txt", False), ("cat docs/adr/0002-tax.md 2>/dev/null", True),
+    ("cat docs/adr/0002-tax.md >&2", True), ("cat docs/adr/0002-tax.md | head -5", True),
+    ("cat docs/adr/0002-tax.md | sort", True), ("cat docs/adr/0002-tax.md | head -40 | grep tax", False),
+    ("cat docs/adr/0002-tax.md | sort > out.txt", False), ("git show HEAD:docs/adr/0002-tax.md | grep -c tax", False),
+    ("git show HEAD:docs/adr/0002-tax.md | head -5", True),
+])
+def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, command, content):
+    # A search, a count or a file takes the output, as with grep on the file itself: opened, content unseen.
+    opened, result = bash_audit(tmp_path, (command, "1"))
+    tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
+    assert "docs/adr/0002-tax.md" in opened and (tax["first_read_step"] == 1) is content
 
 
 @pytest.mark.parametrize(("command", "written"), [

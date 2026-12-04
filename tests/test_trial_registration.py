@@ -163,6 +163,32 @@ def test_claude_writers_get_no_codex_sign_in_or_openai_credentials():
     assert writer_environment("codex", inherited) == (inherited, [])
 
 
+def test_claude_writers_do_not_inherit_the_launching_folder():
+    inherited = {"PATH": "/bin", "PWD": "/checkouts/nicodeen", "OLDPWD": "/checkouts"}
+    environment, removed = writer_environment("claude", inherited)
+    # A writer runs in its workspace; the launching shell's folders could name the checkout, and so the arm.
+    assert removed == ["OLDPWD", "PWD"] and not {"PWD", "OLDPWD"} & environment.keys()
+    assert writer_environment("codex", inherited) == (inherited, [])
+
+
+def test_claude_writers_get_no_paths_into_the_launching_folder(tmp_path):
+    folder, home = tmp_path / "checkout", tmp_path / "home"
+    inherited = {"PWD": str(folder), "HOME": str(home), "VIRTUAL_ENV": str(folder / ".venv"), "VSCODE_CWD": str(folder),
+                 "INIT_CWD": str(folder), "TOOLS": os.pathsep.join([str(folder / "bin"), str(home / "bin")]),
+                 "PATH": os.pathsep.join([str(folder / ".venv/bin"), str(home / ".local/bin"), str(tmp_path / "bin")]),
+                 "CLAUDE_CONFIG_DIR": str(folder / ".claude"), "NOTE": "checkout"}
+    environment, removed = writer_environment("claude", inherited)
+    # Paths into the folder the matrix was launched from could name the checkout, and so the arm.
+    assert removed == ["INIT_CWD", "PWD", "VIRTUAL_ENV", "VSCODE_CWD"]
+    assert environment["PATH"] == os.pathsep.join([str(home / ".local/bin"), str(tmp_path / "bin")])
+    assert (environment["TOOLS"], environment["NOTE"], environment["HOME"]) == (str(home / "bin"), "checkout", str(home))
+    assert environment["CLAUDE_CONFIG_DIR"] == str(folder / ".claude")
+    # Launched from the home folder or above it, every path under home would go, the CLI's own included: none does.
+    environment, removed = writer_environment("claude", {**inherited, "PWD": str(tmp_path)})
+    assert removed == ["PWD"] and environment["VIRTUAL_ENV"] == str(folder / ".venv")
+    assert writer_environment("codex", inherited) == (inherited, [])
+
+
 def test_prompts_name_the_plugin(tmp_path):
     name = plugin_layout.plugin(trials.ROOT)
     assert name == "nicodeen"

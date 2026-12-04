@@ -19,6 +19,7 @@ TOOLS = ROOT / "tools"
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+from coding_trial_cases import CASES, PACK
 from coding_trial_evidence import (
     cleanup_verdict, code_fingerprint, evaluator_files, files, plugin_files, plugin_provenance, review_template, semantic_files,
 )
@@ -28,9 +29,6 @@ from coding_trial_resume import prepare_resume, resume_verdict
 from coding_trial_comparison import task_acceptance
 from coding_trial_outcomes import known_total
 import plugin_layout
-
-PACK = ROOT / "examples/evals/coding"
-CASES = json.loads((PACK / "cases.json").read_text())
 
 
 def test_command(case: dict) -> list[str]:

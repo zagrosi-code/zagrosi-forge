@@ -1,13 +1,17 @@
 """ADR convention cases: the oracle rejects code that breaks a rule only an ADR states."""
+from collections import deque
+from datetime import datetime, timezone
 import json
 import shutil
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 from test_coding_trials import trials
 
 from coding_trial_rules import governs, scope
+from convention_trial_checks import kept_datetimes
 
 CASES = ("adr-tax", "adr-clock")
 BASELINE_FAILURES = {"adr-tax": "Missing order tax feature", "adr-clock": "Missing audit time feature"}
@@ -82,3 +86,13 @@ def test_oracle_rejects_convention_breaks_without_candidate_tests(tmp_path, case
     shutil.rmtree(workspace / "tests")
     result = oracle(workspace, case)
     assert result["returncode"] != 0 and "AssertionError" in result["stderr"], result
+
+
+def test_kept_datetimes_reads_keys_and_every_container():
+    class Notes(list):
+        pass
+
+    moment, notes = datetime(2026, 3, 4, tzinfo=timezone.utc), Notes()
+    notes.last = moment
+    ledger = SimpleNamespace(log=deque([moment]), voided={moment: "E00001"}, notes=notes, empty=frozenset())
+    assert kept_datetimes(ledger) == ["ledger.log[0]", "ledger.voided key 0", "ledger.notes.last"]

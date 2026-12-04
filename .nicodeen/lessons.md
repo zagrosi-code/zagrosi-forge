@@ -52,3 +52,23 @@ pytest 8 puts a string parameter whole into the test ID, and PYTEST_CURRENT_TEST
 applies_when: a full-suite capture fails only in tests/test_team_*.py while another session runs its own suite on the same machine
 retire_when: the team tests pass under xdist on a machine already busy with another suite
 Nineteen failed at a load near 180 on 18 cores, then passed rerun alone at that load and in the next captures; check `uptime` and capture again before suspecting the change.
+
+## Merge main into a branch a pilot ran from
+applies_when: a pre-registration, pilot or report names a commit on a branch that main has moved past
+retire_when: pre-registrations name a tag or a tree instead of a commit
+Rebasing rewrote the commit that added the wrong-turn protocol, so the protocol's claim that the pilot ran the harness at that commit no longer held on the branch. Merge main instead, so the named commit stays in history.
+
+## A judge prompt change takes a new prompt version
+applies_when: changing what tools/coding_trial_judge.py sends the judge
+retire_when: judgments record a hash of the prompt template instead of a version label
+Each judgment records `PROMPT_VERSION`, `judge` refuses to mix versions in one matrix, and the protocol and sealed tests pin the registered one, so a prompt change needs a new version, a note on what changed and resealed pins.
+
+## Build matrix test fixtures as valid runs
+applies_when: writing tests that judge, audit or report trial matrices
+retire_when: matrix test fixtures come from one shared helper that writes valid runs
+The pre-registered validity rule excludes a run without the runner's records (`runner` in trial.json, a telemetry registration, a result), so a test that skips them sees the run excluded instead of judged. Six sealed tests did and were resealed.
+
+## Audit a saved matrix again at its original path
+applies_when: auditing a saved trial matrix again after the audit changes
+retire_when: trial logs record paths relative to the workspace
+Logs record absolute paths, so a copy at another path no longer matches its workspace and every read lands outside it. Move the copy back to the original path, or audit in place.

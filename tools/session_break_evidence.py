@@ -82,8 +82,10 @@ def actions(event: dict) -> list[tuple[str, str]]:
 
 
 def spellings(path: Path) -> list[str]:
-    """A path as given and resolved; hosts may log either, for example /tmp or /private/tmp on macOS."""
-    return list(dict.fromkeys((os.path.normpath(path), os.path.normpath(path.resolve()))))
+    """A path as given and resolved, each also with forward slashes; hosts may log either, for example /tmp or
+    /private/tmp on macOS, and tools on Windows often write C:/ paths."""
+    forms = (os.path.normpath(path), os.path.normpath(path.resolve()))
+    return list(dict.fromkeys((*forms, *(form.replace(os.sep, "/") for form in forms))))
 
 
 def workspace_path(path: str, workspace: Path) -> str | None:
@@ -99,14 +101,20 @@ def workspace_path(path: str, workspace: Path) -> str | None:
     return None
 
 
+def code_path(relative: str) -> bool:
+    """Whether a workspace-relative path is code a trial changes: under src/ or tests/."""
+    return relative.split("/", 1)[0] in ("src", "tests")
+
+
 def code_edit(path: str, workspace: Path) -> bool:
     relative = workspace_path(path, workspace)
-    return relative is not None and relative.split("/", 1)[0] in ("src", "tests")
+    return relative is not None and code_path(relative)
 
 
 def names(text: str, root: str) -> bool:
-    """Whether text names a folder as a whole path, not as part of a longer name."""
-    return re.search(r"(?<![%s/\\])%s(?![%s])" % (NAME, re.escape(root), NAME), text) is not None
+    """Whether text names a folder as a whole path, not as part of a longer name; extra leading slashes, as in
+    //tmp/m, name the same folder."""
+    return re.search(r"(?<![%s/\\])/*%s(?![%s])" % (NAME, re.escape(root), NAME), text) is not None
 
 
 def outside_reference(kind: str, text: str, workspace: Path) -> bool:

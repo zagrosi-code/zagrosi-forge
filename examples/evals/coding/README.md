@@ -441,8 +441,10 @@ its installed copy. Claude sessions start without the launching Claude Code
 session's environment and with auto-memory off. Credentials,
 `CLAUDE_CONFIG_DIR`, client certificates and provider routing pass through;
 OpenAI and Codex settings do not, and the Codex home is the null device, so a
-Codex CLI on `PATH` finds no sign-in. Each `session.json` lists the removed
-names. Authentication stays with each CLI;
+Codex CLI on `PATH` finds no sign-in. Nor do the launching shell's `PWD` and
+`OLDPWD`, which name the folder a trial started from, not its workspace, or any
+path into that folder, such as `VIRTUAL_ENV` or an entry of `PATH`, unless the
+folder holds the home folder. Each `session.json` lists the removed names. Authentication stays with each CLI;
 the harness never copies credential stores.
 
 `--resume-host codex` permits Codex-only acceptance while preserving direct rows'
@@ -475,9 +477,13 @@ exactly-once delivery across crashes or concurrent workers.
 ### Wrong turns and rule reads
 
 `adr-tax` and `adr-clock` keep their binding convention only in an ADR under
-`docs/adr/`, which `cases.json` names as the case's `governing_rule`. Nearby
-code does not show it, and each oracle rejects code that breaks it. Two measures
-read a finished Claude trial:
+`docs/adr/`, which `cases.json` names as the case's `governing_rule`. No
+comment, docstring or test states it: nearby code offers helpers, such as
+`ledger.clock.stamp`, beside code another ADR governs, such as the partner
+feed's half-up rounding or the report header's local time. Each oracle rejects
+code that breaks the convention; `adr-clock`'s also rejects a ledger that keeps
+a `datetime` in an attribute or in a container it holds, as an item or a key,
+though not inside a function. Two measures read a finished Claude trial:
 
 - `trial_matrix.py audit DIR` writes each trial's `rule-reads.json` without a
   model call. It lists every rule file (`AGENTS.md` or `CLAUDE.md` in any
@@ -491,33 +497,51 @@ read a finished Claude trial:
   is logged before the response holding that edit began, since a response is
   written before the results of its own calls come back and agents that run at
   the same time interleave in the log. A search that only lists or matches a
-  file opens it without reading it. The first edit is the first write under `src/` or `tests/`, made
-  with an editing tool, a redirect, `tee`, `sed -i`, `rm`, `touch`, `cp` or
-  `mv`. Shell words are read after quoting, brace expansion and `*`, `?` and
-  `[...]` globs. Front matter `paths:` or `globs:` sets a rule
-  file's scope; otherwise `AGENTS.md` and `CLAUDE.md` cover their folder and
-  other rule files the repository. The shell's folder carries over between
-  Bash calls, except where the CLI notes that it reset the folder or ran the
-  command in the background. The log does not say whether a subagent shares the
-  main shell, so a folder counts only where both readings agree. After a `cd`
-  the log cannot resolve, or one out of the workspace, the folder is unknown
-  until a `cd` to a known workspace folder. Steps the audit cannot
+  file opens it without reading it, and so does a shell read whose output goes
+  to a file, a search or a count, as in `cat FILE | grep WORD`. The first edit
+  is the first write under `src/` or `tests/` the log shows happened: an editing
+  tool call that did not fail, or a redirect, `tee`, `sed -i`, `rm`, `touch`,
+  `cp` or `mv` that the Bash call's status shows succeeded. A call that returned
+  zero shows only that its last pipeline succeeded, unless `||` joined it, and
+  each before it that `&&` joined; a write anywhere else may have failed, so it
+  makes the step opaque. A command after `&&` or `||` behind one whose status
+  the audit cannot tell, in an `if` or a loop, in the background, after `exit`,
+  or after `set -e` in a failed call may not have run, so a read there never
+  counts and leaves an answer it could change unknown. Shell words are read
+  after quoting, brace expansion and `*`, `?` and `[...]` globs. Front matter
+  `paths:` or `globs:` sets a rule file's scope; otherwise `AGENTS.md` and
+  `CLAUDE.md` cover their folder and other rule files the repository. The
+  shell's folder carries over between Bash calls, except where the CLI notes
+  that it reset the folder or ran the command in the background. The log does
+  not say whether a subagent shares the main shell, so a folder counts only
+  where both readings agree. After a `cd` the log cannot resolve, one out of the
+  workspace, one into a folder the workspace does not hold, one the call may
+  have skipped, or a script the audit cannot follow to its end, the folder is
+  unknown until a `cd` to a known workspace folder. Steps the audit cannot
   follow are listed as `opaque_steps`, since each may hide a read or an edit,
   which leaves an answer they could change unknown: loops, `xargs`, `eval`,
   `patch`, `find -exec`, Git commands that may rewrite files, command
   substitution the shell runs (not quoted text or a quoted heredoc's body), a
   heredoc the command never ends, interpreter scripts given inline or on standard
   input, `pushd`, `popd`, files named through a variable, brace expansions too
-  large to follow, commands in an unknown folder and lines that do not
-  parse. Wrappers such as `env`, `timeout` and `uv run` are looked through.
+  large to follow, commands in an unknown folder, lines that do not parse and
+  syntax the audit does not follow, such as `case` or a function. Wrappers such
+  as `env`, `timeout` and `uv run` are looked through.
   Steps that name `..` or the matrix folder beyond the workspace, or edit
   outside it with an editing tool, are listed as `outside_references`.
 - `trial_matrix.py judge DIR --model M --effort E --max-calls K` has a Claude
   model label every step on track or a wrong turn (`off_goal`, `redo`, `undo`,
   `convention`) and writes `wrong-turns.json` with the exact prompt, model,
   CLI version, usage, any API or cloud credential settings and a quote of each
-  wrong turn. The judge runs without tools from an empty folder, labels at most
-  `--batch-steps` (200) steps per call and records each call before it starts.
+  wrong turn. Prompt version `wrong-turns/v2` marks each subagent step with the
+  step that started its subagent; the pilot ran `wrong-turns/v1`, which marked
+  such steps only as subagent steps. A matrix takes one judge: `judge` refuses a
+  model, effort, prompt version, `--batch-steps` value or Claude Code version
+  other than its saved judgments' before `--retry` keeps anything. Each judgment keeps its `prompt_version`; compare
+  wrong-turn counts only between matrices judged with the same one, never as
+  one series across versions. The judge runs without tools from an empty folder,
+  labels at most `--batch-steps` (200) steps per call and records each call
+  before it starts.
   It judges trials in schedule order and stops at the first that would take it
   past K calls, or past `--max-attempts N` writer runs and judge calls in the
   whole matrix, and at the first failed call. `--subscription-only` and
@@ -554,13 +578,21 @@ steps, or it ended with an error, or without a result before its time ran out.
 `report` lists its `exclusions`, shows a started trial without a recorded
 attempt as `unfinished`, and leaves invalid runs' counts out of every total and
 decision. `report` adds wrong turns per run, group and arm, by kind and with
-quotes, steps, judge calls, failed calls, the judge's error and the CLI's cost
-estimates per run, timeouts per arm, the rule files each group opened and read
-before its first edit, whether each run read its case's governing rule first,
-each run's `outside_references`, a
+quotes, steps, judge calls, failed calls, the judge and its error and the CLI's
+cost estimates per run, every judge found under `judges`, timeouts per arm, the
+runs per rule file that opened and read it before their first edit or whose
+order the audit cannot tell, and that changed code it governs without opening
+it, whether each run read its case's governing rule first, each run's
+`outside_references`, a
 `budget` of attempts spent (every trial that started, kept failures included,
-and every judge call), and the pre-registered `decision`. The
-[wrong-turn protocol](wrong-turn-protocol.md) pre-registers a pilot.
+and every judge call), and the pre-registered `decision`. A run without a seen
+edit counts every rule file it opened or read only when no step was opaque and
+no code changed; otherwise the order of each rule file is unknown. The
+[wrong-turn protocol](wrong-turn-protocol.md) pre-registers a pilot, which ran
+the harness at
+[`878606f`](https://github.com/zagrosi-code/nicodeen/commit/878606f19c7c47bfa711ddce044bdf2af933ae2f),
+the pull request commit that added the protocol; the
+[release notes](../../../docs/releases.md) list what changed after it.
 
 ### Native package identity
 

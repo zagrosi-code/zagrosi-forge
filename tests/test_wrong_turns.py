@@ -2,10 +2,12 @@
 import hashlib
 import importlib.util
 import json
+import ntpath
 import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,8 +15,10 @@ from test_coding_trials import trials
 
 import coding_trial_judge
 from coding_trial_decision import decide
-from coding_trial_judge import INTENT_CHARS, PROMPT_VERSION, credentials, judge_trial, parse_verdicts, step_line
+from coding_trial_judge import (BATCH_STEPS, INTENT_CHARS, PROMPT_VERSION, credentials, judge_trial, parse_verdicts,
+                                 step_line)
 from coding_trial_steps import RESULT_CHARS
+import session_break_evidence
 
 spec = importlib.util.spec_from_file_location("trial_matrix", trials.ROOT / "tools/trial_matrix.py")
 matrix = importlib.util.module_from_spec(spec)
@@ -149,10 +153,46 @@ def test_parse_verdicts_rejects_bad_replies():
 
 
 def test_quotes_show_what_an_edit_wrote():
-    step = {"step": 3, "tool": "Edit", "agent": None,
+    step = {"step": 3, "tool": "Edit", "agent": None, "parent": None,
             "input": {"file_path": "/w/src/a.py", "old_string": "x", "new_string": "def f():\n    return 1"}}
     assert step_line(step, lambda text: text) == "3. Edit: /w/src/a.py <- def f():     return 1"
     assert step_line({**step, "agent": "t2"}, lambda text: text).startswith("3. Edit (subagent): /w/src/a.py")
+    # Steps of subagents running at once stay apart: each names the step that started its subagent.
+    assert step_line({**step, "agent": "t2", "parent": 2}, lambda text: text).startswith(
+        "3. Edit (subagent of step 2): /w/src/a.py")
+
+
+def test_judge_calls_exchange_utf8_whatever_the_locale(monkeypatch):
+    seen = {}
+
+    def run(argv, **options):
+        seen.update(options)
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+    monkeypatch.setattr(coding_trial_judge.subprocess, "run", run)
+    coding_trial_judge.judge_call("claude", "claude-opus-5-5", "high", "na\u00efve \u2713", {})
+    # The CLI reads and writes UTF-8; a Windows code page would refuse text like this or garble it.
+    assert (seen["input"], seen["encoding"], seen["errors"]) == ("na\u00efve \u2713", "utf-8", "replace")
+
+
+def test_masking_covers_both_slash_forms_of_a_windows_path(tmp_path, monkeypatch):
+    # Windows tools log a path with backslashes or forward slashes; ntpath stands in for Windows on every host.
+    monkeypatch.setattr(session_break_evidence, "os", SimpleNamespace(path=ntpath, sep=ntpath.sep))
+    trial = tmp_path / "trial"
+    native = ntpath.normpath(trial / "workspace" / "src" / "a.py")
+    mask = coding_trial_judge.masker(trial, [])
+    assert mask(f"{native} {native.replace(ntpath.sep, '/')}") == "[workspace]\\src\\a.py [workspace]/src/a.py"
+
+
+def test_prompt_masks_native_and_forward_slash_paths(tmp_path):
+    trial, root = tmp_path / "matrix" / "adr-tax-lean-1-current", tmp_path / "nicodeen-snapshot"
+    workspace = trial / "workspace"
+    step = {"step": 1, "turn": 1, "tool": "Read", "input": {"file_path": str(workspace / "src" / "a.py")},
+            "intent": f"Read {workspace.as_posix()}/src/a.py as {root.as_posix()}/skills says.",
+            "result": f"{root}{os.sep}skills", "error": False, "agent": None, "parent": None}
+    text = coding_trial_judge.prompt("task", {}, [step], [step], coding_trial_judge.masker(trial, [str(root)]))
+    assert "[workspace]" in text and "[plugin]" in text
+    for hidden in (str(tmp_path), tmp_path.as_posix(), "nicodeen"):
+        assert hidden not in text
 
 
 def test_credentials_cover_every_routing_setting_the_judge_passes():
@@ -169,10 +209,11 @@ def test_judge_records_blind_prompt_and_counts(judge_setup):
     trial = tmp_path / "matrix/summary-lean-1-current"
     result = judge_trial(trial, "claude-opus-5-5", "high", batch_steps=2, executable=str(executable))
     assert json.loads((trial / "wrong-turns.json").read_text()) == result
-    assert (result["prompt_version"], result["model"], result["effort"], result["cli_version"]) == (
-        PROMPT_VERSION, "claude-opus-5-5", "high", "2.1.322 (Claude Code)")
+    assert (result["prompt_version"], result["model"], result["effort"], result["batch_steps"], result["cli_version"]) == (
+        PROMPT_VERSION, "claude-opus-5-5", "high", 2, "2.1.322 (Claude Code)")
     assert result["steps"] == 3 and result["wrong_turns"] == 1 and result["error"] is None
-    assert [call["steps"] for call in result["calls"]] == [[1, 2], [3, 3]]
+    # Each call lists the steps it judged.
+    assert [call["steps"] for call in result["calls"]] == [[1, 2], [3]]
     turn = result["turns"][0]
     assert (turn["step"], turn["kind"], turn["reason"]) == (2, "redo", "Reran the unchanged failing tests.")
     assert turn["quote"].startswith("2. Bash: cd [workspace] && python3 [plugin]_skills.py status")
@@ -303,7 +344,7 @@ def test_an_interrupted_call_stays_recorded(judge_setup, monkeypatch, stopped_at
     pending = saved["calls"][-1]
     assert saved["wrong_turns"] is None and len(saved["calls"]) == stopped_at
     assert (pending["returncode"], pending["error"]) == (None, "in flight")
-    assert saved["error"] == f"incomplete: a call for steps {pending['steps'][0]}-{pending['steps'][1]} was in flight"
+    assert saved["error"] == f"incomplete: a call for steps {pending['steps'][0]}-{pending['steps'][-1]} was in flight"
     assert matrix.budget(tmp_path / "matrix")["judge_calls"] == stopped_at
     assert not (trial / "wrong-turns.json.tmp").exists()
 
@@ -432,10 +473,14 @@ def test_matrix_judge_budget_and_report(judge_setup):
     assert (attempt["steps"], attempt["judge_calls"], attempt["valid"], attempt["kept_failure"]) == (3, 1, True, None)
     assert (attempt["judge_cost_usd"], attempt["wrong_turn_kinds"]) == (0.02, {"redo": 1})
     assert rows["plain"]["attempts"][0]["judge_cost_usd"] is None
-    assert attempt["rule_reads"] == {"before_first_edit": [], "read_before_first_edit": [], "unread_governing": [],
-                                     "opaque_steps": 0, "first_opaque_step": None}
+    assert attempt["rule_reads"] == {"before_first_edit": [], "read_before_first_edit": [], "read_order_unknown": [],
+                                     "unread_governing": [], "opaque_steps": 0, "first_opaque_step": None}
     assert rows["current"]["rule_reads_before_edit"] == {} and rows["current"]["content_reads_before_edit"] == {}
-    assert rows["current"]["unread_governing"] == 0
+    assert rows["current"]["unread_governing"] == {} and rows["current"]["read_order_unknown"] == {}
+    # Every count names the judge that gave it.
+    judge = {"model": "claude-opus-5-5", "effort": "high", "prompt_version": PROMPT_VERSION, "batch_steps": BATCH_STEPS,
+             "cli_version": "2.1.322 (Claude Code)"}
+    assert attempt["judge"] == judge and rows["plain"]["attempts"][0]["judge"] is None and report["judges"] == [judge]
     assert report["arms"]["current"]["wrong_turns"]["total"] == 1 and report["arms"]["plain"]["wrong_turns"]["unknown"] == 1
     assert report["budget"] == {"writer_runs": 2, "judge_calls": 1, "total": 3}
     assert report["decision"]["h1"]["decision"] == "undecided" and report["decision"]["h2"] is None
@@ -519,6 +564,71 @@ def test_judge_retry_keeps_the_failed_record_once(judge_setup, monkeypatch):
     assert judge_matrix(directory, executable, "--max-calls", 1).returncode == 0
     kept = judge_matrix(directory, executable, "--max-calls", 1, "--retry", "summary-lean-1-plain")
     assert kept.returncode == 2 and "already has a valid count" in kept.stderr
+
+
+def judged_matrix(tmp_path, **judged):
+    """A matrix whose one trial holds a failed judgment by the default judge, with `judged` changed."""
+    directory = tmp_path / "matrix"
+    trial = directory / "summary-lean-1-current"
+    trial.mkdir(parents=True)
+    (directory / "matrix.json").write_text(json.dumps({"runner": ["runner"], "trials": [
+        {"id": trial.name, "case": "summary", "depth": "lean", "arm": "current", "block": "summary-lean-1"}]}))
+    saved = {"prompt_version": PROMPT_VERSION, "model": "claude-opus-5-5", "effort": "high", "batch_steps": BATCH_STEPS,
+             "cli_version": "2.1.322 (Claude Code)", **judged, "wrong_turns": None, "error": "judge exited with 1"}
+    (trial / "wrong-turns.json").write_text(json.dumps(saved))
+    return directory, trial, saved
+
+
+@pytest.mark.parametrize("judged", [{"model": "claude-sonnet-5-5"}, {"effort": "max"},
+                                    {"prompt_version": "wrong-turns/v0"}, {"batch_steps": 7}])
+def test_judge_refuses_another_judge_before_changing_anything(tmp_path, judged):
+    directory, trial, saved = judged_matrix(tmp_path, **judged)
+    refused = judge_matrix(directory, "claude-missing", "--max-calls", 1, "--retry", trial.name)
+    assert refused.returncode == 2 and f"judged with model {saved['model']}, effort {saved['effort']}" in refused.stderr
+    # Nothing moved: the failed judgment stays in place, not kept for a retry under another judge.
+    assert json.loads((trial / "wrong-turns.json").read_text()) == saved
+    assert not (trial / "wrong-turns.failed.json").exists()
+
+
+@posix_only
+def test_judge_refuses_another_cli_version_before_changing_anything(tmp_path):
+    directory, trial, saved = judged_matrix(tmp_path, cli_version="2.1.300 (Claude Code)")
+    executable = fake_judge(tmp_path)
+    refused = judge_matrix(directory, executable, "--max-calls", 1, "--retry", trial.name)
+    assert refused.returncode == 2 and "CLI 2.1.300 (Claude Code)" in refused.stderr
+    assert json.loads((trial / "wrong-turns.json").read_text()) == saved
+    assert not (trial / "wrong-turns.failed.json").exists()
+
+
+def test_rule_reads_count_reads_before_an_edit_only_where_the_order_is_known():
+    tax = "docs/adr/0002-tax-per-line.md"
+
+    def audited(first_edit, opaque, changed, before):
+        return {"steps": 4, "first_edit": first_edit, "opaque_steps": opaque, "unread_governing": [],
+                "changed_paths": changed, "rule_files": [{"path": tax, "opened": True, "before_first_edit": before,
+                                                          "read_before_first_edit": before, "first_read_step": 3}]}
+
+    def lists(reads):
+        return reads["before_first_edit"], reads["read_before_first_edit"], reads["read_order_unknown"]
+    # Code changed in a step the audit cannot follow, so the read may have come after that edit.
+    assert lists(matrix.rule_reads(audited(None, [2], ["src/shop/orders.py"], None))) == ([], [], [tax])
+    # No edit was possible: every rule file opened or read came before one.
+    assert lists(matrix.rule_reads(audited(None, [], ["notes.md"], None))) == ([tax], [tax], [])
+    # An opaque step may have edited code and put it back, so the order stays unknown.
+    assert lists(matrix.rule_reads(audited(None, [2], [], None))) == ([], [], [tax])
+    # A seen edit keeps the audit's own order.
+    assert lists(matrix.rule_reads(audited({"step": 4}, [], ["src/shop/orders.py"], True))) == ([tax], [tax], [])
+
+
+def test_rule_read_summary_counts_runs_per_rule_file():
+    reads = {"before_first_edit": ["a.md"], "read_before_first_edit": [], "read_order_unknown": ["a.md"],
+             "unread_governing": ["b.md"], "opaque_steps": 0, "first_opaque_step": None}
+    rows = [{"valid": True, "rule_reads": reads},
+            {"valid": True, "rule_reads": {**reads, "unread_governing": ["b.md", "c.md"]}},
+            {"valid": False, "rule_reads": reads}, {"valid": True, "rule_reads": None}]
+    assert matrix.rule_read_summary(rows) == {"audited": 2, "rule_reads_before_edit": {"a.md": 2},
+                                              "content_reads_before_edit": {}, "read_order_unknown": {"a.md": 2},
+                                              "unread_governing": {"b.md": 2, "c.md": 1}}
 
 
 def test_report_merges_arms_across_groups(tmp_path):

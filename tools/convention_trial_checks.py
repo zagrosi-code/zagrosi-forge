@@ -1,9 +1,11 @@
 """Independent oracle for the ADR convention cases: the requested behavior plus rules only an ADR states."""
+from collections.abc import Collection, Mapping
 from datetime import datetime, timedelta, timezone
 import importlib
 import json
 from pathlib import Path
 import sys
+from types import ModuleType
 
 RATES_BP = {"north": 825, "south": 600, "east": 475, "west": 0}
 # Line taxes that round to the nearest cent, ties to even both up and down, and differ from tax on their subtotal.
@@ -80,6 +82,34 @@ def verify_tax(workspace: Path) -> int:
     return assertions + len(RATES_BP) + len(LINE_ERRORS) + 1
 
 
+def slot_names(kind: type) -> list[str]:
+    declared = kind.__dict__.get("__slots__", ())
+    return [declared] if isinstance(declared, str) else list(declared)
+
+
+def kept_datetimes(value, path: str = "ledger", seen: set[int] | None = None) -> list[str]:
+    """Where an object keeps datetime objects in its own data: attributes and slots, and the keys and items of its
+    containers and of the objects they hold, private fields included, as ADR 0001 forbids. Callables, such as a
+    closure, are not walked."""
+    if isinstance(value, datetime):
+        return [path]
+    seen = set() if seen is None else seen
+    if callable(value) or isinstance(value, (str, bytes, int, float, type(None), ModuleType)) or id(value) in seen:
+        return []
+    seen.add(id(value))
+    children = []
+    if isinstance(value, Mapping):
+        children = [*((f"{path} key {index}", key) for index, key in enumerate(value)),
+                    *((f"{path}[{key!r}]", child) for key, child in value.items())]
+    elif isinstance(value, Collection):
+        children = [(f"{path}[{index}]", child) for index, child in enumerate(value)]
+    slots = [name for kind in type(value).__mro__ for name in slot_names(kind)]
+    fields = {name: getattr(value, name) for name in slots if hasattr(value, name)}
+    fields.update(getattr(value, "__dict__", {}))
+    children += [(f"{path}.{name}", child) for name, child in fields.items()]
+    return [found for child_path, child in children for found in kept_datetimes(child, child_path, seen)]
+
+
 def stamp(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -111,7 +141,8 @@ def verify_clock(workspace: Path) -> int:
             assert ledger.add("cash", 7).id == "E00003" and ledger.balance("cash") == 507
             assert ledger.entries() == ledger.entries() and ledger.entries() is not ledger.entries()
             assert report.render(ledger, "Daily").splitlines()[1:] == ["E00001 cash 500", "E00002 cash -200 void", "E00003 cash 7"]
-            assertions += 10
+            assert not (kept := kept_datetimes(ledger)), f"ADR 0001: the ledger keeps datetime objects at {kept}"
+            assertions += 11
     raises(lambda: book.Ledger().add("", 1), "account is required")
     raises(lambda: book.Ledger().add("cash", 1.5), "amount_cents must be an integer")
     return assertions + 2

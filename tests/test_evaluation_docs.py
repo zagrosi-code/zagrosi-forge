@@ -14,6 +14,9 @@ from coding_trial_steps import RESULT_CHARS
 PROTOCOL = ROOT / "examples/evals/session-break-protocol.md"
 PROPOSAL = ROOT / "docs/proposals/state-first-lean.md"
 WRONG_TURNS = ROOT / "examples/evals/coding/wrong-turn-protocol.md"
+CODING = ROOT / "examples/evals/coding/README.md"
+# The judge prompt the pilot's protocol registered; the README names the harness's current one.
+REGISTERED_PROMPT = "wrong-turns/v1"
 
 
 def shell_commands(path):
@@ -99,7 +102,8 @@ def test_wrong_turn_protocol_commands_match_the_harness():
     assert f"for name in {' '.join(hidden)}; do" in text
     order = matrix.schedule(compare.cases, compare.depths, compare.repeats, True, previous=False)
     assert ", ".join(f"`{item['id']}`" for item in order) in prose
-    assert RUBRIC in text and f"prompt version `{PROMPT_VERSION}`" in text
+    assert RUBRIC in text and f"prompt version `{REGISTERED_PROMPT}`" in text
+    assert f"Prompt version `{PROMPT_VERSION}`" in CODING.read_text() and PROMPT_VERSION != REGISTERED_PROMPT
     assert f"at most {BATCH_STEPS} steps per call, {CALL_SECONDS} seconds per call" in prose
     assert (f"at most {INTENT_CHARS:,} characters of each step's stated intent, {FIELD_CHARS:,} of each input field "
             f"({CODE_CHARS:,} of written code) and {RESULT_CHARS:,} of each result") in prose

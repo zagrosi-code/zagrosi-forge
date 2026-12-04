@@ -17,15 +17,15 @@ import subprocess
 import tempfile
 import time
 
+from coding_trial_cases import CASES, PACK
 from coding_trial_comparison import task_acceptance
 from coding_trial_rules import rule_texts
 from coding_trial_runner import (credentials, require_effort, subscription_problem, version_problem,
                                  writer_environment)
 from coding_trial_steps import RESULT_CHARS, steps as trial_steps
-from coding_trials import CASES, PACK
 from session_break_evidence import spellings
 
-PROMPT_VERSION = "wrong-turns/v1"
+PROMPT_VERSION = "wrong-turns/v2"
 BATCH_STEPS = 200
 VERDICTS = ("on_track", "wrong_turn")
 KINDS = ("off_goal", "redo", "undo", "convention")
@@ -98,6 +98,13 @@ def shown_input(data: dict, mask) -> str:
     return json.dumps(shown, sort_keys=True, ensure_ascii=False)
 
 
+def owner(step: dict) -> str:
+    """A subagent step's mark: the step that started its subagent, when the log holds it."""
+    if step["agent"] is None:
+        return ""
+    return f" (subagent of step {step['parent']})" if step["parent"] else " (subagent)"
+
+
 def step_line(step: dict, mask) -> str:
     """One masked line per step: how earlier steps appear, and the quote kept for each wrong turn."""
     data = masked(step["input"], mask)
@@ -106,13 +113,13 @@ def step_line(step: dict, mask) -> str:
     code = next((data[key] for key in CODE_FIELDS if isinstance(data.get(key), str)), None)
     if code is not None:
         shown += " <- " + clip(code, SNIPPET_CHARS)
-    line = f"{step['step']}. {mask(step['tool'])}{' (subagent)' if step['agent'] else ''}: {shown}"
+    line = f"{step['step']}. {mask(step['tool'])}{owner(step)}: {shown}"
     return clip(line.replace("\n", " "), LINE_CHARS)
 
 
 def step_block(step: dict, mask) -> str:
     result = "error" if step["error"] else "no result" if step["error"] is None else "ok"
-    return (f"### Step {step['step']}{' (subagent)' if step['agent'] else ''}\n"
+    return (f"### Step {step['step']}{owner(step)}\n"
             f"Intent: {clip(mask(step['intent']), INTENT_CHARS) or '(none stated)'}\n"
             f"Tool: {mask(step['tool'])}\nInput: {shown_input(step['input'], mask)}\n"
             f"Result ({result}): {clip(mask(step['result']), RESULT_CHARS)}\n")
@@ -183,8 +190,9 @@ def judge_call(executable: str, model: str, effort: str, text: str, environment:
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as empty:
         try:
-            completed = subprocess.run(argv, input=text, capture_output=True, text=True, cwd=empty, env=environment,
-                                       timeout=CALL_SECONDS)
+            # The CLI reads and writes UTF-8 whatever the locale, as on Windows.
+            completed = subprocess.run(argv, input=text, capture_output=True, encoding="utf-8", errors="replace",
+                                       cwd=empty, env=environment, timeout=CALL_SECONDS)
             returncode, stdout, stderr = completed.returncode, completed.stdout, completed.stderr
         except subprocess.TimeoutExpired as exc:
             returncode, stdout = None, text_of(exc.stdout)
@@ -203,6 +211,16 @@ def save(path: Path, data: dict) -> None:
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(json.dumps(data, indent=2) + "\n")
     os.replace(temporary, path)
+
+
+def cli_version(executable: str, claude_version: str | None = None) -> str:
+    """The judge CLI's version line; ValueError when it does not run or is not the pinned claude_version."""
+    version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=30)
+    if version.returncode != 0 or not version.stdout.strip():
+        raise ValueError(f"{executable} --version failed: {failure_detail({}, version.stderr, version.stdout)}")
+    if refused := version_problem(version.stdout, claude_version):
+        raise ValueError(f"judging refuses this CLI: {refused}")
+    return version.stdout.strip()
 
 
 def judge_trial(trial: Path, model: str, effort: str, batch_steps: int = BATCH_STEPS, executable: str = "claude",
@@ -229,12 +247,8 @@ def judge_trial(trial: Path, model: str, effort: str, batch_steps: int = BATCH_S
                   [item["id"] for item in matrix.get("trials", [])])
     logged = trial_steps(trial / "agent-events.jsonl", result_chars=None)
     task, rules, path = task_text(record), rule_texts(record), trial / "wrong-turns.json"
-    version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=30)
-    if version.returncode != 0 or not version.stdout.strip():
-        raise ValueError(f"{executable} --version failed: {failure_detail({}, version.stderr, version.stdout)}")
-    if refused := version_problem(version.stdout, claude_version):
-        raise ValueError(f"judging refuses this CLI: {refused}")
-    result = {"prompt_version": PROMPT_VERSION, "model": model, "effort": effort, "cli_version": version.stdout.strip(),
+    result = {"prompt_version": PROMPT_VERSION, "model": model, "effort": effort, "batch_steps": batch_steps,
+              "cli_version": cli_version(executable, claude_version),
               **({"sign_in": signed_in} if signed_in else {}), "calls": [], "steps": len(logged), "wrong_turns": None,
               "turns": [], "error": None if logged else "the trial logged no steps"}
     verdicts = []
@@ -242,7 +256,7 @@ def judge_trial(trial: Path, model: str, effort: str, batch_steps: int = BATCH_S
         batch = logged[start:start + batch_steps]
         text = prompt(task, rules, logged[:start], batch, mask)
         sent = {"prompt": text, "prompt_sha256": hashlib.sha256(text.encode()).hexdigest(),
-                "steps": [batch[0]["step"], batch[-1]["step"]]}
+                "steps": [step["step"] for step in batch]}
         save(path, {**result, "calls": [*result["calls"], {**sent, "returncode": None, "error": "in flight"}],
                     "error": f"incomplete: a call for steps {batch[0]['step']}-{batch[-1]['step']} was in flight"})
         call, reply = judge_call(executable, model, effort, text, environment)

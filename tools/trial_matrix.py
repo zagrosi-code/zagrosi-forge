@@ -25,12 +25,13 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 from coding_trial_comparison import packets, reviews
 from coding_trial_decision import decide
-from coding_trial_judge import BATCH_STEPS, judge_trial, planned_calls
+from coding_trial_judge import BATCH_STEPS, PROMPT_VERSION, cli_version, judge_trial, planned_calls
 from coding_trial_outcomes import accepted_outcomes
 from coding_trial_rules import audit_trial
 from coding_trial_runner import (EFFORT_CHOICES, require_effort, subscription_problem, version_problem,
                                  writer_environment)
 from coding_trial_steps import steps as trial_steps
+from session_break_evidence import code_path
 
 
 def read(path: Path) -> dict:
@@ -122,6 +123,13 @@ def wrong_turn_summary(rows: list[dict]) -> dict:
             "kinds": dict(sorted(kinds.items()))}
 
 
+def judge_identity(judgment: dict) -> dict | None:
+    """The judge a judgment names, by model, effort, prompt version, steps per call and CLI version; None without a
+    judgment."""
+    return {key: judgment.get(key) for key in ("model", "effort", "prompt_version", "batch_steps", "cli_version")
+            } if judgment else None
+
+
 def judge_records(trial: Path) -> tuple[dict, list[dict]]:
     """A trial's current judgment and every judge call it spent, a kept failed judgment's included."""
     current = read(trial / "wrong-turns.json")
@@ -129,29 +137,43 @@ def judge_records(trial: Path) -> tuple[dict, list[dict]]:
 
 
 def rule_reads(audit: dict) -> dict | None:
-    """A run's rule files opened before its first edit, and those whose content it read by then.
+    """A run's rule files opened before its first edit, those whose content it read by then, and those whose content
+    it may or may not have read by then.
 
     A content read is a Read call or a shell read, never a search listing, counted where the audit orders it before
-    the first edit; a run that made no edit counts every content read. A run without an audit or without logged steps
-    has no result.
+    the first edit. A run with no seen edit, no step the audit cannot follow and no changed code made no edit, so every
+    rule file it opened or read counts. Without a seen edit, an opaque step may have edited code, so the order of each
+    rule file is unknown. A run without an audit or without logged steps has no result.
     """
     if not audit.get("steps"):
         return None
-    edited = audit.get("first_edit") is not None
-    return {"before_first_edit": [row["path"] for row in audit["rule_files"] if row["before_first_edit"]],
-            "read_before_first_edit": [row["path"] for row in audit["rule_files"] if row.get("read_before_first_edit")
-                                       or not edited and row["first_read_step"] is not None],
+    rows, changed = audit["rule_files"], audit.get("changed_paths")
+    if (audit.get("first_edit") is None and not audit.get("opaque_steps") and changed is not None
+            and not any(code_path(path) for path in changed)):
+        opened = [row for row in rows if row["opened"]]
+        read = [row for row in rows if row["first_read_step"] is not None]
+        unknown = []
+    else:
+        opened = [row for row in rows if row["before_first_edit"]]
+        read = [row for row in rows if row.get("read_before_first_edit")]
+        unknown = [row for row in rows if row.get("read_before_first_edit") is None]
+    return {"before_first_edit": [row["path"] for row in opened],
+            "read_before_first_edit": [row["path"] for row in read],
+            "read_order_unknown": [row["path"] for row in unknown],
             "unread_governing": [row["path"] for row in audit["unread_governing"]],
             "opaque_steps": len(audit["opaque_steps"]), "first_opaque_step": min(audit["opaque_steps"], default=None)}
 
 
 def rule_read_summary(rows: list[dict]) -> dict:
+    """Valid audited runs, and for each rule file how many of them opened it before the first edit, read its content
+    by then, may or may not have read it by then, and changed code it governs without opening it."""
     audited = [row["rule_reads"] for row in rows if row["rule_reads"] is not None and row["valid"]]
-    return {"audited": len(audited),
-            "rule_reads_before_edit": dict(Counter(path for reads in audited for path in reads["before_first_edit"])),
-            "content_reads_before_edit": dict(Counter(path for reads in audited
-                                                      for path in reads["read_before_first_edit"])),
-            "unread_governing": sum(len(reads["unread_governing"]) for reads in audited)}
+
+    def runs(key: str) -> dict:
+        return dict(Counter(path for reads in audited for path in reads[key]))
+    return {"audited": len(audited), "rule_reads_before_edit": runs("before_first_edit"),
+            "content_reads_before_edit": runs("read_before_first_edit"),
+            "read_order_unknown": runs("read_order_unknown"), "unread_governing": runs("unread_governing")}
 
 
 def budget(directory: Path) -> dict:
@@ -202,7 +224,8 @@ def report(directory: Path) -> dict:
             "valid": not reasons, "exclusions": reasons,
             "kept_failure": {"id": kept.name, "exclusions": exclusions(kept, claude)} if kept.is_dir() else None,
             "steps": steps, "judge_calls": len(calls), "failed_judge_calls": sum(bool(call.get("error")) for call in calls),
-            "judge_cost_usd": sum(costs) if costs else None, "judge_error": judged.get("error"),
+            "judge": judge_identity(judged), "judge_cost_usd": sum(costs) if costs else None,
+            "judge_error": judged.get("error"),
             "wrong_turns": judged.get("wrong_turns"),
             "wrong_turn_kinds": dict(Counter(turn["kind"] for turn in judged.get("turns", []))),
             "wrong_turn_quotes": [f"{turn['kind']}: {turn['quote']}" for turn in judged.get("turns", [])],
@@ -222,16 +245,19 @@ def report(directory: Path) -> dict:
                           "accepted_common_quality": accepted_outcomes(attempts, status_key="common_quality"),
                           "wrong_turns": wrong_turn_summary(attempts), **rule_read_summary(attempts),
                           "attempts": attempts})
-    arms = defaultdict(list)
+    arms, judges = defaultdict(list), []
     for (arm, _, _), attempts in groups.items():
         arms[arm] += attempts
+        for row in attempts:
+            if row["judge"] and row["judge"] not in judges:
+                judges.append(row["judge"])
     comparative = reviews(directory)
     expected = {item["block"] for item in manifest["trials"]} if manifest.get("comparison") else set()
     completed = {row["block"] for row in comparative if row["valid"]}
     quality_complete = not manifest.get("comparison") or (completed == expected and len(comparative) == len(expected))
     return {"success": quality_complete and all(row["status"] == "passed" for rows in groups.values() for row in rows),
             "plugin_root": manifest["plugin_root"], "evaluator_root": manifest.get("evaluator_root"),
-            "runner": manifest["runner"], "settings": manifest.get("settings"), "groups": summaries,
+            "runner": manifest["runner"], "settings": manifest.get("settings"), "judges": judges, "groups": summaries,
             "arms": {arm: {"runs": len(rows), "timed_out": sum(row["timed_out"] is True for row in rows),
                            "wrong_turns": wrong_turn_summary(rows), **rule_read_summary(rows)}
                      for arm, rows in sorted(arms.items())},
@@ -272,9 +298,23 @@ def retry_judgment(directory: Path, trial_id: str) -> None:
     record.rename(kept)
 
 
+def refuse_other_judges(saved: list[tuple[str, dict]], wanted: dict) -> None:
+    """Refuse when a saved judgment's judge differs from `wanted` in any field it names."""
+    for trial_id, found in saved:
+        if any(found[key] != value for key, value in wanted.items()):
+            raise ValueError(f"{trial_id} was judged with model {found['model']}, effort {found['effort']}, prompt "
+                             f"version {found['prompt_version']}, {found['batch_steps']} steps per call and CLI "
+                             f"{found['cli_version']}; judge this matrix with that judge only")
+
+
 def judge(directory: Path, model: str, effort: str, max_calls: int, batch_steps: int, executable: str,
-          max_attempts: int | None = None, subscription_only: bool = False, claude_version: str | None = None) -> dict:
-    """Judge valid trials without wrong-turns.json in schedule order within max_calls model calls.
+          max_attempts: int | None = None, subscription_only: bool = False, claude_version: str | None = None,
+          retry: str | None = None) -> dict:
+    """Judge valid trials without wrong-turns.json in schedule order within max_calls model calls, after keeping the
+    failed judgment of the trial `retry` names.
+
+    Every judgment in a matrix comes from one judge: a model, effort, prompt version, batch size or CLI version
+    other than the saved judgments' is refused before anything changes.
 
     max_attempts also caps the matrix's whole budget, writer runs included. The first trial that would pass either
     limit stops the run, so later trials wait rather than jump ahead, and so does the first failed call, so a broken
@@ -282,6 +322,16 @@ def judge(directory: Path, model: str, effort: str, max_calls: int, batch_steps:
     """
     manifest = load_matrix(directory)
     claude = (manifest.get("settings") or {}).get("host") == "claude"
+    # One judge labels every run, so counts from different judges never meet in one report.
+    wanted = {"model": model, "effort": effort, "prompt_version": PROMPT_VERSION, "batch_steps": batch_steps}
+    saved = [(item["id"], found) for item in manifest["trials"]
+             if (found := judge_identity(read(directory / item["id"] / "wrong-turns.json")))]
+    refuse_other_judges(saved, wanted)
+    if saved:
+        # The CLI is asked its version only once every saved judgment matches the rest.
+        refuse_other_judges(saved, {**wanted, "cli_version": cli_version(executable, claude_version)})
+    if retry:
+        retry_judgment(directory, retry)
     calls, judged, skipped, excluded, errors = 0, [], [], [], []
     for item in manifest["trials"]:
         trial = directory / item["id"]
@@ -572,11 +622,10 @@ def main() -> int:
                 # The judge runs on the CLI, sign-in rule and version the writers were pinned to unless told otherwise.
                 executable, subscription_only, claude_version = pinned_claude(load_matrix(directory))
                 with held(directory):
-                    if args.retry:
-                        retry_judgment(directory, args.retry)
                     outcome = judge(directory, args.model, args.effort, args.max_calls, args.batch_steps,
                                     args.claude or executable, args.max_attempts,
-                                    args.subscription_only or subscription_only, args.claude_version or claude_version)
+                                    args.subscription_only or subscription_only, args.claude_version or claude_version,
+                                    args.retry)
                 code = 1 if outcome["errors"] else 0
             else:
                 with held(directory):

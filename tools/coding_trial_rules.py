@@ -4,24 +4,31 @@
 Deterministic: reads only the trial's own files (trial.json, its event log, its workspace) and the fixture it was
 prepared from. A file is opened by a Read call, by a shell read (cat, head, sed and similar) that names it, by
 `git show REV:PATH` or Git output that prints its patch, or by a Grep call, shell search or `git grep` whose output
-lists it at the start of a line, or that searched only that file and printed something. Writes are editing tools,
-redirects, `tee`, `sed -i`, `rm`, `touch`, `cp` and `mv`; failed tool calls count as neither. The first edit is the
-first write under `src/` or `tests/`. Words are read as the shell reads them, after quoting, brace expansion and `*`,
+lists it at the start of a line, or that searched only that file and printed something. A shell read whose output goes
+to a file, a search or a count opens the file without showing it. Writes are editing tools, redirects, `tee`,
+`sed -i`, `rm`, `touch`, `cp` and `mv`; a failed editing tool wrote nothing and a failed read tool read nothing. A Bash
+call's status shows only what ran and succeeded: with status zero, its last pipeline unless `||` joined it, and each
+before it that `&&` joined; a call without a logged result counts as one with status zero. A shell write the status
+does not show succeeded may have failed, so it makes the step opaque, and the first edit is the first write under
+`src/` or `tests/` the log shows happened. A command after `&&` or `||` behind one whose status the audit cannot tell,
+in an `if` or a loop, in the background, after `exit`, or after `set -e` in a failed call may not have run, so a read
+there is one the audit cannot confirm. Words are read as the shell reads them, after quoting, brace expansion and `*`,
 `?` and `[...]` globs. The shell's folder carries over from one Bash call to the next unless the CLI notes that it reset
 the folder or ran the command in the background, and a subshell's `cd` ends with it. The log does not say whether a
 subagent's shell is the main one, so a folder counts only where both readings agree. After a `cd` the log does not
-resolve or one that leaves the workspace, the folder is unknown until a `cd` to a known workspace folder. Steps the
-audit cannot follow are listed as opaque, since each may hide a read or a write: loops, `xargs`, `eval`, `patch`,
+resolve, one that leaves the workspace or enters a folder the workspace does not hold, one the call may have skipped,
+or a script the audit cannot follow to its end, the folder is unknown until a `cd` to a known workspace folder. Steps
+the audit cannot follow are listed as opaque, since each may hide a read or a write: loops, `xargs`, `eval`, `patch`,
 `find -exec`, Git commands that may rewrite files, command substitution, interpreter scripts given inline or on standard
 input, `pushd` and `popd`, files named through a variable, brace expansions too large to follow, commands run in an
-unknown folder and lines that do not parse. Wrappers such as `env`, `timeout` and `uv run` are looked through. A rule
-file's `first_read_step` counts only reads that showed its content, never search output. A step comes before another only
-when the log holds its result before the first event of the model response holding the other: a response was written
-before the results of its own calls came back, and agents that run at the same time interleave in the log. An opaque
-step logged before the first seen edit may be an earlier edit, so a read counts only when it comes before that edit and
-each such step. When no read does, a read or opaque step that comes before one of them may be the read the audit
-missed. Either leaves the answer unknown. Steps that name `..` or the matrix beyond the workspace are listed as outside
-references.
+unknown folder, lines that do not parse and syntax the audit does not follow, such as `case`. Wrappers such as `env`,
+`timeout` and `uv run` are looked through. A rule file's `first_read_step` counts only reads that showed its content,
+never search output. A step comes before another only when the log holds its result before the first event of the model
+response holding the other: a response was written before the results of its own calls came back, and agents that run
+at the same time interleave in the log. An opaque step logged before the first seen edit may be an earlier edit, so a
+read counts only when it comes before that edit and each such step. When no read does, a read the audit cannot confirm
+or an opaque step that comes before one of them may be the read the audit missed. Either leaves the answer unknown.
+Steps that name `..` or the matrix beyond the workspace are listed as outside references.
 """
 from __future__ import annotations
 
@@ -35,14 +42,16 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+from coding_trial_cases import CASES, PACK
 from coding_trial_evidence import files
 from coding_trial_steps import steps as trial_steps
-from coding_trials import CASES, PACK
 from session_break_evidence import code_edit, event_rows, outside_references, spellings, workspace_path
 
 EDIT_PATH_KEYS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 READ_COMMANDS = frozenset({"cat", "head", "tail", "sed", "awk", "less", "more", "bat", "nl"})
 SEARCH_COMMANDS = frozenset({"grep", "egrep", "fgrep", "rg", "ag"})
+# Commands that take a shell read's output without showing it: a search or a count.
+FILTERS = SEARCH_COMMANDS | {"wc"}
 # Search options whose value is the next word; -e and -f also replace the leading pattern word.
 SEARCH_VALUES = frozenset({"-e", "--regexp", "-f", "--file", "-g", "--glob", "--iglob", "-t", "--type", "-T",
                            "--type-not", "-m", "--max-count", "-A", "-B", "-C", "--after-context", "--before-context",
@@ -55,8 +64,13 @@ BOUNDARIES = OPERATORS | {"(", ")"}
 # Redirections that write their target unless it names a descriptor; `<` reads its target and the rest feed text.
 REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", ">&"})
 FEEDS = frozenset({"<", "<&", "<<", "<<-", "<<<", "<>"})
-KEYWORDS = frozenset({"if", "then", "else", "elif", "do", "!", "{", "time"})
-OPAQUE_COMMANDS = frozenset({"for", "while", "until", "select", "xargs", "eval", "patch"})
+OPAQUE_COMMANDS = frozenset({"xargs", "eval", "patch"})
+# Reserved words that end part of a compound command, so none starts a command.
+CLOSERS = frozenset({"then", "elif", "else", "fi", "do", "done", "esac", "}"})
+# A run of operator characters, split into the operators the shell reads there, longest first.
+OPERATOR = re.compile(r"&>>|<<<|&&|\|\||;;|\|&|>>|<<|>\||&>|>&|<&|<>|[()<>;&|]")
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=.*")
+ERREXIT = re.compile(r"[-+][A-Za-z]*e[A-Za-z]*")
 # An interpreter, with or without a version (`python3.13`), and the short options that give it a script inline or on
 # standard input; shells take `-c` or `-s`. `-m`, the first operand or an option that only prints ends the search.
 INTERPRETER = re.compile(r"(?P<name>python|pypy|node|perl|ruby|bash|sh|zsh|dash|ksh)[\d.]*")
@@ -109,12 +123,47 @@ KEPT = re.compile(r"(?:^|\n)Session cwd (?:remains (.+?)|is as it was); director
 
 class Command(NamedTuple):
     """A simple shell command: its folder (None when unknown), its words without redirections, whether a pipe feeds
-    it, and the files redirected into and out of it."""
+    it, the files redirected into and out of it, whether a redirection sends its standard output to a file, whether
+    the call surely ran it, whether the call's status shows it succeeded, and whether its standard output reaches the
+    agent (None when unknown)."""
     folder: str | None
     words: list[str]
     piped: bool
     inputs: list[str]
     outputs: list[str]
+    diverted: bool
+    ran: bool
+    succeeded: bool
+    shown: bool | None
+
+
+class Simple(NamedTuple):
+    """A simple command as written: its words, the files redirected into and out of it, and whether a redirection
+    sends its standard output to a file."""
+    words: list[str]
+    inputs: list[str]
+    outputs: list[str]
+    diverted: bool
+
+
+class Compound(NamedTuple):
+    """A subshell `(`, a group `{`, an `if` or a loop, with the redirections after its closing word as a Simple
+    named by that word."""
+    kind: str
+    body: list[Pipeline]
+    redirect: Simple
+
+
+class Pipeline(NamedTuple):
+    """Stages joined by `|`, and how the pipeline follows the one before it: `;`, `&&` or `||`."""
+    op: str
+    stages: list[Simple | Compound]
+    negated: bool = False
+    background: bool = False
+
+
+class Lost(Exception):
+    """Shell syntax the audit does not follow."""
 
 
 def is_rule(path: str) -> bool:
@@ -384,13 +433,15 @@ def joins(line: str) -> bool:
     return continued(line) and comment_start(line) is None
 
 
-def parse(script: str, folder: str | None, workspace: Path) -> tuple[list[Command], str | None, bool]:
-    """A Bash call's simple commands, the workspace folder it ends in, and whether part of it is opaque.
+def lexed(script: str) -> tuple[list[tuple[str, bool]], bool, bool]:
+    """A script's words and operators, each with whether it held quoting, and a `;` closing each line that ends a
+    command; whether the shell runs command substitution in it; and whether the audit read all of it, which a line
+    that does not split or a heredoc body the script never ends prevents.
 
     Heredoc bodies follow their line in order. A plain body joins escaped newlines and runs command substitution; a
-    body whose delimiter is quoted keeps both literal. A body the script never ends hides the rest, so it is opaque.
+    body whose delimiter is quoted keeps both literal.
     """
-    commands, opaque, outer, bodies = [], False, [], []
+    tokens, substituted, bodies = [], False, []
     lines = iter(script.split("\n"))
     for line in lines:
         if bodies:
@@ -400,59 +451,295 @@ def parse(script: str, folder: str | None, workspace: Path) -> tuple[list[Comman
             if (line.lstrip("\t") if tabs else line) == delimiter:
                 bodies.pop(0)
             else:
-                opaque = opaque or expanding and substitutes(line, body=True)
+                substituted = substituted or expanding and substitutes(line, body=True)
             continue
         while joins(line):
             line = line[:-1] + next(lines, "")
         line = line[:comment_start(line)]
-        opaque = opaque or substitutes(line)
-        parsed = shell_words(line)
-        if parsed is None:
-            opaque = True
-            continue
-        tokens, quoted = [*parsed[0], ";"], [*parsed[1], False]
-        words, inputs, outputs, piped, index = [], [], [], False, 0
-        while index < len(tokens):
-            token = tokens[index]
-            target = tokens[index + 1] if index + 1 < len(tokens) and tokens[index + 1] not in BOUNDARIES else None
-            if token in REDIRECTS or token in FEEDS:
-                if token != "<" and words and words[-1].isdigit():
-                    words.pop()  # the descriptor in 2>file
-                if token in ("<<", "<<-") and target is not None:
-                    bodies.append((literal(target), token == "<<-", not quoted[index + 1]))
-                elif token == "<" and target is not None:
-                    inputs.append(target)
-                elif token in REDIRECTS and target is not None and not target.isdigit() and target != "-":
-                    outputs.append(target)
-                index += 1 if target is None else 2
+        substituted = substituted or substitutes(line)
+        if (parsed := shell_words(line)) is None:
+            return tokens, substituted, False
+        found = [(part, quoted) for word, quoted in zip(*parsed)
+                 for part in (OPERATOR.findall(word) if word and set(word) <= set("();<>|&") else [word])]
+        for (operator, _), (target, quoted) in zip(found, found[1:]):
+            if operator in ("<<", "<<-") and target not in BOUNDARIES:
+                bodies.append((literal(target), operator == "<<-", not quoted))
+        tokens += found
+        if tokens and tokens[-1][0] not in ("&&", "||", "|", "|&"):
+            tokens.append((";", False))
+    return tokens, substituted, not bodies
+
+
+def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
+    """A script's top-level pipelines, and whether the audit followed all of it. It stops at syntax it does not
+    follow, such as `case`, a function or process substitution, and keeps the pipelines before it."""
+    position = 0
+
+    def peek(*words: str) -> bool:
+        return position < len(tokens) and not tokens[position][1] and tokens[position][0] in words
+
+    def take() -> str:
+        nonlocal position
+        if position == len(tokens):
+            raise Lost
+        position += 1
+        return tokens[position - 1][0]
+
+    def series(closers: frozenset[str], found: list[Pipeline]) -> list[Pipeline]:
+        op = ";"
+        while position < len(tokens) and not peek(*closers):
+            if peek(";"):
+                op = take()
                 continue
-            index += 1
-            if token not in BOUNDARIES:
+            found.append(pipeline(op))
+            if peek("&&", "||", ";"):
+                op = take()
+            elif peek("&"):
+                take()
+                found[-1], op = found[-1]._replace(background=True), ";"
+            else:
+                break
+        return found
+
+    def pipeline(op: str) -> Pipeline:
+        negated = False
+        while peek("!", "time"):
+            negated ^= take() == "!"
+        stages = [stage()]
+        while peek("|", "|&"):
+            take()
+            stages.append(stage())
+        return Pipeline(op, stages, negated)
+
+    def stage() -> Simple | Compound:
+        if peek("(", "{"):
+            closer = ")" if take() == "(" else "}"
+            return closed("(" if closer == ")" else "{", series(frozenset({closer}), []), closer)
+        if peek("if"):
+            take()
+            return closed("if", clauses(frozenset({"then", "elif", "else"}), "fi"), "fi")
+        if peek("while", "until", "for", "select"):
+            if take() in ("for", "select"):
+                while not peek("do"):
+                    take()
+            return closed("loop", clauses(frozenset({"do"}), "done"), "done")
+        if peek("case", "function", *CLOSERS):
+            raise Lost
+        return simple([])
+
+    def clauses(middles: frozenset[str], end: str) -> list[Pipeline]:
+        body = []
+        while not peek(end):
+            series(middles | {end}, body)
+            if not peek(*middles, end):
+                raise Lost
+            if not peek(end):
+                take()
+        return body
+
+    def closed(kind: str, body: list[Pipeline], closer: str) -> Compound:
+        if not peek(closer):
+            raise Lost
+        take()
+        redirect = simple([closer])
+        if len(redirect.words) > 1:
+            raise Lost
+        return Compound(kind, body, redirect)
+
+    def simple(words: list[str]) -> Simple:
+        inputs, outputs, diverted = [], [], False
+        while position < len(tokens) and tokens[position][0] not in BOUNDARIES:
+            token = take()
+            if token not in REDIRECTS and token not in FEEDS:
                 words.append(token)
                 continue
-            while words and (words[0] in KEYWORDS or re.fullmatch(r"[A-Za-z_]\w*=.*", words[0])):
-                words.pop(0)
-            try:
-                words = [part for word in words for part in expansions(word)]
-            except ValueError:
-                opaque = True
-            words = wrapped(words)
-            if words and words[0] == "cd":
-                folder = changed_folder(folder, words, workspace)
-                opaque = opaque or folder is None
-            elif words and words[0] in ("pushd", "popd"):
-                folder, opaque = None, True
-            elif words:
-                command = Command(folder, words, piped, inputs, outputs)
-                opaque = opaque or folder is None or hidden(command)
-                commands.append(command)
-            if token == "(":
-                outer.append(folder)
-            elif token == ")":
-                folder, opaque = (outer.pop(), opaque) if outer else (folder, True)
-            words, inputs, outputs, piped = [], [], [], token in ("|", "|&")
-    # A subshell left open never ran its `cd` in this shell.
-    return commands, outer[0] if outer else folder, opaque or bool(outer) or bool(bodies)
+            target = None if position == len(tokens) or tokens[position][0] in BOUNDARIES else take()
+            descriptor = words.pop() if token != "<" and words and words[-1].isdigit() else None  # as in 2>file
+            if token == "<" and target is not None:
+                inputs.append(target)
+            elif token in REDIRECTS and target is not None and not target.isdigit() and target != "-":
+                outputs.append(target)
+                diverted = diverted or descriptor in (None, "1")
+        if not (words or inputs or outputs):
+            raise Lost
+        return Simple(words, inputs, outputs, diverted)
+
+    found: list[Pipeline] = []
+    try:
+        series(frozenset(), found)
+    except Lost:
+        return found, False
+    return found, position == len(tokens)
+
+
+class Shell:
+    """A Bash call's shell as the audit follows it: its folder (None when unknown), whether the call ended with status
+    zero, whether `set -e` or `exit` may have stopped it, whether part of it is opaque, and the commands it ran."""
+
+    def __init__(self, folder: str | None, workspace: Path, succeeded: bool):
+        self.folder, self.workspace, self.succeeded = folder, workspace, succeeded
+        self.errexit = self.stopped = self.opaque = False
+        self.commands: list[Command] = []
+
+
+def both(first: bool | None, second: bool | None) -> bool | None:
+    """Three-valued and: False when either is False, True when both are True, else None (unknown)."""
+    return False if first is False or second is False else True if first and second else None
+
+
+def runs(op: str, status: bool | None, context: bool | None) -> bool | None:
+    """Whether a pipeline runs after one whose status was `status` (True zero, False non-zero, None unknown), in a
+    list that runs (True) or may (None): True surely, None maybe, False never."""
+    if op == ";":
+        own = True
+    elif status is None:
+        own = None
+    else:
+        own = status if op == "&&" else not status
+    return both(own, context)
+
+
+def proven(pipes: list[Pipeline]) -> set[int]:
+    """The pipelines a list that ended with status zero surely ran with status zero: its last, unless `||` may have
+    skipped it, and each before it that `&&` joined. A negated or background pipeline proves nothing."""
+    found = set()
+    for index in range(len(pipes) - 1, -1, -1):
+        if pipes[index].op == "||" or pipes[index].negated or pipes[index].background:
+            break
+        found.add(index)
+        if pipes[index].op != "&&":
+            break
+    return found
+
+
+def command_words(words: list[str]) -> tuple[list[str], bool]:
+    """A simple command's words as it runs, after leading assignments, brace expansion and wrappers, and whether
+    every brace expansion stayed within EXPANSION_LIMIT words."""
+    while words and ASSIGNMENT.fullmatch(words[0]):
+        words = words[1:]
+    try:
+        return wrapped([part for word in words for part in expansions(word)]), True
+    except ValueError:
+        return wrapped(words), False
+
+
+def passes(part: Simple | Compound) -> bool | None:
+    """Whether a pipeline stage passes on the text piped into it: a search, a count or a redirection to a file takes
+    it, and what a compound command does with it is unknown."""
+    if isinstance(part, Compound):
+        return False if part.redirect.diverted else None
+    words = command_words(part.words)[0]
+    return not part.diverted and not (words and PurePosixPath(words[0]).name in FILTERS)
+
+
+def errexit(words: list[str], current: bool) -> bool:
+    """Whether `set` leaves the shell stopping at a failing command, as `set -e` and `set -o errexit` do."""
+    for word, after in zip(words[1:], [*words[2:], ""]):
+        if word in ("-o", "+o") and after == "errexit" or ERREXIT.fullmatch(word):
+            current = word.startswith("-")
+    return current
+
+
+def change_folder(shell: Shell, words: list[str], ran: bool | None, alone: bool) -> bool | None:
+    """Follow a `cd`; a pipeline runs it in a subshell of its own. One the call may have skipped, or one into a folder
+    the workspace does not hold, which may have failed, leaves the folder unknown. True when it surely moved into a
+    workspace folder."""
+    if not alone:
+        return None
+    target = changed_folder(shell.folder, words, shell.workspace)
+    there = target is not None and (shell.workspace / target).is_dir()
+    if ran or not (there and target == shell.folder):
+        shell.folder = target if ran and there else None
+    shell.opaque = shell.opaque or shell.folder is None
+    return True if ran and there else None
+
+
+def follow_simple(shell: Shell, part: Simple, ran: bool | None, succeeded: bool, piped: bool, visible: bool | None,
+                  alone: bool) -> bool | None:
+    """Follow a simple command, and return its status where the audit knows it: `true` and `:` succeed, `false`
+    fails, and so does a `cd` that surely moved into a workspace folder."""
+    words, expanded = command_words(part.words)
+    shell.opaque = shell.opaque or not expanded
+    if not words:
+        return None
+    if words[0] == "cd":
+        return change_folder(shell, words, ran, alone)
+    if words[0] in ("pushd", "popd"):
+        shell.folder, shell.opaque = None, True
+    elif words[0] == "set":
+        shell.errexit = errexit(words, shell.errexit) if ran else shell.errexit or errexit(words, shell.errexit)
+    elif words[0] == "exit":
+        shell.stopped = True
+    else:
+        command = Command(shell.folder, words, piped, part.inputs, part.outputs, part.diverted, ran is True, succeeded,
+                          both(visible, not part.diverted))
+        shell.opaque = shell.opaque or shell.folder is None or hidden(command)
+        shell.commands.append(command)
+        return {"true": True, ":": True, "false": False}.get(words[0])
+    return None
+
+
+def follow_compound(shell: Shell, part: Compound, ran: bool | None, succeeded: bool,
+                    visible: bool | None) -> bool | None:
+    """Follow a compound command after the redirections the shell sets up first. A subshell keeps its folder and
+    settings to itself; an `if` or a loop may run any part of its body, or none."""
+    if part.redirect.inputs or part.redirect.outputs:
+        follow_simple(shell, part.redirect, ran, succeeded, False, visible, True)
+    visible, saved = both(visible, not part.redirect.diverted), (shell.folder, shell.errexit, shell.stopped)
+    if part.kind in ("(", "{"):
+        status = follow_list(shell, part.body, ran, succeeded, visible)
+    else:
+        shell.opaque = shell.opaque or part.kind == "loop"
+        follow_list(shell, part.body, None, False, visible)
+        status = None
+    if part.kind == "(":
+        shell.folder, shell.errexit, shell.stopped = saved
+    return status
+
+
+def follow_pipeline(shell: Shell, pipe: Pipeline, ran: bool | None, succeeded: bool,
+                    visible: bool | None) -> bool | None:
+    """Follow a pipeline's stages; its status is its last stage's, inverted by `!`."""
+    status = None
+    for number, part in enumerate(pipe.stages):
+        reach, last = visible, number == len(pipe.stages) - 1
+        for later in pipe.stages[number + 1:]:
+            reach = both(reach, passes(later))
+        if isinstance(part, Compound):
+            status = follow_compound(shell, part, ran, succeeded and last, reach)
+        else:
+            status = follow_simple(shell, part, ran, succeeded and last, number > 0, reach, len(pipe.stages) == 1)
+    return None if status is None else status != pipe.negated
+
+
+def follow_list(shell: Shell, pipes: list[Pipeline], context: bool | None, succeeded: bool,
+                visible: bool | None) -> bool | None:
+    """Follow a list's pipelines in order and return its status. The list runs (`context` True) or may (None),
+    `succeeded` says it ended with status zero, and `visible` whether its standard output reaches the agent."""
+    sure, status = proven(pipes) if succeeded else set(), True
+    for index, pipe in enumerate(pipes):
+        if index in sure:
+            ran = True
+        else:
+            ran = runs(pipe.op, status, context)
+            if pipe.background or shell.stopped or shell.errexit and not shell.succeeded:
+                ran = both(ran, None)
+        if ran is not False:
+            own = follow_pipeline(shell, pipe, ran, index in sure, visible)
+            status = True if pipe.background else own if ran else None
+    return status
+
+
+def parse(script: str, folder: str | None, workspace: Path,
+          succeeded: bool = True) -> tuple[list[Command], str | None, bool]:
+    """A Bash call's simple commands, the workspace folder it ends in, and whether part of it is opaque; `succeeded`
+    says the call ended with status zero. A script the audit does not follow to its end leaves the folder unknown."""
+    tokens, substituted, read = lexed(script)
+    pipes, followed = structure(tokens)
+    followed = followed and read
+    shell = Shell(folder, workspace, succeeded and followed)
+    follow_list(shell, pipes, True, shell.succeeded, True)
+    return shell.commands, shell.folder if followed else None, shell.opaque or substituted or not followed
 
 
 def resolve(argument: str, folder: str | None, workspace: Path) -> str | None:
@@ -473,7 +760,8 @@ def matching(argument: str, folder: str | None, workspace: Path, rules: list[str
 
 def listed(text: str, rule: str, base: str | None, workspace: Path) -> bool:
     """Whether search output lists the rule file at a line start, absolutely or relative to the folder searched from."""
-    forms = {os.path.join(root, *rule.split("/")) for root in spellings(workspace)}
+    forms = {root + separator + rule.replace("/", separator) for root in spellings(workspace)
+             for separator in [os.sep if os.sep in root else "/"]}
     if base is not None:
         forms |= {posixpath.relpath(rule, base), "./" + posixpath.relpath(rule, base)}
     return any(re.search("^" + re.escape(form) + r"(?=$|[\s:'\"),-])", text, re.MULTILINE) for form in forms)
@@ -560,37 +848,40 @@ def git_reads(command: Command, index: int, workspace: Path, rules: list[str],
     return {(rule, via, True) for rule in shown}
 
 
-def reads(step: dict, parsed: list[Command], workspace: Path, rules: list[str]) -> set[tuple[str, str, bool]]:
-    """(rule path, tool or command, whether it showed the content) for each rule file a step opens."""
+def reads(step: dict, parsed: list[Command], workspace: Path,
+          rules: list[str]) -> set[tuple[str, str, bool | None, bool]]:
+    """(rule path, tool or command, whether it showed the content (None when unknown), whether the step surely ran
+    it) for each rule file a step may open."""
     tool, data = step["tool"], step["input"]
     if tool in ("Read", "Grep") and step["error"] is True:
         return set()
     if tool == "Read" and isinstance(data.get("file_path"), str):
-        return {(rule, tool, True) for rule in matching(protect(data["file_path"]), ".", workspace, rules)}
+        return {(rule, tool, True, True) for rule in matching(protect(data["file_path"]), ".", workspace, rules)}
     if tool == "Grep":
         path = protect(data["path"]) if isinstance(data.get("path"), str) else "."
-        return {(rule, tool, False) for rule in surfaced([path], ".", workspace, rules, step["result"])}
+        return {(rule, tool, False, True) for rule in surfaced([path], ".", workspace, rules, step["result"])}
     opened = set()
     for command in parsed:
         name = PurePosixPath(command.words[0]).name
         if name in READ_COMMANDS and not in_place(command.words):
             paths = sed_files(command.words) if name == "sed" else [
                 word for word in command.words[1:] if not word.startswith("-")]
-            opened |= {(rule, name, True) for path in [*paths, *command.inputs]
+            opened |= {(rule, name, command.shown, command.ran) for path in [*paths, *command.inputs]
                        for rule in matching(path, command.folder, workspace, rules)}
         elif name in SEARCH_COMMANDS and "--files" not in command.words:
-            opened |= {(rule, name, False) for rule in surfaced(search_paths(command), command.folder, workspace, rules,
-                                                                step["result"])}
+            opened |= {(rule, name, False, command.ran) for rule in surfaced(search_paths(command), command.folder,
+                                                                             workspace, rules, step["result"])}
         elif name == "git" and (index := git_command(command.words)) is not None:
-            opened |= git_reads(command, index, workspace, rules, step["result"])
+            opened |= {(rule, via, both(shown, command.shown), command.ran)
+                       for rule, via, shown in git_reads(command, index, workspace, rules, step["result"])}
     return opened
 
 
-def edits(step: dict, parsed: list[Command], workspace: Path) -> list[tuple[str, str]]:
-    """(workspace path, tool or command) pairs a step writes."""
+def edits(step: dict, parsed: list[Command], workspace: Path) -> list[tuple[str, str, bool]]:
+    """(workspace path, tool or command, whether the write surely happened) for each file a step may write."""
     key, data, found = EDIT_PATH_KEYS.get(step["tool"]), step["input"], []
     if key and step["error"] is not True and isinstance(data.get(key), str):
-        found.append((workspace_path(data[key], workspace), step["tool"]))
+        found.append((workspace_path(data[key], workspace), step["tool"], True))
     for command in parsed:
         name = PurePosixPath(command.words[0]).name
         operands = [word for word in command.words[1:] if not word.startswith("-")]
@@ -601,8 +892,9 @@ def edits(step: dict, parsed: list[Command], workspace: Path) -> list[tuple[str,
             targets += [(word, name) for word in (operands[-1:] if name == "cp" else operands)]
         if in_place(command.words):
             targets += [(word, "sed -i") for word in sed_files(command.words)]
-        found += [(resolve(literal(target), command.folder, workspace), via) for target, via in targets]
-    return [(path, via) for path, via in found if path and path != "."]
+        found += [(resolve(literal(target), command.folder, workspace), via, command.succeeded)
+                  for target, via in targets]
+    return [(path, via, sure) for path, via, sure in found if path and path != "."]
 
 
 def shell_folder(step: dict, start: str | None, end: str | None, workspace: Path) -> str | None:
@@ -620,36 +912,46 @@ def precedes(earlier: dict, later: dict) -> bool:
     return earlier["done"] is not None and earlier["done"] < later["opened"]
 
 
-def came_before(found: list[dict], edit: dict | None, opaque: list[dict]) -> bool | None:
-    """Whether one of the found steps preceded the first edit. None without an edit, or when an opaque step could
-    change the answer: one logged before the edit may be an earlier edit, and one that precedes the edit or such a step
-    may be the step the audit missed."""
+def came_before(found: list[dict], edit: dict | None, opaque: list[dict], unsure: list[dict]) -> bool | None:
+    """Whether one of the found steps preceded the first edit. None without an edit, or when a step the audit cannot
+    read could change the answer: an opaque step logged before the edit may be an earlier edit, and an opaque or unsure
+    step that precedes the edit or such a step may be the step the audit missed."""
     if edit is None:
         return None
     candidates = [edit, *(other for other in opaque if other["offset"] < edit["offset"])]
     if any(all(precedes(step, other) for other in candidates) for step in found):
         return True
-    return None if any(precedes(step, other) for step in [*found, *opaque] for other in candidates) else False
+    return None if any(precedes(step, other) for step in [*found, *opaque, *unsure] for other in candidates) else False
 
 
 def audit(events_path: Path, workspace: Path, baseline_paths, changed_paths, texts: dict) -> dict:
     rules = sorted(path for path in baseline_paths if is_rule(path))
     logged = trial_steps(events_path, result_chars=None)
-    opened, edit, first_edit, opaque, shared, own = {}, None, None, [], ".", {}
+    opened, edit, first_edit, opaque, shared, own, unsure = {}, None, None, [], ".", {}, {}
     for step in logged:
-        parsed, script = [], step["input"].get("command")
+        parsed, script, unfollowed = [], step["input"].get("command"), False
         if step["tool"] == "Bash" and isinstance(script, str):
             # One shell for every agent, or one per agent starting in the workspace: each reading follows its own
             # folder, and a step's commands resolve only where both agree.
-            readings = (shared, own.get(step["agent"], "."))
+            readings, succeeded = (shared, own.get(step["agent"], ".")), step["error"] is not True
             start = readings[0] if readings[0] == readings[1] else None
-            parsed, end, unfollowed = parse(script, start, workspace)
+            parsed, end, unfollowed = parse(script, start, workspace, succeeded)
             shared, own[step["agent"]] = (
-                shell_folder(step, folder, end if folder == start else parse(script, folder, workspace)[1], workspace)
+                shell_folder(step, folder, end if folder == start else parse(script, folder, workspace, succeeded)[1],
+                             workspace)
                 for folder in readings)
-            if unfollowed:
-                opaque.append(step)
-        for path, via, content in reads(step, parsed, workspace, rules):
+        written = [(path, via, sure) for path, via, sure in edits(step, parsed, workspace) if code_edit(path, workspace)]
+        seen = [(path, via) for path, via, sure in written if sure]
+        # A shell write the call's status does not show succeeded is a possible edit, never a seen one.
+        if unfollowed or len(seen) < len(written):
+            opaque.append(step)
+        for path, via, content, sure in reads(step, parsed, workspace, rules):
+            maybe = unsure.setdefault(path, {"steps": [], "reads": []})
+            if content is not False and not (sure and content):
+                maybe["reads"].append(step)
+            if not sure:
+                maybe["steps"].append(step)
+                continue
             row = opened.setdefault(path, {"first_step": step["step"], "first_read_step": None,
                                            "first_read_turn": None, "via": set(), "steps": [], "reads": []})
             row["via"].add(via)
@@ -658,20 +960,19 @@ def audit(events_path: Path, workspace: Path, baseline_paths, changed_paths, tex
                 row["reads"].append(step)
             if content and row["first_read_step"] is None:
                 row["first_read_step"], row["first_read_turn"] = step["step"], step["turn"]
-        if edit is None and (written := [(path, via) for path, via in edits(step, parsed, workspace)
-                                         if code_edit(path, workspace)]):
+        if edit is None and seen:
             edit = step
-            first_edit = {"step": step["step"], "turn": step["turn"], "path": written[0][0], "via": written[0][1]}
+            first_edit = {"step": step["step"], "turn": step["turn"], "path": seen[0][0], "via": seen[0][1]}
     changed = sorted(path for path in changed_paths if not path.startswith(".planning/"))
     rule_files, unread = [], []
     for path in rules:
         rule_scope = scope(path, texts.get(path, ""))
-        row = opened.get(path) or {"steps": [], "reads": []}
+        row, maybe = opened.get(path) or {"steps": [], "reads": []}, unsure.get(path) or {"steps": [], "reads": []}
         rule_files.append({"path": path, "scope": rule_scope, "opened": path in opened,
                            "first_step": row.get("first_step"), "first_read_step": row.get("first_read_step"),
                            "first_read_turn": row.get("first_read_turn"),
-                           "before_first_edit": came_before(row["steps"], edit, opaque),
-                           "read_before_first_edit": came_before(row["reads"], edit, opaque),
+                           "before_first_edit": came_before(row["steps"], edit, opaque, maybe["steps"]),
+                           "read_before_first_edit": came_before(row["reads"], edit, opaque, maybe["reads"]),
                            "via": sorted(row.get("via", []))})
         governed = [changed_path for changed_path in changed if governs(rule_scope, changed_path)]
         if path not in opened and governed:

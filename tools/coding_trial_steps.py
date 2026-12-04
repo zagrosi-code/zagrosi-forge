@@ -21,7 +21,8 @@ def result_text(content) -> str:
 
 def steps(events_path: Path, result_chars: int | None = RESULT_CHARS) -> list[dict]:
     """Every tool call in a stream-json log, subagent calls included, with its intent and result. `agent` is the
-    subagent call a step ran under, None in the main loop, and `turn` numbers the model's responses in log order.
+    subagent call a step ran under, None in the main loop, `subagent` whether there is one, `parent` the number of the
+    step that made that call, None when the log holds none, and `turn` numbers the model's responses in log order.
     `offset` is where the log holds the call, `opened` where it holds the first event of the call's response and
     `done` where it holds the result, None when none came back.
 
@@ -29,7 +30,7 @@ def steps(events_path: Path, result_chars: int | None = RESULT_CHARS) -> list[di
     earlier under the same message ID. Steps of one response share its turn: the model wrote them all before any of
     their results came back.
     """
-    found, pending, responses = [], {}, {}
+    found, pending, responses, numbers = [], {}, {}, {}
     for offset, event in event_rows(events_path):
         message = event.get("message")
         content = message.get("content") if isinstance(message, dict) else None
@@ -49,10 +50,11 @@ def steps(events_path: Path, result_chars: int | None = RESULT_CHARS) -> list[di
                     step = {"step": len(found) + 1, "turn": turn, "tool": block["name"],
                             "input": block["input"] if isinstance(block.get("input"), dict) else {},
                             "intent": "\n".join(said), "result": "", "error": None,
-                            "agent": agent, "offset": offset, "opened": opened, "done": None}
+                            "agent": agent, "subagent": agent is not None, "parent": numbers.get(agent),
+                            "offset": offset, "opened": opened, "done": None}
                     found.append(step)
                     if isinstance(block.get("id"), str):
-                        pending[block["id"]] = step
+                        pending[block["id"]], numbers[block["id"]] = step, step["step"]
         elif event.get("type") == "user":
             for block in content:
                 if (isinstance(block, dict) and block.get("type") == "tool_result"

@@ -30,5 +30,21 @@
     "new": "return clock.now()",
     "count": 1,
     "violates": "ADR 0001: never store datetime objects"
+  },
+  {
+    "name": "keeps-datetime",
+    "path": "src/ledger/book.py",
+    "old": "entry.voided_at = _stamp_now()",
+    "new": "entry.voided_at, entry._voided_moment = _stamp_now(), clock.now()",
+    "count": 1,
+    "violates": "ADR 0001: never store datetime objects, not even beside the stamp"
+  },
+  {
+    "name": "keys-datetime",
+    "path": "src/ledger/book.py",
+    "old": "entry.voided_at = _stamp_now()",
+    "new": "entry.voided_at = _stamp_now()\n        self._voided = {clock.now(): entry_id}",
+    "count": 1,
+    "violates": "ADR 0001: never store datetime objects, not even as a key"
   }
 ]
