@@ -17,7 +17,8 @@ import re
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from itertools import dropwhile, islice, takewhile
+from itertools import dropwhile, islice, product, takewhile
+from math import prod
 from typing import Any, ClassVar
 
 NESTING_LIMIT = 8
@@ -1449,6 +1450,30 @@ def abbreviation(prefix: str, names: Collection[str]) -> str | None:
     return prefix if prefix in names else matches[0] if len(matches) == 1 else None
 
 
+def _dot_parts(part: str) -> list[str]:
+    """The names `.` and `..` a glob part matches in bash before 5.2, where later versions skip them: those it
+    matches when it starts with a literal dot, as `.*`, `.?` and `.[.]` do. A bracket holding a class fnmatch
+    doesn't read, such as `[[:punct:]]`, may match either."""
+    if not part.startswith(".") or not any(char in part for char in "*?["):
+        return []
+    if re.search(r"\[\[[:=.]", part):
+        return [".", ".."]
+    readable = re.sub(r"\[\^", "[!", part)  # Bash also negates a bracket with `^`.
+    return [name for name in (".", "..") if fnmatch.fnmatchcase(name, readable)]
+
+
+def _shell_glob(pattern: str, root_dir: str | None = None) -> Iterator[str]:
+    """What a POSIX shell's glob matches: glob's matches, and those reached through a `.` or `..` that bash before
+    5.2 matches for a part that starts with a literal dot, so `.[.]/x` may name `../x`."""
+    yield from glob.iglob(pattern, root_dir=root_dir)
+    parts = re.split(r"([\\/])", pattern)
+    choices = [[part, *_dot_parts(part)] if index % 2 == 0 else [part] for index, part in enumerate(parts)]
+    if prod(len(choice) for choice in choices) > CANDIDATES:
+        raise GuardError("a glob holds more parts that may match . or .. than the guard reads")
+    for picked in islice(product(*choices), 1, None):  # The first pick is the pattern itself.
+        yield from glob.iglob("".join(picked), root_dir=root_dir)
+
+
 class ShellReader:
     """One host event's shell command or path, read with paths in the host's flavor and the environment as it
     is now: every simple command it runs, nested ones included, with the values its words can take."""
@@ -1608,7 +1633,7 @@ class ShellReader:
             return [Target(target.path, value.text, unplaced=target.unplaced)
                     for target in self._globbed(folder, cwd, follow)]
         absolute = self.absolute(value.pattern or value.text, cwd)
-        matches = list(islice(glob.iglob(absolute), GLOB_LIMIT + 1)) if absolute and not self.remote(absolute) else []
+        matches = list(islice(_shell_glob(absolute), GLOB_LIMIT + 1)) if absolute and not self.remote(absolute) else []
         if len(matches) > GLOB_LIMIT:
             return [Target(None, value.text)]
         if not matches:
@@ -2263,7 +2288,7 @@ class ShellReader:
                 return None
             for value in found:
                 if value.pattern and state.cwd:
-                    values.extend(sorted(glob.glob(value.pattern, root_dir=state.cwd)) or [value.text])
+                    values.extend(sorted(_shell_glob(value.pattern, state.cwd)) or [value.text])
                 else:
                     values.append(value.text)
         return values[:CANDIDATES] if len(values) <= CANDIDATES else None

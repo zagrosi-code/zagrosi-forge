@@ -672,6 +672,24 @@ def test_delete_rule_denies_powershell_escapes_its_versions_read_differently(gua
 
 
 @pytest.mark.parametrize("command", [
+    "rm -rf .[.]/victim", "rm -rf .?/victim", "rm -rf ./.*/victim", "rm -rf .[^a]/victim", "rm -rf .[!a]/victim",
+    "rm -rf .[[:punct:]]/victim", "for d in .?; do rm -rf $d/victim; done",
+])
+def test_delete_rule_reads_dot_globs_old_bash_expands(guard, tree, command):
+    """Bash before 5.2 matches `.` and `..` for a glob part that starts with a literal dot, as `.*` and `.?` do."""
+    (tree.parent / "victim").mkdir()
+    assert rules_of(denied(guard, tree, bash(command, tree))) == ["delete-outside-project"], command
+
+
+def test_delete_rule_passes_dot_globs_that_match_neither_dot_name(guard, tree):
+    (tree.parent / "victim").mkdir()
+    (tree / ".cache").mkdir()
+    for command in ("rm -rf .cache* .[a]x", "rm -rf ..?/victim", "rm -rf .c?che"):
+        assert guard.decide(bash(command, tree), tree) is None, command
+    assert "a glob holds more parts" in denied(guard, tree, bash("rm -rf .*/.*/.*/.*/victim", tree))
+
+
+@pytest.mark.parametrize("command", [
     "if ($x) { Set-Location ~ }; Remove-Item -Recurse -Force victim", "$(Set-Location ~); Remove-Item -Recurse victim",
     "Get-ChildItem | ForEach-Object { Set-Location .. }; Remove-Item -Recurse -Force victim",
     '$d = "build"; if ($y) { $d = "~" }; Remove-Item -Recurse $d',
