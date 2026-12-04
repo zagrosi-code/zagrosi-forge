@@ -622,6 +622,29 @@ def test_judge_keeps_one_cli_version_for_the_whole_run(judge_setup, monkeypatch)
     assert versions == ["2.1.322 (Claude Code)"] and len(judge_calls(tmp_path)) == 1
 
 
+@posix_only
+def test_judge_stops_a_trial_whose_cli_changes_between_its_calls(judge_setup, monkeypatch):
+    tmp_path, executable, _ = judge_setup
+    directory = tmp_path / "matrix"
+    monkeypatch.setenv("FAKE_JUDGE_VERSION", "update")
+    stopped = judge_matrix(directory, executable, "--max-calls", 3, "--batch-steps", 1)
+    # The CLI changed after the trial's first call, so its second never runs and the judgment records why.
+    judgment = json.loads((directory / "summary-lean-1-current/wrong-turns.json").read_text())
+    assert stopped.returncode == 1 and len(judge_calls(tmp_path)) == 1, stopped.stderr
+    assert judgment["wrong_turns"] is None and "2.1.323" in judgment["error"] and len(judgment["calls"]) == 1
+    assert judgment["calls"][0]["error"] is None and matrix.budget(directory)["judge_calls"] == 1
+
+
+@posix_only
+def test_judge_runs_a_cli_named_by_a_relative_path(judge_setup, monkeypatch):
+    tmp_path, _, _ = judge_setup
+    monkeypatch.chdir(tmp_path)
+    # The CLI is found from the folder the judge started in, though each call runs in an empty folder.
+    judged = judge_matrix(tmp_path / "matrix", "./claude", "--max-calls", 2)
+    assert judged.returncode == 0, judged.stderr
+    assert json.loads(judged.stdout)["judged"] == ["summary-lean-1-current", "summary-lean-1-plain"]
+
+
 def test_rule_reads_count_reads_before_an_edit_only_where_the_order_is_known():
     tax = "docs/adr/0002-tax-per-line.md"
 
@@ -912,6 +935,24 @@ def test_compare_checks_claude_before_it_starts_and_pins_it_for_every_writer(tmp
     assert matrix.main() == 1 and len(runs) == 1
     assert [row["status"] for group in matrix.report(directory)["groups"] for row in group["attempts"]] == [
         "failed", "pending"]
+
+
+@posix_only
+def test_compare_pins_a_relative_claude_path_for_every_writer(tmp_path, monkeypatch):
+    for name in credentials(os.environ):
+        monkeypatch.delenv(name)
+    monkeypatch.setattr(matrix, "run_trial", lambda *args: None)
+    fake_judge(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    directory = tmp_path / "comparison"
+    monkeypatch.setattr(matrix.sys, "argv", [
+        "trial_matrix", "compare", str(directory), "--model", "model", "--effort", "high", "--cases", "adr-tax",
+        "--depths", "lean", "--repeats", "1", "--host", "claude", "--claude", "./claude"])
+    matrix.main()
+    # Each writer starts in its own workspace, so the matrix keeps the path the operator's folder gave.
+    runner = json.loads((directory / "matrix.json").read_text())["runner"]
+    pinned = runner[runner.index("--claude") + 1]
+    assert os.path.isabs(pinned) and os.path.samefile(pinned, tmp_path / "claude")
 
 
 def audit_of(read, steps=9):

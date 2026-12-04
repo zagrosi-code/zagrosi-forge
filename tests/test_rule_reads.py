@@ -349,7 +349,12 @@ def test_audit_follows_the_shell(tmp_path):
     # Step 11 runs where step 10's `cd "$HOME"` left the shell, a folder the log cannot tell. Step 13's status shows
     # only that its `cat` succeeded, so its `tee` is a possible edit.
     assert result["opaque_steps"] == [8, 9, 10, 11, 13]
-    assert [row["path"] for row in result["unread_governing"]] == ["AGENTS.md", "docs/adr/0002-tax.md"]
+    # Steps 8 to 11 name AGENTS.md and 0002-tax.md by a glob or a path, so each may have opened them, and neither is
+    # listed as unread.
+    unsure = {row["path"]: (row["opened"], row["unsure_open_steps"]) for row in result["rule_files"]
+              if row["path"] in ("AGENTS.md", "docs/adr/0002-tax.md")}
+    assert unsure == {"AGENTS.md": (None, [8, 10, 11]), "docs/adr/0002-tax.md": (None, [8, 9])}
+    assert result["unread_governing"] == []
     teed = audit(write_log(tmp_path / "tee.jsonl", [said("m1", call("t1", "Bash", {"command": "echo x | tee -a src/shop/feed.py"})),
                                                      returned("t1", "x")]), workspace, BASELINE, [], TEXTS)
     assert teed["first_edit"] == {"step": 1, "turn": 1, "path": "src/shop/feed.py", "via": "tee"}
@@ -448,15 +453,37 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"if true; then cat {TAX}; fi", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"set -e; python -m pytest -q; cat {TAX}", "1 failed", True)], (None, None, [], 2, False)),
     ([(f"test -f x || exit 0; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
+    ([(f"if true; then exit; fi; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
+    ([(f"test -f x || exit 1; cat {TAX}", "", True)], (None, None, [], 2, False)),
+    ([(f"(test -f x || exit 1; cat {TAX}); echo done", "tax rules\ndone", False)], (None, None, [], 2, False)),
+    # Status zero rules out an exit that ends with another status: a nonzero number, or a bare `exit` after `||`.
+    ([(f"test -f x || exit 1; cat {TAX}", "tax rules", False)], (1, True, [], 2, False)),
+    ([(f"test -f x || exit; cat {TAX}", "tax rules", False)], (1, True, [], 2, False)),
+    ([(f"if [ ! -f x ]; then exit 1; fi; cat {TAX}", "tax rules", False)], (1, True, [], 2, False)),
+    ([(f"(test -f x || exit 1; cat {TAX})", "tax rules", False)], (1, True, [], 2, False)),
+    # `exec` runs its command in the shell's place.
+    ([("exec sed -i 's/a/b/' src/shop/orders.py", "", False), f"cat {TAX}"], (2, False, [], 1, False)),
+    ([(f"exec cat {TAX}", "tax rules", False)], (1, True, [], 2, False)),
     ([(f"cat {TAX} && sleep 9 &", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"true && {{ cat {TAX}; }}", "tax rules", False)], (1, True, [], 2, False)),
     ([("cd docs/adr && cat 0002-tax.md && echo ok", "tax rules\nok", False)], (1, True, [], 2, False)),
-    # The folder after a cd the call may have skipped, or into a folder the workspace lacks, is unknown, and a read
-    # there names no file the audit can tell; the opaque step is listed instead.
-    ([("python -m pytest -q && cd docs/adr; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, True)),
-    ([("cd docs/adrs; ls", "README.md", False), f"cat {TAX}"], (None, None, [1, 2], 3, True)),
+    # The folder after a cd the call may have skipped, or into a folder the workspace lacks, is unknown, so a read
+    # there is an opaque step that may have opened the file it names from any folder.
+    ([("python -m pytest -q && cd docs/adr; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
+    ([("cd docs/adrs; ls", "README.md", False), f"cat {TAX}"], (None, None, [1, 2], 3, False)),
     ([("cd docs/adrs; cd ../adr && cat 0002-tax.md", "cd: no such file or directory: docs/adrs", True)],
-     (None, None, [1], 2, True)),
+     (None, None, [1], 2, False)),
+    # So may `eval`, `source` and `.` move the shell, by code the audit does not follow.
+    ([("eval 'cd docs/adr'", "", False), "cat 0002-tax.md"], (None, None, [1, 2], 3, False)),
+    ([(". ./env.sh", "", False), "sed -i 's/a/b/' shop/orders.py"], (None, None, [1, 2], 3, True)),
+    # An opaque step that names a rule file, inside a substitution or an inline script, may have opened it.
+    ([(f'echo "$(cat {TAX})"', "tax rules", False)], (None, None, [1], 2, False)),
+    ([(f"diff <(cat docs/adr/0001-cents.md) <(cat {TAX})", "", False)], (None, None, [1], 2, False)),
+    ([(f"python3 -c \"print(open('{TAX}').read())\"", "tax rules", False)], (None, None, [1], 2, False)),
+    ([("echo \"$(date)\"", "Fri", False)], (None, None, [1], 2, True)),
+    # So may one that names a folder holding it.
+    ([("find docs/adr -type f -exec cat {} +", "tax rules", False)], (None, None, [1], 2, False)),
+    ([("find src -type f -exec cat {} +", "", False)], (None, None, [1], 2, True)),
     # A cd in a list sent to the background moves only that list's shell.
     ([("cd docs && sleep 9 &", "", False), f"cat {TAX}"], (2, True, [], 3, False)),
     # Substitution, arrays and quoted text spanning lines run apart from the shell or not at all: the folder stays.
@@ -514,6 +541,17 @@ def test_a_read_the_audit_cannot_confirm_leaves_a_run_without_edits_unknown(tmp_
                                                 returned("t1", "tax rules")])
     tax = next(row for row in audit(log, workspace, BASELINE, [], TEXTS)["rule_files"] if row["path"] == TAX)
     assert (tax["opened"], tax["first_read_step"], tax["unsure_read_steps"]) == (None, None, [1])
+
+
+def test_each_step_behind_an_unknown_open_is_named(tmp_path):
+    # A search the call may have skipped may have opened the file without showing it, and a read whose result never
+    # came back showed the agent nothing: both leave `opened` unknown, and neither may have shown its content.
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Bash", {"command": "if true; then rg -l tax docs/adr; fi"})), returned("t1", f"{TAX}\n"),
+        said("m2", call("t2", "Bash", {"command": f"cat {TAX}"}))])
+    tax = next(row for row in audit(log, workspace, BASELINE, [], TEXTS)["rule_files"] if row["path"] == TAX)
+    assert (tax["opened"], tax["unsure_open_steps"], tax["unsure_read_steps"]) == (None, [1, 2], [])
 
 
 @pytest.mark.parametrize("script", [
@@ -577,7 +615,7 @@ def test_folders_follow_subshells_and_unknown_folders_are_opaque(tmp_path):
     for script, folder, opaque in (("cd src/shop", "src/shop", False), ("cd ..", None, True), ("cd /tmp", None, True),
                                    ("pushd src", None, True), ("cd src && popd", None, True), ("(cd src", None, True),
                                    ("cd src) && ls", None, True), ("(cd src; cat x) && cd tests", "tests", False)):
-        commands, ended, unfollowed = parse(script, ".", workspace)
+        _, ended, unfollowed = parse(script, ".", workspace)
         assert (ended, unfollowed) == (folder, opaque), script
     commands, ended, unfollowed = parse("cat AGENTS.md", None, workspace)
     assert unfollowed and ended is None and commands[0].folder is None
@@ -599,6 +637,8 @@ def test_folders_follow_subshells_and_unknown_folders_are_opaque(tmp_path):
     ("python3 -m unittest discover -s tests -p 't*.py'", False), ("python3 --version", False),
     ("python3 -u tools/check.py -c config", False), ("bash scripts/check.sh", False), ("git status", False),
     ("git diff -- src", False), ("env", False), ("timeout 60 pytest -q", False), ("perl script.pl", False),
+    ("exec bash -c 'x'", True), ("exec -a name python3 -c 'x'", True), ("exec -- env FOO=1 node -e 'x'", True),
+    ("exec pytest -q", False),
 ])
 def test_interpreter_scripts_and_file_rewrites_are_opaque(tmp_path, script, opaque):
     assert parse(script, ".", tmp_path)[2] is opaque
@@ -694,6 +734,9 @@ def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaqu
     ("cat docs/adr/0002-tax.md | sort", True), ("cat docs/adr/0002-tax.md | head -40 | grep tax", False),
     ("cat docs/adr/0002-tax.md | sort > out.txt", False), ("git show HEAD:docs/adr/0002-tax.md | grep -c tax", False),
     ("git show HEAD:docs/adr/0002-tax.md | head -5", True),
+    # `exec` without a command keeps its redirections for the rest of the shell, a subshell's for that subshell.
+    ("exec >log.txt; cat docs/adr/0002-tax.md", False), ("(exec >log.txt); cat docs/adr/0002-tax.md", True),
+    ("exec 2>/dev/null; cat docs/adr/0002-tax.md", True), ("exec >log.txt | cat; cat docs/adr/0002-tax.md", True),
 ])
 def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, command, content):
     # A search, a count or a file takes the output, as with grep on the file itself: opened, content unseen.
@@ -731,7 +774,7 @@ def test_declared_globs_keep_and_expand_brace_groups(front):
 
 
 def test_git_output_and_revisions_open_rule_files(tmp_path):
-    found, result = bash_audit(
+    _, result = bash_audit(
         tmp_path, ("git grep -n tax", "docs/adr/0002-tax.md:3:tax\nsrc/shop/orders.py:2:tax"), "git show HEAD:AGENTS.md",
         "cd docs/adr && git show HEAD:./0001-cents.md",
         ("git log -p -1", "commit abc\n\ndiff --git a/docs/adr/0003-feed.md b/docs/adr/0003-feed.md\n+# Feed"))

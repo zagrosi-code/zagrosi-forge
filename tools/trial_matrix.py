@@ -316,7 +316,7 @@ def judge(directory: Path, model: str, effort: str, max_calls: int, batch_steps:
 
     Every judgment in a matrix comes from one judge: a model, effort, prompt version, batch size or CLI version
     other than the saved judgments' is refused before anything changes, and a CLI whose version changes during the
-    run is refused before its next trial's call.
+    run is refused before its next call.
 
     max_attempts also caps the matrix's whole budget, writer runs included. The first trial that would pass either
     limit stops the run, so later trials wait rather than jump ahead, and so does the first failed call, so a broken
@@ -556,7 +556,7 @@ def main() -> int:
                 parser.error(str(exc))
             if (args.subscription_only or args.claude_version) and args.host != "claude":
                 parser.error("--subscription-only and --claude-version apply to Claude writers")
-            claude = args.claude or "claude"
+            claude = executable_path(args.claude or "claude")
             if refused := claude_preflight(claude, args.subscription_only, args.claude_version):
                 parser.error(f"preflight: {refused}")
             runner = [sys.executable, str(ROOT / "tools/coding_trial_runner.py"), "--model", args.model,

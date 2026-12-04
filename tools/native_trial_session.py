@@ -127,10 +127,11 @@ def run_session(command, workspace, destination, prompt, *, host, plugin_root, t
             stream.close()
 
     environment, removed = writer_environment(host, os.environ, str(workspace))
+    environment = {**environment, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONOPTIMIZE": "0"}
     with tempfile.TemporaryFile() as stdin:
         stdin.write(prompt.encode()); stdin.seek(0)
         process = subprocess.Popen(command, cwd=workspace, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   start_new_session=os.name == "posix", env={**environment, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONOPTIMIZE": "0"})
+                                   start_new_session=os.name == "posix", env=environment)
         threads = [threading.Thread(target=read_events, args=(process.stdout,), daemon=True),
                    threading.Thread(target=stderr.drain, args=(process.stderr,), daemon=True)]
         for thread in threads:

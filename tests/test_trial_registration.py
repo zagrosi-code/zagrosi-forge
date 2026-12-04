@@ -10,7 +10,8 @@ import pytest
 from test_coding_trials import trials
 from test_trial_hosts import fake_claude
 
-from coding_trial_runner import ClaudeTelemetry, changed_names, credentials, registration, writer_environment
+from coding_trial_runner import (ClaudeTelemetry, changed_names, credentials, executable_path, registration,
+                                 writer_environment)
 import plugin_layout
 
 BUILTIN = {"name": "hooks-helper", "path": "/opt/claude/plugins/hooks-helper", "source": "hooks-helper@builtin"}
@@ -210,6 +211,19 @@ def test_runner_starts_a_cli_found_only_through_a_path_entry_writers_do_not_get(
     assert result.returncode == 1 and "unexpected plugins: caveman" in result.stderr, result.stderr
     telemetry = json.loads((tmp_path / "trial/telemetry.json").read_text())
     assert telemetry["changed_environment"] == ["PATH"] and telemetry["command"][0] == str(tmp_path / "claude")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The fake CLI is a POSIX executable script")
+def test_a_cli_named_by_a_relative_path_keeps_its_place(tmp_path, monkeypatch):
+    cli = tmp_path / "bin/claude"
+    cli.parent.mkdir()
+    cli.write_text("#!/bin/sh\n")
+    cli.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    # A child started in another folder, such as a writer's workspace, runs the file the check found.
+    found = executable_path("./bin/claude")
+    assert os.path.isabs(found) and os.path.samefile(found, cli)
+    assert executable_path("no-such-claude-cli") == "no-such-claude-cli"
 
 
 def test_prompts_name_the_plugin(tmp_path):

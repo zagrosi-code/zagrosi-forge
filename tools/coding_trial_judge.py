@@ -229,7 +229,8 @@ def judge_trial(trial: Path, model: str, effort: str, batch_steps: int = BATCH_S
 
     A call is recorded as in flight before it starts, so an interrupted run still shows the attempt, and an unfinished
     record is unknown. Before any call, claude_version refuses another CLI version, and subscription_only refuses
-    credential settings and any sign-in but a claude.ai subscription.
+    credential settings and any sign-in but a claude.ai subscription. Before each later call the CLI must still report
+    the version the first ran on, so one judgment never mixes two CLIs.
     """
     require_effort("claude", effort)
     if batch_steps < 1:
@@ -252,9 +253,15 @@ def judge_trial(trial: Path, model: str, effort: str, batch_steps: int = BATCH_S
               "cli_version": cli_version(executable, claude_version),
               **({"sign_in": signed_in} if signed_in else {}), "calls": [], "steps": len(logged), "wrong_turns": None,
               "turns": [], "error": None if logged else "the trial logged no steps"}
-    verdicts = []
+    verdicts, pinned = [], result["cli_version"].split()[0]
     for start in range(0, len(logged), batch_steps):
         batch = logged[start:start + batch_steps]
+        if start:
+            try:
+                cli_version(executable, pinned)
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                result["error"] = f"before the call for steps {batch[0]['step']}-{batch[-1]['step']}: {exc}"
+                break
         text = prompt(task, rules, logged[:start], batch, mask)
         sent = {"prompt": text, "prompt_sha256": hashlib.sha256(text.encode()).hexdigest(),
                 "steps": [step["step"] for step in batch]}

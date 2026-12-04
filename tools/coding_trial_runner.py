@@ -92,9 +92,10 @@ def within(path: str, folder: str) -> bool:
 
 
 def executable_path(name: str) -> str:
-    """A CLI's path as the launching shell finds it, so a writer whose PATH lost that entry starts the CLI that the
-    version check ran."""
-    return shutil.which(name) or name
+    """A CLI's absolute path as the launching shell finds it, so a writer whose PATH lost that entry, or that starts
+    in another folder, runs the CLI the version check ran. A name the shell does not find stays as given."""
+    found = shutil.which(name)
+    return os.path.abspath(found) if found else name
 
 
 def writer_environment(host: str, environ, workspace: str | None = None) -> tuple[dict, list[str]]:

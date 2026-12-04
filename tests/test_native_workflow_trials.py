@@ -116,6 +116,14 @@ def test_claude_registration_and_skill_use_come_from_native_events(workspace, tm
     assert report["plugin_actions"] == [{"kind": "skill", "name": entry}]
 
 
+def test_claude_session_records_the_values_it_sets(workspace, tmp_path, monkeypatch):
+    # The session sets its own Python flags, so the record names each inherited variable it gave another value.
+    monkeypatch.setenv("PYTHONOPTIMIZE", "1")
+    report = sessions.run_session([sys.executable, "-c", "pass"], workspace, tmp_path / "attempt", "task",
+                                  host="claude", plugin_root=ROOT, timeout=3)
+    assert "PYTHONOPTIMIZE" in report["changed_environment"]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="The fake writer uses a POSIX executable script")
 def test_claude_session_starts_without_the_launching_session_environment(workspace, tmp_path, monkeypatch):
     executable, seen = fake_claude(tmp_path / "bin")
