@@ -355,6 +355,11 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
     )
     if compatibility_error:
         findings.append(_quality.finding("high", "invalid-compatibility-evidence", f"{section}: {compatibility_error}", path))
+    from .red_runs import stored_problem
+
+    if red_problem := stored_problem(record):
+        findings.append(_quality.finding("high", "invalid-red-evidence", f"{section}: {red_problem}; record it again "
+                                         "after a captured red run, or with a valid --red-waiver.", path))
     if "input_snapshot" in record:
         snapshot = record["input_snapshot"]
         from .mutable_inputs import contract_inputs

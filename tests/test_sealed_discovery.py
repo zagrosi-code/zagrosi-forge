@@ -49,7 +49,7 @@ def test_seal_makes_sealed_tests_discoverable_by_unittest(forge, capsys, tmp_pat
         SEALED_TEST.replace("class Acceptance", "class Nested"))
     code, result = seal_labels(forge, capsys, p)
     assert code == 0, result
-    assert result["counts"] == {"REQ-001": 4} and "warnings" not in result, result
+    assert result["tests_per_requirement"] == {"REQ-001": 4} and "warnings" not in result, result
     assert paths(p) == {"tests/sealed_labels/__init__.py", "tests/sealed_labels/deeper/__init__.py", LABELS,
                         "tests/sealed_labels/deeper/test_nested_sealed.py"}
     fix_source(p)

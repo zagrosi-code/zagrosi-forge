@@ -471,6 +471,30 @@ def delegation_text(path: str) -> tuple[str, str]:
     return " ".join(source.read_text().split()), f"[delegated agents]({target}#delegated-agents)"
 
 
+def test_implement_captures_a_red_run_before_each_change() -> None:
+    _, body = skill_parts(ROOT / "skills/implement/SKILL.md")
+    step = " ".join(body.split("\n2. ", 1)[1].split("\n3. ", 1)[0].split())
+    # The red run is a captured failure the green reruns; a progress note only helps resume.
+    for text in ("before source edits, capture the check failing", "not a setup or collection error", "`implement-verify`",
+                 "[red run](references/verification.md#red-runs)", "the green reruns that argv", "`--red-waiver`"):
+        assert text in step, text
+    assert "--stage red" not in step
+    red = (ROOT / "skills/implement/references/verification.md").read_text().split("\n## Red runs\n", 1)[1]
+    red = " ".join(red.split("\n## ", 1)[0].split())
+    for text in ("`implement-verify --section`", "125, 126, 127 or 130", "`missing-red-run`", "`unchanged-since-red`",
+                 '`implement-record-section ... --red-waiver KIND "REASON"`', "`docs`", "`config`", "`refactor`",
+                 "`manual`", "differential-probes.json", "pre-gate", "at least one", "taken on trust",
+                 "compatibility `--stage baseline` runs do not count", "A waiver never excuses `unchanged-since-red`"):
+        assert text in red, text
+    # State-first plans refuse section captures and keep their red checkpoint.
+    fix = " ".join((ROOT / "skills/debug/references/fix-to-spec.md").read_text().split())
+    assert ("When a section of an ordinary plan owns the check, activate it with `implement-setup --section`, then "
+            "capture it failing with `implement-verify --section`; a state-first plan saves "
+            "`implement-progress --stage red`.") in fix
+    debug = " ".join((ROOT / "skills/debug/SKILL.md").read_text().split())
+    assert "with `implement-verify --section` (state-first: `implement-progress --stage red`)." in debug
+
+
 def test_finish_reviews_whole_change_once() -> None:
     _, body = skill_parts(ROOT / "skills/implement/SKILL.md")
     finish = " ".join(body.split("\n## Finish\n", 1)[1].split())
@@ -758,7 +782,7 @@ def test_debug_skill_records_each_step_with_the_real_parser() -> None:
     assert recorded == set(kinds)
     text = " ".join(body.split())
     # Reproduce, bisect, prove the cause, then fix through Implement's receipts and whole-change review.
-    steps = ("`--symptom`", "`implement-progress --stage red`", "git worktree", "git bisect run", "Record `--cause`",
+    steps = ("`--symptom`", "`implement-verify --section`", "git worktree", "git bisect run", "Record `--cause`",
              "`implement-verify`", "[whole-change review](../implement/references/finish-review.md)")
     assert [text.index(step) for step in steps] == sorted(text.index(step) for step in steps)
     for target in re.findall(r"\]\(([^)#]+)", body):
@@ -800,6 +824,8 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
     rules = " ".join(card.split())
     for rule in ("not for state-first, Direct, detached or sealed runs", "change to existing behavior declares `required`",
                  "For `required`, capture the baseline now", "rerun its checks with `--stage candidate`",
+                 # A refactor's red run is its baseline passing, so its record waives one.
+                 "capture it failing (a refactor: passing)", 'a refactor adds `--red-waiver refactor "{reason}"`',
                  "With no flag and a review that saw the final diff", "Deferred: {deferrals}",
                  "otherwise follow the [whole-change review]", "from any confirmed finding, debug lesson or surprise",
                  "(../../implement/references/review-map.md): proof for a PR body",
@@ -825,8 +851,7 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
     check = [sys.executable, "tests/test_labels.py"]
     values = {"plugin_root": str(ROOT), "target_dir": str(target), "spec_file": str(planning / "spec.md"),
               "planning_dir": str(planning), "sections_dir": str(planning / "sections"),
-              "section": "section-01-contract", "test command": shlex.join(check),
-              "observed failure": "ImportError: no trim_label", "file": "src/labels.py",
+              "section": "section-01-contract", "file": "src/labels.py",
               "model": "writer-model", "review model": "reviewer-model",
               "test file": "tests/test_labels.py", "deferrals": "none"}
     steps = card.split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
@@ -839,13 +864,14 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
         if "--" in argv:
             argv = [*argv[:argv.index("--") + 1], *check]
         argv = [re.sub(r"\{([^{}]+)\}", lambda match: values[match[1]], value) for value in argv]
+        red = argv[0] == "implement-verify" and "--integration" not in argv
         if argv[:3] == ["postflight", "--phase", "plan"]:
             index = planning / "sections/index.md"
             index.write_text(index.read_text().replace("<!-- NICODEEN_SCAFFOLD -->\n", "").replace(
                 "runtime: TODO", "runtime: python").replace("test_command: TODO", "test_command: python tests/test_labels.py"))
             skeleton, = re.findall(r"(?ms)^````markdown\n(.*?)^````$", card)
             (planning / "sections/section-01-contract.md").write_text(skeleton)
-        elif "red" in argv:
+        elif red:  # The test is written first, so the captured run fails.
             (target / "tests/test_labels.py").write_text(
                 'import sys\nsys.path.insert(0, "src")\nfrom labels import trim_label\n'
                 'assert trim_label(" Ada  Lovelace ") == "Ada  Lovelace"\n')
@@ -855,10 +881,10 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
         code = forge.entrypoint.main(argv)
         payload = json.loads(capsys.readouterr().out)
         # A string message keeps the whole payload; pytest truncates a tuple's repr and hides the reason.
-        assert code == 0 and payload["success"], f"{shlex.join(argv)}\n{json.dumps(payload, indent=1)}"
+        assert (code, payload["success"]) == ((1, False) if red else (0, True)), f"{shlex.join(argv)}\n{json.dumps(payload, indent=1)}"
         if argv[0] == "implement-verify":
             values["receipt"] = payload["receipt_path"]
-    assert called == ["team status", "plan-setup", "postflight", "implement-setup", "implement-progress",
+    assert called == ["team status", "plan-setup", "postflight", "implement-setup", "implement-verify",
                       "implement-verify", "implement-record-section", "integrity-scan", "implement-progress",
                       "postflight"]
     # The saved rulings close the whole-change review; a reworded note would leave it due without failing a gate.

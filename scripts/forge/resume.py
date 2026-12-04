@@ -12,8 +12,8 @@ from . import state as _state
 from . import storage as _storage
 
 
+# A `started` section takes start_action, which reads its red run.
 NEXT_ACTION = {
-    "started": "implement {section}",
     "red": "implement {section} until the recorded regression passes",
     "green": "review {section}",
     "refactor": "rerun targeted regressions for {section}",
@@ -29,7 +29,8 @@ NEXT_ACTION = {
 }
 
 
-def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = None) -> dict | None:
+def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = None,
+                 check_fresh: bool = True) -> dict | None:
     path = planning_dir / "implementation"
     try:
         path = _storage.progress_path(path)
@@ -57,10 +58,14 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
             for name in set((previous or {}).get(group, {})) | set(current.get(group, {}))
             if (previous or {}).get(group, {}).get(name) != current.get(group, {}).get(name)
         ) if isinstance(previous, dict) else []
-        action = NEXT_ACTION.get(event.get("stage"), "revalidate {section} before reusing saved verification")
-        if not fresh and event.get("stage") not in _state.UNPROVEN_OUTCOMES:
-            action = "revalidate changed inputs for {section}; rerun targeted checks and review" if changed else "revalidate {section} before reusing saved verification"
-        if event.get("stage") not in _state.UNPROVEN_OUTCOMES:
+        stage = event.get("stage")
+        action = (start_action(planning_dir, section, target_dir, check_fresh) if stage == "started" else
+                  NEXT_ACTION.get(stage, "revalidate {section} before reusing saved verification").format(section=section))
+        # A started section saved no verification to revalidate: its own edits lead on to its red run and green.
+        if not fresh and stage not in {*_state.UNPROVEN_OUTCOMES, "started"}:
+            action = (f"revalidate changed inputs for {section}; rerun targeted checks and review" if changed
+                      else f"revalidate {section} before reusing saved verification")
+        if stage not in _state.UNPROVEN_OUTCOMES:
             from . import compatibility
 
             try:
@@ -69,13 +74,32 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
             except (OSError, ValueError, TypeError):
                 pair = None  # Evidence commands report a malformed pair, naming its file; resume reports progress.
             if pair is not None and len(compatibility.step_events(section, events)) > len(pair.amendments):
-                action = compatibility.UNBOUND_ACTION
-        return {"section": section, "stage": event.get("stage"), "evidence_current": fresh,
+                action = compatibility.UNBOUND_ACTION.format(section=section)
+        return {"section": section, "stage": stage, "evidence_current": fresh,
                 "changed_inputs": changed, "command": event.get("command"), "result": event.get("result"),
-                "notes": event.get("notes"), "next_action": action.format(section=section), "path": str(path)}
+                "notes": event.get("notes"), "next_action": action, "path": str(path)}
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         return {"section": section, "evidence_current": False, **_output.error_fields(exc),
                 "next_action": f"repair saved progress and revalidate {section}", "path": str(path)}
+
+
+def start_action(planning_dir: Path, section: str, target_dir: Path | None = None, check_fresh: bool = True) -> str:
+    """A started section's next step: its check fails first, then passes on the changed tree, then it is recorded.
+    `check_fresh=False` leaves the source tree unhashed and so never says a green is stale."""
+    from .red_runs import current_red, green_pairing
+
+    if current_red(planning_dir, section) is not None:
+        return f"implement {section} until its captured red check passes"
+    pairing = green_pairing(planning_dir, section, target_dir, check_fresh)
+    if pairing == "stale":
+        return f"rerun {section}'s passing check on the current source and contract, then review and record it"
+    if pairing == "paired":
+        return f"review {section}, then record it: its green reruns its captured red run"
+    if pairing == "unchanged":
+        return (f"make {section}'s change, or make its check independent of outside state, then rerun it: its check "
+                "failed on this same source tree, and no --red-waiver excuses that")
+    return (f"implement {section}: capture its check failing first, or record a --red-waiver with a green taken "
+            "after the last edit")
 
 
 def section_entry(planning_dir: Path, section: str, *, target_dir: Path | None = None, profile: str | None = None,
@@ -88,7 +112,7 @@ def section_entry(planning_dir: Path, section: str, *, target_dir: Path | None =
     if team is not None and not team["success"]:
         return {**team, "packet": packet, "team": team}
     brief = resume_brief(planning_dir, section, target_dir=target_dir)
-    action = brief["next_action"] if brief else f"implement {section}"
+    action = brief["next_action"] if brief else start_action(planning_dir, section, target_dir)
     if not packet["success"]:
         action = f"repair context for {section}: {packet['error']}"
     payload = {"success": packet["success"], "packet": packet, "resume": brief, "next_action": action}

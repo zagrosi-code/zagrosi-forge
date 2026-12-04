@@ -253,8 +253,6 @@ class LocalTeam:
             observed = os.fstat(descriptor)
             if not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1:
                 raise TeamError("team-local-state", "The team lock must be a regular single-link file.")
-            if observed.st_size == 0:
-                os.write(descriptor, b"\0")
             # Held across the board publication: a free lock is what lets a later command
             # treat a leftover pending receipt as abandoned and reconcile or retry it.
             with storage.exclusive_lock(descriptor, timeout, lambda: TeamError(

@@ -15,11 +15,11 @@ import uuid
 
 from . import markdown, mutable_inputs, output, sections, storage, verification_allowance
 
-PLACEHOLDERS = frozenset({"", "none", "n/a", "tbd", "todo", "pending"})  # evidence text that says nothing
 # Exit codes of a capture that are no verdict of the check itself: child_process reports 125 for a pass whose
-# descendants escaped cleanup, 127 for a command that never started and 130 for a cancelled run.
+# descendants escaped cleanup, 127 for a command that never started and 130 for a cancelled run; 126, as Direct
+# counts it, is a command a shell could not run.
 NO_VERDICT = {0: "the check passed", 125: "the check passed, but child processes it started outlived it",
-              127: "the command never started", 130: "the check was cancelled"}
+              126: "the command could not run", 127: "the command never started", 130: "the check was cancelled"}
 
 
 def receipt_path(planning_dir: Path, section: str | None = None) -> Path:
@@ -85,7 +85,7 @@ def result_error(result) -> str | None:
             return "Captured verification requires a command and exit code zero."
     elif source in ("attestation", "inspection"):
         evidence = result.get("evidence")
-        if not isinstance(evidence, list) or not any(isinstance(value, str) and value.strip().lower() not in PLACEHOLDERS for value in evidence):
+        if not isinstance(evidence, list) or not any(markdown.substantive(value) for value in evidence):
             return "Attestation and inspection require substantive evidence."
     else:
         return "Unknown verification evidence source."
@@ -150,6 +150,15 @@ def _failure_error(result) -> str | None:
 def failing_receipt_error(receipt, planning_dir: Path, target_dir: Path, section: str) -> str | None:
     """Why a receipt cannot show that this section's check fails against current inputs, or None."""
     return _receipt_status(receipt, planning_dir, target_dir, section, outcome_error=_failure_error)[0]
+
+
+def _drift_error(result: dict, planning_dir: Path, target_dir: Path, section: str | None) -> tuple[str | None, list[str] | None]:
+    """Why a captured failure is no verdict of the tree it started on, with the changed components, or None."""
+    error, changed = _receipt_status(result, planning_dir, target_dir, section, outcome_error=lambda _: None)
+    if error and changed:
+        error = (f"Inputs changed while the check ran ({', '.join(changed)}), by the check or another edit, so this "
+                 "failure is no red run. Check git status, ignore or clean what the check writes, then capture again.")
+    return error, changed
 
 
 def section_result(args, planning_dir: Path, target_dir: Path) -> dict:
@@ -503,6 +512,10 @@ def implement_verify(args) -> int:
                           "evidence": markdown.normalize_repeated(args.evidence)}
             result.update(version=1, completed_at=storage.now_iso(), snapshot=before, **identity)
             error, changed = _receipt_status(result, planning, target, args.section)
+            if command and result["outcome"] == "failed" and not result.get("error"):
+                drift, moved = _drift_error(result, planning, target, args.section)
+                if drift:
+                    result["error"], changed = drift, moved
             error = result.get("error") or error
             if error and result["outcome"] == "passed":
                 result.update(outcome="failed", error=error)

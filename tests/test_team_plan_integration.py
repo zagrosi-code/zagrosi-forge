@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import SCRIPT
+from forge_test_helpers import SCRIPT, seed_red
 from test_compact_plan import SECTION, make_plan
 
 
@@ -77,6 +77,7 @@ def verify(root, workspace, section, label):
             'assert normalize(" Ada  Lovelace ") == "Ada  Lovelace"; '
             'assert normalize("") == ""; '
             f'print({label!r})')
+    seed_red(workspace, section, [sys.executable, '-B', '-c', code])
     result = cli(root, 'implement-verify', '--planning-dir', workspace, '--target-dir', root,
                  '--section', section, '--', sys.executable, '-B', '-c', code)
     saved = json.loads(receipt(workspace, section).read_text(encoding='utf-8'))
