@@ -70,14 +70,15 @@ def text_problem(name: str, data: bytes) -> EvidenceError | None:
 
 
 def _named(item: dict) -> bool:
-    """The name stays inside its evidence folder and gives the kind; the folder's saved form is under `~` or
-    absolute on some system, so a record written on one reads on another."""
+    """The name stays inside its evidence folder on every system and gives the kind; the folder's saved form is
+    under `~` or absolute on some system, so a record written on one reads on another."""
     name, folder = item["name"], item["evidence_dir"]
     if not (isinstance(name, str) and isinstance(folder, str) and "\\" not in name):
         return False
     relative = PurePosixPath(name)
+    # Windows joins a rooted name such as `C:/x.png` as an absolute path; `a:b.png` has no root and stays inside.
     return (bool(relative.parts) and not relative.is_absolute() and ".." not in relative.parts
-            and KINDS.get(relative.suffix.lower()) == item["kind"]
+            and not PureWindowsPath(name).root and KINDS.get(relative.suffix.lower()) == item["kind"]
             and (folder == "~" or folder.startswith("~/") or PurePosixPath(folder).is_absolute()
                  or PureWindowsPath(folder).is_absolute()))
 
@@ -232,8 +233,9 @@ def record(args) -> int:
             entry = {"id": same["id"] if same else f"E{1 + max((int(item['id'][1:]) for item in exhibits), default=0)}",
                      **entry}
             if not _well_formed(entry):  # saved, it would make every reader refuse the whole record
-                raise EvidenceError("invalid-name", f"{entry['name']} is a name readers refuse: a backslash reads as a "
-                                                    "folder on Windows. Rename the file and record it again.")
+                raise EvidenceError("invalid-name", f"{entry['name']} is a name Windows reads differently, holding a "
+                                                    "backslash or starting with a drive such as `C:/`. Rename the file "
+                                                    "and record it again.")
             saved["exhibits"] = [entry if item is same else item for item in exhibits] + ([] if same else [entry])
 
         # Its own lock, not the plan's verification lock: a long capture never holds up recording.

@@ -1,8 +1,3 @@
-## Windows readers join drive-rooted exhibit names outside the folder
-applies_when: changing how exhibits.py names, records or reads exhibits
-retire_when: readers refuse a name Windows reads as rooted (`PureWindowsPath(name).root`), such as `C:/x.png`, while `a:b.png` still records
-A record made on POSIX can name `C:/x.png`; Windows joins it as an absolute path, and only the digest check limits what a reader takes. A check on every drive anchor was reverted: it refused `a:b.png`.
-
 ## Leading Reviewed or Limits lists read as findings
 applies_when: changing how review_findings.py parses reports, or the report format agents/reviewer.md asks for
 retire_when: a report opening with `Reviewed:` or `Limits:` over a column-0 bullet or numbered list parses with no findings and keeps the reviewer's numbering

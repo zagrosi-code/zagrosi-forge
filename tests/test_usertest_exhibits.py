@@ -170,6 +170,7 @@ def test_evidence_in_the_repository_outside_the_target_is_refused(forge, repo):
 
 @pytest.mark.parametrize("change", [
     {"name": "../../.ssh/id_ed25519"}, {"name": "/etc/passwd"}, {"name": ""}, {"name": "shots\\home.png"},
+    {"name": "C:/x.png"},
     {"requirements": ["![x](https://example.test/p.png)"]},
     {"commit": None}, {"commit": "HEAD"}, {"requirements": [1]}, {"requirements": []},
     {"requirements": ["REQ-002", "REQ-001"]}, {"sha256": "zz"}, {"bytes": -1}, {"dirty": "no"}, {"dirty": 1},
@@ -188,7 +189,8 @@ def test_malformed_exhibit_records_are_refused(forge, repo, change):
 def test_a_record_written_on_another_system_reads(forge, repo):
     path = repo / PLAN / "implementation/code_review/exhibits.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    folders = [{**GOOD, "id": "E2", "evidence_dir": "D:\\evidence"}, {**GOOD, "id": "E3", "evidence_dir": "/Volumes/x"}]
+    folders = [{**GOOD, "id": "E2", "evidence_dir": "D:\\evidence"}, {**GOOD, "id": "E3", "evidence_dir": "/Volumes/x"},
+               {**GOOD, "id": "E4", "name": "a:b.png"}]  # a POSIX name with no root on Windows either
     path.write_text(json.dumps({"version": 1, "kind": forge.exhibits.KIND, "exhibits": [GOOD, *folders]}),
                     encoding="utf-8")
     assert forge.exhibits.load(repo / PLAN) == [GOOD, *folders]
