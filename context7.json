@@ -11,6 +11,7 @@
     "nicodeen requires Python 3.11+; on Windows, use `python` or `py -3` for `python3`.",
     "Start with `/nicodeen:nicodeen` in Claude Code or `$nicodeen:nicodeen` in Codex; the router picks the project, plan and implement phases.",
     "Run helper commands as `python3 \"{plugin_root}/scripts/zagrosi_skills.py\" <command>`, where plugin_root is the installed plugin directory, never the target repository.",
-    "Plans and records are plain files in the planning directory; resume in either host with `status` or `next-section`."
+    "Plans and records are plain files in the planning directory; resume in any host with `status` or `next-section`.",
+    "In other coding CLIs, follow docs/provider-workflows.md to set up that host, then run `python3 \"{plugin_root}/scripts/run_workflow.py\" <host> --model <id> --target-dir <project> \"<task>\"`."
   ]
 }
