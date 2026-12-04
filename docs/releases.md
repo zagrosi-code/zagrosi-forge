@@ -1,5 +1,14 @@
 # Releases
 
+## 0.8.15 — singular counts, one owner rule for the lock ignore file and checked lock paths
+
+- Counts beside a flag set to zero read in the singular: `score --max-files 0` says a section `owns 1 file`, and `context-budget --max-words 0` says the plan's artifacts `total 1 word`. A one-second timeout reads `1 second` where a review-map coverage command or a debug capture cut short by the verification allowance stops, even when the allowance left is a float a hair under 1. A differential probe that times out names its limit, as review-map does, rather than the time its stop took.
+- `build-report` says the sections index is invalid in a sentence, pointing to `sections/index.md`, when the index check names no errors, where it would have shown `'errors'`.
+- Taking a plan lock keeps `implementation/.gitignore` only when the rule that also leaves that file out of the plan's source inputs says nicodeen wrote it; a file it cannot read still only warns.
+- The lock test runs real plan commands in a Git repository, requires each lock site to take every plan lock it lists and no other, and fails when Git would commit any of them, so a lock path renamed at any one call no longer passes it; a failed write of the ignore file has a test on every system.
+
+No model trials were run for this release.
+
 ## 0.8.14 — re-anchor compatibility checks after review
 
 - `implement-reanchor --section {section} --reason '{review finding}'` re-anchors a section's compatibility pair after review changes its Compatibility declaration. It never derives an origin from changed code: source paths both declarations keep carry their origin hashes, and a newly declared source path needs `--base <commit>`, HEAD or an ancestor authored and committed before the origin's second, whose blobs, in checkout form with the repository's attributes and filters, reproduce every source hash the pair's receipts recorded, dropped paths included; anything else is refused with its own code and changes nothing. The superseded receipt stays byte for byte in `verification/history/{section}-compatibility/`, its baseline and candidate move to `prior_attempts`, and the section needs a fresh baseline on its original source, then a candidate: a re-anchor closes no work, and a record whose pair holds other re-anchors than the live pair stays superseded, even once a later re-anchor restores its declaration. The pair keeps each re-anchor's finding, time, superseded receipt, replaced declaration and amendments, and base, and its own amendments restart from the contract the re-anchor bound. Re-anchor and amendment events progress lost are saved again on the next re-anchor or amendment run, superseded amendments included; the run lists them under `restored` and names each in its note, and an amendment run shows `event` only for a step it saved or bound.

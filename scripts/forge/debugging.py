@@ -392,8 +392,8 @@ def _cut_short(subject: str, run: dict[str, Any], limit: float | None) -> str | 
     """Why a run timed out early: the allowance cut its timeout to `limit`, which None says it did not."""
     if limit is None or run["outcome"] != "timed_out":
         return None
-    return (f"The {subject} stopped when the plan's verification allowance ran out after {limit:g} seconds; raise it "
-            "with --allowance-seconds, then capture it again.")
+    return (f"The {subject} stopped when the plan's verification allowance ran out after "
+            f"{output.plural(limit, 'second')}; raise it with --allowance-seconds, then capture it again.")
 
 
 def _warnings(entry: dict[str, Any], limit: float | None, entries: list[dict[str, Any]]) -> list[str]:

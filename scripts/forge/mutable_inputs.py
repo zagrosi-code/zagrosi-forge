@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import hashlib
 import json
 import os
@@ -345,8 +346,9 @@ def written_records(planning_dir: Path, names: list[str]) -> set[Path]:
         "deep_implement_state.json", *policy.PROGRESS_FILES, *policy.PLAN_LOCKS, "debug.json", "provenance.json",
     ))
     ignore = planning_dir / "implementation" / ".gitignore"
-    if storage.owns_plan_ignore(ignore):  # a user's own ignore file stays a source input
-        records.add(ignore)
+    with suppress(OSError):  # a user's own ignore file stays a source input, as does one nicodeen cannot read
+        if storage.owns_plan_ignore(ignore):
+            records.add(ignore)
     records.update(planning_dir / name for name in (
         "zagrosi_plan_config.json", "deep_plan_config.json", "forge-report.md",
     ))

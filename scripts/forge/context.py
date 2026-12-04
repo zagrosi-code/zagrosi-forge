@@ -47,7 +47,7 @@ def context_budget(args: argparse.Namespace) -> int:
             _quality.finding(
                 "medium",
                 "context-budget-exceeded",
-                f"Planning artifacts total {total_words} words, above budget {args.max_words}.",
+                f"Planning artifacts total {_output.plural(total_words, 'word')}, above budget {args.max_words}.",
                 planning_dir,
                 "Prefer section-specific context, summaries, and trace exports before implementation.",
             )
