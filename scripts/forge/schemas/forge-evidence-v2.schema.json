@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v2/schema.json",
   "title": "nicodeen evidence predicate v2",
-  "description": "Predicate of an in-toto Statement v1 whose subject is a Git tree without the statements under .nicodeen/evidence/ or Forge-era .forge/evidence/. v2 adds each section's red-run gate: `pre_gate` and any `waiver`. A section without `pre_gate` was collected before the gate. Consumers ignore unknown fields.",
+  "description": "Predicate of an in-toto Statement v1 whose subject is a Git tree without the statements under .nicodeen/evidence/ or Forge-era .forge/evidence/. v2 adds each section's red-run gate: `pre_gate` and any `waiver`; and any `reanchors` its compatibility pair records. A section without `pre_gate` was collected before the gate. Consumers ignore unknown fields.",
   "type": "object",
   "required": [
     "builder",
@@ -223,6 +223,13 @@
         },
         "waiver": {
           "$ref": "#/$defs/waiver"
+        },
+        "reanchors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/reanchor"
+          }
         }
       }
     },
@@ -404,6 +411,67 @@
           }
         }
       ]
+    },
+    "reanchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason",
+        "reanchored_at",
+        "base",
+        "source_added",
+        "source_dropped",
+        "checks_added",
+        "checks_dropped",
+        "other_changes"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reanchored_at": {
+          "$ref": "#/$defs/time"
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "source_added": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          }
+        },
+        "source_dropped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          }
+        },
+        "checks_added": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          }
+        },
+        "checks_dropped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          }
+        },
+        "other_changes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
     }
   }
 }
