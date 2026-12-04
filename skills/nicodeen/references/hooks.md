@@ -331,6 +331,13 @@ The guard is best effort. It never gives full protection:
   `%%`, or an argument those shells read differently, such as `012` for `%d`, or the text holds an
   escape such as `\x41` or `\c` that those shells print differently, and asks for the command
   written out instead.
+- The guard reads a `$'…'` quote as bash and zsh both read it, `\x`, `\u`, `\U` and octal codes of
+  ASCII characters included. It denies the call when the quote holds an escape the two read
+  differently, such as `\.` or `\c`, whose backslash bash keeps and zsh drops, a code past ASCII,
+  which shells read by version and locale, or a NUL, and when a script `sh`, `dash` or `ash` runs
+  holds such a quote at all, since dash reads `$'a\'` as `$` and the quote `'a\'`. It denies the
+  PowerShell escapes `` `e `` and `` `u{…} ``, which Windows PowerShell reads as letters and
+  PowerShell 7 as an escape and a code point, and one that makes a NUL.
 - In cmd and PowerShell a bare command name can run a batch file or script found on `PATH`, which
   can change the folder. The guard reads only names ending in `.bat`, `.cmd` or `.ps1`, and cmd
   `call`, that way.

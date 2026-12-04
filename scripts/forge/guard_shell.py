@@ -148,25 +148,37 @@ def _merged(parts: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
     return merged
 
 
+_ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
+           "\\": "\\", "'": "'", '"': '"', "?": "?"}  # The escapes bash and zsh both read in `$'…'`.
+_ANSI_C_CODE = re.compile(r"x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})")
+
+
 def _ansi_c(text: str, start: int) -> tuple[str, int]:
-    """The value of `$'…'` from just inside the quote, and the index after it."""
-    escapes = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f",
-               "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+    """The value of `$'…'` from just inside the quote, and the index after it. Bash and zsh read `\\x`, `\\u`, `\\U`
+    and octal codes of ASCII characters alike, octal ones cut to a byte. A backslash before another character bash
+    keeps and zsh drops, reading `\\C-` and `\\M-` itself; shells read a code past ASCII by version and locale; and
+    bash cuts the quote at a NUL that zsh keeps; so a quote holding any of them is a GuardError."""
     value, index = [], start
     while index < len(text):
         char = text[index]
         if char == "'":
-            return "".join(value), index + 1
+            if "\0" in (found := "".join(value)):
+                raise GuardError("a $'…' quote makes a NUL character, where bash and zsh cut the word apart")
+            return found, index + 1
         if char == "\\" and index + 1 < len(text):
-            following = text[index + 1]
-            if following in escapes:
-                value.append(escapes[following])
+            if (following := text[index + 1]) in _ANSI_C:
+                value.append(_ANSI_C[following])
                 index += 2
                 continue
-            if match := re.compile(r"x([0-9A-Fa-f]{1,2})|([0-7]{1,3})").match(text, index + 1):
-                value.append(chr(int(match[1], 16) if match[1] else int(match[2], 8)))
-                index = match.end()
-                continue
+            if not (match := _ANSI_C_CODE.match(text, index + 1)):
+                raise GuardError(f"a $'…' quote holds \\{following}, which bash and zsh read differently")
+            code = int(match[4], 8) & 0xFF if match[4] else int(match[1] or match[2] or match[3], 16)
+            if code > 0x7F:
+                raise GuardError(f"a $'…' quote holds \\{match[0]}, a code past ASCII, which shells read by version "
+                                 "and locale")
+            value.append(chr(code))
+            index = match.end()
+            continue
         value.append(char)
         index += 1
     raise _ParseError("open $' quote")
@@ -176,10 +188,10 @@ class _Parser:
     dialect = ""
     BREAK = frozenset()
 
-    def __init__(self, text: str, depth: int, spans: bool = False, start: int = 0):
+    def __init__(self, text: str, depth: int, spans: bool = False, start: int = 0, ansi_c: bool = True):
         """`spans` when `text` is the hook's own command, so each word records where it stands; `start` is where
-        reading begins."""
-        self.text, self.pos, self.depth, self.spans = text, start, depth, spans
+        reading begins; `ansi_c` whether the shell surely reads `$'…'` quotes, which dash, one sh, doesn't."""
+        self.text, self.pos, self.depth, self.spans, self.ansi_c = text, start, depth, spans, ansi_c
         self.complete: tuple[list, int] = ([], start)  # The pipelines of the whole lines read so far, and their end.
 
     def _word(self) -> Word:
@@ -240,8 +252,8 @@ class _Posix(_Parser):
     COPROCESS = re.compile(r"[ \t]*(?:\w+[ \t]*)?"
                            r"(?:\(|(?:\{|\[\[)(?=\s)|(?:if|while|until|for|case|select)(?![^\s;&|()<>]))")
 
-    def __init__(self, text: str, depth: int, spans: bool = False, start: int = 0):
-        super().__init__(text, depth, spans, start)
+    def __init__(self, text: str, depth: int, spans: bool = False, start: int = 0, ansi_c: bool = True):
+        super().__init__(text, depth, spans, start, ansi_c)
         self.heredocs: list[tuple[Command, str, bool, bool]] = []
 
     def parse(self, closer: str | None = None) -> list:
@@ -408,7 +420,7 @@ class _Posix(_Parser):
             command.stdin_expands = expands and any(char in body for char in "$`\\")
             if expands:  # The shell expands the body, running its command substitutions whoever reads it.
                 parts: list[tuple[str, Any]] = []
-                _Posix(body, self.depth)._double(parts, heredoc=True)
+                _Posix(body, self.depth, ansi_c=self.ansi_c)._double(parts, heredoc=True)
                 command.nested.extend(Word(parts).scripts())
         self.heredocs = []
 
@@ -479,7 +491,7 @@ class _Posix(_Parser):
     def _inner(self, inner: str) -> list[tuple[str, Any]]:
         """The command substitutions inside a `${…}` or `$((…))`, which run however the rest expands."""
         parts: list[tuple[str, Any]] = []
-        _Posix(inner, self.depth)._double(parts, heredoc=True)
+        _Posix(inner, self.depth, ansi_c=self.ansi_c)._double(parts, heredoc=True)
         return [("block", value) for kind, value in parts if kind in ("sub", "block")]
 
     def _dollar(self, parts: list[tuple[str, Any]], *, quoted: bool) -> None:
@@ -502,6 +514,9 @@ class _Posix(_Parser):
                 parts.extend(self._inner(inner))
             self.pos = end + 1
         elif not quoted and text.startswith("'", after):
+            if not self.ansi_c:
+                raise GuardError("a sh script holds a $'…' quote, which dash, a sh without them, reads as $ and a "
+                                 "plain quote")
             value, self.pos = _ansi_c(text, after + 1)
             parts.append(("lit", value))
         elif not quoted and text.startswith('"', after):
@@ -526,7 +541,7 @@ class _Posix(_Parser):
         if index >= len(text):
             raise _ParseError("open ` quote")
         self.pos = index + 1
-        return parse("".join(chars), self.dialect, self.depth + 1)
+        return parse("".join(chars), self.dialect, self.depth + 1, ansi_c=self.ansi_c)
 
 
 class _Pwsh(_Parser):
@@ -535,7 +550,21 @@ class _Pwsh(_Parser):
     BREAK = frozenset(" \t\r\n;|&(){},<>")
     REDIRECT = re.compile(r"(?:[1-6*])?>>?(?:&[12])?|<")
     ESCAPES: ClassVar[dict[str, str]] = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "a": "\a", "b": "\b",
-                                         "e": "\x1b", "f": "\f", "v": "\v"}
+                                         "f": "\f", "v": "\v"}
+    CODE = re.compile(r"u\{[0-9A-Fa-f]{1,6}\}")  # PowerShell 7's code point.
+
+    def _escaped(self) -> str:
+        """The character the backtick at `self.pos` makes, moving past it: one of ESCAPES or the next character
+        itself. Windows PowerShell reads `e and `u{…} as letters and PowerShell 7 as an escape and a code point,
+        and programs cut an argument at a NUL, so any of them is a GuardError."""
+        text, following = self.text, self.text[self.pos + 1]
+        if (match := self.CODE.match(text, self.pos + 1)) or following == "e":
+            raise GuardError(f"a PowerShell escape `{match[0] if match else following} reads one way in Windows "
+                             "PowerShell and another in PowerShell 7")
+        char, self.pos = self.ESCAPES.get(following, following), self.pos + 2
+        if char == "\0":
+            raise GuardError("a PowerShell escape makes a NUL character, where programs cut an argument")
+        return char
 
     def parse(self, closer: str | None = None) -> list:
         text = self.text
@@ -646,8 +675,9 @@ class _Pwsh(_Parser):
                 break
             if char == "`":
                 if self.pos + 1 < len(text) and text[self.pos + 1] != "\n":
-                    parts.append(("lit", self.ESCAPES.get(text[self.pos + 1], text[self.pos + 1])))
-                self.pos += 2
+                    parts.append(("lit", self._escaped()))
+                else:
+                    self.pos += 2
             elif char == "'":
                 value, index = [], self.pos + 1
                 while True:
@@ -691,8 +721,7 @@ class _Pwsh(_Parser):
                 self.pos += 1
                 return
             if char == "`" and self.pos + 1 < len(text):
-                parts.append(("lit", self.ESCAPES.get(text[self.pos + 1], text[self.pos + 1])))
-                self.pos += 2
+                parts.append(("lit", self._escaped()))
             elif char == "$":
                 self._dollar(parts)
             else:
@@ -843,7 +872,7 @@ _REPARSES = 32  # How often `parse` reads the text again after a line it cannot 
 _SPECIAL = {"posix": "$'\"`\\", "pwsh": "$'\"`@", "cmd": "%\"^!"}  # Characters that quote or expand.
 
 
-def parse(text: str, dialect: str, depth: int, *, spans: bool = False) -> list:
+def parse(text: str, dialect: str, depth: int, *, spans: bool = False, ansi_c: bool = True) -> list:
     """Pipelines of commands; with `spans`, each word records where it stands in `text`. From the first line no
     parser reads, the text is also split on blanks and operators, where a word holding a quote or an expansion
     stays unknown, and the lines after each line it cannot read are parsed again, so a quoted script there counts."""
@@ -852,7 +881,7 @@ def parse(text: str, dialect: str, depth: int, *, spans: bool = False) -> list:
     found: list = []
     start = 0
     for attempt in range(_REPARSES):
-        parser = _PARSERS[dialect](text, depth, spans, start)
+        parser = _PARSERS[dialect](text, depth, spans, start, ansi_c)
         try:
             return found + parser.parse()
         except _ParseError:
@@ -964,6 +993,7 @@ class _State:
     functions: dict[str, tuple[list, ...]] = field(default_factory=dict)  # "dialect name": the bodies it may run.
     opaque: bool = False  # Code the guard did not read ran in this shell: see `obscure`.
     pwd: tuple[str, ...] = ()  # The names the shell may give its folder.
+    ansi_c: bool = True  # The shell surely reads `$'…'` quotes, which dash, one sh, doesn't.
 
     @property
     def place(self) -> _Place:
@@ -974,12 +1004,12 @@ class _State:
 
     def copy(self) -> _State:
         return _State(self.cwd, dict(self.variables), set(self.exported), list(self.stack), dict(self.functions),
-                      self.opaque, self.pwd)
+                      self.opaque, self.pwd, self.ansi_c)
 
     def adopt(self, other: _State) -> None:
         """Become `other`, for callers that hold this state."""
         self.cwd, self.variables, self.exported, self.pwd = other.cwd, other.variables, other.exported, other.pwd
-        self.stack, self.functions, self.opaque = other.stack, other.functions, other.opaque
+        self.stack, self.functions, self.opaque, self.ansi_c = other.stack, other.functions, other.opaque, other.ansi_c
 
     def obscure(self) -> None:
         """Forget the folder, the saved folders and every variable, and take any variable the script sets no value
@@ -1424,6 +1454,7 @@ class ShellReader:
     is now: every simple command it runs, nested ones included, with the values its words can take."""
 
     SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"})
+    BARE_SHELLS = frozenset({"sh", "dash", "ash"})  # Shells that may read no `$'…'` quote, as dash doesn't.
 
     WRAPPERS: ClassVar[dict[str, set[str]]] = {  # Each wrapper's options that take a value.
         "sudo": {"-a", "-c", "-u", "-g", "-C", "-D", "-h", "-p", "-r", "-R", "-t", "-T", "-U", "--auth-type",
@@ -2419,13 +2450,15 @@ class ShellReader:
         for name in shell.prefixed:
             state.variables[name] = None
         state.exported = state.exported | shell.prefixed
-        return list(self.walk(parse(text, "posix" if posix else "pwsh", depth), state, depth))
+        return list(self.walk(parse(text, "posix" if posix else "pwsh", depth, ansi_c=state.ansi_c), state, depth))
 
     def _script(self, shell: Shell, texts: list[str], dialect: str, depth: int, state: _State) -> list[Shell]:
         """The commands of shell text a new shell runs, from the state `_child` gives it; of each text when shells
         may print what it reads in more than one way, none of them sure to run."""
-        commands = [command for text in texts
-                    for command in self.walk(parse(text, dialect, depth), self._child(shell, state, dialect), depth)]
+        commands: list[Shell] = []
+        for text in texts:
+            child = self._child(shell, state, dialect)
+            commands += self.walk(parse(text, dialect, depth, ansi_c=child.ansi_c), child, depth)
         for command in commands if len(texts) > 1 else []:
             command.sure = False
         return commands
@@ -2441,7 +2474,8 @@ class ShellReader:
         inherited = None if "PWD" in shell.prefixed else (
             self._variable("PWD", state, "posix") if shell.dialect == "posix" else self._exported("PWD", state))
         child = _State(folder, exported=set(shell.environment),
-                       pwd=() if inherited is None else self._names(folder, [*shell.pwd, *inherited]))
+                       pwd=() if inherited is None else self._names(folder, [*shell.pwd, *inherited]),
+                       ansi_c=shell.program not in self.BARE_SHELLS)
         for name in shell.environment - {"*"}:
             if name.startswith("function "):
                 if dialect == "posix" and (bodies := state.functions.get(f"posix {name[9:]}")):

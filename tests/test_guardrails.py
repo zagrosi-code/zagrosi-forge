@@ -616,6 +616,61 @@ def test_delete_rule_reads_powershell_parameters(guard, tree):
     assert guard.decide(event("PowerShell", {"command": "Remove-Item -Recurse build"}, tree), tree) is None
 
 
+@pytest.mark.parametrize("dot", [r"\u002e", r"\U0000002e", r"\x2e", r"\456", r"\56"])
+def test_delete_rule_reads_ansi_c_codes_as_bash_and_zsh_both_do(guard, tree, dot):
+    """`$'…'` reads `\\u`, `\\U`, `\\x` and octal codes, octal ones cut to a byte, as bash and zsh both do."""
+    assert rules_of(denied(guard, tree, bash(f"rm -rf $'{dot}{dot}'", tree))) == ["delete-outside-project"]
+    assert rules_of(denied(guard, tree, bash(f"cat $'{dot}env'", tree))) == ["secret-read"]
+
+
+@pytest.mark.parametrize("command", [
+    r"rm -rf $'\.\.'", r"cat $'\.env'", r"rm -rf $'\cA'", r"rm -rf $'\C-@x'", r"rm -rf $'..\0'/x",
+    r"rm -rf $'\x'", r"rm -rf $'\U110000'", r"rm -rf $'\ud800'", r"rm -rf $'\8'", r"rm -rf $'\u00eb'",
+    r"rm -rf $'\xeb'", r"rm -rf $'\353'",
+])
+def test_delete_rule_denies_ansi_c_quotes_bash_and_zsh_read_differently(guard, tree, command):
+    """Bash keeps the backslash before a character it doesn't decode and zsh drops it, reading `\\C-` and `\\M-`
+    itself; macOS's bash 3.2 keeps a `\\u` code past ASCII as it stands, and shells read such a byte by locale;
+    and bash cuts the quote at a NUL and zsh the word."""
+    assert "a $'…' quote" in denied(guard, tree, bash(command, tree)), command
+
+
+def test_delete_rule_passes_ansi_c_quotes_bash_and_zsh_read_alike(guard, tree):
+    for command in (r"rm -rf $'build\tdir' $'a\\b' $'\'' $'\"\?\e\E'", r"rm -rf $'\x62uild'"):
+        assert guard.decide(bash(command, tree), tree) is None, command
+
+
+@pytest.mark.parametrize("shell", ["sh", "dash", "ash"])
+@pytest.mark.parametrize("script", [
+    r"echo $'a\' ; rm -rf ~ #'", r"""d=\$; eval "echo ${d}'a\' ; rm -rf ~ #'" """,
+    r"echo `echo $'a\' ; rm -rf ~ #'`", "echo $(echo $'a\\' ; rm -rf ~ #'\n)",
+    "cat <<END\n`echo $'a\\' ; rm -rf ~ #'`\nEND",
+    r"cd sub && mkdir -p $'x\x2fy' && rm -rf $'x\x2fy'/../..",
+])
+def test_delete_rule_denies_ansi_c_quotes_in_scripts_a_sh_runs(guard, tree, shell, script):
+    """Dash, the sh of Debian and Ubuntu, reads `$'a\\'` as `$` and the quote `'a\\'`, so a command bash and zsh
+    read inside the quote runs, and an escape that makes a `/` stays as it stands."""
+    assert "a sh script holds a $'…' quote" in denied(guard, tree, bash(f"{shell} <<'EOF'\n{script}\nEOF", tree))
+
+
+def test_delete_rule_passes_ansi_c_quotes_shells_that_read_them_run(guard, tree):
+    for shell in ("bash", "zsh", "ksh"):
+        assert guard.decide(bash(f"{shell} <<'EOF'\necho $'a\\' ; rm -rf ~ #'\nEOF", tree), tree) is None, shell
+    for script in ("""echo "$'a'" """, "echo $a 'b'"):
+        assert guard.decide(bash(f"sh <<'EOF'\n{script}\nEOF", tree), tree) is None, script
+
+
+def test_delete_rule_denies_powershell_escapes_its_versions_read_differently(guard, tree):
+    """Windows PowerShell reads `e and `u{…} as letters and PowerShell 7 as an escape and a code point, and
+    programs cut an argument at a NUL, so each denies the call."""
+    for command in ('Remove-Item -Recurse -Force "`u{2E}`u{2E}"', "Remove-Item -Recurse -Force `u{2e}`u{2e}",
+                    'Get-Content "`u{2E}env"', 'Get-Content ".`env"', 'Remove-Item "`u{62}uild"',
+                    'Remove-Item "`u{110000}"', 'Remove-Item -Recurse "..`0\\x"', "Remove-Item -Recurse ..`0"):
+        assert "a PowerShell escape" in denied(guard, tree, event("PowerShell", {"command": command}, tree)), command
+    for command in ('Remove-Item -Recurse "build`tdir"', "Remove-Item -Recurse b`uild", 'Remove-Item "b`u"'):
+        assert guard.decide(event("PowerShell", {"command": command}, tree), tree) is None, command
+
+
 @pytest.mark.parametrize("command", [
     "if ($x) { Set-Location ~ }; Remove-Item -Recurse -Force victim", "$(Set-Location ~); Remove-Item -Recurse victim",
     "Get-ChildItem | ForEach-Object { Set-Location .. }; Remove-Item -Recurse -Force victim",
