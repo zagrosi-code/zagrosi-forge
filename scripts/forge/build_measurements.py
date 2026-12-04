@@ -463,7 +463,9 @@ def _sections(planning):
         return set(state_first.load_status(planning)["sections"])
     progress = sections.check_section_progress(planning)
     if progress.get("state") == "invalid_index":
-        raise ValueError(f"The sections index is invalid: {'; '.join(progress['errors'])}")
+        errors = "; ".join(progress.get("errors") or ())
+        raise ValueError(f"The sections index is invalid: {errors}" if errors
+                         else "The sections index is invalid; check sections/index.md.")
     return set(progress.get("sections", ()))
 
 

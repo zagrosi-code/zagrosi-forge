@@ -1,15 +1,22 @@
 """Saved mutable evidence is validated before mutation and bound to its target."""
 
 import ast
+import errno
+import inspect
 import json
 import os
+from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
+from attestation_support import PLAN, finish, git, new_repository, record_section, run
 from forge_test_helpers import MANUAL_WAIVER, ROOT, run_cmd, run_raw, without_user_excludes
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
+from test_compatibility_reanchor import add_check, reanchor, strip_events
+from test_contract_amendments import started
 from test_verification_symlinks import symlink
 
 
@@ -215,7 +222,8 @@ PLAN_LOCKED = (".mutable-state", "nicodeen-progress.json", "forge-progress.json"
                "code_review/integrity.json", "code_review/exhibits.json", "code_review/rules.json",
                "code_review/a-review.findings.json", "code_review/round-2/b-review.findings.json")
 # Every lock the runtime takes, by module and function, with the plan locks it can take. A new lock fails
-# test_every_plan_lock_is_listed until it is classified here and, when a plan takes it, in policy.PLAN_LOCKS.
+# test_every_plan_lock_is_listed until it is classified here and, when a plan takes it, in policy.PLAN_LOCKS, with a
+# command in plan_run_locks that takes it.
 LOCK_SITES = {
     ("debugging.py", "debug_record"): {"debug.json.lock"},
     ("delivery.py", "edit_ledger"): set(),
@@ -258,6 +266,17 @@ def staged(repo):
                           text=True).stdout.split()
 
 
+def ignore_rules(repo, paths):
+    """The ignore rule Git ignores each path by, without its leading slash, or None: Git matches it, so `**/` spans
+    zero folders or more."""
+    names = {path.relative_to(repo).as_posix(): path for path in paths}
+    result = subprocess.run(["git", "check-ignore", "--verbose", "--non-matching", "-z", "--stdin"], cwd=repo,
+                            input="\0".join(names), capture_output=True, text=True, check=False)
+    assert result.returncode in (0, 1), result.stderr  # 1: no path is ignored
+    fields = result.stdout.split("\0")  # source, line, rule and path for each path, a rule left empty when none applies
+    return {names[fields[at + 3]]: fields[at + 2].removeprefix("/") or None for at in range(0, len(fields) - 1, 4)}
+
+
 def lock_sites(module):
     """(module, innermost function) for each file_lock or update_json_locked call in a runtime module."""
     sites = set()
@@ -273,11 +292,93 @@ def lock_sites(module):
     return sites
 
 
-def test_every_plan_lock_is_listed(runtime):
+def plan_run_locks(runtime, repo, evidence, monkeypatch, capsys):
+    """The lock files real plan commands take in `repo`'s plans, by the module and function that takes each."""
+    taken, file_lock = {}, runtime.storage.file_lock
+
+    def recorded(path, *args, **kwargs):
+        # The first caller outside storage.py, as update_json_locked locks for its caller.
+        caller = next(frame for frame in inspect.stack(0)[1:] if Path(frame.filename).name != "storage.py")
+        lock_path = Path(path).with_name(f"{Path(path).name}.lock")
+        taken.setdefault((Path(caller.filename).name, caller.function), set()).add(lock_path.resolve())
+        return file_lock(path, *args, **kwargs)
+
+    monkeypatch.setattr(runtime.storage, "file_lock", recorded)
+    planning = repo / PLAN
+    record_section(runtime, repo)
+    finish(runtime, repo)
+    # A review saved straight in code_review/, as most are, and one in a round's folder.
+    reviews = (planning / "implementation/code_review/whole-change-review.md",
+               planning / "implementation/code_review/round-2/whole-change-review.md")
+    reviews[1].parent.mkdir(parents=True)
+    # A finding citing a capture that stopped while pending makes the check try the plan's verification lock too.
+    stopped = planning / "implementation/verification/stopped.json"
+    stopped.write_text(json.dumps({"version": 1, "source": "captured", "outcome": "pending"}), encoding="utf-8")
+    for review in reviews:
+        review.write_text(f"1. `low` `source.py:1`: the value is fixed.\n   - Receipt: `{PLAN}/implementation/"
+                          "verification/stopped.json`\n", encoding="utf-8")
+    verdicts = planning / "implementation/code_review/rule-verdicts.json"
+    verdicts.write_text(json.dumps({"verdicts": []}), encoding="utf-8")
+    plan = ("--planning-dir", str(planning), "--target-dir", str(repo))
+    for command in (("integrity-scan", *plan, "--base", git(repo, "rev-parse", "HEAD")),
+                    # Finish records the rule verdicts under the rules record's lock.
+                    ("rules", "check", *plan, "--stage", "finish", "--verdicts", str(verdicts)),
+                    *(("review-findings", "check", "--report", str(review), *plan) for review in reviews),
+                    # Confirm locks the record before and after its run; the packet reads each record under its lock.
+                    ("review-findings", "confirm", "--report", str(reviews[0]), *plan, "--finding", "F1", "--",
+                     sys.executable, "-c", "raise SystemExit(1)"),
+                    ("review-packet", *plan),
+                    ("usertest-exhibit", *plan, "--evidence-dir", str(evidence), "--file", "home.png", "--req", "REQ-001"),
+                    ("debug-record", *plan, "--symptom", "The check fails", "--", sys.executable, "-c",
+                     "raise SystemExit(3)")):
+        code, result = run(runtime, *command)
+        assert code == 0, result
+    # Review then changes the design, and the contract follows it through a recorded amendment.
+    contract = planning / "sections" / f"{SECTION}.md"
+    contract.write_text(contract.read_text().replace("Modify `normalize", "After review, modify `normalize"))
+    code, result = run(runtime, "implement-progress", "--planning-dir", str(planning), "--section", SECTION,
+                       "--stage", "amended", "--reason", "Review: normalize must also accept str subclasses.")
+    assert code == 0, result
+    # Review changes a required section's Compatibility declaration, so its pair is re-anchored; once progress loses
+    # that event, a rerun saves it again.
+    compatible, target = started(runtime, capsys, repo / "compatible")
+    add_check(compatible, target)
+    code, result = reanchor(runtime, capsys, compatible)
+    assert code == 0, result
+    strip_events(compatible, "reanchored")
+    code, result = reanchor(runtime, capsys, compatible)
+    assert code == 0 and result["restored"], result
+    plans = planning.resolve(), compatible.resolve()
+    return {site: {path for path in paths if any(path.is_relative_to(plan) for plan in plans)}
+            for site, paths in taken.items()}
+
+
+def test_every_plan_lock_is_listed(runtime, tmp_path, monkeypatch, capsys):
     modules = sorted((ROOT / "scripts/forge").glob("*.py"))
     sites = set().union(*(lock_sites(module) for module in modules if module.name != "storage.py"))
     assert sites == LOCK_SITES.keys()
     assert {".gitignore", *set().union(*LOCK_SITES.values())} == set(runtime.storage.PLAN_IGNORE_RULES)
+    # The paths, not only the sites: a real run takes every plan lock each site lists, no other, and Git ignores each.
+    repo = new_repository(tmp_path / "repo")
+    without_user_excludes(repo)
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    (evidence / "home.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(24)))
+    plan = (repo / PLAN).resolve()
+    taken = plan_run_locks(runtime, repo, evidence, monkeypatch, capsys)
+    # Each lock by the rule Git ignores it by, so a path renamed at one of a site's calls fails even when another call
+    # keeps the site covered. Only an older plan takes the Forge-era progress lock.
+    rules = ignore_rules(repo.resolve(), set().union(*taken.values()))
+    # A findings record's lock straight in code_review/ matches `**/` as one in a round's folder does.
+    assert [rules.get(plan / f"implementation/code_review/{folder}whole-change-review.findings.json.lock")
+            for folder in ("", "round-2/")] == ["code_review/**/*.findings.json.lock"] * 2, rules
+    matched = {site: {rules[path] for path in paths} for site, paths in taken.items()}
+    assert all(names <= LOCK_SITES.get(site, set()) for site, names in matched.items()), taken
+    assert all(matched.get(site, set()) >= names - {"forge-progress.json.lock"}
+               for site, names in LOCK_SITES.items()), matched
+    locks = {path.relative_to(repo.resolve()).as_posix() for paths in taken.values() for path in paths}
+    assert all((repo / name).is_file() for name in locks)
+    assert not locks & set(staged(repo)), sorted(locks & set(staged(repo)))
 
 
 def test_git_add_all_leaves_out_plan_lock_files(runtime, tmp_path):
@@ -337,6 +438,39 @@ def test_lock_ignore_file_keeps_a_linked_one(runtime, tmp_path):
     assert elsewhere.read_bytes() == owned and not (tmp_path / "missing").exists()
 
 
+@pytest.mark.parametrize("claims", [True, False])
+def test_lock_ignore_file_is_rewritten_only_when_owns_plan_ignore_claims_it(runtime, tmp_path, monkeypatch, claims):
+    implementation = tmp_path / "plan/implementation"
+    implementation.mkdir(parents=True)
+    ignore = implementation / ".gitignore"
+    # A user's file the rule claims, or nicodeen's own out-of-date file it does not: the rule decides either way.
+    before = b"*.log\n" if claims else runtime.storage.PLAN_IGNORE_HEADER + b"/x\n"
+    ignore.write_bytes(before)
+    monkeypatch.setattr(runtime.storage, "owns_plan_ignore", lambda _: claims)
+    lock(runtime, implementation / ".mutable-state")
+    assert (ignore.read_bytes() != before) is claims
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_a_failed_ignore_write_never_stops_a_plan_lock(runtime, tmp_path, monkeypatch, capsys, stale):
+    implementation = tmp_path / "plan/implementation"
+    implementation.mkdir(parents=True)
+    ignore, state = implementation / ".gitignore", implementation / ".mutable-state"
+    before = runtime.storage.PLAN_IGNORE_HEADER + b"/x\n" if stale else None
+    if before:
+        ignore.write_bytes(before)
+
+    def disk_full(path, _content):
+        raise OSError(errno.ENOSPC, "No space left on device", str(path))
+
+    monkeypatch.setattr(runtime.storage, "write_bytes", disk_full)
+    with runtime.storage.file_lock(state):
+        with pytest.raises(TimeoutError), runtime.storage.file_lock(state, timeout_seconds=0.05):
+            pass  # another command waits: the lock is held all the same
+    assert capsys.readouterr().err.count("lock ignore file skipped") == 1
+    assert (ignore.read_bytes() if ignore.exists() else None) == before
+
+
 def test_plan_records_hold_only_the_ignore_file_nicodeen_wrote(runtime, tmp_path):
     planning = tmp_path / "plan"
     ignore = planning / "implementation/.gitignore"
@@ -360,3 +494,16 @@ def test_an_unreadable_ignore_file_never_stops_a_plan_lock(runtime, tmp_path, ca
     finally:
         ignore.chmod(0o644)
     assert "lock ignore file skipped" in capsys.readouterr().err and ignore.read_bytes() == b"*.log\n"
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+def test_plan_records_keep_an_unreadable_ignore_file_as_a_source_input(runtime, tmp_path):
+    planning = tmp_path / "plan"
+    ignore = planning / "implementation/.gitignore"
+    lock(runtime, planning / "implementation/.mutable-state")  # nicodeen's own, header and all
+    ignore.chmod(0)
+    try:
+        records = runtime.mutable_inputs.planning_records(planning, [])
+    finally:
+        ignore.chmod(0o644)
+    assert ignore not in records

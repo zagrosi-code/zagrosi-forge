@@ -1,6 +1,6 @@
 # Releases
 
-## 0.8.15 — rules scoped to paths
+## 0.8.16 — rules scoped to paths
 
 - A lessons entry may open with `id:`, `level:` (MUST, MUST NOT, SHOULD or SHOULD NOT), `paths:` (globs relative to the target folder, `!` excludes) and `superseded_by:` lines, and the `lessons` gate names each malformed one. Entries without them stay advisory and pass as before; the 30-entry and 12,000-byte caps are unchanged. HTML comments and fenced or indented code, such as an example entry, never open an entry or give one a field, and a comment or fence that never closes warns.
 - nicodeen reads, and never writes, the ADRs directly in `docs/adr/`, `doc/adr/` and `docs/decisions/` and the `.actual/rules/*.md` rule files. Only accepted or active ones, or those without a status, govern; a file it cannot read safely is skipped with a warning, and commented text and code are never a status or a rule. Quoted header values read `\"` and `''` as YAML does, so an escaped quote never ends a value early. Only template file names such as `template.md` or `adr-template.md` are left out, and one whose own status would let it govern warns. [Path-scoped rules](rules.md) describes the layouts.
@@ -9,6 +9,15 @@
 - The final implement postflight gains a required `rules` gate that checks Finish's recorded verdicts against the change as it then reads, each quote on the side of the change, added or removed, where the check found it. A lesson Learn writes after the check waits for the next run, and the gate names it, as it names a `conflicting` or `requires_decision` verdict whose rule stopped binding without the user's ruling. Runs set up before this release pass with a `pre-gate:` warning; with no MUST or MUST NOT rule in the target the gate reads no change and runs no Git. The postflight lists the `lessons` and `rules` gates' warnings, such as a skipped rule source or a waiting lesson, under `warnings`. The rules record's lock file stays out of commits, as the plan's other locks do.
 - Every Markdown reader, plan and section checks included, treats `<!--` and backticks in indented code, and in a fence inside a list item, as text, as Markdown renders them, so an example there no longer hides the text after it. A line holding many code spans no longer rereads the rest of the line for each one, and a long list no longer rereads its earlier items at every line.
 - Every Markdown reader, plan and section checks included, reads headings as CommonMark does: up to three spaces may come before the `#`s, which a space, a tab or the line's end must follow, and closing `#`s leave the title. An indented `## Status` now retires an ADR and the rules under an indented `### Rules` count; four spaces still make indented code.
+
+No model trials were run for this release.
+
+## 0.8.15 — singular counts, one owner rule for the lock ignore file and checked lock paths
+
+- Counts beside a flag set to zero read in the singular: `score --max-files 0` says a section `owns 1 file`, and `context-budget --max-words 0` says the plan's artifacts `total 1 word`. A one-second timeout reads `1 second` where a review-map coverage command or a debug capture cut short by the verification allowance stops, even when the allowance left is a float a hair under 1. A differential probe that times out names its limit, as review-map does, rather than the time its stop took.
+- `build-report` says the sections index is invalid in a sentence, pointing to `sections/index.md`, when the index check names no errors, where it would have shown `'errors'`.
+- Taking a plan lock keeps `implementation/.gitignore` only when the rule that also leaves that file out of the plan's source inputs says nicodeen wrote it; a file it cannot read still only warns.
+- The lock test runs real plan commands in a Git repository, requires each lock site to take every plan lock it lists and no other, and fails when Git would commit any of them, so a lock path renamed at any one call no longer passes it; a failed write of the ignore file has a test on every system.
 
 No model trials were run for this release.
 

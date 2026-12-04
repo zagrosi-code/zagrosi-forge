@@ -185,14 +185,12 @@ PLAN_IGNORE_HEADER = (f"# Written by {_policy.PRODUCT}: its lock files stay out 
 
 
 def owns_plan_ignore(path: Path) -> bool:
-    """Whether `path` is the lock ignore file nicodeen keeps: a regular file, not a link, opening with its header."""
-    try:
-        if path.is_symlink() or not path.is_file():
-            return False
-        with path.open("rb") as handle:
-            return handle.read(len(PLAN_IGNORE_HEADER)) == PLAN_IGNORE_HEADER
-    except OSError:
+    """Whether `path` is the lock ignore file nicodeen keeps: a regular file, not a link, opening with its header.
+    Raises OSError when it cannot tell, such as for a file it cannot read."""
+    if path.is_symlink() or not path.is_file():
         return False
+    with path.open("rb") as handle:
+        return handle.read(len(PLAN_IGNORE_HEADER)) == PLAN_IGNORE_HEADER
 
 
 # What the implementation folder's .gitignore names: itself, the plan's lock files and its findings records' locks.
@@ -214,20 +212,17 @@ def _plan_implementation(lock_path: Path) -> Path | None:
 
 def _ignore_plan_locks(lock_path: Path) -> None:
     """When `lock_path` is one of a plan's lock files, keep the implementation folder's .gitignore naming exactly
-    PLAN_IGNORE_RULES. A file without nicodeen's header, or a link, is the user's and stays as it is. The file
-    only keeps locks out of commits, so failing to keep it warns and the lock still guards its state."""
+    PLAN_IGNORE_RULES. Anything there that `owns_plan_ignore` does not claim, such as a link or a file without
+    nicodeen's header, is the user's and stays as it is. The file only keeps locks out of commits, so failing to read
+    or write it warns and the lock still guards its state."""
     implementation = _plan_implementation(lock_path)
     if implementation is None:
         return
     ignore = implementation / ".gitignore"
     body = PLAN_IGNORE_HEADER + "".join(f"/{rule}\n" for rule in PLAN_IGNORE_RULES).encode()
     try:
-        if ignore.is_symlink():
-            return
-        if ignore.exists():
-            current = ignore.read_bytes() if ignore.is_file() else b""
-            if current == body or not current.startswith(PLAN_IGNORE_HEADER):
-                return
+        if os.path.lexists(ignore) and (not owns_plan_ignore(ignore) or ignore.read_bytes() == body):
+            return  # the user's, or nicodeen's and already current
         write_bytes(ignore, body)
     except OSError as exc:
         print(f"{_policy.PRODUCT}: lock ignore file skipped: {exc}", file=sys.stderr)

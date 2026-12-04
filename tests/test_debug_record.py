@@ -436,6 +436,12 @@ def test_a_capture_cut_short_by_the_allowance_says_so(debug, monkeypatch):
     assert "retry" in refused(debug, "--evidence", "The total is 0", argv=FAIL)
 
 
+def test_an_allowance_cut_to_one_second_reads_in_the_singular(debug):
+    assert debug.forge.debugging._cut_short("reproduction", {"outcome": "timed_out"}, 1.0) == (
+        "The reproduction stopped when the plan's verification allowance ran out after 1 second; raise it with "
+        "--allowance-seconds, then capture it again.")
+
+
 def test_a_run_that_never_finishes_is_neither_a_symptom_nor_a_fix(debug):
     make_plan(debug.planning)
     hang = [sys.executable, "-c", "import time; time.sleep(30)"]
