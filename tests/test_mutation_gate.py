@@ -936,27 +936,69 @@ CALLS = (
 )
 
 
-def test_wrong_versions_take_only_the_slots_the_existing_sample_leaves(forge, capsys, project):
+def test_wrong_versions_run_beside_the_built_in_sample(forge, capsys, project):
     build(forge, capsys, project, CALLS, pricing=CROWDED)
+    assert gate(forge, capsys, project)[0] == 0
+    first = receipt(project)
+    alone = first["mutants"]
+    assert len(alone) == 100 and [row["operator"] for row in alone[-3:]] == ["call"] * 3  # Statement mutants fill 3.
     folder = write_wrong_versions(project, {f"w{index}.diff": wrong_version(
         "src/pricing.py", 2, "    record_event()", f"    record_event({index})") for index in range(4)})
-    status, result = gate(forge, capsys, project, "--estimate")  # The 97 keep their ids, so four cannot fit.
-    assert status == 1 and result["error_code"] == "mutation-wrong-version-invalid", result
-    assert result["entry"] == "wrong-versions" and "take 97 of the 100 slots" in result["error"], result
-    (folder / "w3.diff").unlink()
     status, estimate = gate(forge, capsys, project, "--estimate")
-    assert status == 0 and (estimate["mutants"], estimate["wrong_versions"]) == (97, 3), estimate
-    assert estimate["projected_seconds"] == round(estimate["baseline_seconds"] * 105, 1)  # 100 runs and 5 more.
-    (folder / "w2.diff").unlink()
+    assert status == 0 and (estimate["mutants"], estimate["wrong_versions"]) == (100, 4), estimate
+    assert estimate["projected_seconds"] == round(estimate["baseline_seconds"] * 109, 1)  # 104 runs and 5 more.
     status, result = gate(forge, capsys, project)
     assert status == 0, result
     rows = receipt(project)["mutants"]
-    assert [(row["id"], row["line"], row["operator"]) for row in rows[-3:]] == [
-        ("M098", 2, "call"), ("H001", 2, "hand-written"), ("H002", 2, "hand-written")]
-    (folder / "w1.diff").unlink()  # Statement mutants regain a slot, but the folder is what changed.
+    assert rows[:100] == alone  # The same built-in mutants, ids and results as without wrong versions.
+    assert [(row["id"], row["line"], row["operator"], row["status"]) for row in rows[100:]] == [
+        (f"H00{index}", 2, "hand-written", "killed") for index in range(1, 5)]
+    assert [receipt(project)[key] for key in ("unmutated", "paths", "lines")] == [
+        first[key] for key in ("unmutated", "paths", "lines")]
+    assert final_gates(forge, capsys, project)["mutation-score"]["success"]  # It regenerates the same sample.
+    (folder / "w3.diff").unlink()
     payload = final_gates(forge, capsys, project)["mutation-score"]["payload"]
     assert payload["error_code"] == "mutation-record-invalid", payload
     assert "its hand-written mutants are not the wrong versions saved now" in payload["error"], payload
+
+
+HOOKS = "def process(hooks):\n" + "".join(f"    hooks.c{index:02d}()\n" for index in range(24))
+WATCHED = (
+    "import unittest\n"
+    "from src.labels import normalize\n"
+    "from src.pricing import process\n\n\n"
+    "class Hooks:\n"
+    "    def __init__(self):\n"
+    "        self.seen = set()\n\n"
+    "    def __getattr__(self, name):\n"
+    "        return lambda: self.seen.add(name)\n\n\n"
+    "class Watched(unittest.TestCase):\n"
+    "    def test_watched_hooks(self):\n"
+    "        hooks = Hooks()\n"
+    "        process(hooks)\n"
+    "        watched = {'c00', 'c06', 'c12', 'c18'}\n"
+    "        self.assertEqual((hooks.seen & watched, normalize(' a ')), (watched, 'a'))\n"
+)
+
+
+def test_killed_wrong_versions_never_displace_or_lift_built_in_mutants(forge, capsys, project, monkeypatch):
+    monkeypatch.setattr(forge.mutation, "MAX_MUTANTS", 13)  # The labels mutant leaves 12 slots for 24 hook calls.
+    build(forge, capsys, project, WATCHED, pricing=HOOKS)
+    status, alone = gate(forge, capsys, project)
+    assert status == 1 and alone["error_code"] == "mutation-score-low" and alone["score"] == 0.3846, alone
+    built = receipt(project)["mutants"]
+    assert [row["line"] for row in built if row["operator"] == "call"] == list(range(2, 26, 2))
+    # Eight wrong versions once took 8 of those slots, leaving calls 0, 6, 12 and 18: all watched, so the built-in
+    # mutants scored 1.0 over 5 and the gate passed.
+    write_wrong_versions(project, {f"w{index}.diff": wrong_version(
+        "src/pricing.py", index + 2, f"    hooks.c{index:02d}()", '    raise RuntimeError("wrong")') for index in range(8)})
+    status, result = gate(forge, capsys, project)
+    assert status == 1 and result["error_code"] == "mutation-score-low" and result["score"] == 0.619, result
+    assert "Built-in mutants alone score 0.3846 over 13 mutants" in result["error"], result
+    rows = receipt(project)["mutants"]
+    assert rows[:13] == built and [row["status"] for row in rows[13:]] == ["killed"] * 8
+    payload = final_gates(forge, capsys, project)["mutation-score"]["payload"]  # The record stands; its score fails.
+    assert payload["error_code"] == "mutation-score-low", payload
 
 
 def test_review_map_shows_hand_written_origin(forge, tmp_path):

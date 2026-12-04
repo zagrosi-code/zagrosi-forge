@@ -43,15 +43,10 @@ applies_when: running `git rev-parse` with `--path-format`, as delivery.py and t
 retire_when: nicodeen requires Git 2.31 or later
 Older Git prints the unknown option ahead of its answer and exits 0. The usage store lookup asks without it and anchors a relative answer at the folder it ran in.
 
-## Wrong versions can displace surviving statement mutants
-applies_when: changing how mutation._selection reserves slots for wrong versions, or the own-score check in mutation._score
-retire_when: the own-score check counts the statement candidates wrong versions displace, or the contract states the limit
-Wrong versions take statement mutants' slots, so killed wrong versions can lift a failing built-in score when statements outnumber their slots.
-
-## Wrong-version capacity and ignored counts lack tests
-applies_when: changing mutation._bound, the refusal of more wrong versions than fit, or review_map._index_mutants counts
-retire_when: tests cover a final gate after wrong versions outgrow their slots, a full run refused without a receipt, and an errored wrong version counted only on changed lines it edits
-Only the estimate path checks the refusal today.
+## Errored wrong versions lack an ignored-count test
+applies_when: changing review_map._index_mutants counts for hand-written rows
+retire_when: a test covers an errored wrong version counted only on the changed lines it edits
+Tests cover the cap of 20 wrong versions and its refusal without a receipt, not this count.
 
 ## wrong_versions.rows shares its name with local lists
 applies_when: editing wrong_versions._hunk or wrong_versions.apply

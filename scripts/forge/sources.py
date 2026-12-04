@@ -99,7 +99,7 @@ TEST_MANIFEST = {
     "test_lessons.py": "e44c0e574e2e8c0e5579996e42ec96bc25be77342626a5f5b5fd9ea348ca07b3",
     "test_mutable_state.py": "4c08eb13fc6f02d1192c4c5eb78d4097ddab768b1e12c903ffcd967a609eca22",
     "test_mutable_state_safety.py": "03b956534c4837d187dc19e43e99d673c1004a4ed7628e92abbf80c87f944f25",
-    "test_mutation_gate.py": "18d4fec355359ccc91db3d94d1055a3fc7f3008e37e881665d0efa79572e5769",
+    "test_mutation_gate.py": "37d3cc3dc3ca06d6f38ea40c7f00c795d16f63b2acfd927b6e20707c28529a20",
     "test_name_migration.py": "b81a20d4e2d6e60b26fa9f2a54e6d193ca4b570c1415651ce4c48808691b4e1d",
     "test_native_host_selection.py": "6c4809b81af97b05f9c639075478ffa50dcd00c2fcf458b739f9879753e0c641",
     "test_native_package_identity.py": "36415f109026c56b194b15fdde4706fe221d6ce590b5f5a9a1d4b25a3a9fc4c1",
