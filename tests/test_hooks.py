@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from forge_test_helpers import MANUAL_WAIVER
 from test_compact_plan import SECTION, make_plan
 from test_workflow_admission import two_sections
 
@@ -246,7 +247,7 @@ def test_stop_gate_blocks_a_completion_status_no_longer_counts(forge, project, c
     cli(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"), "--target-dir",
         str(root), "--section", SECTION, "--review-status", "pass", "--verification-outcome", "passed",
         "--verification-source", "attestation", "--verification", "uv run pytest tests/test_labels.py",
-        "--flight", "off")
+        *MANUAL_WAIVER, "--flight", "off")
     # An attested completion leaves no receipt and no progress event: only the saved record shows the work.
     assert not (planning / "implementation/verification").exists()
     assert not (planning / "implementation/nicodeen-progress.json").exists()
@@ -273,7 +274,7 @@ def test_stop_gate_waits_for_whole_change_rulings_on_deferred_reviews(forge, tmp
         code, out, _ = cli(forge, capsys, "implement-record-section", "--sections-dir", str(planning / "sections"),
                            "--target-dir", str(root), "--section", section, "--review-status", "deferred",
                            "--verification-outcome", "passed", "--verification-source", "attestation",
-                           "--verification", "pytest -q", "--flight", "off")
+                           "--verification", "pytest -q", *MANUAL_WAIVER, "--flight", "off")
         assert code == 0, out
         if section == SECTION:  # Mid-run, the whole-change review is not due yet.
             assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, None)

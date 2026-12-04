@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import declare_test_command
+from forge_test_helpers import declare_test_command, seed_red
 from test_compact_plan import SECTION
 from test_compatibility_workflows import setup, verify, workspace, write_checks
 from test_pretty_workflows import forge, invoke
@@ -36,6 +36,7 @@ def completed(forge, tmp_path, capsys, monkeypatch):
     assert failed_code == 1 and failed["outcome"] == "failed"
     source.write_text("def normalize(value):\n    return value.strip()\n")
     assert verify(forge, capsys, planning, target, "candidate")[0] == 0
+    seed_red(planning, SECTION, [sys.executable, "-B", "-c", feature])
     code, raw = invoke(forge, capsys, "implement-verify", "--planning-dir", str(planning),
                        "--target-dir", str(target), "--section", SECTION, "--integration",
                        "--", sys.executable, "-B", "-c", feature)

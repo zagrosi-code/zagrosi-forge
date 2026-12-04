@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from forge_test_helpers import load_zagrosi_module
+from forge_test_helpers import MANUAL_WAIVER, load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
 
 ENTRY = ("## Retry jobs must be idempotent\n"
@@ -121,7 +121,7 @@ def finish(forge, capsys, planning, target):
     for args in (("implement-setup", "--sections-dir", sections, "--target-dir", str(target), "--flight", "off"),
                  ("implement-record-section", "--sections-dir", sections, "--target-dir", str(target), "--section",
                   SECTION, "--review-status", "pass", "--flight", "off", "--verification-source", "attestation",
-                  "--verification-outcome", "passed", "--verification", "Targeted checks passed"),
+                  "--verification-outcome", "passed", "--verification", "Targeted checks passed", *MANUAL_WAIVER),
                  ("implement-verify", "--planning-dir", str(planning), "--target-dir", str(target), "--source",
                   "attestation", "--outcome", "passed", "--evidence", "Full suite passed")):
         code, payload = invoke(forge, capsys, *args)

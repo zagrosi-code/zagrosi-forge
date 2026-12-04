@@ -328,6 +328,8 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--verification-outcome", choices=["passed", "failed", "timed_out", "skipped", "pending"])
     p.add_argument("--verification-source", choices=["attestation", "inspection"])
     p.add_argument("--verification-receipt", help="Fresh section receipt produced by implement-verify.")
+    p.add_argument("--red-waiver", nargs=2, metavar=("KIND", "REASON"),
+                   help="Record why no captured red run precedes the green: KIND docs, config, refactor or manual.")
     p.add_argument("--commit-status")
     p.add_argument("--target-dir")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
