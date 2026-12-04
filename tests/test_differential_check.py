@@ -122,6 +122,11 @@ def test_runner_generates_bounded_inputs_from_hints_with_a_fixed_seed(forge):
         runner.canonical(type("Bare", (), {"__repr__": lambda self: f"<Bare at {id(self):#x}>"})())
 
 
+def test_a_probe_timed_out_after_one_second_reads_in_the_singular(forge):
+    assert forge.differential._failed({"stdout_bytes": 0, "timed_out": True, "seconds": 1.0}) == (
+        "timed out after 1 second")
+
+
 def test_plan_text_never_runs_unapproved(forge, capsys, cleanup, tmp_path):
     marker = tmp_path / "ran"
     probe = [sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"]

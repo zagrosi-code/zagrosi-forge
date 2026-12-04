@@ -1,12 +1,17 @@
 """Saved mutable evidence is validated before mutation and bound to its target."""
 
 import ast
+import errno
+import inspect
 import json
 import os
+from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
+from attestation_support import PLAN, finish, git, new_repository, record_section, run
 from forge_test_helpers import MANUAL_WAIVER, ROOT, run_cmd, run_raw, without_user_excludes
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
@@ -215,7 +220,8 @@ PLAN_LOCKED = (".mutable-state", "nicodeen-progress.json", "forge-progress.json"
                "code_review/integrity.json", "code_review/exhibits.json", "code_review/a-review.findings.json",
                "code_review/round-2/b-review.findings.json")
 # Every lock the runtime takes, by module and function, with the plan locks it can take. A new lock fails
-# test_every_plan_lock_is_listed until it is classified here and, when a plan takes it, in policy.PLAN_LOCKS.
+# test_every_plan_lock_is_listed until it is classified here and, when a plan takes it, in policy.PLAN_LOCKS, with a
+# command in plan_run_locks that takes it.
 LOCK_SITES = {
     ("debugging.py", "debug_record"): {"debug.json.lock"},
     ("delivery.py", "edit_ledger"): set(),
@@ -270,11 +276,53 @@ def lock_sites(module):
     return sites
 
 
-def test_every_plan_lock_is_listed(runtime):
+def plan_run_locks(runtime, repo, evidence, monkeypatch):
+    """The lock files real plan commands take in `repo`, by the module and function that takes each."""
+    taken, file_lock = {}, runtime.storage.file_lock
+
+    def recorded(path, *args, **kwargs):
+        # The first caller outside storage.py, as update_json_locked locks for its caller.
+        caller = next(frame for frame in inspect.stack(0)[1:] if Path(frame.filename).name != "storage.py")
+        lock_path = Path(path).with_name(f"{Path(path).name}.lock")
+        taken.setdefault((Path(caller.filename).name, caller.function), set()).add(lock_path.resolve())
+        return file_lock(path, *args, **kwargs)
+
+    monkeypatch.setattr(runtime.storage, "file_lock", recorded)
+    planning = repo / PLAN
+    record_section(runtime, repo)
+    finish(runtime, repo)
+    review = planning / "implementation/code_review/round-2/whole-change-review.md"
+    review.parent.mkdir(parents=True)
+    review.write_text("No findings.\n", encoding="utf-8")
+    plan = ("--planning-dir", str(planning), "--target-dir", str(repo))
+    for command in (("integrity-scan", *plan, "--base", git(repo, "rev-parse", "HEAD")),
+                    ("review-findings", "check", "--report", str(review), *plan),
+                    ("usertest-exhibit", *plan, "--evidence-dir", str(evidence), "--file", "home.png", "--req", "REQ-001"),
+                    ("debug-record", *plan, "--symptom", "The check fails", "--", sys.executable, "-c",
+                     "raise SystemExit(3)")):
+        code, result = run(runtime, *command)
+        assert code == 0, result
+    return taken
+
+
+def test_every_plan_lock_is_listed(runtime, tmp_path, monkeypatch):
     modules = sorted((ROOT / "scripts/forge").glob("*.py"))
     sites = set().union(*(lock_sites(module) for module in modules if module.name != "storage.py"))
     assert sites == LOCK_SITES.keys()
     assert {".gitignore", *set().union(*LOCK_SITES.values())} == set(runtime.storage.PLAN_IGNORE_RULES)
+    # The paths, not only the sites: each site that takes plan locks takes one in a real run, and Git ignores each.
+    repo = new_repository(tmp_path / "repo")
+    without_user_excludes(repo)
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    (evidence / "home.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(24)))
+    plan = (repo / PLAN).resolve()
+    taken = {site: {path for path in paths if path.is_relative_to(plan)}
+             for site, paths in plan_run_locks(runtime, repo, evidence, monkeypatch).items()}
+    assert {site for site, paths in taken.items() if paths} == {site for site, names in LOCK_SITES.items() if names}
+    locks = {path.relative_to(repo.resolve()).as_posix() for paths in taken.values() for path in paths}
+    assert all((repo / name).is_file() for name in locks)
+    assert not locks & set(staged(repo)), sorted(locks & set(staged(repo)))
 
 
 def test_git_add_all_leaves_out_plan_lock_files(runtime, tmp_path):
@@ -332,6 +380,39 @@ def test_lock_ignore_file_keeps_a_linked_one(runtime, tmp_path):
         assert ignore.is_symlink(), target
         ignore.unlink()
     assert elsewhere.read_bytes() == owned and not (tmp_path / "missing").exists()
+
+
+@pytest.mark.parametrize("claims", [True, False])
+def test_lock_ignore_file_is_rewritten_only_when_owns_plan_ignore_claims_it(runtime, tmp_path, monkeypatch, claims):
+    implementation = tmp_path / "plan/implementation"
+    implementation.mkdir(parents=True)
+    ignore = implementation / ".gitignore"
+    # A user's file the rule claims, or nicodeen's own out-of-date file it does not: the rule decides either way.
+    before = b"*.log\n" if claims else runtime.storage.PLAN_IGNORE_HEADER + b"/x\n"
+    ignore.write_bytes(before)
+    monkeypatch.setattr(runtime.storage, "owns_plan_ignore", lambda _: claims)
+    lock(runtime, implementation / ".mutable-state")
+    assert (ignore.read_bytes() != before) is claims
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_a_failed_ignore_write_never_stops_a_plan_lock(runtime, tmp_path, monkeypatch, capsys, stale):
+    implementation = tmp_path / "plan/implementation"
+    implementation.mkdir(parents=True)
+    ignore, state = implementation / ".gitignore", implementation / ".mutable-state"
+    before = runtime.storage.PLAN_IGNORE_HEADER + b"/x\n" if stale else None
+    if before:
+        ignore.write_bytes(before)
+
+    def disk_full(path, _content):
+        raise OSError(errno.ENOSPC, "No space left on device", str(path))
+
+    monkeypatch.setattr(runtime.storage, "write_bytes", disk_full)
+    with runtime.storage.file_lock(state):
+        with pytest.raises(TimeoutError), runtime.storage.file_lock(state, timeout_seconds=0.05):
+            pass  # another command waits: the lock is held all the same
+    assert capsys.readouterr().err.count("lock ignore file skipped") == 1
+    assert (ignore.read_bytes() if ignore.exists() else None) == before
 
 
 def test_plan_records_hold_only_the_ignore_file_nicodeen_wrote(runtime, tmp_path):

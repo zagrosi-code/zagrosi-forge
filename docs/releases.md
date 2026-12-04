@@ -1,5 +1,14 @@
 # Releases
 
+## 0.8.14 — singular counts, one owner rule for the lock ignore file and checked lock paths
+
+- Counts beside a flag set to zero read in the singular: `score --max-files 0` says a section `owns 1 file`, and `context-budget --max-words 0` says the plan's artifacts `total 1 word`. A timeout of one second reads `1 second` where a differential probe, a review-map coverage command or a debug capture cut short by the verification allowance stops.
+- `build-report` says the sections index is invalid in a sentence, pointing to `sections/index.md`, when the index check names no errors, where it would have shown `'errors'`.
+- Taking a plan lock keeps `implementation/.gitignore` only when the rule that also leaves that file out of the plan's source inputs says nicodeen wrote it; a file it cannot read still only warns.
+- The lock test runs real plan commands in a Git repository and fails when Git would commit a lock file any of them takes, so a renamed lock path no longer passes it; a failed write of the ignore file has a test on every system.
+
+No model trials were run for this release.
+
 ## 0.8.12 — helper fixes for Direct reports, lock files and wording
 
 - `build-report` reads a Direct record, where it stopped with `'sections'`: its red runs, baseline and green check count under `section-01-direct` and its final suite under `integration`.

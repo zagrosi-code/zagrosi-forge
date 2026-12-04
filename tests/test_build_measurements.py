@@ -24,6 +24,12 @@ def test_an_invalid_sections_index_names_its_errors(workspace, capsys):
     assert "SECTION_MANIFEST" in result["error"], result
 
 
+def test_an_invalid_sections_index_without_errors_still_reads_as_a_sentence(workspace, capsys, monkeypatch):
+    monkeypatch.setattr(workspace[0].sections, "check_section_progress", lambda planning: {"state": "invalid_index"})
+    code, result = invoke(workspace, capsys, 'build-report', '--planning-dir', str(workspace[1]))
+    assert (code, result["error"]) == (1, "The sections index is invalid; check sections/index.md."), result
+
+
 def test_repeated_actual_check_and_one_dual_scope_capture(workspace, capsys):
     command = [sys.executable, '-c', 'print("ok")']
     declare_test_command(workspace[1], *command)

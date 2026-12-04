@@ -406,6 +406,11 @@ def test_pretty_counts_read_in_the_singular(forge):
         assert f'Bundle: bundle ({count} {noun})' in packet
 
 
+def test_float_counts_read_as_g_shows_them(forge):
+    shown = [forge.output.plural(count, 'second') for count in (1.0, 0.5, 86400.0, 2)]
+    assert shown == ['1 second', '0.5 seconds', '86400 seconds', '2 seconds']
+
+
 def test_full_output_preserves_nested_diagnostics_and_distinct_error_contexts(forge, tmp_path, capsys, monkeypatch):
     message = 'Restore this missing authorization evidence.'
     finding = {'severity': 'high', 'code': 'nested-contract',

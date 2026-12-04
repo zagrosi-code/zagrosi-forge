@@ -16,9 +16,10 @@ def plain_status(success: Any) -> str:
     return "PASS" if bool(success) else "FAIL"
 
 
-def plural(count: int, noun: str) -> str:
-    """The count with its noun: "1 file", "2 files"."""
-    return f"{count} {noun}{'' if count == 1 else 's'}"
+def plural(count: float, noun: str) -> str:
+    """The count with its noun: "1 file", "2 files", and a float as `:g` shows it: "1 second", "0.5 seconds"."""
+    shown = f"{count:g}" if isinstance(count, float) else count
+    return f"{shown} {noun}{'' if count == 1 else 's'}"
 
 
 def pretty_command(command: str | list[str]) -> str:
