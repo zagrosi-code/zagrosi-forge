@@ -127,11 +127,26 @@ def plan_gates(forge, capsys, p):
     return status, {gate["name"]: gate for gate in result["gates"]}
 
 
+def test_seal_totals_count_each_marked_test_once(forge, capsys, project):
+    spec = project.planning / "spec.md"
+    spec.write_text(spec.read_text() + "REQ-002: Keep normalized labels unchanged when normalized again.\n")
+    (project.stage / SEALED).write_text(
+        "# nicodeen-req: tags follow each test\n"  # a marker comment naming no requirement marks no test
+        + SEALED_TEST.replace("test_edges(self):  # nicodeen-req: REQ-001",
+                              "test_edges(self):  # nicodeen-req: REQ-001 REQ-002")
+        + "\n    def test_again(self):  # nicodeen-req: REQ-002\n"
+          "        self.assertEqual(normalize(normalize('Ada')), 'Ada')\n")
+    code, result = seal(forge, capsys, project)
+    assert code == 0, result
+    assert result["tests"] == 3 and result["tests_per_requirement"] == {"REQ-001": 2, "REQ-002": 2}
+    assert "counts" not in result and config(project)["sealed_tests"]["counts"] == result["tests_per_requirement"]
+
+
 def test_seal_records_only_commitment_and_counts(forge, capsys, project):
     code, result = seal(forge, capsys, project)
     assert code == 0, result
     saved = config(project)["sealed_tests"]
-    assert result["counts"] == saved["counts"] == {"REQ-001": 2}
+    assert result["tests_per_requirement"] == saved["counts"] == {"REQ-001": 2} and result["tests"] == 2
     assert result["commitment"] == saved["commitment"] and saved["files"] == 1 and saved["mutation_threshold"] == 0.6
     assert saved["ref"].startswith("refs/nicodeen/sealed/") and saved["author"] == "codex:test-model"
     assert git(project.target, "cat-file", "-t", saved["ref"]) == "blob"

@@ -19,6 +19,7 @@ import secrets
 import shutil
 import subprocess
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -198,13 +199,21 @@ def _canonical(manifest: dict) -> bytes:
     return json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
 
 
-def _counts(files: dict[str, bytes]) -> dict[str, int]:
-    counts: dict[str, int] = {}
+def _marked(files: dict[str, bytes]) -> Iterator[list[str]]:
+    """The requirements each marked test names: one list per marker comment naming any."""
     for data in files.values():
         for line in data.decode("utf-8", "replace").splitlines():
             if marker := next((marker for marker in REQUIREMENT_MARKERS if marker in line), None):
-                for requirement in REQ_ID_RE.findall(line.split(marker, 1)[1]):
-                    counts[requirement] = counts.get(requirement, 0) + 1
+                if requirements := REQ_ID_RE.findall(line.split(marker, 1)[1]):
+                    yield requirements
+
+
+def _counts(files: dict[str, bytes]) -> dict[str, int]:
+    """Marked tests per requirement; a test naming two requirements counts for each."""
+    counts: dict[str, int] = {}
+    for requirements in _marked(files):
+        for requirement in requirements:
+            counts[requirement] = counts.get(requirement, 0) + 1
     return dict(sorted(counts.items()))
 
 
@@ -493,7 +502,7 @@ def seal(args) -> int:
             raise ValueError("The mutation threshold must be a number from 0 to 1.")
         canary = CANARY_PREFIXES[0] + secrets.token_hex(16)
         files = _with_canary(_staged(staging) if staging.is_dir() else {}, canary)
-        counts = _counts(files)
+        counts, tests = _counts(files), sum(1 for _ in _marked(files))
         if not counts:
             raise SealError("sealed-no-tests", f"Stage test files marked with {REQUIREMENT_MARKERS[0]} REQ-ID comments.")
         from .planning_contract import requirements
@@ -540,7 +549,8 @@ def seal(args) -> int:
             shutil.rmtree(staging)
         except OSError as exc:
             warnings.append(f"Delete the staging folder yourself; the seal is saved: {exc}")
-        return {"success": True, "commitment": commitment, "counts": counts, "files": len(files), "ref": ref,
+        return {"success": True, "commitment": commitment, "tests": tests, "tests_per_requirement": counts,
+                "files": len(files), "ref": ref,
                 "author": record["author"], "mutation_threshold": threshold, "reseals": len(record.get("history", [])),
                 **({"warnings": warnings} if warnings else {})}
 
