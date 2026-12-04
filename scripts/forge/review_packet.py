@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import getpass
 import hashlib
 import json
 import os
@@ -26,6 +27,11 @@ SUMMARY = 160
 SPOT_FIELDS = ("path", "start", "end", "status", "tags", "complexity", "lines", "score")
 MAP_STATES = {"missing": "not built", "stale": "stale", "malformed": "malformed"}
 COPIES = "exhibits"  # the bundle's folder of exhibit copies
+# Saved reviews in the records folder: `NAME-review.md`, or `NAME-review.json` for a saved provider-review result.
+SAVED_REVIEW = re.compile(r".+-review\.(?:md|json)", re.IGNORECASE)
+TEMP = "$TMPDIR"  # the system temp folder, named by alias as the home folder is `~`
+# Where a path starts, not inside one such as `~/tmp` or `src/tmp`: the temp folder is often a short `/tmp`.
+_PATH_START = r"(?<![\w.~$-])"
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")  # what a bundled copy's name, and so its Markdown link, leaves out
 NON_VERIFYING = ("Exhibits show what a user tester saw. They verify nothing: no receipt, section record, journey or "
                  "attestation reads them.")
@@ -85,19 +91,47 @@ def _findings(planning: Path) -> list[dict]:
     """Every findings record beside its report, with whether the report changed since its check."""
     folder = planning.joinpath(*review_map.RECORDS)
     found = []
-    for path in sorted(folder.glob("*.findings.json")) if folder.is_dir() else []:
+    # By name, as POSIX orders paths: Windows orders them ignoring case, so the packet's bytes would differ there.
+    for path in sorted(folder.glob("*.findings.json"), key=_name) if folder.is_dir() else []:
         if not verification._check_managed_path(planning, path, single_link=True):
             continue
-        try:
-            record = review_findings.load_record(path)
-            report = planning / record["report"]
-            stale = not report.is_file() or hashlib.sha256(report.read_bytes()).hexdigest() != record["report_sha256"]
-        except (OSError, ValueError):
-            found.append({"name": path.name, "record": None, "stale": False})
-            continue
+        with review_findings._state_lock(planning, path):  # never read while a check replaces it
+            try:
+                record = review_findings.load_record(path)
+                report = planning / record["report"]
+                stale = (not report.is_file()
+                         or hashlib.sha256(report.read_bytes()).hexdigest() != record["report_sha256"])
+            except (OSError, ValueError):
+                found.append({"name": path.name, "record": None, "stale": False})
+                continue
         found.append({"name": record["report"].removeprefix("implementation/code_review/"), "record": record,
                       "stale": stale})
     return found
+
+
+def _name(path: Path) -> str:
+    return path.name
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """Which file `path` names, so two spellings of one file, such as names differing in case where the filesystem
+    ignores case, count as one."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _unchecked(planning: Path, found: list[dict]) -> list[str]:
+    """Saved reviews no findings record covers, so none of their findings was weighed: a readable record covers the
+    review it names, and a malformed one the reviews whose check would save it, as the packet lists it as malformed."""
+    folder = planning.joinpath(*review_map.RECORDS)
+    named = {_identity(planning / entry["record"]["report"]) for entry in found if entry["record"]} - {None}
+    malformed = {_identity(folder / entry["name"]) for entry in found if not entry["record"]} - {None}
+    return [path.name for path in (sorted(folder.iterdir(), key=_name) if folder.is_dir() else [])
+            if SAVED_REVIEW.fullmatch(path.name) and path.is_file() and _identity(path) not in named
+            and _identity(path.with_name(f"{path.stem}.findings.json")) not in malformed]
 
 
 def _exhibit_file(item: dict) -> tuple[Path, str]:
@@ -129,9 +163,11 @@ def gather(planning: Path, target: Path) -> dict:
     collected = attestation_records.collect(planning, target)
     names = collected["plan"]["sections"]
     saved_map, map_state = _map(planning, target)
+    found = _findings(planning)
     return {"planning": planning.relative_to(target).as_posix(), "target": target, "collected": collected,
             "current": state.completed_sections(planning, target_dir=target), "map": saved_map,
-            "map_state": map_state, "files": _section_files(planning, target, names), "findings": _findings(planning),
+            "map_state": map_state, "files": _section_files(planning, target, names), "findings": found,
+            "unchecked": _unchecked(planning, found),
             "integrity": integrity.postflight_report(planning, target),
             "exhibits": [(item, *_exhibit_file(item)) for item in exhibits.load(planning)]}
 
@@ -177,11 +213,13 @@ def _summary(text: str, target: Path, limit: int = SUMMARY) -> str:
 
 def _command(argv: list[str], target: Path) -> str:
     """A recorded command quoted as a shell takes it. Each argument is made private before quoting, which would turn a
-    `'` in a path into `'"'"'` the path filter never matches; a leading `~` stays bare, still naming the home folder."""
+    `'` in a path into `'"'"'` the path filter never matches. A home path keeps its `~/` bare, which a shell expands
+    to the reader's home; an argument recorded with a leading `~` of its own, and any other alias, such as `$TMPDIR`,
+    which a shell might expand to nothing, stay quoted as text."""
     def quoted(argument: str) -> str:
-        argument = _private(argument, target)
-        home = next((head for head in ("~/", "~\\") if argument.startswith(head)), "~" if argument == "~" else "")
-        rest = argument[len(home):]
+        private = _private(argument, target)
+        home = "" if argument.startswith("~") else "~/" if private.startswith("~/") else "~" if private == "~" else ""
+        rest = private[len(home):]
         return home + (shlex.quote(rest) if rest or not home else "")
 
     return _shorten(" ".join(map(quoted, argv)), target, SUMMARY)
@@ -226,7 +264,10 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
                         else _confirmed_by(item, target))
                 eyes.append(f"- Finding {item['id']} of {_code(entry['name'])} ({item['severity'] or 'no severity'}, "
                             f"{where}) {what}: {_summary(item['summary'], target)}")
-    if not any(entry["record"] and not entry["stale"] for entry in data["findings"]):
+    for name in data["unchecked"]:
+        eyes.append(f"- The review {_code(name)} has no findings record, so none of its findings was checked "
+                    "against the code it cites (`review-findings check`).")
+    if not data["unchecked"] and not any(entry["record"] and not entry["stale"] for entry in data["findings"]):
         eyes.append("- No review was checked against the code it cites (`review-findings check`).")
     scan = data["integrity"]
     if scan is None:
@@ -388,23 +429,45 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
     return "\n".join(out)
 
 
+def _temp_folders() -> list[Path]:
+    """The system temp folder, as named and resolved, unless it sits right under the filesystem root, as `/tmp` does:
+    such a shared folder names no account, and a path in it means the same on every machine."""
+    try:
+        temp = Path(tempfile.gettempdir())
+        return [] if temp.parent.parent == temp.parent else [temp, temp.resolve()]
+    except (OSError, RuntimeError):  # No usable temp folder.
+        return []
+
+
+def _pytest_account(text: str, flags: int) -> str:
+    """Pytest's temp folder `pytest-of-<account>` names the account wherever it sits, under any temp folder or a
+    home-relative one: show `pytest-of-$USER`, for this account's name, which may hold spaces, or any other."""
+    names = [r"[\w.@-]+"]
+    with contextlib.suppress(ImportError, KeyError, OSError):  # No account name is known.
+        names.insert(0, re.escape(getpass.getuser()))
+    return re.sub(r"(?<![\w.-])pytest-of-(?:" + "|".join(names) + r")(?![\w.@-])", "pytest-of-$USER", text,
+                  flags=flags)
+
+
 def _private(text: str, target: Path) -> str:
-    """Name no path under the checkout or the home folder, and no secret: the packet may be committed or shared. A
-    root matches with either slash, and on Windows in any case."""
-    roots = {target: "."}
+    """Name no path under the checkout, the home folder or the system temp folder, no account in pytest's folders, and
+    no secret: the packet may be committed or shared. A root matches with either slash, escaped as a Python repr or
+    JSON text prints it, and on Windows in any case; the temp folder only where a path starts."""
+    roots = {**dict.fromkeys(_temp_folders(), (TEMP, _PATH_START)), target: (".", "")}
     try:
         home = Path.home()
-        roots.update({home: "~", home.resolve(): "~"})
+        roots.update({home: ("~", ""), home.resolve(): ("~", "")})
     except (OSError, RuntimeError):  # No home folder is known.
         pass
     # A filesystem root is its own parent: never a bare `/` or `C:\`, but a home such as `/root` all the same.
-    spellings = {spelling: alias for root, alias in roots.items() if root.parent != root
-                 for spelling in (str(root), root.as_posix())}
+    spellings = {spelling: mapping for root, mapping in roots.items() if root.parent != root
+                 for plain in (str(root), root.as_posix())
+                 for spelling in (plain, plain.replace("\\", "\\\\"), json.dumps(plain)[1:-1])}
     flags = re.IGNORECASE if os.name == "nt" else 0
-    for root, alias in sorted(spellings.items(), key=lambda item: len(item[0]), reverse=True):
+    for root, (alias, start) in sorted(spellings.items(), key=lambda item: len(item[0]), reverse=True):
         # Only where a path ends, never inside a longer name such as `repo2`.
-        text = re.sub(re.escape(root) + r"(?![\w-]|\.\w)", lambda _, alias=alias: alias, text, flags=flags)
-    return verification.redact(text)
+        text = re.sub(start + re.escape(root) + r"(?![\w-]|\.\w)", lambda _, alias=alias: alias, text, flags=flags)
+    return verification.redact(_pytest_account(text, flags))
 
 
 def _bundle(folder: Path, target: Path, data: dict) -> dict[str, str]:
@@ -489,6 +552,8 @@ def build(args) -> int:
                 _write_bundle(bundle, data, links, _private(render(data, links), target))
     except EvidenceError as exc:
         return output.print_json({"success": False, **output.error_fields(exc)}, 1)
+    except TimeoutError as exc:  # a capture or check held its lock past the wait: no record is at fault
+        return output.print_json({"success": False, "error_code": "plan-busy", "error": str(exc)}, 1)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return output.print_json({"success": False, "error_code": "invalid-record", "error": str(exc)}, 1)
     away = [f"{item['id']} {item['name']} ({presence})" for item, _, presence in data["exhibits"] if presence != "here"]

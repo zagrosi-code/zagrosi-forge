@@ -50,6 +50,11 @@ def file_signature(path: Path, current=None) -> tuple:
     return signature
 
 
+# Windows refuses to replace a file another process has open, as a reader holding no lock may for a moment; such
+# reads are short, so a write waits for them this long.
+REPLACE_WAIT_SECONDS = 2.0 if os.name == "nt" else 0.0
+
+
 @contextmanager
 def _atomic_write(path: Path, mode: str, **options):
     descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -61,7 +66,8 @@ def _atomic_write(path: Path, mode: str, **options):
             os.fsync(handle.fileno())
         if path.exists():
             temporary.chmod(path.stat().st_mode & 0o777)
-        os.replace(temporary, path)
+        _retry(lambda: os.replace(temporary, path), REPLACE_WAIT_SECONDS,
+               lambda exc: isinstance(exc, PermissionError))
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -135,23 +141,32 @@ def _lock_first_byte(descriptor: int, *, release: bool = False) -> None:
         fcntl.flock(descriptor, fcntl.LOCK_UN if release else fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-@contextmanager
-def exclusive_lock(descriptor: int, timeout_seconds: float, busy: Callable[[], Exception]):
-    """Hold an OS lock on descriptor, retrying with capped backoff; raise busy() once the wait runs out."""
+def _retry(action: Callable[[], None], timeout_seconds: float, transient: Callable[[OSError], bool]) -> None:
+    """Run action, retrying with capped backoff while it fails with a transient error and the wait lasts; then raise
+    the last error."""
     deadline = time.monotonic() + timeout_seconds
     delay = 0.01
     while True:
         try:
-            _lock_first_byte(descriptor)
-            break
+            action()
+            return
         except OSError as exc:
-            if exc.errno not in _LOCK_BUSY:
-                raise
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise busy() from exc
+            if not transient(exc) or remaining <= 0:
+                raise
             time.sleep(min(delay, remaining))
             delay = min(delay * 2, 0.1)
+
+
+@contextmanager
+def exclusive_lock(descriptor: int, timeout_seconds: float, busy: Callable[[], Exception]):
+    """Hold an OS lock on descriptor, retrying with capped backoff; raise busy() once the wait runs out."""
+    try:
+        _retry(lambda: _lock_first_byte(descriptor), timeout_seconds, lambda exc: exc.errno in _LOCK_BUSY)
+    except OSError as exc:
+        if exc.errno not in _LOCK_BUSY:
+            raise
+        raise busy() from exc
     try:
         yield
     finally:

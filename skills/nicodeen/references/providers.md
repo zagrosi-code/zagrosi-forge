@@ -26,8 +26,9 @@ Without subagent support, `provider-review` with the active provider is a
 packet-only fallback. Pick its model by [tier](#model-tiers).
 
 Save each review verbatim in `{planning_dir}/implementation/code_review/`,
-which receipts ignore (a saved `provider-review` result works as is), and
-check every finding against the files before verifying any:
+which receipts ignore, as `NAME-review.md`, or `NAME-review.json` for a saved
+`provider-review` result, which works as is; the review packet lists each one
+with no findings record. Check every finding against the files before verifying any:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings check --report "{report}" --planning-dir "{planning_dir}" --target-dir "{target_dir}"
@@ -49,7 +50,8 @@ the cited behavior: rule an unrelated failure, such as a usage or import error,
 disputed: its `output_tail` shows why it failed, and the latest check for a
 finding decides. A review the check refuses as `unparsed-report`, or a provider review that
 did not succeed, is ruled the same way: its findings disputed as unsupported, never fixed.
-After other refusals, save the review where and as the error says and check it again.
+After `capture-running`, check it again once the capture or other plan command running ends; after
+other refusals, save the review where and as the error says and check it again.
 
 Use `provider-review` for other providers: Codex or Gemini from Claude Code,
 Claude or Gemini from Codex.
