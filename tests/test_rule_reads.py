@@ -482,10 +482,14 @@ TAX = "docs/adr/0002-tax.md"
     # A subshell starts with no command that may have failed.
     ([(f"set -e; python -m pytest -q; (cat {TAX}) || true; echo ok", "1 passed\ntax rules\nok", False)],
      (1, True, [], 2, False)),
-    # `set` takes options up to `--`, `-` or its first operand. Other spellings of the option, which zsh reads, zsh's
-    # `setopt` and bash's `shopt -o` may turn `set -e` on, never surely off.
+    # `set` takes options up to `--`, `-` or its first operand, and an `o` in a cluster such as `-uo` takes the next
+    # word as an option's name. Other spellings of the option, which zsh reads, zsh's `setopt` and bash's `shopt -o` may
+    # turn `set -e` on, never surely off.
     *[([(f"{options}; python -m pytest -q; cat {TAX}", "1 failed\ntax rules", True)], expected)
       for options, expected in (("set -- -e", (1, True, [], 2, False)), ("set - -e", (1, True, [], 2, False)),
+                                ("set -uo pipefail -e", (None, None, [], 2, False)),
+                                ("set -xo errexit", (None, None, [], 2, False)),
+                                ("set -o -e", (None, None, [], 2, False)),
                                 ("set foo -e", (1, True, [], 2, False)), ("set -e +o errexit", (1, True, [], 2, False)),
                                 ("set -o noerrexit", (1, True, [], 2, False)),
                                 ("set -o ERR_EXIT", (None, None, [], 2, False)),
@@ -503,9 +507,33 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"source ./env.sh; cat @ROOT@/{TAX}", "tax rules", False)], (None, None, [1], 2, False)),
     ([(f"trap 'exit 0' EXIT; test -f x || exit 1; cat {TAX}", "", False)], (None, None, [1], 2, False)),
     ([(f"builtin trap 'exit 0' EXIT; test -f x || exit 1; cat {TAX}", "", False)], (None, None, [1], 2, False)),
-    # `command` and `builtin` run their command in the shell itself; `command -v` only says what it is.
-    ([("command cd docs/adr && cat 0002-tax.md", "tax rules", False)], (1, True, [], 2, False)),
+    # bash's `command` runs a command of the shell's own in the shell itself, and zsh's runs a program by that name, if
+    # there is one; `builtin` runs only the shell's own commands, and `command -v` only says what a command is.
+    ([("command cd docs/adr && cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
+    ([(f"command exec cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
+    ([(f"builtin cat {TAX}; true", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"command -v cat {TAX}", "/bin/cat", False)], (None, False, [], 2, True)),
+    # A wrapper such as `env`, `nohup` or /usr/bin/command runs a program apart from the shell, so a `cd` or `set` it
+    # runs changes nothing there.
+    ([("env cd docs/adr; cat 0002-tax.md", "cat: 0002-tax.md: No such file or directory", True)],
+     (None, False, [], 2, True)),
+    ([(f"nohup set -e; python -m pytest -q; cat {TAX}", "1 failed\ntax rules", True)], (1, True, [], 2, False)),
+    ([("/usr/bin/command sed -i 's/a/b/' src/shop/orders.py", "", False), f"cat {TAX}"], (2, False, [], 1, False)),
+    # A redirection alone runs `cat` in zsh, or a pager for a lone input, which shows the file; bash only opens it.
+    ([(f"< {TAX}", "tax rules", False)], (None, None, [], 2, False)),
+    # `<>` opens its file for reading and writing, which may fail, and so may copying a descriptor beyond the standard
+    # three, which may not be open; output copied there never reaches the agent.
+    ([(f"cat {TAX} 3<>build/lock; true", "tax rules", False)], (None, None, [], 2, False)),
+    ([(f"cat {TAX} 2>&3; true", "tax rules", False)], (None, None, [], 2, False)),
+    ([(f"cat {TAX} >&3; true", "", False)], (None, False, [], 2, False)),
+    ([(f"cat {TAX} 2>&1; true", "tax rules", False)], (1, True, [], 2, False)),
+    # `set -o pipefail` may be on, so a pipeline succeeded surely only when each stage did.
+    ([(f"set -o pipefail; false | true && cat {TAX}; echo done", "tax rules\ndone", False)],
+     (None, None, [], 2, False)),
+    ([(f"false | true && cat {TAX}; echo done", "tax rules\ndone", False)], (None, None, [], 2, False)),
+    ([(f"true | true && cat {TAX}; echo done", "tax rules\ndone", False)], (1, True, [], 2, False)),
+    # A call the audit stops following at code it cannot see leaves the folder unknown.
+    ([("if [ -f .env ]; then . ./.env; fi", "", False), f"cat {TAX}"], (None, None, [1, 2], 3, False)),
     # A redirection to or from a file may fail, and then its command does not run: one whose status the call does not
     # show may not have run, and `true` or `:` there may have failed. One to or from /dev/null cannot fail.
     ([(f": > build/out.txt && cat {TAX}", "", True)], (None, None, [], 2, False)),
@@ -698,6 +726,13 @@ def test_commands_around_substitutions_and_quoted_lines_stay_followed(tmp_path, 
     workspace = workspace_with_rules(tmp_path / "workspace")
     commands, ended, _ = parse(script, ".", workspace)
     assert (ended, [command.words[0] for command in commands]) == (folder, words)
+
+
+@pytest.mark.parametrize("script", ["if [ -f .env ]; then . ./.env; fi", "X=1 . ./env.sh", "command . ./env.sh",
+                                    "for f in a; do . ./env.sh; done", "trap on_debug DEBUG",
+                                    "case $x in a) . ./env.sh;; esac"])
+def test_code_the_audit_cannot_see_leaves_the_folder_unknown(tmp_path, script):
+    assert parse(script, ".", tmp_path)[1] is None
 
 
 def test_a_list_sent_to_the_background_runs_apart_from_the_shell(tmp_path):

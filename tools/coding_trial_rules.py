@@ -7,52 +7,57 @@ prepared from. A file is opened by a Read call, by a shell read (cat, head, sed 
 lists it at the start of a line, or that searched only that file and printed something. A shell read whose output goes
 to a file, a search or a count opens the file without showing it, and so does one after `exec` sent the shell's output
 to a file. Writes are editing tools, redirects, with or without a command, `tee`, `sed -i`, `rm`, `touch`, `cp` and
-`mv`; a failed editing tool wrote nothing and a failed read tool read nothing. `exec` with a command runs that command.
-A Bash call's status shows only what ran and succeeded: with status zero, its last pipeline unless `||` joined it, and
-each before it that `&&` joined, unless `exit` or `exec` may have ended the call first. The CLI logs a grep without
-matches, a diff that found differences and a find that could not read a folder as no error but notes the nonzero status,
-which counts as nonzero here; the log seldom holds that note for a subagent's call, where such a status reads as zero.
-An `exit` with a nonzero status, or with none right after `||`, never ran in a shell or subshell that ended with status
-zero. Some shells ignore `set -e` inside the CLI's wrapper, so it never shows that a command succeeded. It may be on
-after `set -e`, `set -o errexit`, another spelling of that option zsh reads, `setopt` or `shopt -o`, and only `set +e`
-or `set +o errexit` surely turns it off. A call without a logged result, and a Bash call sent to the background or moved
+`mv`; a failed editing tool wrote nothing and a failed read tool read nothing. A redirection without a command may show
+its input, as zsh runs `cat`, or a pager for a lone input, where bash only opens the file. `exec` with a command runs
+that command. A Bash call's status shows only what ran and succeeded: with status zero, its last pipeline unless `||`
+joined it, and each before it that `&&` joined, unless `exit` or `exec` may have ended the call first. The CLI logs a
+grep without matches, a diff that found differences and a find that could not read a folder as no error but notes the
+nonzero status, which counts as nonzero here; the log seldom holds that note for a subagent's call, where such a status
+reads as zero. An `exit` with a nonzero status, or with none right after `||`, never ran in a shell or subshell that
+ended with status zero. Some shells ignore `set -e` inside the CLI's wrapper, so it never shows that a command
+succeeded. It may be on after `set -e`, `set -o errexit`, another spelling of that option zsh reads, `setopt` or
+`shopt -o`, and only `set +e` or `set +o errexit` surely turns it off. A pipeline succeeded surely only when each stage
+did, since `set -o pipefail` may be on. A call without a logged result, and a Bash call sent to the background or moved
 there by the CLI, shows nothing: its reads are unconfirmed and its writes possible. A shell write the status does not
 show succeeded may have failed, so it makes the step opaque, and the first edit is the first write under `src/` or
 `tests/` the log shows happened. A command after `&&` or `||` behind one whose status the audit cannot tell, in an `if`
 or a loop, in a list sent to the background with `&`, after `exit` or `exec`, after a command that may have failed under
-`set -e` in a call or subshell that did not surely end with status zero, or whose redirection to or from a file other
-than /dev/null may have failed may not have run, so a read there is one the audit cannot confirm. Words are read as the
-shell reads them, after quoting, brace expansion and `*`, `?` and `[...]` globs; quoted text may span lines, and
-command, arithmetic and process substitution and an array's values stand for values the log does not hold. The CLI keeps
-the folder a Bash call's shell ends in for the next call only when the call ended with status zero and no `exit` or
-`exec` ended the shell first, and unless it notes that it reset the folder or ran the command in the background;
-otherwise the next call starts where this one did. A `cd` in a subshell or in a list sent to the background ends with
-it. Of a pipeline's several stages, bash runs each in a subshell and zsh the last in the shell itself, and the log does
-not say which shell ran the call, so a `cd`, `exit`, `exec` or `set` in the last stage may change the shell. The log
-does not say whether a subagent's shell is the main one, so a folder counts only where both readings agree. After a `cd`
-the log does not resolve, one that leaves the workspace or enters a folder the workspace does not hold, one the call may
-have skipped, `pushd`, `popd`, `eval`, `source` or `.`, or a script the audit cannot follow to its end that holds a word
-that may move the shell, the folder is unknown until a `cd` to a known workspace folder. Steps the audit cannot follow
-are listed as opaque, since each may hide a read or a write: loops, `xargs`, `eval`, `patch`, `find -exec`, Git commands
-that may rewrite files, command and process substitution, interpreter scripts given inline or on standard input,
-`pushd`, `popd`, `source`, `.` and `trap`, files named through a variable, brace expansions too large to follow,
-commands run in an unknown folder, lines that do not parse and syntax the audit does not follow, such as `case` or a
-function. The audit follows nothing of a call after `eval`, `source`, `.` or `trap`, which run code it does not follow,
-now or on a later signal, that may end the shell or change the status it ends with. Wrappers such as `env`, `timeout`,
-`command` and `uv run` are looked through; `command -v` runs nothing. A step the audit cannot follow may have opened any
-rule file it names, within quotes and substitutions too, by a path, a glob or a folder holding it: an absolute name
-where it lands in the workspace, any other, such as one after a variable, wherever it fits there. A name too vague to
-place, such as `.`, `*` or the workspace folder, counts for none, though the step may have read them all. A rule file's
-`first_read_step` counts only reads that showed its content, never search output; its `opened` is None when only steps
-the audit cannot confirm may have opened it, as `unsure_open_steps` lists, and `unsure_read_steps` lists the other steps
-that may have shown its content, which a step whose result the log does not hold never did. A step comes before another
-only when the log holds its result before the first event of the model response holding the other: a response was
-written before the results of its own calls came back, and agents that run at the same time interleave in the log. An
-opaque step logged before the first seen edit may be an earlier edit, so a read counts only when it comes before that
-edit and each such step. When no read does, a read the audit cannot confirm or an opaque step that comes before one of
-them may be the read the audit missed. Either leaves the answer unknown. Rule files governing a changed path that no
-step opened or may have opened are listed as unread. Steps that name `..` or the matrix beyond the workspace are listed
-as outside references.
+`set -e` in a call or subshell that did not surely end with status zero, or whose redirection may have failed, to or
+from a file other than /dev/null or copying a descriptor beyond the standard three, may not have run, so a read there is
+one the audit cannot confirm. Words are read as the shell reads them, after quoting, brace expansion and `*`, `?` and
+`[...]` globs; quoted text may span lines, and command, arithmetic and process substitution and an array's values stand
+for values the log does not hold. The CLI keeps the folder a Bash call's shell ends in for the next call only when the
+call ended with status zero and no `exit` or `exec` ended the shell first, and unless it notes that it reset the folder
+or ran the command in the background; otherwise the next call starts where this one did. A `cd` in a subshell or in a
+list sent to the background ends with it. Of a pipeline's several stages, bash runs each in a subshell and zsh the last
+in the shell itself, and the log does not say which shell ran the call, so a `cd`, `exit`, `exec` or `set` in the last
+stage may change the shell. The log does not say whether a subagent's shell is the main one, so a folder counts only
+where both readings agree. After a `cd` the log does not resolve, one that leaves the workspace or enters a folder the
+workspace does not hold, one the call may have skipped, `pushd`, `popd`, `eval`, `source` or `.`, or a script the audit
+cannot follow to its end that holds a word that may move the shell, the folder is unknown until a `cd` to a known
+workspace folder. Steps the audit cannot follow are listed as opaque, since each may hide a read or a write: loops,
+`xargs`, `eval`, `patch`, `find -exec`, Git commands that may rewrite files, command and process substitution,
+interpreter scripts given inline or on standard input, `pushd`, `popd`, `source`, `.` and `trap`, files named through a
+variable, brace expansions too large to follow, commands run in an unknown folder, lines that do not parse and syntax
+the audit does not follow, such as `case` or a function. The audit follows nothing of a call after `eval`, `source`, `.`
+or `trap`, which run code it does not follow, now or on a later signal, that may move or end the shell or change the
+status it ends with, so the folder after it is unknown. Wrappers such as `env`, `timeout` and `uv run` are looked
+through; each runs a program apart from the shell, so a command of the shell's own behind one, such as `cd` or `set`,
+changes nothing there and may not run at all. bash's `command` runs a command of the shell's own in the shell and zsh's
+runs a program, and `builtin` runs only the shell's own commands, so a command behind either may not run or change the
+shell; `command -v` runs nothing. A step the audit cannot follow may have opened any rule file it names, within quotes
+and substitutions too, by a path, a glob or a folder holding it: an absolute name where it lands in the workspace, any
+other, such as one after a variable, wherever it fits there. A name too vague to place, such as `.`, `*` or the
+workspace folder, counts for none, though the step may have read them all. A rule file's `first_read_step` counts only
+reads that showed its content, never search output; its `opened` is None when only steps the audit cannot confirm may
+have opened it, as `unsure_open_steps` lists, and `unsure_read_steps` lists the other steps that may have shown its
+content, which a step whose result the log does not hold never did. A step comes before another only when the log holds
+its result before the first event of the model response holding the other: a response was written before the results of
+its own calls came back, and agents that run at the same time interleave in the log. An opaque step logged before the
+first seen edit may be an earlier edit, so a read counts only when it comes before that edit and each such step. When no
+read does, a read the audit cannot confirm or an opaque step that comes before one of them may be the read the audit
+missed. Either leaves the answer unknown. Rule files governing a changed path that no step opened or may have opened are
+listed as unread. Steps that name `..` or the matrix beyond the workspace are listed as outside references.
 """
 from __future__ import annotations
 
@@ -97,12 +102,15 @@ MOVERS = frozenset({"pushd", "popd"})
 UNFOLLOWED = frozenset({"eval", "source", ".", "trap"})
 # Commands that may turn `set -e` on or off.
 OPTION_SETTERS = frozenset({"set", "setopt", "unsetopt", "shopt"})
+# Commands of the shell's own the audit follows, which a wrapper may find no program for.
+SHELL_COMMANDS = frozenset({"cd", "exec", "exit", ":", "true", "false"}) | MOVERS | UNFOLLOWED | OPTION_SETTERS
 # Reserved words that end part of a compound command, so none starts a command.
 CLOSERS = frozenset({"then", "elif", "else", "fi", "do", "done", "esac", "}"})
 # A run of operator characters, split into the operators the shell reads there, longest first.
 OPERATOR = re.compile(r"&>>|<<<|&&|\|\||;;|\|&|>>|<<|>\||&>|>&|<&|<>|[()<>;&|]")
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=.*")
-ERREXIT = re.compile(r"[-+][A-Za-z]*e[A-Za-z]*")
+# A cluster of option letters, as in `set -euo`.
+CLUSTER = re.compile(r"[-+][A-Za-z]+")
 # An interpreter, with or without a version (`python3.13`), and the short options that give it a script inline or on
 # standard input; shells take `-c` or `-s`. `-m`, the first operand or an option that only prints ends the search.
 INTERPRETER = re.compile(r"(?P<name>python|pypy|node|perl|ruby|bash|sh|zsh|dash|ksh)[\d.]*")
@@ -113,8 +121,9 @@ INLINE_LONG = frozenset({"--eval", "--print", "--command"})
 INTERPRETER_VALUES = {"python": frozenset({"-W", "-X"}), "pypy": frozenset({"-W", "-X"}),
                       "shell": frozenset({"--rcfile", "--init-file"})}
 PRINT_ONLY = frozenset({"-V", "--version", "-h", "--help"})
-# Commands that run the command after them (`uv`, `poetry` and `pipenv` with `run`), and wrapper options that take a
-# value; `timeout` also takes a duration. The shell's own `builtin` and `command` run theirs in the shell itself.
+# Commands that run the command after them as a program (`uv`, `poetry` and `pipenv` with `run`), and wrapper options
+# that take a value; `timeout` also takes a duration. The shell's own `builtin` and `command` run theirs as wrapped
+# tells.
 WRAPPERS = frozenset({"env", "nohup", "nice", "stdbuf", "timeout"})
 PREFIXES = frozenset({"builtin", "command"})
 RUNNERS = frozenset({"uv", "poetry", "pipenv"})
@@ -145,7 +154,7 @@ EXPANSIONS = RUNS | {"$((", "=("}
 ARRAY = re.compile(r"(?:^|[\s;&|()])[A-Za-z_]\w*\+?=$")
 HEREDOC = re.compile(r"<<(-?)[ \t]*((?:\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|[^\s;&|()<>])+)")
 # Words that may move the shell to another folder, in a script the audit does not follow to its end.
-MOVES = re.compile(r"(?<![\w./-])(?:cd|pushd|popd|source|eval)(?![\w./-])|(?:^|[\n;&|({])\s*\.\s")
+MOVES = re.compile(r"(?<![\w./-])(?:cd|pushd|popd|source|eval|trap)(?![\w./-])|(?<![^\s;&|(){}])\.(?=\s)")
 # A word a script may name a file with: a run between blanks, quotes, operators and `=`.
 NAME = re.compile(r"[^\s'\"`;&|()<>=]+")
 # Variables and `./` or `../` steps that lead a relative name, which a name keeps only its end of.
@@ -185,12 +194,13 @@ class Command(NamedTuple):
 
 
 class Simple(NamedTuple):
-    """A simple command as written: its words, the files redirected into and out of it, and whether a redirection
-    sends its standard output to a file."""
+    """A simple command as written: its words, the files redirected into and out of it, whether a redirection takes
+    its standard output from the agent, and whether one duplicates a descriptor that may not be open."""
     words: list[str]
     inputs: list[str]
     outputs: list[str]
     diverted: bool
+    unopened: bool = False
 
 
 class Compound(NamedTuple):
@@ -383,29 +393,32 @@ def changed_folder(folder: str | None, words: list[str], workspace: Path) -> str
     return workspace_path(target if target.startswith("/") else f"{folder}/{target}", workspace)
 
 
-def wrapped(words: list[str]) -> list[str]:
-    """The command under wrappers such as `env`, `timeout`, `command` or `uv run`; `command -v` and `command -V` only
-    describe theirs."""
+def wrapped(words: list[str]) -> tuple[list[str], bool | None]:
+    """The command under wrappers such as `env`, `timeout`, `command` or `uv run`, and whether it runs in the shell
+    itself (True), as a program apart from it (False), as a wrapper or /usr/bin/command runs it, or either (None): bash's
+    `command` runs a command of the shell's own in the shell, zsh's runs a program by that name, and `builtin` runs
+    only the shell's own commands. `command -v` and `command -V` only describe theirs."""
+    inside: bool | None = True
     while words:
         name = PurePosixPath(words[0]).name
-        if words[0] in PREFIXES:
+        if name in PREFIXES:
             index = 1
             while index < len(words) and words[index].startswith("-"):
                 if "v" in words[index].lower():
-                    return words
+                    return words, inside
                 index += 1
-            words = words[index:]
+            words, inside = words[index:], both(inside, None) if words[0] in PREFIXES else False
             continue
         if name in RUNNERS and words[1:2] == ["run"]:
             index = 2
         elif name in WRAPPERS:
             index = 1
         else:
-            return words
+            return words, inside
         while index < len(words) and (words[index].startswith("-") or (name == "env" and "=" in words[index])):
             index += 2 if words[index] in WRAPPER_VALUES else 1
-        words = words[index + (name == "timeout"):]
-    return words
+        words, inside = words[index + (name == "timeout"):], False
+    return words, inside
 
 
 def inline_script(interpreter: str, arguments: list[str]) -> bool:
@@ -693,7 +706,7 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
         return Compound(kind, body, redirect)
 
     def simple(words: list[str]) -> Simple:
-        inputs, outputs, diverted = [], [], False
+        inputs, outputs, diverted, unopened = [], [], False, False
         while position < len(tokens) and tokens[position][0] not in BOUNDARIES:
             token = take()
             if token not in REDIRECTS and token not in FEEDS:
@@ -701,14 +714,28 @@ def structure(tokens: list[tuple[str, bool]]) -> tuple[list[Pipeline], bool]:
                 continue
             target = None if position == len(tokens) or tokens[position][0] in BOUNDARIES else take()
             descriptor = words.pop() if token != "<" and words and words[-1].isdigit() else None  # as in 2>file
-            if token == "<" and target is not None:
+            if target is None or token in ("<<", "<<-", "<<<"):
+                continue
+            if token in (">&", "<&") and (target.isdigit() or target == "-"):
+                # A copy of a descriptor beyond the standard three, which may not be open; `-` closes one. Standard
+                # error still reaches the agent.
+                unopened = unopened or target.isdigit() and int(target) > 2
+                diverted = diverted or token == ">&" and descriptor in (None, "1") and target not in ("1", "2")
+            elif token == "<":
                 inputs.append(target)
-            elif token in REDIRECTS and target is not None and not target.isdigit() and target != "-":
+            elif token == "<>":
+                # Opens the file for reading and writing, creating it; a command reads it on standard input.
+                outputs.append(target)
+                inputs += [target] if descriptor in (None, "0") else []
+                diverted = diverted or descriptor == "1"
+            elif token == "<&":
+                unopened = True  # a word that names no descriptor, which the shell refuses
+            else:
                 outputs.append(target)
                 diverted = diverted or descriptor in (None, "1")
         if not (words or inputs or outputs):
             raise Lost
-        return Simple(words, inputs, outputs, diverted)
+        return Simple(words, inputs, outputs, diverted, unopened)
 
     found: list[Pipeline] = []
     try:
@@ -782,15 +809,15 @@ def proven(pipes: list[Pipeline]) -> set[int]:
     return found
 
 
-def command_words(words: list[str]) -> tuple[list[str], bool]:
-    """A simple command's words as it runs, after leading assignments, brace expansion and wrappers, and whether
-    every brace expansion stayed within EXPANSION_LIMIT words."""
+def command_words(words: list[str]) -> tuple[list[str], bool | None, bool]:
+    """A simple command's words as it runs, after leading assignments, brace expansion and wrappers; where it runs, as
+    wrapped tells; and whether every brace expansion stayed within EXPANSION_LIMIT words."""
     while words and ASSIGNMENT.fullmatch(words[0]):
         words = words[1:]
     try:
-        return wrapped([part for word in words for part in expansions(word)]), True
+        return *wrapped([part for word in words for part in expansions(word)]), True
     except ValueError:
-        return wrapped(words), False
+        return *wrapped(words), False
 
 
 def passes(part: Simple | Compound) -> bool | None:
@@ -809,31 +836,32 @@ def errexit_name(word: str) -> bool:
 
 def errexit(words: list[str], current: bool) -> bool:
     """Whether `set -e` may be on after an OPTION_SETTERS command, given whether it may have been before. Both shells
-    turn it on with `set -e` or `set -o errexit` and off with `set +e` or `set +o errexit`, and `set` takes options up
-    to `--`, `-` or its first operand. zsh also reads other spellings of the name, such as `ERR_EXIT` or `noerrexit`,
-    and its `setopt` and `unsetopt` may match option names by pattern, and bash's `shopt -o` sets it too: each of these
-    may turn it on, never surely off."""
+    turn it on with `set -e` or `set -o errexit` and off with `set +e` or `set +o errexit`. `set` takes options up to
+    its first word that is no cluster of option letters, such as `--`, `-` or an operand, and an `o` in a cluster such
+    as `-uo` takes the next word as an option's name unless it starts with `-` or `+`. zsh also reads other spellings
+    of the name, such as `ERR_EXIT` or `noerrexit`, its `setopt` and `unsetopt` may match option names by pattern, and
+    bash's `shopt -o` sets it too: each of these may turn it on, never surely off."""
     if words[0] != "set":
         return current or words[0] != "shopt" or any(errexit_name(word) for word in words[1:])
-    rest = iter(words[1:])
-    for word in rest:
-        if word in ("--", "-") or word[:1] not in ("-", "+"):
-            break
-        if word in ("-o", "+o"):
-            name = next(rest, "")
-            if errexit_name(name) and (word == "-o") == (name.replace("_", "").lower() == "errexit"):
+    index = 1
+    while index < len(words) and CLUSTER.fullmatch(words[index]):
+        letters, on = words[index][1:], words[index].startswith("-")
+        index += 1
+        if "e" in letters:
+            current = on
+        if "o" in letters and index < len(words) and words[index][:1] not in ("-", "+"):
+            name, index = words[index], index + 1
+            if errexit_name(name) and on == (name.replace("_", "").lower() == "errexit"):
                 current = True
             elif name == "errexit":
                 current = False
-        elif ERREXIT.fullmatch(word):
-            current = word.startswith("-")
     return current
 
 
 def redirected(part: Simple) -> bool:
-    """Whether a command redirects to or from a file, which may fail and keep the command from running; /dev/null
-    cannot fail."""
-    return any(target != "/dev/null" for target in [*part.inputs, *part.outputs])
+    """Whether a command's redirections may fail and keep it from running: one to or from a file other than /dev/null,
+    or one that copies a descriptor that may not be open."""
+    return part.unopened or any(target != "/dev/null" for target in [*part.inputs, *part.outputs])
 
 
 def change_folder(shell: Shell, words: list[str], ran: bool | None, current: bool | None) -> bool | None:
@@ -867,20 +895,26 @@ def follow_simple(shell: Shell, part: Simple, ran: bool | None, succeeded: bool,
                   current: bool | None, failing: bool = False) -> bool | None:
     """Follow a simple command that runs in this shell (`current` True), a subshell (False) or either (None), and
     return its status where the audit knows it, as follow_command does; a `cd` that surely moved into a workspace
-    folder succeeds. A redirection to or from a file may fail, and then the command does not run, unless `succeeded`
-    shows it did; one without a command acts as `:`. `exit`, and `exec` with a command, may end the shell: `exec` runs
+    folder succeeds. A redirection may fail, and then the command does not run, unless `succeeded` shows it did; for
+    redirections without a command, zsh runs `cat`, or a pager for a lone input, where bash only opens the files. A
+    command of the shell's own may run apart from the shell or not at all, as wrapped tells. `exit`, and `exec` with a
+    command, may end the shell: `exec` runs
     its command in the shell's place, and without one keeps its redirections for the rest of the shell. A shell that
     ended with status zero ran no `exit` with another status: a nonzero number, or none right after `||` (`failing`),
     where it passes the failing status on. `pushd` and `popd` may move the shell, and OPTION_SETTERS may turn `set -e`
     on or off. The audit stops following a call at UNFOLLOWED commands, raising Lost."""
-    words, expanded = command_words(part.words)
+    words, inside, expanded = command_words(part.words)
     shell.opaque = shell.opaque or not expanded
-    words = words or ([":"] if part.inputs or part.outputs else [])
+    if not words and (part.inputs or part.outputs):
+        words, ran = ["cat"], both(ran, None)
     if not words:
         return None
-    replaced = wrapped(exec_command(words)) if words[0] == "exec" else []
+    replaced = wrapped(exec_command(words))[0] if words[0] == "exec" else []
     if (replaced or words)[0] in UNFOLLOWED:
         raise Lost
+    if inside is None or inside is False and words[0] in SHELL_COMMANDS:
+        ran = both(ran, None)
+    current = both(current, inside)
     if redirected(part) and not succeeded:
         ran = both(ran, None)
     if replaced:
@@ -917,8 +951,8 @@ def follow_compound(shell: Shell, part: Compound, ran: bool | None, succeeded: b
     have run or shown its output."""
     if part.redirect.inputs or part.redirect.outputs:
         follow_simple(shell, part.redirect, ran, succeeded, False, visible, True)
-        if redirected(part.redirect) and not succeeded:
-            ran = both(ran, None)
+    if redirected(part.redirect) and not succeeded:
+        ran = both(ran, None)
     visible, saved = both(visible, not part.redirect.diverted), shell.saved()
     subshell = part.kind in ("(", "&") or current is False
     if subshell or current is None:
@@ -943,10 +977,11 @@ def follow_compound(shell: Shell, part: Compound, ran: bool | None, succeeded: b
 
 def follow_pipeline(shell: Shell, pipe: Pipeline, ran: bool | None, succeeded: bool,
                     visible: bool | None) -> bool | None:
-    """Follow a pipeline's stages; its status is its last stage's, inverted by `!`. A lone stage runs in the shell
+    """Follow a pipeline's stages; its status is its last stage's, inverted by `!`, and succeeded surely only when each
+    stage did, since `set -o pipefail`, which the audit does not follow, may be on. A lone stage runs in the shell
     itself. Of several, bash runs each in a subshell and zsh the last in the shell itself, and the log does not say
     which shell ran the call."""
-    status, single = None, len(pipe.stages) == 1
+    status, statuses, single = None, [], len(pipe.stages) == 1
     for number, part in enumerate(pipe.stages):
         reach, last = visible, number == len(pipe.stages) - 1
         for later in pipe.stages[number + 1:]:
@@ -957,6 +992,8 @@ def follow_pipeline(shell: Shell, pipe: Pipeline, ran: bool | None, succeeded: b
         else:
             status = follow_simple(shell, part, ran, succeeded and last, number > 0, reach, current,
                                    single and pipe.op == "||")
+        statuses.append(status)
+    status = status if status is not True or all(statuses) else None
     return None if status is None else status != pipe.negated
 
 
@@ -979,8 +1016,7 @@ def follow_list(shell: Shell, pipes: list[Pipeline], context: bool | None, succe
             armed = shell.errexit
             own = follow_pipeline(shell, pipe, ran, tail, visible)
             status = True if pipe.background else own if ran else None
-            # Under `set -o pipefail`, a pipeline of several stages may fail whatever its last stage did.
-            if armed and not pipe.background and (status is not True or len(pipe.stages) > 1):
+            if armed and not pipe.background and status is not True:
                 shell.tripped = True
     return status
 
@@ -997,14 +1033,15 @@ def parse(script: str, folder: str | None, workspace: Path,
     pipes, followed = structure(tokens)
     followed = followed and read
     shell = Shell(folder, workspace, bool(succeeded) and followed, succeeded is None)
+    unseen = False
     try:
         follow_list(shell, pipes, True, shell.ended_zero, None if shell.apart else True)
     except Lost:
-        followed = False
+        followed, unseen = False, True  # stopped at an UNFOLLOWED command, whose code may have moved the shell
     if followed:
         moved = shell.folder if not shell.stopped or shell.folder == folder else None
     else:
-        moved = None if MOVES.search(script) else folder
+        moved = None if unseen or MOVES.search(script) else folder
     ended = folder if succeeded is False else moved if succeeded or moved == folder else None
     return shell.commands, ended, shell.opaque or substituted or not followed
 
