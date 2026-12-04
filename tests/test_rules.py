@@ -384,7 +384,7 @@ def test_deeper_paths_rank_first_and_roots_and_excludes_are_hard_limits(forge, c
 
     assert ids(select(forge, capsys, tmp_path, "--touched", "src/jobs/legacy/b.py")[1]) == ["jobs", "wide"]
     code, payload = select(forge, capsys, tmp_path, "--touched", "services/billing/src/pay.py", "--touched", "src/x.md")
-    assert ids(payload) == ["R-BIL-001", "wide", "not-legacy", "R-BIL-002"], payload
+    assert code == 0 and ids(payload) == ["R-BIL-001", "wide", "not-legacy", "R-BIL-002"], payload
     assert payload["rules"][0]["match"]["depth"] == 3 and not payload["rules"][-1]["verdict_required"]
     code, payload = select(forge, capsys, tmp_path, "--touched", "services/billing/src/legacy/old.py",
                            "--touched", "services/other/src/pay.py")
@@ -637,9 +637,9 @@ def test_setup_snapshot_leaves_out_untracked_files_over_the_source_cap(forge, ca
 def test_setup_snapshot_keeps_untracked_files_named_in_another_encoding(forge, capsys, tmp_path):
     target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
     write(target, "notes/todo.md", "# Written before the work\n")
-    try:  # Linux takes any bytes in a name; macOS and Windows refuse ones that are not UTF-8.
+    try:  # Linux takes any bytes in a name; macOS refuses ones that are not UTF-8, and Windows cannot decode them.
         write(target, os.fsdecode(b"notes/caf\xe9.md"), "# Written before the work\n")
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         pytest.skip(f"This filesystem refuses names that are not UTF-8: {error}")
     setup(forge, capsys, planning, target)
     config = json.loads((planning / "implementation/zagrosi_implement_config.json").read_text())
@@ -908,7 +908,7 @@ def test_finish_check_without_git_quotes_the_touched_files_and_records_every_sta
     assert code == 0 and payload["status"] == "conforming" and payload["warnings"] == [forge.rules.FALLBACK], payload
     code, payload = check(forge, capsys, planning, target, "finish",
                           [verdict("labels-pure", "followed", "return value.upper()"), unrelated])
-    assert payload["problems"] == ["labels-pure: the quote is not within one line of the touched files"], payload
+    assert code == 1 and payload["problems"] == ["labels-pure: the quote is not within one line of the touched files"], payload
     code, payload = check(forge, capsys, planning, target, "finish", [unrelated])
     record = json.loads((planning / "implementation/code_review/rules.json").read_text())
     assert code == 1 and payload["status"] == "not_checked" and record["verdicts"] == [unrelated], payload
@@ -973,7 +973,7 @@ def test_gate_reads_no_change_without_binding_rules(forge, capsys, tmp_path, mon
     target, planning = labels_target(tmp_path / "repo"), make_plan(tmp_path / "plan")
     setup(forge, capsys, planning, target)
     write(target, "src/labels.py", "def normalize(value):\n    return value.strip().lower()\n")
-    names, gate = rules_gate(finish(forge, capsys, planning, target)[1])
+    _, gate = rules_gate(finish(forge, capsys, planning, target)[1])
     assert gate["required"] and gate["payload"]["state"] == "no rules apply", gate
 
     # The whole postflight starts as many child processes with the rules gate as without it.
@@ -1165,7 +1165,7 @@ def test_postflight_reports_what_the_rule_and_lesson_gates_skipped(forge, capsys
     write(target, ".nicodeen/lessons.md", PLAIN.replace("applies_when", "Level: must\napplies_when"))
     setup(forge, capsys, planning, target)
     code, payload = finish(forge, capsys, planning, target)
-    names, gate = rules_gate(payload)
+    _, gate = rules_gate(payload)
     assert code == 0 and gate["payload"] == {"state": forge.rules.NO_RULES}, payload
     lessons_warnings = forge.lessons.check(target)["warnings"]
     rules_warnings = forge.rules.gate_report(planning, target)["warnings"]
