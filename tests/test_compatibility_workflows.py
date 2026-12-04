@@ -281,8 +281,6 @@ def test_missing_origin_with_saved_work_requires_original_receipt(forge, tmp_pat
     assert verify(forge, capsys, planning, target, "baseline")[0] == 0
     pair = forge.compatibility.receipt_path(planning, SECTION)
     original = pair.read_bytes()
-    saved = pair.with_suffix(".saved")
-    pair.rename(saved)
     state_dir = planning / "implementation"
     if evidence == "progress":
         assert invoke(forge, capsys, "implement-progress", "--planning-dir", str(planning),
@@ -302,6 +300,8 @@ def test_missing_origin_with_saved_work_requires_original_receipt(forge, tmp_pat
         path.write_text(json.dumps(state))
         if evidence == "legacy":
             path.rename(state_dir / "deep_implement_state.json")
+    saved = pair.with_suffix(".saved")
+    pair.rename(saved)
     source = target / "src/labels.py"
     source.write_text("def normalize(value):\n    return value.strip()\n")
     before = {p: p.read_bytes() for p in planning.rglob("*") if p.is_file()}

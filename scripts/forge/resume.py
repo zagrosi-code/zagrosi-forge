@@ -20,6 +20,7 @@ NEXT_ACTION = {
     "review": "resolve review findings and verify {section}",
     "verified": "record {section}",
     "recorded": "revalidate {section} before recording completion",
+    "amended": "rerun {section}'s checks, and any compatibility candidate, against its amended contract, then review it",
     # Saved outcomes stand until the user rules or the section is reopened, even after its inputs change.
     **dict.fromkeys(_state.UNPROVEN_OUTCOMES, (
         "stop: {section} is unproven; report unproven_sections first with their reasons and evidence, claim only "
@@ -59,6 +60,16 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
         action = NEXT_ACTION.get(event.get("stage"), "revalidate {section} before reusing saved verification")
         if not fresh and event.get("stage") not in _state.UNPROVEN_OUTCOMES:
             action = "revalidate changed inputs for {section}; rerun targeted checks and review" if changed else "revalidate {section} before reusing saved verification"
+        if event.get("stage") not in _state.UNPROVEN_OUTCOMES:
+            from . import compatibility
+
+            try:
+                pair = compatibility.amendable(planning_dir, _mutable_inputs.target_directory(planning_dir, target_dir),
+                                               section)
+            except (OSError, ValueError, TypeError):
+                pair = None  # Evidence commands report a malformed pair, naming its file; resume reports progress.
+            if pair is not None and len(compatibility.step_events(section, events)) > len(pair.amendments):
+                action = compatibility.UNBOUND_ACTION
         return {"section": section, "stage": event.get("stage"), "evidence_current": fresh,
                 "changed_inputs": changed, "command": event.get("command"), "result": event.get("result"),
                 "notes": event.get("notes"), "next_action": action.format(section=section), "path": str(path)}
@@ -88,6 +99,12 @@ def section_entry(planning_dir: Path, section: str, *, target_dir: Path | None =
                                                     pending=bool(brief and brief.get("verification_pending")))
         if brief and brief.get("stage") in _state.UNPROVEN_OUTCOMES:
             commands = {"commands": {"postflight": commands["commands"]["postflight"]}}  # It waits for the user's ruling.
+        elif commands.get("compatibility", {}).get("stage") == "amend":  # Evidence waits for a rerun to bind its step.
+            from . import compatibility
+
+            commands["commands"]["amend"] = _actions.command("implement-progress", "--planning-dir", str(planning_dir),
+                                                             "--section", section, "--stage", "amended")
+            commands["next_action"] = compatibility.UNBOUND_ACTION.format(section=section)
         payload.update(commands)
     elif packet.get("required_words"):
         payload["commands"] = {"retry_context": _actions.command(

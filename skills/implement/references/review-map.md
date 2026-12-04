@@ -33,6 +33,17 @@ script, is scored as unproven. Each surviving mutant is shown once as a diff
 that passes every test, or by its description when the tool gave no replacement
 text.
 
+The map lists only the change. A plan folder inside the target is left out
+whole; a plan at the target root leaves out what nicodeen writes there (section
+files, configuration and state, progress, locks, verification and review
+records, generated plan outputs and prompt folders), while plan documents such
+as `decisions.md` or `codex-plan.md`, the brief and `.nicodeen/lessons.md` stay
+listed, since a user may keep files under those names. Attestation statements
+are left out wherever the plan is. Untracked files inside cache, dependency or
+environment folders (`__pycache__`, `.pytest_cache`, `node_modules`, `venv`,
+`.venv`) are left out too, so a new package under such a name counts once
+`git add` tracks it; untracked bytecode elsewhere still counts.
+
 Hotspots list unproven ranges first, then weak ones, each ranked by gap ×
 complexity × sensitivity: gap is the line count (halved when weak), complexity
 is 1 + decision points, and sensitivity is 1 + 2 per matched category: auth,
@@ -124,8 +135,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" review-map --planning-dir "{pl
 ```
 
 `--base` names the branch the change targets; the map compares its merge base
-with the working tree, untracked files included, and leaves out the planning
-folder. The command needs a current passing integration receipt. It saves
+with the working tree, untracked files included, and leaves out the plan's
+own files as above. The command needs a current passing integration receipt. It saves
 `review-map.json`, `review-map.md` and `review-map-pr.md` under
 `{planning_dir}/implementation/code_review/`, which receipts ignore. When you
 write a PR body under existing authorization, add `review-map-pr.md` to it.

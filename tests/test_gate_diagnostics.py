@@ -85,7 +85,7 @@ def test_contract_findings_name_the_gap(forge, tmp_path, capsys):
     assert code == 1
     findings = {item["code"]: item for item in payload["findings"]}
     assert "`Command:`" in findings["invalid-requirement-contract"]["message"]
-    assert "`Command:`" in findings["compact-plan-no-tests"]["recommendation"]
+    assert "has no `Command:` line" in findings["compact-plan-no-tests"]["recommendation"]
 
 
 def test_owned_files_count_as_ownership(forge, tmp_path, capsys):
@@ -213,7 +213,7 @@ def test_compact_sections_inherit_shared_terms(forge, tmp_path, capsys):
 def test_missing_verification_names_the_gap(forge, tmp_path, capsys):
     planning = two_section_plan(tmp_path, second_contract="Case: `test_lower` maps 'A' to 'a'.\nExpected: 'a'.\n")
     findings = {item["code"]: item for item in finding_codes(forge, capsys, planning)}
-    assert "`Command:`" in findings["missing-verification"]["recommendation"]
+    assert "has no `Command:` line" in findings["missing-verification"]["recommendation"]
 
 
 @pytest.mark.parametrize("shorthand", ["01", "section-01", "1", "Section 1"])
@@ -381,3 +381,77 @@ def test_filled_scaffold_passes_first_time(forge, tmp_path, capsys):
 def test_status_accepts_planning_dir(forge, tmp_path, capsys):
     planning = make_plan(tmp_path / "planning")
     assert invoke(forge, capsys, "status", "--planning-dir", str(planning)) == invoke(forge, capsys, "status", "--path", str(planning))
+
+
+# The first-task run of 2026-12-03 needed three plan postflights: these replay its first two attempts.
+RUN_FIRST = ("Behavior: `labels.normalize(value)` returns `value.strip()` for strings.\n"
+             "Case: tests/test_labels.py `test_surrounding_whitespace_only` maps edges.\n"
+             "Expected: fails today; passes after the change.\nCommand: python3 -m unittest discover -s tests\n")
+RUN_SECOND = ("## Contract\n### REQ-003\nSource: requirements.md#L10-L12\n"
+              "Behavior: Standard library only; final passing full suite.\n"
+              "Expected: exits 0.\nCommand: python3 -m unittest discover -s tests\n\n## Evidence\n"
+              "Test command: python3 -m unittest discover -s tests (sealed: python3 -m unittest discover -s "
+              "tests/sealed_labels).\n")
+
+
+def test_case_gaps_explain_the_fix_with_an_example(forge):
+    gaps = forge.markdown.verification_gaps(RUN_FIRST)
+    assert [gap.split(";")[0] for gap in gaps] == [
+        "Case `labels.normalize(value)` has no `Expected:` line",
+        "Case `labels.normalize(value)` has no `Command:` line of its own, and no command covers every case"]
+    assert all("its `Behavior:` line starts that case" in gap for gap in gaps), gaps
+    assert "Each `Case:`, `Test case:` or `Behavior:` line starts a case" in gaps[0] and "Each" not in gaps[1]
+    assert "another case's lines do not count" in gaps[0]  # The run's only `Command:` belongs to its second case.
+    example = re.findall(r"`([^`]+)`", gaps[0].split("For example, on three lines: ", 1)[1])
+    assert len(example) == 3 and forge.markdown.has_verification("\n".join(example)), example
+    assert example[0].startswith("Behavior: ")  # Requirement blocks need a `Behavior:` line.
+
+
+def test_case_help_names_only_commands_the_parser_reads(forge):
+    behavior, command = "Behavior: `test_trim_edges` trims edges.\n", "uv run pytest tests/test_labels.py"
+    case = behavior + "Expected: 'Ada'.\n"
+    for cover in (f"Run `{command}`.\n", f"```bash\n{command}\n```\n"):
+        assert forge.markdown.verification_gaps(case + cover) == [], cover
+    for text in (case + f"```\n{command}\n```\n", case + f"```text\n{command}\n```\n",
+                 behavior + f"Expected: 'Ada' from `{command}`.\n"):  # Read as prose, or as the case's own line.
+        [gap] = forge.markdown.verification_gaps(text)
+        assert "has no `Command:` line of its own, and no command covers every case" in gap, gap
+    assert "a fence tagged with its shell" in forge.markdown.CASE_HELP, forge.markdown.CASE_HELP
+    assert "or a code block" not in forge.markdown.CASE_HELP
+    # Without a case line the gap names the same places, never backticks on a labeled line.
+    assert forge.markdown.verification_gaps(f"Test `test_trim_edges` trims edges.\nExpected: 'Ada' from `{command}`.\n") == [
+        "Give the test command on a `Command:` line, in backticks on a line with no label, or in a fence tagged with "
+        "its shell."]
+
+
+def test_repeated_label_names_its_case_and_heading(forge):
+    [gap] = forge.markdown.verification_gaps(RUN_SECOND)
+    assert gap.startswith("`Test command:` counts as `Command:`, so `Command:` and `Test command:` give one case two "
+                          "different values."), gap
+    for part in ("under `## Evidence`", "case `Standard library only; final passing full`", "its `Behavior:` line",
+                 "under `### REQ-003`", "even under a later heading", "reword that line without its label"):
+        assert part in gap, (part, gap)
+    [gap] = forge.markdown.verification_gaps("Case: `test_a` runs.\nExpected: passes.\nCommand: pytest a\nCommand: pytest b\n")
+    assert "case `test_a`, started by its `Case:` line: start the next case" in gap and "later heading" not in gap, gap
+
+
+@pytest.mark.parametrize(("text", "parts", "absent"), [
+    ("Case: `test_a` runs.\nCommand: pytest a\n", ["has no `Expected:` line", "its `Case:` line starts that case"], []),
+    ("Expected: passes.\nBehavior: `test_x` trims.\nCommand: pytest -q\n",
+     ["an `Expected:` above the first case counts only in inspection mode"], []),
+    ("Case: `test_a` runs.\nExpected: passes.\nCommand: pytest a\nTest command: pytest b\n",
+     ["`Test command:` counts as `Command:`, so `Command:` and `Test command:` give one case two different values.",
+      "Both belong to case `test_a`, started by its `Case:` line"], ["appears twice"]),
+    ("Command: pytest a\nTest command: pytest b\n",
+     ["`Test command:` counts as `Command:`, so `Command:` and `Test command:` give the text two different values; "
+      "keep one."], []),
+    ("Behavior: x\nExpected: y\nCommand: pytest a\n## Evidence\nCommand: pytest b\n",
+     ["`Command:` appears twice in one case", "started by its `Behavior:` line: "], ["under ``"]),
+    ("### REQ-001\nBehavior: Trim.\nExpected: a.\nCommand: pytest a\n### REQ-002\nExpected: b.\nCommand: pytest b\n",
+     ["If `### REQ-002` starts a case, give it its own `Case:` or `Behavior:` line"], []),
+    ("Case: `test_a` runs.\nExpected: a.\nCommand: pytest a\nCase: `test_a` runs.\nExpected: b.\n",
+     ["A `Case:` line with the same text as case `test_a` continues that case"], ["start the next case"]),
+])
+def test_gaps_explain_each_case_shape(forge, text, parts, absent):
+    gap = " ".join(forge.markdown.verification_gaps(text))
+    assert all(part in gap for part in parts) and not any(part in gap for part in absent), gap

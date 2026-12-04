@@ -10,6 +10,7 @@ import re
 import subprocess
 from typing import Any
 
+from . import mutable_inputs
 from .team_git import _REPOSITORY_ENV
 
 # Command-line options override user config that would reshape the parsed output; hunk bodies are
@@ -121,12 +122,15 @@ def _patch_lines(path: str, text: str) -> tuple[list[int], int, bool]:
 
 
 def changed_files(target: Path, base: str, exclude=()) -> tuple[str, list[dict[str, Any]]]:
-    """Files changed from base to the working tree, untracked files included, with added post-image lines."""
+    """Files changed from base to the working tree, with added post-image lines, attestation statements left out.
+    Untracked files count too, except those in cache, dependency or environment folders, which only a tracked copy
+    makes part of a change."""
     sha = resolve_base(target, base)
     prefixes = [PurePosixPath(item).as_posix().rstrip("/") for item in exclude]
 
     def kept(path: str) -> bool:
-        return not any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes)
+        return not mutable_inputs.is_statement(path) and not any(
+            path == prefix or path.startswith(prefix + "/") for prefix in prefixes)
 
     fields = _git(target, *DIFF, "--name-status", "-z", sha, "--").split("\0")
     entries: list[dict[str, Any]] = []
@@ -156,7 +160,7 @@ def changed_files(target: Path, base: str, exclude=()) -> tuple[str, list[dict[s
             added, removed, binary = _patch_lines(entry["path"], text)
             files.append({**entry, "added": added, "removed": removed, "binary": binary})
     for path in filter(None, _git(target, "ls-files", "--others", "--exclude-standard", "-z").split("\0")):
-        if kept(path):
+        if kept(path) and not mutable_inputs.in_tool_folder(path):
             lines = file_lines(target, path)  # unreadable files are not scored; Git has not classified them
             files.append({"kind": "untracked", "old_path": None, "path": path, "removed": 0, "binary": False,
                           "added": list(range(1, len(lines) + 1)) if lines else []})

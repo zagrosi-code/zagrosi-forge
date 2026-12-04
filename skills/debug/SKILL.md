@@ -65,8 +65,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" debug-record --planning-dir "{
    a setup error; nicodeen refuses one that passes, cannot run or times out. A
    symptom may be corrected while it is the case's only entry; after that, only
    after `--escalation` with `--route user`.
-3. When a plan section owns the failing behavior, also save its red checkpoint
-   with `implement-progress --stage red`.
+3. When a plan section owns the failing behavior, activate it, then save its red
+   checkpoint with `implement-progress --stage red`.
 4. Without a reproduction, gather evidence (logs, versions, inputs, environment)
    or ask the user; never fix blind.
 

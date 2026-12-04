@@ -8,8 +8,10 @@ canary, folder and history checks catch copies made after sealing.
 
 from __future__ import annotations
 
+import ast
 import base64
 import binascii
+from fnmatch import fnmatch
 import gzip
 import hashlib
 import json
@@ -22,7 +24,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import artifacts, gates, mutable_inputs, output, storage, verification
+from . import artifacts, gates, mutable_inputs, output, sections, storage, verification
 from .policy import CANARY_PREFIXES, PRODUCT, REQ_ID_RE, REQUIREMENT_MARKERS, SEALED_REFS
 
 DEFAULT_THRESHOLD = 0.6
@@ -44,6 +46,17 @@ FILTER_OPTIONS = frozenset({
 })
 ATTACHED_FILTERS = ("-k", "-m", "-o")  # Python tools also accept -kEXPR, -mEXPR and -oNAME=VALUE.
 INTERPRETER = re.compile(r"(python|pypy)[\d.]*(\.exe)?|py(\.exe)?", re.IGNORECASE)
+COVERAGE = re.compile(r"coverage[\d.-]*(\.exe)?", re.IGNORECASE)
+COVERAGE_VALUES = frozenset({"--concurrency", "--context", "--data-file", "--debug", "--include", "--omit", "--rcfile",
+                             "--source"})  # `coverage run` options whose value may be the next word.
+# Options of `python -m unittest` and its discover form that take a value, by what they set (unittest/main.py).
+UNITTEST_VALUES = {"-s": "start", "--start-directory": "start", "-p": "pattern", "--pattern": "pattern",
+                   "-t": "top", "--top-level-directory": "top", "-k": "names", "--durations": ""}
+# Discovery enters a folder that holds an __init__.py, whatever the folder's name, and loads a file only under this
+# name (VALID_MODULE_NAME in unittest/loader.py).
+MODULE_FILE = re.compile(r"[_a-z]\w*\.py", re.IGNORECASE)
+# What a unittest test calls or raises to skip itself: the skip decorators, TestCase.skipTest and SkipTest.
+SKIPS = frozenset({"skip", "skipIf", "skipTest", "skipUnless", "SkipTest"})
 QUOTING = ("implementation/code_review", "implementation/verification")  # Records that quote revealed tests.
 COST = {"tokens": "about 15,000-50,000 for one fresh-context test-author run at Plan (estimate)",
         "time": "about 2-6 minutes at Plan; at Finish, one sealed-test run plus the mutation gate"}
@@ -283,6 +296,193 @@ def _uncovered(argv: list[str], paths) -> list[str]:
     return sorted(path for path in paths if not any(path == name or path.startswith(name + "/") for name in named))
 
 
+def _python_module(words) -> str | None:
+    """The module an interpreter's own -m runs; None when it runs a script or -c code."""
+    for word in words:
+        if word.startswith("-m"):
+            return word[2:] or next(words, None)
+        if word.startswith("-c") or not word.startswith("-"):
+            return None
+        if word in {"-W", "-X"}:
+            next(words, None)
+    return None
+
+
+def _coverage_module(words) -> str | None:
+    """The module `coverage run -m` runs; None for a script or another coverage command."""
+    if next(words, None) != "run":
+        return None
+    module = False
+    for word in words:
+        if not word.startswith("-"):
+            return word if module else None
+        module = module or word in {"-m", "--module"}
+        if word in COVERAGE_VALUES:
+            next(words, None)
+    return None
+
+
+def _unittest_option(word: str) -> tuple[str | None, str | None]:
+    """A unittest option that takes a value, and the value attached to it; argparse also reads a unique prefix of a
+    long option."""
+    if word.startswith("--"):
+        name, equals, value = word.partition("=")
+        names = [option for option in UNITTEST_VALUES if len(name) > 2 and option.startswith(name)]
+        return (names[0], value if equals else None) if len(names) == 1 else (None, None)
+    return (word[:2], word[2:] or None) if word[:2] in UNITTEST_VALUES else (None, None)
+
+
+def _unittest_args(argv: list[str]) -> list[str] | None:
+    """What `python -m unittest` receives from a run argv, also under `coverage run -m`; None for any other command."""
+    words = iter(argv)
+    for word in words:
+        name = PurePosixPath(word.replace("\\", "/")).name
+        if INTERPRETER.fullmatch(name) or COVERAGE.fullmatch(name):
+            module = _python_module(words) if INTERPRETER.fullmatch(name) else _coverage_module(words)
+            while module == "coverage":  # python -m coverage run -m unittest
+                module = _coverage_module(words)
+            return list(words) if module == "unittest" else None
+    return None
+
+
+def _discovery_run(argv: list[str]) -> dict[str, str] | None:
+    """Start folder, pattern, top-level folder and -k names of a unittest run's discovery; None when it names the
+    tests to run, or for any other command (unittest/main.py)."""
+    if (args := _unittest_args(argv)) is None:
+        return None
+    discover = bool(args) and args[0].lower() == "discover"
+    found, positional, words = {}, [], iter(args[discover:])
+    for word in words:
+        option, value = _unittest_option(word)
+        if option:
+            value = next(words, "") if value is None else value
+            if key := UNITTEST_VALUES[option]:
+                found[key] = value
+        elif not word.startswith("-"):
+            positional.append(word)
+    if positional and not discover:
+        return None  # Named modules, classes or files run without discovery.
+    return {**dict(zip(("start", "pattern", "top"), positional)), **found}
+
+
+def _tree(data: bytes) -> ast.Module | None:
+    """A sealed file's syntax tree; None for code that does not parse, which fails in every run."""
+    try:
+        return ast.parse(data)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def _reruns(argv: list[str], files: dict[str, bytes], reached: set[str]) -> int:
+    """How many sealed test files the run reaches that start that run again, naming every word unittest gets from it,
+    and call no skip: each such run would start another."""
+    if (args := _unittest_args(argv)) is None:
+        return 0
+    words, count = {"unittest", *args}, 0
+    for name in reached:
+        if (tree := _tree(files[name])) is None:
+            continue
+        nodes = list(ast.walk(tree))
+        texts = {piece for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                 for piece in (node.value, *node.value.split())}
+        skips = any(isinstance(node, ast.Attribute) and node.attr in SKIPS or isinstance(node, ast.Name)
+                    and node.id in SKIPS for node in nodes)
+        count += words <= texts and not skips
+    return count
+
+
+def _shadowed(files: dict[str, bytes]) -> set[str]:
+    """Folders holding a sealed Python file that imports a module beside it by its top-level name: once discovery
+    imports that folder as a package, the import fails."""
+    beside: dict[PurePosixPath, set[str]] = {}
+    for name in files:
+        path = PurePosixPath(name)
+        for parent, entry in zip(path.parents, (path, *path.parents)):
+            if entry != path or path.suffix == ".py":
+                beside.setdefault(parent, set()).add(entry.stem if entry == path else entry.name)
+    shadowed = set()
+    for name, data in files.items():
+        path = PurePosixPath(name)
+        if path.suffix != ".py" or (tree := _tree(data)) is None:
+            continue
+        imported = {alias.name.partition(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import)
+                    for alias in node.names}
+        imported.update(node.module.partition(".")[0] for node in ast.walk(tree)
+                        if isinstance(node, ast.ImportFrom) and not node.level and node.module)
+        if imported & (beside[path.parent] - {path.stem}):
+            shadowed.add(path.parent.as_posix())
+    return shadowed
+
+
+def _discovery(argv: list[str], target: Path, files: dict[str, bytes],
+               folders: list[str]) -> tuple[set[str], list[str], set[str]]:
+    """Package files inside sealed folders that let a `python -m unittest` discovery run import each sealed test, how
+    many sealed test files it still would not run, by reason, and the sealed test files it runs. Other commands get
+    none of them."""
+    run = _discovery_run(argv)
+    if run is None:
+        return set(), [], set()
+    start, pattern = run.get("start") or ".", run.get("pattern") or "test*.py"
+
+    def parts(folder: str) -> tuple[str, ...] | None:
+        try:
+            return PurePosixPath((target / folder).resolve().relative_to(target.resolve()).as_posix()).parts
+        except ValueError:
+            return None
+
+    begin = parts(start)
+    # A top-level folder other than the start folder makes discovery import the start folder as a package too.
+    first = len(begin or ()) + (parts(run["top"]) == begin if run.get("top") else 1)
+    shadowed, packages, missed, reached = _shadowed(files), set(), {}, set()
+    for name, data in sorted(files.items()):
+        path = PurePosixPath(name)
+        if path.suffix != ".py" or not any(marker.encode() in data for marker in REQUIREMENT_MARKERS):
+            continue
+        reason = None
+        if begin is None or path.parts[:len(begin)] != begin:
+            reason = f"discovery starts in `{start}`"
+        elif not MODULE_FILE.fullmatch(path.name):
+            reason = "its name is not a module name"
+        elif not fnmatch(path.name, pattern):
+            reason = f"the pattern `{pattern}` skips its name"
+        else:
+            needed = []
+            for depth in range(first, len(path.parts)):
+                here = PurePosixPath(*path.parts[:depth])
+                init = (here / "__init__.py").as_posix()
+                sealed = any(init.startswith(folder + "/") for folder in folders)
+                if init in files or init in packages or not sealed and (target / init).is_file():
+                    continue
+                if not sealed:
+                    reason = "a folder above its sealed folder has no `__init__.py`"
+                elif here.as_posix() in shadowed:
+                    reason = ("a sealed file imports a module beside it by its top-level name, which fails once their "
+                              "folder is a package")
+                else:
+                    needed.append(init)
+                    continue
+                break
+            else:
+                packages.update(needed)
+                if "names" in run:
+                    reason = "the `-k` option may skip its tests"
+        if reason:
+            missed[reason] = missed.get(reason, 0) + 1
+        else:
+            reached.add(name)
+    return (packages, [f"{output.plural(count, 'sealed test file')}: {reason}" for reason, count in missed.items()],
+            reached)
+
+
+def _project_run(planning: Path) -> list[str]:
+    """The plan's PROJECT_CONFIG test_command as an argv; empty when it declares none that parses."""
+    declared = sections.check_section_progress(planning).get("project_config", {}).get("test_command") or ""
+    try:
+        return verification.declared_command(declared)[1]
+    except ValueError:
+        return []
+
+
 def _archive(target: Path, record: dict) -> Archive:
     """The seal behind a plan record, after checking the ref, object, commitment and counts."""
     commitment = record.get("commitment")
@@ -514,6 +714,20 @@ def seal(args) -> int:
                             filters=filters)
         if _uncovered(argv, files):
             raise SealError("sealed-run-uncovered", "Name every sealed file, or a folder holding it, in the sealed run command.")
+        packages, missed, _ = _discovery(argv, target, files, folders)
+        if missed:
+            raise SealError("sealed-run-uncovered", "The sealed run's unittest discovery would skip sealed test files; "
+                                                    "start it at the sealed folder with a pattern their names match.",
+                            reasons=missed)
+        project = _project_run(planning)
+        found, missed, reached = _discovery(project, target, files, folders)
+        warnings = [f"The plan's test_command will not run {item}." for item in missed]
+        if loops := _reruns(project, files, reached):
+            warnings.append(f"The plan's test_command reaches {output.plural(loops, 'sealed test file')} holding every "
+                            "word of that command and calling no skip, a match by text alone; a test that starts the "
+                            "command inside its own run starts another each run, so have the author make the nested "
+                            "run skip it, then seal again.")
+        files = dict(sorted({**files, **_with_canary(dict.fromkeys(packages | found, b""), canary)}.items()))
         head = _git(target, "rev-parse", "--verify", "-q", "HEAD")
         base = previous["base_commit"] if previous.get("commitment") else head.stdout.decode().strip() or None
         manifest = {"version": 1, "canary": canary, "folders": folders, "run": argv,
@@ -535,7 +749,6 @@ def seal(args) -> int:
                 "reason": reason}]
         _archive(target, record)  # Read the seal back before the plan points at it.
         storage.write_json(path, {**config, "sealed_tests": record})
-        warnings = []
         try:
             shutil.rmtree(staging)
         except OSError as exc:

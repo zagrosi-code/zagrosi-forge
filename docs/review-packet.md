@@ -38,7 +38,8 @@ The packet has five parts:
   record, or else a note when no review was checked; an integrity scan that did not run or failed,
   and its flags with their justification; runs that passed on manual evidence; sections not
   recorded, whose record no longer holds, or with no captured failing run before their passing run
-  (a capture that exited 0, 125, 126, 127 or 130 shows no check failing); runtime exhibits to view,
+  (a capture that exited 0, 125, 126, 127 or 130 shows no check failing); each contract amendment
+  with its finding, since an amendment can loosen a contract after the code exists; runtime exhibits to view,
   missing or changed; and the whole-change rulings recorded at Finish, cut at 600 characters.
 - **Machines verified**, from captured runs and records that still hold: the integration run and its
   source digest, sections passing on a captured run, sections with a captured failing run first,

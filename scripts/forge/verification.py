@@ -451,6 +451,10 @@ def implement_verify(args) -> int:
         team = team_workflow.guard(planning, target, None if args.integration else args.section)
         if team is not None and not team["success"]:
             return output.print_json({**team, "team": team}, 1)
+        if args.section:
+            from .compatibility import require_activation
+
+            require_activation(planning, args.section)
         if getattr(args, "stage", None):
             from .compatibility import capture
 
@@ -513,4 +517,4 @@ def implement_verify(args) -> int:
                                   **_capture_summary(result)},
                                  0 if error is None else 1)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return output.print_json({"success": False, "error": str(exc)}, 1)
+        return output.print_json({"success": False, **output.error_fields(exc)}, 1)

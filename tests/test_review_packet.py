@@ -308,6 +308,37 @@ def test_a_record_that_no_longer_holds_is_not_counted(forge, tmp_path):
     assert "- Sections with a captured failing run before passing: 0 of 1." in verified
 
 
+def test_contract_amendments_need_human_eyes(forge, tmp_path):
+    finding = "Review finding 2: labels keep inner spaces."
+
+    def amended(repo):
+        planning = repo / PLAN
+        assert run(forge, "implement-progress", "--planning-dir", str(planning), "--section", SECTION,
+                   "--stage", "started")[0] == 0
+        contract = planning / "sections" / f"{SECTION}.md"
+        contract.write_text(contract.read_text(encoding="utf-8") + "\nLabels keep inner spaces.\n", encoding="utf-8")
+        code, result = run(forge, "implement-progress", "--planning-dir", str(planning), "--section", SECTION,
+                           "--stage", "amended", "--reason", finding)
+        assert code == 0, result
+
+    repo = finished(forge, tmp_path, extra=amended)
+    assert packet(forge, repo)[0] == 0
+    assert (f"- {SECTION}'s contract was amended after its work started; check that it still meets the request: "
+            f"`{finding}`") in part(body(repo), "Needs human eyes")
+
+
+def test_an_amendment_without_a_text_finding_still_needs_human_eyes(forge, tmp_path):
+    repo = finished(forge, tmp_path)
+    progress = repo / PLAN / "implementation" / "nicodeen-progress.json"
+    saved = json.loads(progress.read_text(encoding="utf-8"))
+    saved["events"].append({"section": SECTION, "stage": "amended", "reason": 7})  # A hand edit, not a helper's.
+    progress.write_text(json.dumps(saved), encoding="utf-8")
+    code, result = packet(forge, repo)
+    assert code == 0, result
+    assert (f"- {SECTION}'s contract was amended after its work started; check that it still meets the request: "
+            "no finding was saved.") in part(body(repo), "Needs human eyes")
+
+
 def test_a_capture_that_is_no_verdict_is_no_failing_run(forge, tmp_path):
     def passed_with_escaped_children(repo):
         check(forge, repo, 125, "--section", SECTION)  # as child_process reports a pass whose children escaped

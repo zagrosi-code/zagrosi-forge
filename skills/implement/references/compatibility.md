@@ -93,6 +93,9 @@ Before source edits, activate the ready section with the usual `implement-setup`
 arguments plus `--section "{section}"`. Without a selector, setup activates the
 next section. Activation records original source once, including current user
 changes. `status` and `next-section` only return actions; they do not activate it.
+Until activation, `implement-verify --section` and `implement-progress` refuse a
+required section with `section-not-activated`: a capture or progress event saved
+first would be retained work, over which activation never records an origin.
 
 Capture passing preservation checks before refactoring:
 
@@ -115,8 +118,12 @@ baseline. Retain pre-existing failures separately. If checks need correction,
 establish a fresh baseline against the unchanged original source before retrying
 the candidate. Never reset user work or rebaseline changed code to manufacture a
 pass. Origin does not refresh automatically. If a required receipt is missing but
-section progress, review, verification or implementation evidence remains, setup and status
-block. Restore the original compatibility receipt; keep the surviving records.
+section progress, review, verification or implementation evidence remains, setup,
+status, record and new evidence for that section block with `origin-missing`; a
+recorded section, whose completion record keeps its pair, still takes progress
+notes. Restore the original compatibility receipt; keep the surviving records.
+Evidence an older helper saved before activation leaves no receipt to restore:
+keep it, and plan that section's remaining work anew.
 If the original source is unavailable,
 report the missing evidence; do not claim compatibility or substitute an attestation.
 Retain original receipts and failed attempts; never delete or rewrite state to
@@ -124,3 +131,65 @@ clear a mismatch.
 
 Use the existing section evidence, verification receipts and review. Summarize
 protected contracts, actual outcomes and remaining gaps; add no parallel ledger.
+
+## Amend after review
+
+When review, or the user's ruling on a blocked or disputed section, changes the
+design after activation, edit the contract to match, keep its Compatibility
+declaration, and record the change with the finding:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage amended --reason '{review finding}'
+```
+
+The amended plan must pass admission. The pair keeps its origin, baseline and
+checks and appends the change to its `amendments`, so capture the candidate
+again: one captured against the old contract no longer counts, and a recorded
+section counts complete again only after that candidate and a new record.
+
+Each amendment must change the contract, and `--reason` must name the finding
+itself on one printable line, not a placeholder. Setup, capture and record
+refuse a contract change no amendment records. The command's refusals change
+nothing, and for a section with a pair each comes before the run waits for a
+capture's lock, then again under it:
+
+- `amendment-unneeded`: the pair already binds the contract; a section without a
+  pair has no progress yet, or its last amendment, or else its first progress
+  event, saw this contract; or a required section is not activated yet, and
+  activation binds the contract as it stands.
+- `amendment-refused`: a missing, blank, multi-line or placeholder finding; a
+  section the plan does not list; an amended plan that fails admission; a
+  contract edited during admission or while the run waited for the lock; a
+  changed declaration; a malformed pair, or one lost while the run waited; or
+  unreadable progress.
+- `origin-missing`: the section lost its pair after saving work; restore the
+  receipt, as above. Other codes every command gives, such as
+  `ambiguous-progress`, stay as they are.
+- `amendment-conflict`: progress and the pair disagree on a step. Restore
+  whichever file was replaced or edited; nicodeen cannot tell which is right.
+- `amendment-busy`, `amendment-unsaved`: nothing was recorded; rerun once the
+  lock is free or the file can be written.
+- `section-unproven`: the section is blocked or disputed; reopen it after the
+  user's ruling.
+
+The command saves the progress event first, then binds the pair. If a run stops
+between the two (`amendment-unbound`), or the pair is restored from an older
+copy, setup, capture, record and status refuse, and next-section names the
+rerun, until `--stage amended` runs again. The rerun binds the saved step, which
+keeps its finding, and needs `--reason` only if the contract changed again
+since. If progress lost amendment events the pair keeps, the next run saves
+them again from the pair, at the times it recorded and before any later event,
+and names each one in its note. Evidence reads progress for this, so unreadable
+progress stops it, naming the file.
+Record and postflight check a recorded section's copied pair, not progress: if
+a run stopped after saving its step and the contract was then restored, nothing
+refuses until the section's next amendment, which binds that step first.
+
+A section's contract includes its predecessors' section files; the plan's depth;
+the index's project configuration and dependencies; the spec, plan, TDD,
+decision and risk blocks that name a requirement it or a predecessor names, or
+none (every block when none of them names one); the text its links point to;
+and, in a team plan, the shared plan. Editing one changes the contract of each
+such section, and each activated one records its own amendment. A section not
+yet activated needs none: activation binds the contract as it stands. Ordinary
+plans only.
