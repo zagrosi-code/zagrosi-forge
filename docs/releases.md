@@ -1,5 +1,11 @@
 # Releases
 
+## 0.8.11 — lock waiters never write into a held lock
+
+- On Windows, a command that found a state or team lock file empty no longer writes its first byte before taking the lock. When two commands started together, such as two `implement-progress` calls, the second could write onto the byte the first had just locked, which Windows refuses, and fail with `[Errno 13] Permission denied`, losing its record; it now waits for the lock. A lock file gets that byte once its lock is held.
+
+No model trials were run for this release.
+
 ## 0.8.7 — review lists, the record lock, temp paths and unchecked reviews
 
 - `review-findings check` reads a review that opens with `Reviewed:` or `Limits:`, with nothing but emphasis after its colon, over a list, such as the files the reviewer read, as that label's list up to the next blank line: `No findings.` after it is a clean review, and numbered findings after it keep the reviewer's numbers. An item citing `path:line` with a severity tag ends that list: a numbered one is a finding all the same, and a bulleted one is never read as a finding, as before, and a label with text after its colon reads as before. Checking an unchanged report again keeps each confirming run with the finding it confirmed, matched by its summary and place rather than its number, and among findings alike in both, as summaries are cut to 300 characters, by their order: a run never confirms another finding, and when the count of findings alike changes, none of their runs is kept.

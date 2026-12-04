@@ -48,7 +48,7 @@ applies_when: parametrizing a test with a long string or another large value
 retire_when: the suite requires pytest 9 or later, which shortens long string IDs
 pytest 8 puts a string parameter whole into the test ID, and PYTEST_CURRENT_TEST hands that ID to every child process; past 128 KiB Linux refuses to start them (E2BIG). Give such a case `pytest.param(..., id=...)`.
 
-## Team tests can fail while another full suite runs
-applies_when: a full-suite capture fails only in tests/test_team_*.py while another session runs its own suite on the same machine
-retire_when: the team tests pass under xdist on a machine already busy with another suite
-Nineteen failed at a load near 180 on 18 cores, then passed rerun alone at that load and in the next captures; check `uptime` and capture again before suspecting the change.
+## Timing-bound tests can fail while another full suite runs
+applies_when: a full-suite capture fails only in tests/test_team_*.py or a process-termination test, such as tests/test_mutation_gate.py::test_termination_stops_the_run_and_removes_the_copy, while another session runs its own suite on the same machine
+retire_when: those tests pass under xdist on a machine already busy with another suite
+Nineteen team tests failed at a load near 180 on 18 cores, and the termination test at a load near 100, then passed rerun alone and in the next captures; check `uptime` and capture again before suspecting the change.

@@ -97,6 +97,7 @@ TEST_MANIFEST = {
     "test_interview.py": "1a42006678a45d36068c8e5743340c11df3526b8a540f124b274ec84978884f6",
     "test_invoice_contract.py": "2e3ca21e6dd00c8efd134e66658cd2efe1816b32cc95ac41f78dcf3632832f23",
     "test_lessons.py": "e44c0e574e2e8c0e5579996e42ec96bc25be77342626a5f5b5fd9ea348ca07b3",
+    "test_lock_files.py": "5693f84d11f31f7c9793c9691d1b9f87983fc61782a52d72e42f6c78064b9d65",
     "test_mutable_state.py": "4c08eb13fc6f02d1192c4c5eb78d4097ddab768b1e12c903ffcd967a609eca22",
     "test_mutable_state_safety.py": "03b956534c4837d187dc19e43e99d673c1004a4ed7628e92abbf80c87f944f25",
     "test_mutation_gate.py": "b7b8fa5bed43f43b5b4b3d6973a078765be472da9169e8723beeb4b8d96276b7",
