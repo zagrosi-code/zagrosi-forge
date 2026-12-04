@@ -1,5 +1,11 @@
 # Releases
 
+## 0.8.9 — lock waiters never write into a held lock
+
+- On Windows, a command that found a state or team lock file empty no longer writes its first byte before taking the lock. When two commands started together, such as two `implement-progress` calls, the second could write onto the byte the first had just locked, which Windows refuses, and fail with `[Errno 13] Permission denied`, losing its record; it now waits for the lock. A lock file gets that byte once its lock is held.
+
+No model trials were run for this release.
+
 ## 0.8.8 — sections prove their check failed first
 
 - Recording a section needs a red run: an `implement-verify --section` capture of the green's check that failed on its own verdict (not exit 125, 126, 127 or 130, nor a run whose inputs changed while it ran) on an earlier, different source tree. The green reruns that argv after the change, and the record saves the pair as `red_run`; a manual green pairs with the latest captured red that ended by the second it was saved. Without one, `implement-record-section` refuses `missing-red-run` with the commands that pass, and a check that also failed on the green's own tree as `unchanged-since-red`; completion and postflight refuse a saved red run or waiver that contradicts its green as `invalid-red-evidence`. A blocked or disputed outcome no longer cites an exit-126 capture as failing evidence either.
