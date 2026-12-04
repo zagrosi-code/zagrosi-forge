@@ -118,31 +118,25 @@ def _literal_depth(pattern: str) -> int:
     return depth
 
 
-def _covers(pattern: str, relative: str, folder: bool) -> bool:
-    """Whether a pattern covers a touched path; a folder is also covered by a pattern ending in `/**` that names it,
-    which covers everything in it."""
-    return _rule_sources.glob_match(pattern, relative) or (
-        folder and pattern.endswith("/**") and _rule_sources.glob_match(pattern[:-3], relative))
-
-
 def _path_match(root: str, paths: list[str], touched: list[str], folders: set[str]) -> dict[str, Any] | None:
-    """The first touched path under the root that an include covers and no exclude does, with the deepest include."""
-    includes = [pattern for pattern in paths if not pattern.startswith("!")]
-    excludes = [pattern[1:] for pattern in paths if pattern.startswith("!")]
-    depth = len(root.split("/")) if root else 0
+    """The first touched path that an include covers and no exclude does, with the deepest include. Patterns sit
+    under the root, which is literal; a folder counts when an include can match a path under it and no exclude
+    matches every one."""
+    def rooted(pattern: str) -> str:
+        return f"{root}/{pattern}" if root else pattern
+
+    includes = ([(rooted(pattern), pattern) for pattern in paths if not pattern.startswith("!")]
+                or [(rooted("**"), "**")])
+    excludes = [rooted(pattern[1:]) for pattern in paths if pattern.startswith("!")]
     for file in touched:
-        if root and file != root and not file.startswith(f"{root}/"):
-            continue
-        relative = file[len(root) + 1:] if root else file
         folder = file in folders
-        if any(_covers(pattern, relative, folder) for pattern in excludes):
+        if any(_rule_sources.glob_reaches(pattern, file, folder=folder, every=True) for pattern in excludes):
             continue
-        if not includes:
-            return {"by": "path", "pattern": "**", "file": file, "depth": depth}
-        covering = [(_literal_depth(pattern), pattern) for pattern in includes if _covers(pattern, relative, folder)]
+        covering = [(_literal_depth(full), pattern) for full, pattern in includes
+                    if _rule_sources.glob_reaches(full, file, folder=folder, every=False)]
         if covering:
-            deepest, pattern = max(covering, key=lambda item: item[0])
-            return {"by": "path", "pattern": pattern, "file": file, "depth": depth + deepest}
+            depth, pattern = max(covering, key=lambda item: item[0])
+            return {"by": "path", "pattern": pattern, "file": file, "depth": depth}
     return None
 
 
@@ -305,8 +299,9 @@ def scope(planning_dir: Path | None, target_dir: Path, stage: str | None, text: 
                 result.warnings.append(change)
     result.folders = {path for path in found if (target_dir / path).is_dir()}
     if result.folders:
-        result.warnings.append(f"Rules match files, so these folders match only patterns that cover the whole "
-                               f"folder: {', '.join(sorted(result.folders))}; name the files under them with --touched.")
+        result.warnings.append("Rules match files, so these folders select each rule whose paths could match a file "
+                               "under them, unless an exclude covers the whole folder: "
+                               f"{', '.join(sorted(result.folders))}; name the files under them with --touched.")
     result.touched = sorted(found)
     return result
 

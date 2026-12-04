@@ -801,20 +801,50 @@ def test_touched_paths_resolve_inside_the_target_and_folders_warn(forge, capsys,
     assert payload["warnings"] == []
     code, payload = select(forge, capsys, target, "--touched", "src")
     assert code == 0 and ids(payload) == ["labels"] and payload["warnings"] == [
-        "Rules match files, so these folders match only patterns that cover the whole folder: src; name the files "
-        "under them with --touched."], payload
+        "Rules match files, so these folders select each rule whose paths could match a file under them, unless an "
+        "exclude covers the whole folder: src; name the files under them with --touched."], payload
     for value in (".", str(tmp_path / "elsewhere.py")):
         code, payload = select(forge, capsys, target, "--touched", value)
         assert code == 1 and payload["error_code"] == "rules-path-outside", (value, payload)
 
 
-def test_touched_folders_match_the_patterns_that_cover_the_whole_folder(forge, capsys, tmp_path):
-    (tmp_path / "src/jobs").mkdir(parents=True)
+@pytest.mark.parametrize(("pattern", "folder", "some", "every"), [
+    ("src/**", "src/jobs", True, True), ("src/*", "src/jobs", False, False),
+    ("src/jobs/**", "src/jobs", True, True), ("src/jobs/*.py", "src/jobs", True, False),
+    ("src/*.py", "src", True, False), ("**", "src/jobs", True, True), ("**/*.py", "src/jobs", True, False),
+    ("src/**/test_*.py", "src/jobs", True, False), ("src", "src/jobs", True, True),
+    ("src/jobs", "src/jobs", True, True), ("src/jobs/retry.py", "src/jobs", True, False),
+    ("src/jobs/x", "src", True, False), ("src/*/**", "src", True, False), ("src/*/**", "src/jobs", True, True),
+    ("lib/**", "src/jobs", False, False), ("*.py", "src", False, False),
+    ("src/[ab]/**", "src/[ab]", True, True), ("src/[ab]/**", "src/a", False, False),
+])
+def test_a_folder_is_reached_by_globs_that_can_match_a_path_under_it(forge, pattern, folder, some, every):
+    reaches = forge.rule_sources.glob_reaches
+    assert (reaches(pattern, folder, folder=True, every=False), reaches(pattern, folder, folder=True, every=True)) == (
+        some, every)
+    # A file keeps exact matching, whichever kind of pattern asks.
+    exact = forge.rule_sources.glob_match(pattern, folder)
+    assert (reaches(pattern, folder, folder=False, every=False) is exact
+            and reaches(pattern, folder, folder=False, every=True) is exact)
+
+
+def test_touched_folders_select_rules_that_could_match_a_file_under_them(forge, capsys, tmp_path):
+    for folder in ("src/jobs", "services/other"):
+        (tmp_path / folder).mkdir(parents=True)
     write(tmp_path, ".nicodeen/lessons.md", lesson("Wide", "wide", "src/**", "should") + lesson("Jobs", "jobs", "src/jobs/**")
-          + lesson("Not jobs", "not-jobs", "src/**, !src/jobs/**") + lesson("Python", "python", "src/jobs/*.py"))
+          + lesson("Not jobs", "not-jobs", "src/**, !src/jobs/**") + lesson("Python", "python", "src/jobs/*.py")
+          + lesson("Not top", "not-top", "src/**, !src/*") + lesson("Top", "top", "src/*")
+          + lesson("Not top python", "not-top-python", "src/**, !src/*.py"))
+    write(tmp_path, ".actual/rules/billing.md", RULE_FILE)
     code, payload = select(forge, capsys, tmp_path, "--touched", "src/jobs")
-    assert code == 0 and ids(payload) == ["jobs", "wide"], payload
+    assert code == 0 and ids(payload) == ["jobs", "python", "not-top", "not-top-python", "wide"], payload
     assert payload["rules"][0]["match"] == {"by": "path", "pattern": "src/jobs/**", "file": "src/jobs", "depth": 2}
+    code, payload = select(forge, capsys, tmp_path, "--touched", "src")
+    assert code == 0 and ids(payload) == [
+        "jobs", "python", "not-jobs", "not-top", "top", "not-top-python", "wide"], payload
+    # A folder holding a rule's root holds the files the rule covers; a folder beside the root holds none of them.
+    assert ids(select(forge, capsys, tmp_path, "--touched", "services")[1]) == ["R-BIL-001", "R-BIL-002"]
+    assert ids(select(forge, capsys, tmp_path, "--touched", "services/other")[1]) == []
     # A file is never a folder, even one named like it.
     write(tmp_path, "lib/jobs", "not a folder\n")
     write(tmp_path, ".nicodeen/lessons.md", lesson("Lib jobs", "lib-jobs", "lib/jobs/**"))

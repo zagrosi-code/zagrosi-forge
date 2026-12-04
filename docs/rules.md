@@ -115,20 +115,21 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" rules select --planning-dir "{
 python3 "{plugin_root}/scripts/zagrosi_skills.py" rules select --planning-dir "{planning_dir}" --stage finish
 ```
 
-`--touched` names a file and is repeatable; a folder matches only patterns that
-cover the whole folder, such as `src/**` or `src/jobs/**` for `src/jobs`, with a
-warning, and a path that leaves the target, by name or through a linked folder, or
-runs through a link that loops, is refused. With a planning directory, `--stage plan`
-adds every section's owned files and `--stage finish` the change since implement
-setup: both sides of a rename, or only the side outside the plan when a file moves
-into or out of it, and untracked files Git does not ignore, but not edits or files
-already there at setup, which setup snapshots, the lessons file, the plan's own
-files when the plan sits at the target root, or nested repositories and the commits
-they record. Once `integrity-scan --base` saves another base, as after a rebase, the
-change runs from that commit instead. A file over 256 KiB counts by its path,
-without lines to quote; setup leaves untracked ones out of its snapshot, so one
-already there counts as added. When the change cannot be read, without a recorded
-base or Git, Finish uses the owned files and warns why.
+`--touched` names a file and is repeatable. A folder, with a warning, selects each
+rule whose paths could match a file under it, such as `src/jobs/*.py` for
+`src/jobs`, unless an exclude matches every file under it, such as `!src/jobs/**` or
+`!src/**`, but not `!src/*`. A path that leaves the target, by name or through a
+linked folder, or runs through a link that loops, is refused. With a planning
+directory, `--stage plan` adds every section's owned files and `--stage finish` the
+change since implement setup: both sides of a rename, or only the side outside the
+plan when a file moves into or out of it, and untracked files Git does not ignore,
+but not edits or files already there at setup, which setup snapshots, the lessons
+file, the plan's own files when the plan sits at the target root, or nested
+repositories and the commits they record. Once `integrity-scan --base` saves another
+base, as after a rebase, the change runs from that commit instead. A file over 256
+KiB counts by its path, without lines to quote; setup leaves untracked ones out of
+its snapshot, so one already there counts as added. When the change cannot be read,
+without a recorded base or Git, Finish uses the owned files and warns why.
 
 A rule with a root or paths covers a touched file under its root that one of its
 paths matches and no `!` path does. Roots and excludes are hard limits. Its depth is

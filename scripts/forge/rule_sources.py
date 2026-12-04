@@ -70,6 +70,11 @@ def _wild(segment: str) -> bool:
     return "*" in segment or "?" in segment
 
 
+def _named(part: str, segment: str) -> bool:
+    # fnmatch reads `[` as a character class; here it is literal.
+    return fnmatch.fnmatchcase(part, segment.replace("[", "[[]"))
+
+
 def glob_match(pattern: str, path: str) -> bool:
     """Whether a relative path matches a glob: `*` and `?` stay within a segment, a whole `**` segment spans any
     number of segments (at least one when it ends the pattern), and a pattern without wildcards also covers its
@@ -88,11 +93,36 @@ def glob_match(pattern: str, path: str) -> bool:
             start = reached.index(True)
             reached = [position >= start for position in range(len(reached))]
             continue
-        # fnmatch reads `[` as a character class; here it is literal.
-        name = segment.replace("[", "[[]")
-        reached = [False] + [reached[position] and fnmatch.fnmatchcase(part, name)
-                             for position, part in enumerate(parts)]
+        reached = [False] + [reached[position] and _named(part, segment) for position, part in enumerate(parts)]
     return reached[-1]
+
+
+def _skipped(segments: list[str], positions: set[int]) -> set[int]:
+    """The positions, with those past each `**` that matches no segment."""
+    found = set(positions)
+    for position, segment in enumerate(segments):
+        if position in found and segment == "**":
+            found.add(position + 1)
+    return found
+
+
+def glob_reaches(pattern: str, path: str, *, folder: bool, every: bool) -> bool:
+    """Whether a glob matches a file, as `glob_match` reads it, or a folder: one path under it, or with `every`
+    each path under it. After the folder's segments some pattern segments must remain, and for `every` only `**`
+    ones; a pattern without wildcards covers its subtree, so it reads as one ending in `**`."""
+    if not folder:
+        return glob_match(pattern, path)
+    segments = pattern.split("/")
+    if not any(_wild(segment) for segment in segments):
+        segments.append("**")
+    # positions: the next pattern segment for each way the segments read so far match the folder's.
+    positions = _skipped(segments, {0})
+    for part in path.split("/"):
+        positions = _skipped(segments, {position + (segments[position] != "**") for position in positions
+                                        if position < len(segments)
+                                        and (segments[position] == "**" or _named(part, segments[position]))})
+    return any(position < len(segments) and (not every or set(segments[position:]) == {"**"})
+               for position in positions)
 
 
 # Reading ----------------------------------------------------------------------------------------------------------
