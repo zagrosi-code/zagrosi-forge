@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import declare_test_command, load_zagrosi_module
+from forge_test_helpers import MANUAL_WAIVER, declare_test_command, load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
 from test_team_collaboration import git, repositories
 from test_workflow_admission import two_sections
@@ -47,7 +47,7 @@ def record(forge, capsys, planning, target, *extra):
     return call(forge, capsys, 'implement-record-section', '--sections-dir', planning / 'sections',
                 '--target-dir', target, '--section', SECTION, '--review-status', 'pass',
                 '--verification-source', 'inspection', '--verification-outcome', 'passed',
-                '--verification', 'Inspected requested behavior and callers.', '--flight', 'off', *extra)
+                '--verification', 'Inspected requested behavior and callers.', *MANUAL_WAIVER, '--flight', 'off', *extra)
 
 
 def files(path):

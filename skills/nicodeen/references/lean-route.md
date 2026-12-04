@@ -1,8 +1,7 @@
 # Lean route
 
 For a feature or a fix with a known cause: `lean` depth, one section, one fresh
-review; not for state-first, Direct, detached or sealed runs. It replaces the
-plan, section and whole-change review formats.
+review; not for state-first, Direct, detached or sealed runs.
 
 ## Commands
 
@@ -11,21 +10,21 @@ Prefix each with `python3 "{plugin_root}/scripts/zagrosi_skills.py"`; follow its
 1. `team status --target-dir "{target_dir}"`; work solo on `unconfigured`.
    Save a chat brief unchanged as `{planning_dir}/spec.md`, then
    `plan-setup --file "{spec_file}" --plugin-root "{plugin_root}" --target-dir "{target_dir}" --depth lean --model "{model}"`.
-2. Delete each scaffold file's `NICODEEN_SCAFFOLD` line. In `sections/index.md`,
+2. Delete the `NICODEEN_SCAFFOLD` lines. In `sections/index.md`,
    set `runtime` and `test_command` (whole suite, literal argv); write `sections/section-01-contract.md`
    as below. A refactor or change to existing behavior declares `required`
    [compatibility checks](../../implement/references/compatibility.md) instead. Then
    `postflight --phase plan --planning-dir "{planning_dir}" --target-dir "{target_dir}" --depth lean --strict`.
 3. `implement-setup --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth lean`.
    For `required`, capture the baseline now.
-4. Write a failing test, then:
-   `implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage red --command "{test command}" --result "{observed failure}"`.
-5. Change the code; for `required`, rerun its checks with `--stage candidate`. Capture `test_command` once:
+4. Write a failing test; capture it failing (a refactor: passing):
+   `implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" --section "{section}" -- {test_command argv}`.
+5. Change the code; for `required`, rerun its checks with `--stage candidate`. Capture `test_command` passing:
    `implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" --section "{section}" --integration -- {test_command argv}`.
 6. Review in a fresh context on the [most capable tier](providers.md#model-tiers); wait
    for it: `nicodeen:reviewer`, else a subagent given `{plugin_root}/agents/reviewer.md`. Fix confirmed findings; capture again.
 7. `implement-record-section --sections-dir "{sections_dir}" --section "{section}" --review-status pass --verification-receipt "{receipt}" --depth lean --flight off --file "{file}" --test-file "{test file}" --model "{model}" --review-model "{review model}"`,
-   `fixed` after fixes, `--notes` for deferrals.
+   `fixed` after fixes, `--notes` for deferrals; a refactor adds `--red-waiver refactor "{reason}"`.
 8. For the returned whole-change review, run
    `integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"`. With no flag
    and a review that saw the final diff, save the rulings:

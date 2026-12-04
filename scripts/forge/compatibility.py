@@ -43,7 +43,7 @@ def parse_declaration(text: str) -> dict | None:
     if not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] != 1:
         raise ValueError("Compatibility requires an object with version 1.")
     if value.get("mode") == "not_required":
-        if set(value) != {"version", "mode", "reason"} or not _substantive(value.get("reason")):
+        if set(value) != {"version", "mode", "reason"} or not markdown.substantive(value.get("reason")):
             raise ValueError("Compatibility not_required needs a substantive reason.")
         return value
     if value.get("mode") != "required" or set(value) - {"source_moves"} != {
@@ -54,7 +54,7 @@ def parse_declaration(text: str) -> dict | None:
     if (not isinstance(provenance, dict) or set(provenance) != {"source", "author"}
             or not isinstance(provenance["source"], str)
             or provenance["source"] not in {"existing", "independent", "writer", "external"}
-            or not _substantive(provenance["author"])):
+            or not markdown.substantive(provenance["author"])):
         raise ValueError("Compatibility check_provenance needs a derivation source and author attestation.")
     for field in ("source_paths", "check_paths"):
         paths = value[field]
@@ -82,10 +82,6 @@ def parse_declaration(text: str) -> dict | None:
                     raise ValueError("Compatibility source moves must have disjoint originals, destinations and checks.")
             inputs[new] = destination
     return value
-
-
-def _substantive(value) -> bool:
-    return isinstance(value, str) and value.strip().lower() not in {"", "none", "n/a", "tbd", "todo", "pending"}
 
 
 def declaration(planning: Path, section: str) -> dict | None:
@@ -145,7 +141,7 @@ def _validate_pair(pair, identity: dict) -> None:
             or any(pair.get(key) != value for key, value in identity.items())):
         raise ValueError("Compatibility origin has a changed contract, target, or malformed identity; it cannot be reset automatically.")
     origin = pair.get("origin")
-    if (not isinstance(origin, dict) or not _substantive(origin.get("captured_at"))
+    if (not isinstance(origin, dict) or not markdown.substantive(origin.get("captured_at"))
             or not _hashes(origin.get("source"), identity["declaration"]["source_paths"])):
         raise ValueError("Compatibility origin is malformed; it cannot be reset automatically.")
     history = pair.get("prior_attempts")

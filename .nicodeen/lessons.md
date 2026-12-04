@@ -1,8 +1,3 @@
-## Attestations count no-verdict exits as failing-first runs
-applies_when: changing attestation_records `_failures` or the attestation statement
-retire_when: the statement counts only exits with a verdict (not 125 or 130) as failing first, with its format version raised
-The review packet already leaves out 125, 126, 127 and 130.
-
 ## Plan commands other than review-findings check wait on a capture
 applies_when: running review-map, review-packet, review-findings confirm, implement-record-section or another command that writes plan state during a background implement-verify capture
 retire_when: those commands report a running capture at once instead of waiting on its lock

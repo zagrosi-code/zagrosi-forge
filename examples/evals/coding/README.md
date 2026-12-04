@@ -144,8 +144,10 @@ separately labeled. Missing telemetry remains unknown. Compare the same case,
 depth, model, tool access, and fixture bytes; repeat runs before claiming quality
 or speed improvements. Manually review cleanup usefulness and unnecessary layers.
 Resume preparation admits a compact plan at the selected depth, runs real
-`implement-setup`, observes the missing item_count regression fail, and persists an
-`implement-progress --stage red` checkpoint with source/contract snapshots. The
+`implement-setup`, observes the missing item_count regression fail, captures that
+failure with `implement-verify --section` as the red run the resumed green reruns,
+and persists an `implement-progress --stage red` checkpoint with source/contract
+snapshots. The
 agent resumes through normal Forge status; the failing test must pass before
 completion. The original red event must remain first in history, and the prepared
 regression must retain its semantics and pass an explicit, unskipped test run. New

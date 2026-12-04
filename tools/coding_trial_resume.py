@@ -110,6 +110,15 @@ def prepare_resume(root: Path, workspace: Path, depth: str, test_argv: list[str]
     if (red["returncode"] == 0 or "test_summary_counts_quantities" not in red["stderr"]
             or "KeyError: 'item_count'" not in red["stderr"]):
         raise ValueError(f"Resume preparation did not observe the missing-field regression: {red}")
+    # The resumed green reruns this argv on the changed tree, so capture its failure as the section's red run.
+    capture = execute(cli + ["implement-verify", "--planning-dir", str(planning), "--target-dir", str(workspace),
+                             "--section", SECTION, "--", *test_argv], workspace)
+    try:  # The receipt, not the command's reply, says whether the failure counts: drift marks it with an error.
+        receipt = json.loads(Path(json.loads(capture["stdout"])["receipt_path"]).read_text())
+    except (OSError, ValueError, KeyError, TypeError):
+        receipt = {}
+    if receipt.get("outcome") != "failed" or receipt.get("error"):
+        raise ValueError(f"Resume red capture failed: {capture}")
     command = subprocess.list2cmdline(test_argv) if sys.platform == "win32" else shlex.join(test_argv)
     progress = execute(cli + ["implement-progress", "--planning-dir", str(planning), "--section", SECTION,
                        "--stage", "red", "--command", command,
