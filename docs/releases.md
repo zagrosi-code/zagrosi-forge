@@ -1,5 +1,13 @@
 # Releases
 
+## 0.8.6 — token and time lines per stage
+
+- `status` and Finish add `usage`: one line per stage (plan, each section, Finish) and per delegated role, with input tokens and their cached share, output tokens, wall time and model. Finish is the final `postflight --phase implement`, a state-first plan's full-suite `implement-verify` or a Direct record's review. The lines come from the host's own Claude Code transcripts and Codex rollouts on this machine: each plan command run inside Claude Code or Codex links its session to the plan in the Git common directory, or, where `.git` is read-only as in Codex's sandbox, in a planning-directory folder Git ignores, so links are never committed, and the lines never show session IDs or paths. `next-section` shows the same lines for state-first plans and Direct records. A stage no linked transcript covers reads `unavailable`, and a missing transcript or unreadable lines add a `partial` note instead of a guess. [Usage lines](build-measurements.md#usage-lines) explains how stages are cut.
+- An optional `.nicodeen/config.json` in the target sets a token budget per section for each depth. A section over its budget gets a warning in `status`, at Finish and in `implement-record-section`; budgets never stop work or change an exit code.
+- `build-report --usage` also reads Claude Code session transcripts, a subagent's as its own session, and forked or spawned Codex rollouts, counting each request once.
+
+No model trials were run for this release.
+
 ## 0.8.5 — exhibit names stay inside their folder on Windows
 
 - `usertest-exhibit` and every exhibit reader refuse a name Windows reads as rooted, such as `C:/x.png`, which Windows joins as a path outside the evidence folder; POSIX names such as `a:b.png` still record. Recording refuses it as `invalid-name`, like a name holding a backslash.

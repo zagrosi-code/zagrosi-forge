@@ -45,12 +45,14 @@ def next_section(args: argparse.Namespace) -> int:
         return _detached_progress.detached_next_section(args)
     planning_dir = _storage.resolve_path(args.planning_dir)
     from . import direct, state_first
+    from .status import with_usage
 
     try:
+        # Direct and state-first plans resume from their status, usage lines included.
         if direct.active(planning_dir):
-            return _output.print_json(direct.status_payload(planning_dir))
+            return _output.print_json(with_usage(direct.status_payload(planning_dir), planning_dir))
         if state_first.active(planning_dir):
-            return _output.print_json(state_first.status_payload(planning_dir))
+            return _output.print_json(with_usage(state_first.status_payload(planning_dir), planning_dir))
         target = _mutable_inputs.target_directory(planning_dir, getattr(args, "target_dir", None))
         profile = _actions.implementation_profile(planning_dir, getattr(args, "profile", None))
         readiness = _state.mutable_admitted_readiness(planning_dir, target_dir=target, profile=profile)

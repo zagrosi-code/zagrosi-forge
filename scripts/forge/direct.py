@@ -8,6 +8,7 @@ place into a state-first plan whose first section keeps the work done.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import os
 from pathlib import Path
 import re
@@ -305,11 +306,11 @@ def run(args: argparse.Namespace) -> int:
     try:
         with verification._verification_lock(planning_dir):
             record = load(planning_dir)
-            if args.stage == "convert":
-                return _convert(planning_dir, record)
-            if args.stage == "review":
-                return _review(args, planning_dir, record)
-            return _capture(args, planning_dir, record, argv)
+            outcome = (_convert(planning_dir, record) if args.stage == "convert"
+                       else _review(args, planning_dir, record) if args.stage == "review"
+                       else _capture(args, planning_dir, record, argv))
+        # A passing review's usage lines read transcripts once the lock is released.
+        return outcome() if callable(outcome) else outcome
     except TimeoutError as exc:
         return state_first.failure(planning_dir, "direct-busy", state_first._busy(exc))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -431,7 +432,7 @@ def _capture(args: argparse.Namespace, planning_dir: Path, record: dict[str, Any
     return output.print_json({"success": True, "mode": MODE, **payload})
 
 
-def _review(args: argparse.Namespace, planning_dir: Path, record: dict[str, Any]) -> int:
+def _review(args: argparse.Namespace, planning_dir: Path, record: dict[str, Any]) -> int | Callable[[], int]:
     target = state_first.target_dir(planning_dir, record)
     current = state_first.observe_tree(planning_dir, target)
     if error := state_first.final_error(record, current):
@@ -442,8 +443,16 @@ def _review(args: argparse.Namespace, planning_dir: Path, record: dict[str, Any]
     state_first.write_status(planning_dir, record, current)
     state_first.append_note(planning_dir, MODE, "review", notes)
     report = postflight_report(planning_dir, "implement")
-    return output.print_json({"success": report["success"], **summary(planning_dir, record, current), "postflight": report},
-                             0 if report["success"] else 1)
+    payload = {"success": report["success"], **summary(planning_dir, record, current), "postflight": report}
+    if not report["success"]:
+        return output.print_json(payload, 1)
+
+    def show() -> int:
+        from .status import with_usage
+
+        return output.print_json(with_usage(payload, planning_dir, link=True), 0)
+
+    return show
 
 
 def _convert(planning_dir: Path, record: dict[str, Any]) -> int:

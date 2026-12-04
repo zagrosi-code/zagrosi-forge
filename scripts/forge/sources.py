@@ -19,7 +19,7 @@ from . import storage as _storage
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
     "attestation_support.py": "6aa42bfc58989a03f6187cc76745c1588a4c3a49242581cec7527e3cce33fc35",
-    "conftest.py": "9f1b02cc0a03711973ecdcc58eaaea58297a617c64e271fbda994571a9ad236a",
+    "conftest.py": "d1299a2c4d781ffd8aa1547c9d384e43eb7d24295539b2c23ee7a49a3740b710",
     "detached_test_support.py": "5deabb6b1dadbc155d450981e2836e730574f41f83e3feb53d7d462681467295",
     "fault_injection_support.py": "bf24273c5df0101b18d9f4f21147fde69211da35ecda2c7830c6f8c35017bad6",
     "forge_test_helpers.py": "59362f362db9a02467d26faf07d955f857a4b778c22ae4b2c9e04184be739ea8",
@@ -174,6 +174,7 @@ TEST_MANIFEST = {
     "test_trial_realism.py": "e883d10ef9685fdf2365b125ae5f92875027db1a43c33651b845e0f53e8ba8ad",
     "test_trial_workspaces.py": "de9d430219737d225d3510ceee690e8018742dd1e47a712c8bc7d89f2a812ca5",
     "test_typescript_contract.py": "56505d33575982a78c65601b31e2791fd744e4e3de9a5652e2f1b30390ced3dc",
+    "test_usage_lines.py": "01528a1428e253a053c544daf63653dd0cea3af5223d3c9dcf5369204080d0ba",
     "test_usertest_exhibits.py": "91d4e74cd4d704406ab7d5b5190137b347a4910755d1b092017e906ee088f06e",
     "test_verification_allowance.py": "122093298578cde9de99cc17ad5296cea04f7117a03f1fb469f519d43c246ee7",
     "test_verification_contracts.py": "2548cfffb72861896f2878a2a5ab30d614ccd10b488805c8a4bb039019bde833",

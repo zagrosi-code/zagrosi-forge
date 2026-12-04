@@ -62,8 +62,8 @@ DECISION_COLUMNS = {"id": ("id", "decision id"), "req": ("req", "reqs", "req ids
                     "reason": ("reason", "rationale")}
 
 
-def git(root: Path, *args: str, check: bool = True, timeout: float = GIT_TIMEOUT_SECONDS) -> str | None:
-    """Decoded stdout of git in root; None when check is False and git exits nonzero.
+def git_bytes(root: Path, *args: str, check: bool = True, timeout: float = GIT_TIMEOUT_SECONDS) -> bytes | None:
+    """Raw stdout of git in root; None when check is False and git exits nonzero.
 
     Inherited repository variables are dropped, and git never prompts or fetches missing objects.
     """
@@ -78,7 +78,13 @@ def git(root: Path, *args: str, check: bool = True, timeout: float = GIT_TIMEOUT
         if check:
             raise ValueError(result.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed.")
         return None
-    return result.stdout.decode("utf-8", "replace")
+    return result.stdout
+
+
+def git(root: Path, *args: str, check: bool = True, timeout: float = GIT_TIMEOUT_SECONDS) -> str | None:
+    """Decoded stdout of git in root, as `git_bytes` reads it."""
+    stdout = git_bytes(root, *args, check=check, timeout=timeout)
+    return None if stdout is None else stdout.decode("utf-8", "replace")
 
 
 def repo_root(path: Path) -> Path:
