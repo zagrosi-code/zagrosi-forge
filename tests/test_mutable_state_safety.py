@@ -302,6 +302,12 @@ def plan_run_locks(runtime, repo, evidence, monkeypatch):
                      "raise SystemExit(3)")):
         code, result = run(runtime, *command)
         assert code == 0, result
+    # Review then changes the design, and the contract follows it through a recorded amendment.
+    contract = planning / "sections" / f"{SECTION}.md"
+    contract.write_text(contract.read_text().replace("Modify `normalize", "After review, modify `normalize"))
+    code, result = run(runtime, "implement-progress", "--planning-dir", str(planning), "--section", SECTION,
+                       "--stage", "amended", "--reason", "Review: normalize must also accept str subclasses.")
+    assert code == 0, result
     return taken
 
 
@@ -438,3 +444,16 @@ def test_an_unreadable_ignore_file_never_stops_a_plan_lock(runtime, tmp_path, ca
     finally:
         ignore.chmod(0o644)
     assert "lock ignore file skipped" in capsys.readouterr().err and ignore.read_bytes() == b"*.log\n"
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+def test_plan_records_keep_an_unreadable_ignore_file_as_a_source_input(runtime, tmp_path):
+    planning = tmp_path / "plan"
+    ignore = planning / "implementation/.gitignore"
+    lock(runtime, planning / "implementation/.mutable-state")  # nicodeen's own, header and all
+    ignore.chmod(0)
+    try:
+        records = runtime.mutable_inputs.planning_records(planning, [])
+    finally:
+        ignore.chmod(0o644)
+    assert ignore not in records
