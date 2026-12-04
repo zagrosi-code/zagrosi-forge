@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import shlex
 import sys
 from pathlib import Path
 import subprocess
+import tomllib
 
 import pytest
 
@@ -15,6 +17,7 @@ from forge_test_helpers import (
     ROOT,
     load_zagrosi_module,
     run_cmd,
+    run_raw,
     run_text,
 )
 from test_compact_plan import make_plan
@@ -899,6 +902,42 @@ def test_runtime_text_score_and_its_alias_share_the_local_read_cache(command: st
     assert forge.entrypoint.main([command, "--planning-dir", "."]) == 0
     capsys.readouterr()
     assert cached == [True]
+
+
+def test_version_flag_prints_the_plugin_version() -> None:
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    result = run_raw("--version")
+    assert (result.returncode, result.stdout, result.stderr) == (0, f"nicodeen {version}\n", "")
+    assert "--version" in run_text("--help")
+
+
+def test_version_flag_writes_through_gate_streams() -> None:
+    forge = load_zagrosi_module()
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    streams = (io.StringIO(), io.StringIO())
+    token = forge.session._GATE_STREAMS.set(streams)
+    try:
+        with pytest.raises(SystemExit) as exited:
+            forge.cli.build_parser().parse_args(["--version"])
+    finally:
+        forge.session._GATE_STREAMS.reset(token)
+    assert (exited.value.code, streams[0].getvalue(), streams[1].getvalue()) == (0, f"nicodeen {version}\n", "")
+
+
+@pytest.mark.parametrize("pyproject, reason", [
+    (None, "No such file"),
+    ('[project]\nversion = "next"\n', "project.version must be a release version"),
+])
+def test_version_flag_reports_an_unreadable_version(pyproject, reason, tmp_path: Path, monkeypatch, capsys) -> None:
+    forge = load_zagrosi_module()
+    if pyproject is not None:
+        (tmp_path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    monkeypatch.setattr(forge.storage, "current_plugin_root", lambda: tmp_path)
+    with pytest.raises(SystemExit) as exited:
+        forge.entrypoint.main(["--version"])
+    out, err = capsys.readouterr()
+    assert (exited.value.code, out) == (1, "")
+    assert err.startswith(f"{tmp_path / 'pyproject.toml'}: ") and reason in err
 
 
 def test_debug_skill_records_each_step_with_the_real_parser() -> None:

@@ -811,6 +811,14 @@ def test_why_shows_the_red_run_or_waiver_each_record_keeps(forge, history, capsy
         assert expected in capsys.readouterr().out
 
 
+def test_why_counts_a_one_line_file_in_the_singular(forge, history, capsys):
+    repo, _, _ = history
+    write(repo / "src/one.py", "VALUE = 1\n")
+    commit(repo, "One line")
+    code, beyond = run(forge, capsys, "why", "src/one.py:5", "--target-dir", str(repo))
+    assert code == 1 and beyond["error"] == "src/one.py has 1 line; line 5 is outside it."
+
+
 def test_pretty_why_prints_the_chain(forge, history, capsys):
     repo, planning, base = history
     code, recorded = run(forge, capsys, "provenance-record", "--planning-dir", str(planning),
@@ -1191,6 +1199,14 @@ def test_why_counts_every_file_it_reads_against_the_scan_limits(forge, history, 
     for payload in (by_bytes, by_files):
         assert "Searched 1 of 3 files for moved lines." in payload["warnings"]
         assert statuses(payload) == [("missing", [])]
+
+
+def test_why_counts_one_unscanned_file_in_the_singular(forge, history, capsys, monkeypatch):
+    repo, planning, base = history
+    forge.provenance.record_map(planning, repo, base=base)
+    write(repo / "src/app.py", BASE + FORMAT)
+    monkeypatch.setattr(forge.why, "MAX_SCAN_FILES", 0)
+    assert "Searched 0 of 1 file for moved lines." in why(forge, capsys, repo, "REQ-001", planning)["warnings"]
 
 
 def test_why_warns_about_files_it_cannot_read(forge, history, capsys, monkeypatch):

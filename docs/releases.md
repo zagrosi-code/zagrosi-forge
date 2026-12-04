@@ -1,6 +1,6 @@
 # Releases
 
-## 0.8.12 — rules scoped to paths
+## 0.8.13 — rules scoped to paths
 
 - A lessons entry may open with `id:`, `level:` (MUST, MUST NOT, SHOULD or SHOULD NOT), `paths:` (globs relative to the target folder, `!` excludes) and `superseded_by:` lines, and the `lessons` gate names each malformed one. Entries without them stay advisory and pass as before; the 30-entry and 12,000-byte caps are unchanged. HTML comments and fenced or indented code, such as an example entry, never open an entry or give one a field, and a comment or fence that never closes warns.
 - nicodeen reads, and never writes, the ADRs directly in `docs/adr/`, `doc/adr/` and `docs/decisions/` and the `.actual/rules/*.md` rule files. Only accepted or active ones, or those without a status, govern; a file it cannot read safely is skipped with a warning, and commented text and code are never a status or a rule. Quoted header values read `\"` and `''` as YAML does, so an escaped quote never ends a value early. Only template file names such as `template.md` or `adr-template.md` are left out, and one whose own status would let it govern warns. [Path-scoped rules](rules.md) describes the layouts.
@@ -9,6 +9,17 @@
 - The final implement postflight gains a required `rules` gate that checks Finish's recorded verdicts against the change as it then reads, each quote on the side of the change, added or removed, where the check found it. A lesson Learn writes after the check waits for the next run, and the gate names it, as it names a `conflicting` or `requires_decision` verdict whose rule stopped binding without the user's ruling. Runs set up before this release pass with a `pre-gate:` warning; with no MUST or MUST NOT rule in the target the gate reads no change and runs no Git. The postflight lists the `lessons` and `rules` gates' warnings, such as a skipped rule source or a waiting lesson, under `warnings`.
 - Every Markdown reader, plan and section checks included, treats `<!--` and backticks in indented code as text, as Markdown renders them, so an example there no longer hides the text after it.
 - Every Markdown reader, plan and section checks included, reads headings as CommonMark does: up to three spaces may come before the `#`s, which a space, a tab or the line's end must follow, and closing `#`s leave the title. An indented `## Status` now retires an ADR and the rules under an indented `### Rules` count; four spaces still make indented code.
+
+No model trials were run for this release.
+
+## 0.8.12 — helper fixes for Direct reports, lock files and wording
+
+- `build-report` reads a Direct record, where it stopped with `'sections'`: its red runs, baseline and green check count under `section-01-direct` and its final suite under `integration`.
+- When files change after a passing final suite, the message for a state-first plan or Direct record names up to ten of them, with how many more, from the tree saved with the status; once the status has moved on it only says files changed.
+- A plan's lock files stay out of commits: taking one writes `implementation/.gitignore`, which names only nicodeen's lock files, findings records' locks under `code_review/` included, and itself under a header line, so `git add -A` leaves them out. A `.gitignore` there without that header is never changed and still counts as source; delete the header line to keep your own rules. A file nicodeen cannot keep only warns: the lock still guards the plan.
+- More counts of one read in the singular, such as `in 1 file`, `1 requirement` and `fewer than 1 item`, through the shared `output.plural`.
+- Failure summaries are saved as `nicodeen-report-*.json` in the temporary folder.
+- `--version` prints `nicodeen` and the version in `pyproject.toml`, which both plugin manifests copy; a missing or invalid version exits 1 with the reason on stderr.
 
 No model trials were run for this release.
 

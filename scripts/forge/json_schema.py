@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from . import output
+
 _TYPES = {
     "object": lambda value: isinstance(value, dict),
     "array": lambda value: isinstance(value, list),
@@ -78,12 +80,12 @@ def errors(value: Any, schema: dict, root: dict | None = None, path: str = "") -
         found.append(f"{where}: must be one of {', '.join(map(repr, schema['enum']))}")
     if isinstance(value, str):
         if len(value) < schema.get("minLength", 0):
-            found.append(f"{where}: shorter than {schema['minLength']} characters")
+            found.append(f"{where}: shorter than {output.plural(schema['minLength'], 'character')}")
         if "pattern" in schema and not _search(schema["pattern"], value):
             found.append(f"{where}: does not match {schema['pattern']}")
     if isinstance(value, list):
         if len(value) < schema.get("minItems", 0):
-            found.append(f"{where}: fewer than {schema['minItems']} items")
+            found.append(f"{where}: fewer than {output.plural(schema['minItems'], 'item')}")
         for index, item in enumerate(value):
             if "items" in schema:
                 found.extend(errors(item, schema["items"], root, pointer(path, index)))

@@ -33,6 +33,7 @@ SECTIONS_TABLE = "## Sections\n| Section | Files | Done when |\n|---|---|---|\n"
 TODO_CHECK = "TODO: the targeted check that proves it"
 NOTES_HEADER = "# Notes\n\nAppend-only: decisions, clarifications, verification results and the next step. Newest last.\n"
 NOTE_LIMIT, NOTE_CHARACTERS = 3, 2000
+NAMED_FILES = 10  # changed files a stale final suite names before "and N more"
 # A tag's reason ends at sentence punctuation or code, so "risk: low. `pytest` passes" stays quiet.
 RISK_TAG_RE = re.compile(r"\brisk:\s*([^;.,|`]+)", re.I)
 NO_RISK_RE = re.compile(r"(?:none|no|n/?a|-|low|minimal|negligible)(?:\s+risk)?", re.I)
@@ -124,7 +125,8 @@ def _section_rows(body: str | None) -> tuple[list[dict[str, Any]], list[str]]:
     seen: set[str] = set()
     for cells in table[1:]:
         if len(cells) != len(header):
-            errors.append(f"Row `| {' | '.join(cells)} |` has {len(cells)} cells; the header has {len(header)}.")
+            errors.append(f"Row `| {' | '.join(cells)} |` has {output.plural(len(cells), 'cell')}; "
+                          f"the header has {len(header)}.")
             continue
         name = cells[name_column].strip("`* ")
         files = [item.strip().strip("`") for item in cells[file_column].split(",") if item.strip().strip("`")]
@@ -261,12 +263,14 @@ def _snapshot(planning_dir: Path) -> dict[str, str] | None:
     return files if isinstance(files, dict) and all(isinstance(value, str) for value in files.values()) else None
 
 
-def changed_files(planning_dir: Path, current: dict[str, str]) -> dict[str, list[str]] | None:
-    saved = _snapshot(planning_dir)
-    if saved is None:
-        return None
+def _tree_changes(saved: dict[str, str], current: dict[str, str]) -> dict[str, list[str]]:
     return {"changed": sorted(name for name in saved.keys() & current.keys() if saved[name] != current[name]),
             "added": sorted(current.keys() - saved.keys()), "removed": sorted(saved.keys() - current.keys())}
+
+
+def changed_files(planning_dir: Path, current: dict[str, str]) -> dict[str, list[str]] | None:
+    saved = _snapshot(planning_dir)
+    return None if saved is None else _tree_changes(saved, current)
 
 
 def last_verification(status: dict[str, Any], current: dict[str, str]) -> dict[str, Any] | None:
@@ -357,20 +361,31 @@ def status_payload(planning_dir: Path) -> dict[str, Any]:
     payload = {"success": True, **summary(planning_dir, status, parse_plan(planning_dir)),
                "notes": latest_notes(planning_dir), "last_verification": last_verification(status, current),
                "changed_since_status": changed_files(planning_dir, current)}
-    if payload["next_action"] == FINISH_ACTION and final_error(status, current) is None:
+    if payload["next_action"] == FINISH_ACTION and final_error(planning_dir, status, current) is None:
         payload["next_action"] = "complete: the final suite passed on the current tree"
     return payload
 
 
-def final_error(status: dict[str, Any], current: dict[str, str]) -> str | None:
+def final_error(planning_dir: Path, status: dict[str, Any], current: dict[str, str]) -> str | None:
     final = status.get("final")
     if not isinstance(final, dict):
         return "No final receipt; capture the full suite with implement-verify -- <full suite>."
     if final.get("source") != "captured" or final.get("outcome") != "passed":
         return f"The final suite {final.get('outcome', 'is unknown')}: {final.get('result', '')}"
     if final.get("tree") != mutable_inputs.digest(current):
-        return "Files changed after the final suite; rerun it."
+        return f"Files changed after the final suite{_named_changes(planning_dir, final.get('tree'), current)}; rerun it."
     return None
+
+
+def _named_changes(planning_dir: Path, tree: str | None, current: dict[str, str]) -> str:
+    """The changed files as `: a.py, b.py` while the saved tree is still the one the final suite ran on; empty once
+    the status has moved on."""
+    saved = _snapshot(planning_dir)
+    if saved is None or mutable_inputs.digest(saved) != tree:
+        return ""
+    names = sorted(name for names in _tree_changes(saved, current).values() for name in names)
+    more = f" and {len(names) - NAMED_FILES} more" if len(names) > NAMED_FILES else ""
+    return f": {', '.join(names[:NAMED_FILES])}{more}"
 
 
 def capture(planning_dir: Path, target: Path, argv: list[str], timeout: float,
@@ -638,7 +653,7 @@ def postflight_report(planning_dir: Path, phase: str) -> dict[str, Any]:
         checks.append(gates.direct_gate("state-sections", not unfinished, {
             "unfinished_sections": unfinished, "message": "Mark each finished section done with implement-progress --stage done."}))
         try:
-            error = final_error(status, observe_tree(planning_dir, target_dir(planning_dir, status)))
+            error = final_error(planning_dir, status, observe_tree(planning_dir, target_dir(planning_dir, status)))
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             error = f"Cannot observe the target to check the final receipt: {exc}"
         checks.append(gates.direct_gate("final-verification", error is None, {"error": error, "final": status.get("final")}))
