@@ -21,8 +21,13 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 # Punctuation, symbols and spaces around a REASON, in any script.
 EDGES = re.compile(r"^[\W_]+|[\W_]+$")
 EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
-WAIVER_HELP = ("--red-waiver KIND REASON, KIND docs (prose files only), config, refactor (needs a baseline or "
-               "differential probes) or manual (attestation or inspection green)")
+WAIVER_HELP = ("--red-waiver KIND REASON, KIND docs (prose files outside test folders), config, refactor (needs a "
+               "baseline or differential probes) or manual (attestation or inspection green)")
+# Words of folder names whose files tests read as data, such as golden files and snapshots, as in `tests`,
+# `test-data`, `MyLib.Tests` or `__snapshots__`, and RSpec's `spec` folder: no docs waiver covers their files.
+TEST_WORDS = {"test", "tests", "testing", "testdata", "testfixtures", "unittest", "unittests", "fixture", "fixtures",
+              "snapshot", "snapshots", "mock", "mocks"}
+WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
 
 class RedRunError(ValueError):
@@ -105,18 +110,30 @@ def current_red(planning_dir: Path, section: str) -> list[str] | None:
     return _rerun(data)
 
 
-def paired_green(planning_dir: Path, section: str) -> bool:
-    """Whether the section's current receipt is a passing capture that reruns a captured red on another tree, so
-    recording needs no new red run."""
+def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = None,
+                  check_fresh: bool = True) -> str | None:
+    """How recording would take the section's current receipt when it is a passing capture: "stale" when its inputs
+    changed since it ran, "unchanged" when its check also failed on this same tree, which recording refuses whatever
+    the waiver, "paired" when it reruns a captured red on another tree; otherwise None. `check_fresh=False` skips
+    hashing the source tree, so a stale green reads as fresh."""
+    from .mutable_inputs import target_directory
+    from .verification import receipt_error
+
     try:
         green = _load(planning_dir, receipt_path(planning_dir, section))
         if (green is None or not _passes(green) or (tree := _digest(green)) is None
                 or _moment(green.get("started_at")) is None):
-            return False
+            return None
         pairing, same = _pairing(planning_dir, section, green, tree)[2:]
+        # Rerunning a green with no red run to pair records nothing, so the costly freshness check waits for a pair.
+        if not pairing:
+            return None
+        if check_fresh and receipt_error(green, planning_dir, target_directory(planning_dir, target_dir),
+                                         section) is not None:
+            return "stale"
     except ValueError:  # Recording refuses the link with its own reason.
-        return False
-    return bool(pairing) and not same
+        return None
+    return "unchanged" if same else "paired"
 
 
 def _rerun(run: dict) -> list[str]:
@@ -221,9 +238,19 @@ def _refused(problem: str) -> RedRunError:
     return RedRunError("invalid-red-waiver", f"Cannot record --red-waiver: {problem}.")
 
 
+def _docs(path: str) -> bool:
+    """Prose by the review map's rule, outside the folders tests read data from. Recording refuses absolute names,
+    so folders count from the checkout; either separator splits them."""
+    from .review_map import is_prose
+
+    path = path.replace("\\", "/")
+    return is_prose(path) and not any(
+        folder.lower() == "spec" or TEST_WORDS & {word.lower() for word in WORDS.findall(folder)}
+        for folder in path.split("/")[:-1])
+
+
 def _waiver_problem(waiver: Any, record: dict) -> str | None:
     """Why a waiver cannot stand for this record's green and declared files, or None."""
-    from .review_map import is_prose
 
     if not isinstance(waiver, dict) or waiver.get("kind") not in WAIVER_KINDS:
         return f"the waiver KIND must be one of {', '.join(WAIVER_KINDS)}"
@@ -239,8 +266,8 @@ def _waiver_problem(waiver: Any, record: dict) -> str | None:
         files = [path for paths in listed for path in paths]
         if not files:
             return "a docs waiver needs the section's files: pass --file or --test-file for each changed file"
-        if code := [path for path in files if not is_prose(path)]:
-            return f"a docs waiver covers prose only; capture a red run for {', '.join(code)}"
+        if code := [path for path in files if not _docs(path)]:
+            return f"a docs waiver covers prose outside test folders; capture a red run for {', '.join(code)}"
     green = record.get("verification_result")
     if waiver["kind"] == "manual" and (not isinstance(green, dict) or green.get("source") not in MANUAL_SOURCES):
         return "a manual waiver is for an attestation or inspection green; capture a red run for a captured check"

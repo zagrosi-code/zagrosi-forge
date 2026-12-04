@@ -36,10 +36,10 @@ LAYOUT_TOKENS = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDEN
 
 PROSE_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".adoc", ".org"}
 PROSE_NAMES = {"LICENSE", "NOTICE", "COPYING", "AUTHORS", "CHANGELOG", "CONTRIBUTORS", "README"}
-# Plain text that build tools read, such as pip requirements and CMake scripts, is code whatever its suffix, and
-# whichever separator a path was given with.
-BUILD_TEXT = re.compile(r"(?:.*[/\\])?(?:[^/\\]*(?:requirements|constraints)[^/\\]*\.txt|CMakeLists\.txt)"
-                        r"|(?:.*[/\\])?requirements[/\\].*\.txt", re.IGNORECASE)
+# Plain text that build tools read is code whatever its suffix: pip requirements and constraints, in files or folders
+# named for them, and CMake, Meson and runtime pins.
+BUILD_TEXT = re.compile(r"(?:.*/)?(?:[^/]*(?:requirements|constraints)[^/]*(?:/.*)?|CMakeLists|meson_options|runtime)"
+                        r"\.txt", re.IGNORECASE)
 GENERATED_NAMES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "go.sum",
                    "Cargo.lock", "uv.lock", "poetry.lock", "Gemfile.lock", "composer.lock", "Pipfile.lock"}
 METADATA_NAMES = {".gitignore", ".gitattributes", ".gitmodules", ".editorconfig", ".mailmap"}

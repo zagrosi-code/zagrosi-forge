@@ -823,6 +823,8 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
     rules = " ".join(card.split())
     for rule in ("not for state-first, Direct, detached or sealed runs", "change to existing behavior declares `required`",
                  "For `required`, capture the baseline now", "rerun its checks with `--stage candidate`",
+                 # A refactor's red run is its baseline passing, so its record waives one.
+                 "capture it failing (a refactor: passing)", 'a refactor adds `--red-waiver refactor "{reason}"`',
                  "With no flag and a review that saw the final diff", "Deferred: {deferrals}",
                  "otherwise follow the [whole-change review]", "from any confirmed finding, debug lesson or surprise",
                  "(../../implement/references/review-map.md): proof for a PR body",

@@ -104,7 +104,8 @@ planning folder is in the checkout, verify rehashes every listed record (`missin
 the records no longer collect); `records_checked` says it did, and the errors say whether they
 matched. Recollection needs the
 release that built the statement; another release checks the digests and warns
-`recollect-skipped`. Pre-gate sections only warn, labelled `(pre-gate)`: `no-red-run`
+`recollect-skipped`, though releases before the red-run gate refuse a v2 statement as
+`invalid-statement`. Pre-gate sections only warn, labelled `(pre-gate)`: `no-red-run`
 without any red run and `unchanged-since-red`. Sections that releases before the gate collected,
 every v1 section and any without `pre_gate`, read as pre-gate, keep their reds' exact-time order
 and only warn `invalid-red` for a red run that exited 125 or 130, as those releases collected
@@ -172,15 +173,18 @@ jobs:
         run: |
           python3 nicodeen/scripts/zagrosi_skills.py attest-verify --target-dir repo --require-records --changed-since "$BEFORE" --predicate-output "$RUNNER_TEMP/predicate.json" > "$RUNNER_TEMP/report.json" || { cat "$RUNNER_TEMP/report.json"; exit 1; }
           echo "statement=$(jq -r '.statements[0].statement // empty' "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
+          echo "type=$(jq -r '.statements[0].predicate_type // empty' "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
       - if: steps.verify.outputs.statement != ''
         uses: actions/attest@v4
         with:
           subject-path: ${{ steps.verify.outputs.statement }}
-          predicate-type: https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v2
+          predicate-type: ${{ steps.verify.outputs.type }}
           predicate-path: ${{ runner.temp }}/predicate.json
 ```
 
-`predicate-type` is the type the pinned release builds: `.../evidence/v1` before the red-run gate.
+The job signs each predicate as its statement's own type, which verify reports as `predicate_type`:
+a statement built before the red-run gate stays `.../evidence/v1`. Releases before the gate report
+no type and refuse v2 statements, so move the pin and this workflow together.
 Both jobs run the same checks. `--require-records` makes CI recollect every predicate: without it, a
 statement that names another release is checked only against record digests. Drop it only if
 planning folders are not committed. `--predicate-output` allows one changed statement, so a pull
@@ -197,11 +201,12 @@ predicate is the statement's own, whose `source.tree` names the Git tree.
 
 ## Check a signed statement
 
-At the commit that last changed the statement (`git log -1 --format=%H -- STATEMENT`):
+At the commit that last changed the statement (`git log -1 --format=%H -- STATEMENT`); the check
+reads the statement's own type with `jq`:
 
 ```bash
 gh attestation verify .nicodeen/evidence/planning/feature.intoto.json --repo OWNER/REPO \
-  --predicate-type https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v2 \
+  --predicate-type "$(jq -r .predicateType .nicodeen/evidence/planning/feature.intoto.json)" \
   --signer-workflow OWNER/REPO/.github/workflows/nicodeen-evidence.yml --source-ref refs/heads/main
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .nicodeen/evidence/planning/feature.intoto.json
 ```

@@ -101,8 +101,10 @@ def _status(args: argparse.Namespace) -> int:
     return _output.print_json(status_payload(args.path))
 
 
-def status_payload(path_text: str) -> dict[str, Any]:
-    """The mutable, state-first or Direct status of a planning path; the caller rules out detached roots."""
+def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any]:
+    """The mutable, state-first or Direct status of a planning path; the caller rules out detached roots.
+    `check_fresh=False` skips hashing the source tree for a started section's next action, for callers that show
+    none."""
     mutable_root = _locate(path_text)[2]
     path = _storage.resolve_path(path_text)
     if mutable_root is not None:
@@ -163,9 +165,10 @@ def status_payload(path_text: str) -> dict[str, Any]:
                     next_action = brief["next_action"] if brief else "recheck pending completion state"
                 elif readiness["next_section"] and implementation_state.exists():
                     section = readiness["next_section"]
-                    brief = _resume.resume_brief(planning_dir, section, target_dir=target)
+                    brief = _resume.resume_brief(planning_dir, section, target_dir=target, check_fresh=check_fresh)
                     details["resume"] = brief
-                    next_action = brief["next_action"] if brief else _resume.start_action(planning_dir, section)
+                    next_action = (brief["next_action"] if brief else
+                                   _resume.start_action(planning_dir, section, target, check_fresh))
                 elif readiness["remaining_sections"] and not readiness["ready_sections"]:
                     next_action = "resolve blocked section dependencies"
                 elif not readiness["remaining_sections"]:

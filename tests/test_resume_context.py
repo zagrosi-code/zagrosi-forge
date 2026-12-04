@@ -91,6 +91,17 @@ def test_changed_inputs_require_revalidation_and_keep_notes(forge, workspace, ca
     assert result["resume"]["notes"] == "Only review and final integration remain."
 
 
+def test_a_started_section_keeps_its_start_action_as_its_files_change(forge, workspace, capsys):
+    """A started section saved no verification to revalidate: its own edits lead on to its red run and green."""
+    root, planning = workspace
+    save_progress(forge, capsys, planning, stage="started")
+    (root / "src/labels.py").write_text("def normalize(value):\n    return value\n")
+    code, result = invoke(forge, capsys, "next-section", "--planning-dir", str(planning))
+    assert code == 0, result
+    assert result["resume"]["evidence_current"] is False and result["resume"]["changed_inputs"], result
+    assert result["next_action"] == f"implement {SECTION}: capture its check failing first, or record a --red-waiver"
+
+
 def test_unrelated_file_changes_do_not_discard_current_progress(forge, workspace, capsys):
     root, planning = workspace
     save_progress(forge, capsys, planning)

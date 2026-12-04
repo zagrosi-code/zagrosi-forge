@@ -338,6 +338,15 @@ def test_red_findings_follow_the_gate(runtime, entry, errors, warnings):
     assert runtime.attestation.red_findings("S", {"late_red": [], **entry}, v1=v1) == (errors, warnings)
 
 
+def test_v1_reads_every_section_as_pre_gate_whatever_it_holds(runtime):
+    """v1 defines neither `pre_gate` nor `waiver`, so a v1 section holding them still reads as collected before the
+    gate: lifted exits only warn and the waiver goes unread."""
+    entry = {"red": [{**RED, "exit_code": 130}], "late_red": [], "green": GREEN, "pre_gate": False, "waiver": CONFIG}
+    assert runtime.attestation.red_findings("S", entry, v1=True) == (
+        [], ["invalid-red: S has a red run that gave no verdict (pre-gate)"])
+    assert runtime.attestation.red_findings("S", {**entry, "red": []}, v1=True) == ([], ["no-red-run: S (pre-gate)"])
+
+
 def test_v2_sections_without_pre_gate_read_as_collected_before_the_gate(runtime):
     """No v2 build leaves `pre_gate` out; a section without it reads as an older release collected it."""
     entry = {"red": [{**RED, "exit_code": 130}], "late_red": [], "green": GREEN}
@@ -354,6 +363,7 @@ def test_verify_changed_since_and_predicate_output(runtime, copy, tmp_path):
     assert code == 0, result
     assert [Path(item["statement"]).name for item in result["statements"]] == ["feature.intoto.json"]
     assert json.loads(output.read_text()) == statement(copy)["predicate"]
+    assert result["statements"][0]["predicate_type"] == V2  # The type signing gives the written predicate.
     code, result = verify(runtime, copy, "--changed-since", "HEAD")
     assert code == 0 and result["statements"] == []
     assert verify(runtime, copy, "--changed-since=--all")[1]["error_code"] == "invalid-revision"
@@ -510,11 +520,15 @@ def test_older_statements_keep_reds_their_release_lifted(runtime, copy, exit_cod
         assert invalid[0] in report["warnings"]
 
 
-def test_older_statements_order_a_late_red_by_its_exact_time(runtime, copy):
-    """Collection before the gate filed a red that ended in the second a manual green was recorded as late."""
+@pytest.mark.parametrize("pre_gate", [None, False])
+def test_older_statements_order_a_late_red_by_its_exact_time(runtime, copy, pre_gate):
+    """Collection before the gate filed a red that ended in the second a manual green was recorded as late; a v1
+    section reads so even when it holds a `pre_gate` v1 does not define."""
     def older(data):
         as_v1(data)
         section = entry(data)
+        if pre_gate is not None:
+            section["pre_gate"] = pre_gate
         second = section["recorded_at"]  # Records keep whole seconds.
         late = {**first_red(data, "captured"), "started_at": second,
                 "finished_at": datetime.fromisoformat(second).replace(microsecond=400_000).isoformat()}
@@ -545,6 +559,7 @@ def test_each_predicate_version_verifies_by_its_own_rules(runtime, copy, version
     code, result = verify(runtime, copy)
     [report] = result["statements"]
     assert (code, report["errors"]) == (1 if errors else 0, errors), result
+    assert report["predicate_type"] == version  # What signing names, so a v1 predicate is never signed as v2.
     assert [warning for warning in report["warnings"] if not warning.startswith("recollect-skipped:")] == warnings
 
 
@@ -746,6 +761,12 @@ def test_documented_attestation_commands_parse(runtime, capsys):
     assert len(recipe) == 2 and all("--require-records" in command and "--predicate-output" in command
                                     for command in recipe), recipe
     assert '|| { cat "$RUNNER_TEMP/report.json"; exit 1; }' in doc
+    # Two predicate types are live, so signing and checking read each statement's own instead of naming one.
+    for text in ("jq -r '.statements[0].predicate_type // empty'", "predicate-type: ${{ steps.verify.outputs.type }}",
+                 '--predicate-type "$(jq -r .predicateType '):
+        assert text in doc, text
+    assert "predicate-type: https://" not in doc and "--predicate-type https://" not in doc
+    assert "reads the statement's own type with `jq`" in doc  # The local recipe's one extra tool.
     for text in (runtime.attestation_records.PREDICATE_TYPE, "actions/attest@v4", "gh attestation verify",
                  "--signer-workflow", "--source-ref", "id-token: write", "attestations: write", "fetch-depth: 0",
                  "persist-credentials: false", "--require-records", "-text"):

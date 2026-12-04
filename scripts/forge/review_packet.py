@@ -151,10 +151,20 @@ def _verdicts(runs: list[dict]) -> list[dict]:
 
 
 def _reds(runs: list[dict], waiver: dict | None = None) -> str:
-    """Failing runs by kind, after the waiver a section records instead of a red run."""
+    """Failing runs by kind, after the waiver a section records instead of a red run, as `_waiver` shows it."""
     kinds = {kind: sum(run["kind"] == kind for run in _verdicts(runs)) for kind in ("captured", "declared")}
     shown = [] if waiver is None else [f"waived ({waiver['kind']})"]
     return ", ".join(shown + [f"{count} {kind}" for kind, count in kinds.items() if count]) or "none"
+
+
+def _waiver(entry: dict, target: Path) -> dict[str, str] | None:
+    """The kind and reason of the waiver a section records instead of a red run, ready to show, or None without one.
+    The packet renders records that no longer hold, so a garbled field shows as unreadable."""
+    if (waiver := entry.get("waiver")) is None:
+        return None
+    kind, reason = (waiver.get(key) if isinstance(waiver, dict) else None for key in ("kind", "reason"))
+    return {"kind": _code(kind) if isinstance(kind, str) else "unreadable",
+            "reason": _summary(reason, target) if isinstance(reason, str) else "unreadable"}
 
 
 def _counts(saved_map: dict | None) -> dict[str, dict[str, int]]:
@@ -255,9 +265,8 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
             eyes.append(f"- {name} passed on {entry['green']['kind']} evidence, not a captured run: "
                         f"{_summary(evidence, target)}")
         reds = _verdicts(entry["red"])
-        if (waiver := entry.get("waiver")) is not None:
-            eyes.append(f"- {name} waives its red run ({waiver['kind']}) on the builder's word: "
-                        f"{_summary(waiver['reason'], target)}")
+        if (waiver := _waiver(entry, target)) is not None:
+            eyes.append(f"- {name} waives its red run ({waiver['kind']}) on the builder's word: {waiver['reason']}")
         elif not any(run["kind"] == "captured" for run in reds):
             eyes.append(f"- {name} has no captured failing run before its passing run"
                         + (", only a declared one" if reds else "")
@@ -340,7 +349,7 @@ def _requirements(data: dict) -> list[str]:
         rows.append("| " + " | ".join(_cell(cell) for cell in (
             requirement, ", ".join(covering), ", ".join(shown) or "none",
             _each(entries, lambda entry: _run(entry["green"], data["target"])),
-            _each(entries, lambda entry: _reds(entry["red"], entry.get("waiver"))),
+            _each(entries, lambda entry: _reds(entry["red"], _waiver(entry, data["target"]))),
             _each(entries, lambda entry: _reds(entry["late_red"])),
             _each(entries, lambda entry: ", ".join(map(_code, entry["journeys"])) or "none"))) + " |")
     return rows

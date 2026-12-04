@@ -83,7 +83,10 @@ never excuses `unchanged-since-red`.
 
 - `docs`: every `--file` and `--test-file`, at least one, is prose, such as
   Markdown or a README; files build tools read, such as `requirements.txt`,
-  `constraints.txt` or `CMakeLists.txt`, are not.
+  `constraints.txt` or `CMakeLists.txt`, are not, nor are files in folders
+  tests read data from: inside the checkout, one named `spec` or whose name
+  holds a word such as test, testing, fixture, snapshot or mock, or a plural,
+  as in `tests/`, `testdata/`, `test-data/`, `MyLib.Tests/` or `__snapshots__/`.
 - `config`: configuration only, taken on trust.
 - `refactor`: behavior-preserving, with the green's argv captured passing by
   plain `implement-verify --section` before the change (a baseline;

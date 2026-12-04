@@ -11,7 +11,7 @@ import re
 import shlex
 
 from . import attestation, output, storage
-from .attestation_records import PREDICATE_V1, EvidenceError, moment
+from .attestation_records import EvidenceError, moment
 # The page's prose names the product only through PRODUCT.
 from .policy import PRODUCT
 
@@ -171,7 +171,9 @@ def _embedded(statement: dict) -> str:
 
 def render(statement: dict) -> bytes:
     """The certificate of a statement that passed `statement_errors`: the same statement gives the same bytes."""
-    predicate, v1 = statement["predicate"], statement["predicateType"] == PREDICATE_V1
+    # Build and verify recollect first, which refuses a v1 statement this release did not build; a caller that skips
+    # recollection still gets v1 read by v1's rules.
+    predicate, v1 = statement["predicate"], attestation.is_v1(statement)
     plan, entries, source, builder = predicate["plan"], predicate["sections"], predicate["source"], predicate["builder"]
     built_with = (f"{PRODUCT} {_text(builder['version'])}" if builder["version"] is not None
                   else f"{PRODUCT}; the version was not recorded")
@@ -281,8 +283,8 @@ def render(statement: dict) -> bytes:
         "one. Only a signature checked with gh attestation verify ties it to the workflow that signed it.</li>",
         "<li>The records are files the builder's tools wrote. Rechecking shows that the statement, the records and "
         "the delivered files agree, not that the runs happened as recorded or on exactly these files. Times come "
-        "from the builder's clock and keep whole seconds, so a failing run that ended in the second a check by hand was "
-        "recorded counts as before it. Runs reported by the builder and checks by hand were not captured at all. "
+        "from the builder's clock. Records and checks by hand keep whole seconds, so a failing run that ended in the "
+        "second a check by hand was recorded counts as before it. Runs reported by the builder and checks by hand were not captured at all. "
         "Nothing but the command, the files' digests and the times pairs a failing run with the passing run after it; "
         "no run identifier links them. A waived red run, its coverage and a pre-gate label are the builder's word "
         "alone.</li>",
@@ -358,7 +360,7 @@ def _mismatch(rendered: bytes, page: bytes, difference: dict) -> str:
 
 def _verify(certificate: Path, named: Path | None, target: Path) -> tuple[dict, dict | None]:
     """The statement report with certificate errors added, and the first differing line, if any."""
-    unread = {"statement": str(named or certificate), "errors": [], "warnings": [], "records_checked": False}
+    unread = attestation.new_report(str(named or certificate))
     try:
         page = attestation.read_regular(certificate, CERTIFICATE_LIMIT)
         data = embedded(page)

@@ -22,7 +22,7 @@ PREDICATE_V1 = f"{BUILDER_ID}/attestations/evidence/v1"
 # Each version's schema file and digest: the runtime verifies only Python sources, so these bind the schema bytes.
 SCHEMAS = {
     PREDICATE_V1: ("forge-evidence-v1.schema.json", "1f099314745064fe7d67c812f546bd4614e298b6028256ebeb30a9febb842592"),
-    PREDICATE_TYPE: ("forge-evidence-v2.schema.json", "22f739d77b571ec1a43a1b76f71749c6a39f1c0beb9685353cc01f1c54942bb9"),
+    PREDICATE_TYPE: ("forge-evidence-v2.schema.json", "9142568513f7d4fc125049be1dfcbccd82e8d5f7d6d0ed4c1662f4cf0e9e6505"),
 }
 # Forge's records are small; anything larger, or not a regular file, is refused unread.
 RECORD_LIMIT = 16 * 1024 * 1024

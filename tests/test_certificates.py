@@ -392,6 +392,8 @@ def test_waived_and_pre_gate_work_items_say_so(runtime, tmp_path):
     assert "<p>Pre-gate: recorded before red runs were required, so no red run or waiver was checked" in pre_gate
     assert "None recorded" in pre_gate
     assert "A waived red run, its coverage and a pre-gate label are the builder's word alone." in page
+    # Captured runs keep microseconds; only records and checks by hand round to the second.
+    assert "Records and checks by hand keep whole seconds" in page and "clock and keep whole seconds" not in page
     code, result = verify(runtime, repo)
     assert code == 0, result
 
@@ -408,13 +410,16 @@ def test_waivers_name_a_refactors_coverage(runtime, attested, waiver, shown):
     assert f'<p class="waiver">{shown}</p>' in item and "None recorded" not in item and "Pre-gate" not in item
 
 
-def test_v1_work_items_read_as_pre_gate(runtime, attested):
-    """A v1 statement predates the red-run gate: each work item is labelled pre-gate, and a `waiver`, which v1 does
-    not define, goes unread."""
+@pytest.mark.parametrize("pre_gate", [None, False])
+def test_v1_work_items_read_as_pre_gate(runtime, attested, pre_gate):
+    """A v1 statement predates the red-run gate: each work item is labelled pre-gate, and fields v1 does not define,
+    `pre_gate` and `waiver`, go unread."""
     data = statement(attested)
     data["predicateType"] = data["predicateType"].replace("/evidence/v2", "/evidence/v1")
     entry = data["predicate"]["sections"][SECTION]
     del entry["pre_gate"]
+    if pre_gate is not None:
+        entry["pre_gate"] = pre_gate
     entry["waiver"] = "unread"
     assert runtime.attestation.statement_errors(data) == []
     page = visible(runtime.certificate.render(data))

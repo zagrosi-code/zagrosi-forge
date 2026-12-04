@@ -328,6 +328,23 @@ def _repeated(names: list[str]) -> list[str]:
 LIFTED_BEFORE_GATE = frozenset({125, 130})
 
 
+def known_type(statement) -> str | None:
+    """The statement's predicate type when this release reads it, else None."""
+    kind = statement.get("predicateType") if isinstance(statement, dict) else None
+    return kind if isinstance(kind, str) and kind in SCHEMAS else None
+
+
+def is_v1(statement: dict) -> bool:
+    """Whether a statement is v1, built before the red-run gate, and so read by v1's rules."""
+    return statement.get("predicateType") == PREDICATE_V1
+
+
+def new_report(statement: str) -> dict:
+    """A statement's verify report before any check. `predicate_type` names the type verified, the one signing gives
+    the predicate, since v1 statements stay verifiable beside v2 ones."""
+    return {"statement": statement, "predicate_type": None, "errors": [], "warnings": [], "records_checked": False}
+
+
 def red_gate(entry: dict, v1: bool) -> tuple[bool, dict | None]:
     """A section's pre-gate label and waiver; one without `pre_gate` reads as pre-gate. v1 statements predate the
     gate, so the fields v1 does not define, `pre_gate` and `waiver`, go unread."""
@@ -374,9 +391,9 @@ def statement_errors(statement) -> list[str]:
     """Check a statement on its own: envelope, schema and the evidence chain it claims."""
     if not isinstance(statement, dict) or statement.get("_type") != STATEMENT_TYPE:
         return [f"invalid-statement: _type must be {STATEMENT_TYPE}"]
-    if not isinstance(predicate_type := statement.get("predicateType"), str) or predicate_type not in SCHEMAS:
+    if (predicate_type := known_type(statement)) is None:
         return [f"invalid-statement: predicateType must be {PREDICATE_TYPE} or {PREDICATE_V1}"]
-    predicate, v1 = statement.get("predicate"), predicate_type == PREDICATE_V1
+    predicate, v1 = statement.get("predicate"), is_v1(statement)
     if found := predicate_errors(predicate, predicate_type):
         return [f"schema: {error}" for error in found]
     if found := _time_errors(predicate):
@@ -502,7 +519,7 @@ def load_statement(data: bytes):
 def verify_statement(path: Path, target: Path, *, require_records: bool = False,
                      data: bytes | None = None) -> tuple[dict, dict | None]:
     """Verify the statement at `path`, or `data` already read for it, such as one a certificate embeds."""
-    report = {"statement": str(path), "errors": [], "warnings": [], "records_checked": False}
+    report = new_report(str(path))
     try:
         statement = load_statement(read_regular(path, STATEMENT_LIMIT) if data is None else data)
     except (OSError, ValueError, RecursionError) as exc:
@@ -510,9 +527,10 @@ def verify_statement(path: Path, target: Path, *, require_records: bool = False,
         return report, None
     errors, warnings = report["errors"], report["warnings"]
     errors += statement_errors(statement)
+    report["predicate_type"] = known_type(statement)
     if errors:
         return report, None
-    predicate, v1 = statement["predicate"], statement["predicateType"] == PREDICATE_V1
+    predicate, v1 = statement["predicate"], is_v1(statement)
     warnings += [warning for name, entry in predicate["sections"].items()
                  for warning in red_findings(name, entry, v1=v1)[1]]
     if (tree := source_tree(target)) != predicate["source"]["tree"]:

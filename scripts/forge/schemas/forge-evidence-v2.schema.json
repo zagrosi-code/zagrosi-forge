@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v2/schema.json",
   "title": "nicodeen evidence predicate v2",
-  "description": "Predicate of an in-toto Statement v1 whose subject is a Git tree without the statements under .nicodeen/evidence/ or Forge-era .forge/evidence/. v2 adds each section's red-run gate: `pre_gate` and any `waiver`. Its red runs count only captured failures whose exit is a verdict of the check, never 0, 125, 126, 127 or 130. Consumers ignore unknown fields.",
+  "description": "Predicate of an in-toto Statement v1 whose subject is a Git tree without the statements under .nicodeen/evidence/ or Forge-era .forge/evidence/. v2 adds each section's red-run gate: `pre_gate` and any `waiver`. A section without `pre_gate` was collected before the gate. Consumers ignore unknown fields.",
   "type": "object",
   "required": [
     "builder",

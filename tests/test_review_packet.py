@@ -220,10 +220,34 @@ def test_a_capture_that_is_no_verdict_is_no_failing_run(forge, tmp_path, pre_gat
     eyes = part(text, "Needs human eyes")
     kind, reason = WAIVER
     assert (f"- {SECTION} has no captured failing run before its passing run; it was recorded before red runs were "
-            "required." if pre_gate else f"- {SECTION} waives its red run ({kind}) on the builder's word: `{reason}`") in eyes
+            "required." if pre_gate else f"- {SECTION} waives its red run (`{kind}`) on the builder's word: `{reason}`") in eyes
     assert "- Sections with a captured failing run before passing: 0 of 1." in part(text, "Machines verified")
     row = next(line for line in text.splitlines() if line.startswith("| REQ-001 |"))
-    assert row.endswith(f"| {'none' if pre_gate else f'waived ({kind})'} | none | none |"), row
+    assert row.endswith(f"| {'none' if pre_gate else f'waived (`{kind}`)'} | none | none |"), row
+
+
+@pytest.mark.parametrize(("waiver", "kind", "reason"), [
+    ({"kind": "config"}, "`config`", "unreadable"),
+    ("config", "unreadable", "unreadable"),
+    ({"kind": 5, "reason": 5}, "unreadable", "unreadable"),
+    ({"kind": "<b>con|fig</b>", "reason": "Fixture settings only"}, "`<b>con|fig</b>`", "`Fixture settings only`"),
+])
+def test_a_waiver_its_record_garbles_is_shown_as_unreadable(forge, tmp_path, waiver, kind, reason):
+    """The packet renders records that no longer hold, so a garbled waiver is reported, never a traceback."""
+    repo = finished(forge, tmp_path, red=False)
+    path = repo / PLAN / "implementation/zagrosi_implement_state.json"
+    saved = json.loads(path.read_text())
+    saved["completed_sections"][SECTION]["red_waiver"] = waiver
+    path.write_text(json.dumps(saved, indent=2, sort_keys=True) + "\n")
+    commit(repo, "garbled waiver")
+    code, result = packet(forge, repo)
+    assert code == 0 and result["success"], result
+    text = body(repo)
+    eyes = part(text, "Needs human eyes")
+    assert any(line.startswith(f"- {SECTION}'s record no longer holds: ") for line in eyes), eyes
+    assert f"- {SECTION} waives its red run ({kind}) on the builder's word: {reason}" in eyes, eyes
+    row = next(line for line in text.splitlines() if line.startswith("| REQ-001 |"))
+    assert "<b>" not in row.replace("`<b>con\\|fig</b>`", ""), row
 
 
 def test_needs_human_eyes_puts_unproven_lines_first(forge, tmp_path):
@@ -257,7 +281,7 @@ def test_needs_human_eyes_puts_unproven_lines_first(forge, tmp_path):
             "`returns  upper case.`") in eyes  # the reviewer's spacing, as written
     assert ("- Integrity flag `test-skip` at `tests/test_labels.py:4`: justified: "
             "`The fixture skips it on purpose`") in eyes
-    assert ("- section-02-consumer waives its red run (config) on the builder's word: `Fixture settings only`" in eyes
+    assert ("- section-02-consumer waives its red run (`config`) on the builder's word: `Fixture settings only`" in eyes
             and NO_REVIEW not in eyes)
     saved = json.loads((repo / RECORDS / "review-map.json").read_text(encoding="utf-8"))
     summary = saved["summary"]
@@ -275,7 +299,7 @@ def test_needs_human_eyes_puts_unproven_lines_first(forge, tmp_path):
     assert "| Requirement | Sections | Files (proven/weak/unproven lines) | Passing run |" in text
     row = next(line for line in text.splitlines() if line.startswith("| REQ-001 |"))
     assert "`src/labels.py` ({proven}/{weak}/{unproven})".format(**lines) in row
-    assert "section-02-consumer: waived (config)" in text
+    assert "section-02-consumer: waived (`config`)" in text
     assert f"- Review map: `{RECORDS}/review-map.md`." in part(text, "Evidence links")
     code, result = run(forge, "review-findings", "confirm", "--report", str(report), "--planning-dir", str(planning),
                        "--target-dir", str(repo), "--finding", "F1", "--", sys.executable, "-c",

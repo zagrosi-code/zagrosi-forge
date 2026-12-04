@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from runtime_support import load_entrypoint
 from forge_test_helpers import MANUAL_WAIVER
+from runtime_support import load_entrypoint
 from test_compact_plan import SECTION, make_plan
 
 

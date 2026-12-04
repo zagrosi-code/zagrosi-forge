@@ -1,8 +1,7 @@
 # Lean route
 
 For a feature or a fix with a known cause: `lean` depth, one section, one fresh
-review; not for state-first, Direct, detached or sealed runs. It replaces the
-plan, section and whole-change review formats.
+review; not for state-first, Direct, detached or sealed runs.
 
 ## Commands
 
@@ -25,7 +24,7 @@ Prefix each with `python3 "{plugin_root}/scripts/zagrosi_skills.py"`; follow its
 6. Review in a fresh context on the [most capable tier](providers.md#model-tiers); wait
    for it: `nicodeen:reviewer`, else a subagent given `{plugin_root}/agents/reviewer.md`. Fix confirmed findings; capture again.
 7. `implement-record-section --sections-dir "{sections_dir}" --section "{section}" --review-status pass --verification-receipt "{receipt}" --depth lean --flight off --file "{file}" --test-file "{test file}" --model "{model}" --review-model "{review model}"`,
-   `fixed` after fixes, `--notes` for deferrals.
+   `fixed` after fixes, `--notes` for deferrals; a refactor adds `--red-waiver refactor "{reason}"`.
 8. For the returned whole-change review, run
    `integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"`. With no flag
    and a review that saw the final diff, save the rulings:
