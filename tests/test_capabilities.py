@@ -37,7 +37,7 @@ def test_capability_inventory_redacts_secrets_and_reports_tools(tmp_path: Path) 
     assert payload["success"] is True
     assert payload["config_scope"] == "codex"
     assert "SECRET-DO-NOT-LEAK" not in serialized
-    assert {"gh", "codex", "claude", "gemini"} <= set(payload["local_tools"])
+    assert {"gh", "codex", "claude", "gemini", "grok", "opencode"} <= set(payload["local_tools"])
     assert "github@openai-curated" in {item["id"] for item in payload["plugins"]["configured"]}
     assert "nicodeen@zagrosi" in {item["id"] for item in payload["plugins"]["configured"]}
     assert "context7" in {item["name"] for item in payload["mcp_servers"]["configured"]}
@@ -48,7 +48,7 @@ def test_capability_inventory_handles_missing_config(tmp_path: Path) -> None:
     payload = run_cmd("capability-inventory", "--plugin-root", str(ROOT), "--config", str(tmp_path / "missing.toml"))
 
     assert payload["success"] is True
-    assert {"gh", "codex", "claude", "gemini"} <= set(payload["local_tools"])
+    assert {"gh", "codex", "claude", "gemini", "grok", "opencode"} <= set(payload["local_tools"])
     assert payload["warnings"]
 
 
@@ -93,7 +93,8 @@ def test_review_capabilities_warns_on_skip_mode(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("mode", [None, "external_llm"])
-def test_review_capabilities_works_without_vendor_clis(tmp_path: Path, mode: str | None) -> None:
+@pytest.mark.parametrize("api_key", ["", "local-test-key"])
+def test_review_capabilities_works_without_vendor_clis(tmp_path: Path, mode: str | None, api_key: str) -> None:
     if mode:
         (tmp_path / "zagrosi_plan_config.json").write_text(json.dumps({"review_mode": mode}))
     empty_path = tmp_path / "empty-bin"
@@ -101,20 +102,23 @@ def test_review_capabilities_works_without_vendor_clis(tmp_path: Path, mode: str
 
     payload = run_cmd(
         "review-capabilities", "--planning-dir", str(tmp_path),
-        env={**os.environ, "PATH": str(empty_path)},
+        env={**os.environ, "PATH": str(empty_path), "XAI_API_KEY": api_key, "MISTRAL_API_KEY": "", "DEEPSEEK_API_KEY": ""},
     )
 
     assert payload["configured_mode"] == (mode or "agent_review")
     assert payload["baseline"]["agent_review"] == {
         "available": True, "mandatory": True, "execution": "agent_review",
     }
-    assert set(payload["external"]) == {"codex", "claude", "gemini"}
+    assert set(payload["external"]) == {"codex", "claude", "gemini", "antigravity"}
     assert all(
         item == {"available": False, "path": None, "execution": "not_configured"}
         for item in payload["external"].values()
     )
     if mode == "external_llm":
-        assert any("active-agent review" in item for item in payload["recommendations"])
+        assert any("active-agent review" in item for item in payload["recommendations"]) is (not api_key)
+    grok = next(row for row in payload["api_reviewers"] if row["provider"] == "grok")
+    assert grok["credential_configured"] is bool(api_key)
+    assert "local-test-key" not in json.dumps(payload)
 
 
 def test_review_capabilities_never_executes_detected_model_clis(monkeypatch, capsys) -> None:
@@ -128,7 +132,8 @@ def test_review_capabilities_never_executes_detected_model_clis(monkeypatch, cap
     assert forge.capabilities.review_capabilities(argparse.Namespace(planning_dir=None, config=None)) == 0
     payload = json.loads(capsys.readouterr().out)
 
-    assert set(payload["external"]) == {"codex", "claude", "gemini"}
+    assert set(payload["external"]) == {"codex", "claude", "gemini", "antigravity"}
+    assert payload["external"]["antigravity"]["path"] == "/unused/bin/agy"
     assert all(item["available"] and item["execution"] == "opt_in" for item in payload["external"].values())
 
 

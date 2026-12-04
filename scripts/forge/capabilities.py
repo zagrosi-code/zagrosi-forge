@@ -13,6 +13,8 @@ from . import codex_config as _codex_config
 from . import hosts as _hosts
 from . import output as _output
 from . import policy as _policy
+from . import provider_http, provider_ollama
+from .providers import PROVIDERS
 from . import storage as _storage
 
 def local_tool_status(names: list[str] | None = None) -> dict[str, dict[str, Any]]:
@@ -258,18 +260,23 @@ def review_capabilities(args: argparse.Namespace) -> int:
         config_path = planning_dir / "zagrosi_plan_config.json"
         config = _storage.load_json(config_path)
     configured_mode = config.get("review_mode", "agent_review")
-    tools = local_tool_status(["codex", "claude", "gemini"])
-    external = {
-        name: {"available": item["available"], "path": item["path"], "execution": "opt_in" if item["available"] else "not_configured"}
-        for name, item in tools.items()
-    }
+    external = {}
+    for provider, login in PROVIDERS.items():
+        path = shutil.which(login[0])
+        external[provider] = {"available": bool(path), "path": path,
+                              "execution": "opt_in" if path else "not_configured"}
     recommendations = ["Use the active agent to review every non-trivial plan and implementation section; no separate model CLI is required."]
     if configured_mode == "skip":
         recommendations.append("Review mode is skip; do not skip review for non-trivial or deep work.")
-    if configured_mode == "external_llm" and not any(item["available"] for item in external.values()):
-        recommendations.append("External review mode is configured but no external CLI candidate was detected; use active-agent review.")
-    elif configured_mode == "external_llm":
-        recommendations.append("External review candidates are opt-in; run them only after explicit user consent.")
+    api_reviewers = provider_http.status()
+    if configured_mode == "external_llm":
+        has_candidate = any(item["available"] for item in external.values()) or any(
+            row["credential_configured"] and row.get("endpoint_configured", True) for row in api_reviewers
+        )
+        if has_candidate:
+            recommendations.append("External review candidates are opt-in; run them only after explicit user consent.")
+        else:
+            recommendations.append("No hosted reviewer was detected; use active-agent review or a configured local Ollama server.")
     agent_review = {"available": True, "mandatory": True, "execution": "agent_review"}
     payload = {
         "success": True,
@@ -283,6 +290,8 @@ def review_capabilities(args: argparse.Namespace) -> int:
             "codex_review": {**agent_review, "alias_for": "agent_review"},
         },
         "external": external,
+        "api_reviewers": api_reviewers,
+        "local_reviewers": [provider_ollama.status()],
         "recommendations": recommendations,
     }
     return _output.print_json(payload)

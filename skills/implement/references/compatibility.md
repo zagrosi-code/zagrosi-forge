@@ -226,7 +226,12 @@ one checkout from a temporary index, as
 read from the base commit and this repository's `info/attributes`,
 `core.attributesFile`, line-ending settings and filters, and ignores replacement
 objects and inherited repository variables; `--base` needs Git 2.41 or later,
-for `--attr-source`. A commit written, amended or rebased later could hold the
+for `--attr-source`. The checkout gets a minute for each file it writes, up to
+ten minutes: a stuck filter fails within that, and so does a base whose filters
+need longer. On Windows, a stuck filter can hold the call past that, as Python
+waits for the pipes it still holds. Give the command a host timeout above ten
+minutes, or run it in the background, so the host does not stop it first.
+A commit written, amended or rebased later could hold the
 section's own edits, so it proves nothing; neither does one dated in the same
 second as the origin, since both times are whole seconds, nor one that holds a
 path as a link or submodule. Commit dates are the committer's word: name the
@@ -251,6 +256,50 @@ section record, the attestation statement, the delivery certificate and the
 review packet show each re-anchor with its finding and what it changed;
 `whole_change_review.reanchors` lists them at Finish, from each section's live
 pair as well as progress, so an event progress lost still shows.
+
+To capture the fresh baseline without losing work, commit every uncommitted
+change first, not only the section's, new files included, in a WIP commit made
+after `git add -A --sparse`: the restore overwrites every tracked file under its
+paths, whoever changed it, and `--sparse` takes in edits to files a sparse
+checkout leaves out that the work tree holds again; never a bare `git stash`,
+which leaves new files behind on a stack every checkout of the repository
+shares. A commit is the user's to allow: if commits are not yours to
+make, ask the user first, and if a hook refuses the commit, undo the save with
+`git reset`, set any marks you cleared again, as below, and ask the user. Let
+nothing edit under the paths until the work is back. In the target, restore the
+original source with
+`git --literal-pathspecs --attr-source=<base> checkout --no-overlay <base> -- <paths>`,
+naming the declared source paths and each move destination the section has
+created. `--attr-source` reads the base's `.gitattributes`, where a plain
+checkout reads the work tree's and can miss the origin after an attribute
+change; `--no-overlay` removes tracked files the base lacks, such as those the
+section added under a declared folder or a move's destination, which a plain
+checkout keeps; and `--literal-pathspecs` keeps a path such as
+`app/[slug]/page.tsx` from matching other files. The restore needs Git 2.41 or
+later too: with an older Git, leave out `--attr-source` only if no attributes
+changed since that commit. Ignored files stay, and so do the folders holding
+them: before the baseline, remove those the section created under the paths,
+such as `__pycache__` in a package it added. Without `--base`, name the commit
+activation started from; the baseline capture refuses any source but the origin.
+After the baseline, even a refused one, bring the work back with
+`git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`, which writes it
+in checkout form, with the section's attributes; undo the WIP commit with
+`git reset HEAD~1`, which keeps every change, and never push it; then capture
+the candidate.
+
+Git leaves out of a commit the changes to files it marks assume-unchanged or
+skip-worktree: before the save, clear those marks under the paths, with one
+`git update-index --no-assume-unchanged` or `--no-skip-worktree` call for each
+flag, and set them again after the reset, which rebuilds those entries, on the
+files HEAD holds; the reset leaves files HEAD lacks untracked, where no mark
+holds. Leave the marks a sparse checkout set on files the work tree lacks: a
+commit would delete them. A checkout writes such a file wherever its commit
+holds another version, so after the restore, and again after the reset, run
+`git sparse-checkout reapply` before you set any marks again; where no sparse
+checkout is on, set the skip-worktree marks on those files again and delete
+those the checkout wrote. The command's `next_action` names these commands with
+the target, paths and marked files filled in, and the base when `--base` proved
+one.
 
 Setup, capture and record refuse a changed declaration with
 `declaration-changed`, and an amendment with `amendment-refused`; each names the

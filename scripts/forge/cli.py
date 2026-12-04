@@ -598,8 +598,9 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=invoke_command, handler=('providers', 'provider_status'))
 
     p = sub.add_parser("provider-review", help="Review one bounded packet using an explicitly selected provider.")
-    p.add_argument("--provider", required=True)
-    p.add_argument("--model", help="Exact model identifier; omitted means the native CLI default.")
+    p.add_argument("--provider", required=True,
+                   help="Reviewer from provider-status, or a name paired with --adapter.")
+    p.add_argument("--model", help="Exact model ID. Required for API reviewers. Native CLIs may use their default.")
     p.add_argument("--input", required=True)
     p.add_argument("--output", required=True)
     p.add_argument("--timeout", type=float, default=120)

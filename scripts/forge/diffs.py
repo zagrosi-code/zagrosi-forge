@@ -112,13 +112,19 @@ def _git(repo: Path, *args: str, env: dict[str, str] | None = None, stdin: bytes
     return result.stdout
 
 
-def _hidden(repo: Path) -> list[tuple[bytes, str]]:
-    """Index entries Git trusts without reading their files: assume-unchanged and skip-worktree ones. The files a
-    sparse checkout leaves out count too, since an agent can set one up to hide a file."""
-    entries = [(entry[:1], entry[2:]) for entry in _git(repo, "ls-files", "-v", "-z").split(b"\0") if entry]
+def hidden_entries(listing: bytes) -> list[tuple[bytes, str]]:
+    """`(name, flag)` for each entry `git ls-files -v -z` lists that Git trusts without reading its file; flag is
+    `assume-unchanged` or `skip-worktree`."""
+    entries = [(entry[:1], entry[2:]) for entry in listing.split(b"\0") if entry]
     # `ls-files -v` writes an assume-unchanged entry's tag in lowercase, and a skip-worktree entry's as S.
     return sorted([(name, "assume-unchanged") for tag, name in entries if tag.islower()]
                   + [(name, "skip-worktree") for tag, name in entries if tag in (b"S", b"s")])
+
+
+def _hidden(repo: Path) -> list[tuple[bytes, str]]:
+    """Index entries Git trusts without reading their files: assume-unchanged and skip-worktree ones. The files a
+    sparse checkout leaves out count too, since an agent can set one up to hide a file."""
+    return hidden_entries(_git(repo, "ls-files", "-v", "-z"))
 
 
 def hidden_paths(repo: Path) -> list[tuple[str, str]]:
