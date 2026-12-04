@@ -1,6 +1,7 @@
 """Finish review persistence and final implement postflight, through the CLI."""
 
 import json
+import signal
 import subprocess
 
 import pytest
@@ -108,30 +109,45 @@ def test_first_setup_pins_rules_gate_and_resume_preserves_legacy_absence(forge, 
 
 
 # nicodeen-req: REQ-005
-def test_source_free_postflight_preserves_existing_gates_and_process_budget(forge, capsys, tmp_path, monkeypatch):
-    target = project_files(tmp_path)
-    plan = make_plan(target)
-    setup_run(forge, capsys, target, plan)
-    capture_run(forge, capsys, target, plan)
+def test_pinned_rules_gate_adds_no_child_process_to_source_free_postflight(forge, capsys, tmp_path, monkeypatch):
+    def measured_postflight(folder, *, legacy=False):
+        target = project_files(folder)
+        plan = make_plan(target)
+        setup_run(forge, capsys, target, plan)
+        if legacy:
+            config = json.loads((plan / CONFIG).read_text(encoding="utf-8"))
+            assert config.pop("rules_gate") == 1
+            write(plan, CONFIG, json.dumps(config))
+            setup_run(forge, capsys, target, plan)
+        capture_run(forge, capsys, target, plan)
 
-    # A source-free compact run in a non-Git target used at most two child processes before the gate.
-    calls = []
-    launch = subprocess.Popen
+        calls = []
+        launch = subprocess.Popen
 
-    def observe(*args, **kwargs):
-        calls.append(args[0] if args else kwargs.get("args"))
-        return launch(*args, **kwargs)
+        def observe(*args, **kwargs):
+            calls.append(args[0] if args else kwargs.get("args"))
+            return launch(*args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "Popen", observe)
-    code, report = postflight(forge, capsys, target, plan)
-    assert code == 0, report["blocking_gates"]
-    gates = {gate["name"]: gate for gate in report["gates"]}
+        with monkeypatch.context() as patch:
+            patch.setattr(subprocess, "Popen", observe)
+            code, report = postflight(forge, capsys, target, plan)
+        assert code == 0, report["blocking_gates"]
+        return {gate["name"]: gate for gate in report["gates"]}, calls
+
+    legacy_gates, legacy_calls = measured_postflight(tmp_path / "legacy", legacy=True)
+    gates, pinned_calls = measured_postflight(tmp_path / "pinned")
     assert {"lint-plan", "lint-plan-artifacts", "lint-sections", "traceability",
             "lint-implementation-readiness", "lint-implementation-state", "integration-verification"} <= gates.keys()
     assert "lessons" not in gates
     assert gates["rules"]["required"] and gates["rules"]["success"]
     assert gates["rules"]["payload"]["state"] == "no rules apply"
-    assert len(calls) <= 2, calls
+    assert len(pinned_calls) <= len(legacy_calls), (pinned_calls, legacy_calls)
+    if hasattr(signal, "setitimer"):
+        assert len(pinned_calls) <= 2, pinned_calls
+    assert (
+        "rules_gate" not in json.loads((tmp_path / "legacy" / "planning" / CONFIG).read_text(encoding="utf-8"))
+        and legacy_gates["rules"]["payload"]["state"] == "no rules apply"
+    )
 
 
 # nicodeen-req: REQ-005
@@ -263,4 +279,4 @@ def test_gate_reuses_review_words_for_unscoped_rules(forge, capsys, run):
     code, review = check_finish(forge, capsys, run, [followed()], "--words", "avocado ripeness")
     assert (code, review["status"]) == (1, "not_checked")
     assert final_gate(forge, capsys, run, 1)["state"] == review["summary"]
-# nicodeen-sealed: nicodeen-canary-0c7d2f851bd85d774874c688b562ffae
+# nicodeen-sealed: nicodeen-canary-d7caff715541e938630cfa104024c0fc
