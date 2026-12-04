@@ -92,7 +92,7 @@ mistakes. It is not a sandbox, so read its [limits](#limits).
 | `delete-outside-project` | A recursive or forced delete (`rm -r` or `-f`, `Remove-Item -Recurse` or `-Force`, `del /s`, `rd /s`, `rimraf`, `find -delete`, `xargs rm`, `rsync --delete`) of a root, the home folder, the project root, a parent of these, a path it can't resolve, or a path outside the project | Add the path or a glob. Roots, home, the project and their parents can't be allowed |
 | `push-remote` | `git push` to a URL that `allow` doesn't list | Add the URL as `host/path`; a glob matches one segment, as in `github.com/acme/*` |
 | `force-push-default` | Forcing or deleting the remote's default branch (`origin/HEAD`, else `main` and `master`) | Add `<url>:<branch>` for one destination, as in `github.com/acme/app:main`, or a bare branch for every destination. Either part may be a glob. A remote with several push URLs needs an entry matching each |
-| `secret-read` | Reading `.env*` files other than `.env.example`, `.env.sample` and `.env.template`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, `<` or Git paths | Add the path or a glob |
+| `secret-read` | Reading `.env*` files other than `.env.example`, `.env.sample` and `.env.template`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, network clients, `<` or Git paths | Add the path or a glob |
 | `binary-commit` | A `git commit` that adds a new screenshot or other media file, or a binary of at least `max_bytes` (5 MiB) | Add a path glob, or raise `max_bytes` |
 | `guard-tamper` | Writes to the guard's config, `hooks uninstall`, `hooks install --guardrails`, changes to hook settings in both hosts' project and user settings, and `git stash`, `reset`, `checkout`, `switch`, `restore` or `clean` when it would discard uncommitted changes to the config or those settings or write another revision's. On Windows, also files in any project folder or the call's folder that would run in place of the guard's `python` | Make the change yourself, or set `enabled` to false |
 
@@ -131,15 +131,32 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   move HEAD. A push that runs only once such a move succeeds, joined to it by `&&`, reads the
   branch the move names instead of the starting one, so from `main`,
   `git switch feature && git push --force origin` reads `feature` alone. A one-word
-  `git checkout`, which may name a file, and `branch -m` with two names, which may rename another
-  branch, still add their branch. A branch it can't name, as after `git switch -`, counts as the
-  default branch.
+  `git checkout X`, which may name a file, and `branch -m` with two names, which may rename
+  another branch, still add their branch; write `git switch X` or `git checkout X --` instead. A
+  branch it can't name, as after `git switch -`, counts as the default branch.
 - `force-push-default` and `push-remote` also read the upstreams Git commands earlier in the call
   set: a branch that `switch -c`, `checkout -b` or `branch` creates from a start point, as
   `--track`, `--no-track` and `branch.autoSetupMerge` decide; one that `switch` or `checkout`
   creates from a remote branch of the same name; `branch -u`, `--unset-upstream`, `-m` and `-c`;
-  and `push -u`. So under `push.default=upstream`, `git switch -c x origin/main && git push
-  --force origin` is denied. A push whose remote depends on such an upstream is denied.
+  and `push -u`. So under `push.default=upstream`,
+  `git switch -c x origin/main && git push --force origin` is denied. A push whose remote depends
+  on such an upstream, as when several remotes have a branch of the new one's name, is denied
+  too; name the remote and refspec, or set `branch.<name>.pushRemote` or `remote.pushDefault`.
+- `secret-read` also reads what network clients read from the disk and send on. For curl, that is
+  `file:` URLs, the scheme in any case, with an empty, `localhost` or `127.0.0.1` host, or on
+  Windows a drive or a share, whether given as words, with `--url`, after `--next`, as URL globs,
+  without a scheme under `--proto-default file`, or listed in a `--url @file`; the `@` files of
+  `-d`, `--json`, `-H`, `--proxy-header`, `-w`, `--data-urlencode`, `--url-query` and `--variable`;
+  `-F`, `-T`, `--etag-compare` and cookie files; and what a config file gives, from `-K` or a
+  default `.curlrc`, which curl skips when `-q` comes first. For wget, it is the files `-i`,
+  `--post-file`, `--body-file`, `--load-cookies`, `--input-metalink` and `--config` name, and those
+  `-e` or a wgetrc sets them to. For `Invoke-WebRequest` and `Invoke-RestMethod`, which Windows
+  PowerShell also runs as `curl` and `wget`, it is `-InFile` and, on Windows, a `file:` URI or a
+  path as the URI. A URL, file or config only the shell knows is denied, as in `curl "$URL"` or
+  `curl -d "$DATA"`, and so are `--proto-redir` letting redirects reach `file:`, a config the guard
+  can't read or that another command in the call may write, and a call that sets a variable moving
+  the default configs, such as `CURL_HOME`, `HOME` or `WGETRC`. Values that name no file pass, as in
+  `curl -H "Authorization: Bearer $TOKEN"`, `--data-raw` and `--form-string`.
 - `guard-tamper` also judges what a command reaches below the folders it names: `find -delete`,
   recursive deletes, `rsync --delete`, `del /s`, `git rm`, and what a command does with the files
   `find`, `Get-ChildItem` or `Get-Item` hand it: through `-exec`, `xargs` or a pipe, past
@@ -255,6 +272,10 @@ The guard is best effort. It never gives full protection:
   `printf`, `read` or `unset` given `$(` or a backquote, which bash can run in an array subscript.
 - `source .env && env` prints secrets without a file read the guard sees, and copies made by
   unread programs carry secrets under new names.
+- Of programs that send files over the network, `secret-read` reads only curl, wget, the web
+  cmdlets, `scp` and `rsync`, so `gh gist create .env` passes. It reads curl and wget config files
+  as they stand when the call starts, and follows only the writes to them that a redirect makes or
+  a command naming them may make.
 - The guard reads commands as written. A path the shell builds as it runs, as in
   `cat $(ls -a | grep env)`, is unknown: `delete-outside-project` and `binary-commit` deny it.
   `secret-read` denies a read of it only when a word of the command names a secret file, as in

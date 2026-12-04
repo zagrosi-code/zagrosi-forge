@@ -23,13 +23,15 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import cached_property
+from itertools import product
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import unquote
 
 from . import policy as _policy
-from .guard_shell import (GIT_ENVIRONMENT, NESTING_LIMIT, GuardError, Shell, ShellReader, Target, Value,
-                          abbreviation, braces, find_parts, option_pairs, wild)
+from .guard_shell import (GIT_ENVIRONMENT, GLOB_LIMIT, NESTING_LIMIT, GuardError, Shell, ShellReader, Target,
+                          Value, abbreviation, braces, find_parts, option_pairs, wild)
 
 RULES = ("delete-outside-project", "push-remote", "force-push-default", "secret-read", "binary-commit",
          "guard-tamper")
@@ -1612,9 +1614,6 @@ _SELECT_STRING = (*_SELECT_STRING_VALUES, "simplematch", "casesensitive", "quiet
 _TAR_VALUES = frozenset({"--file", "--directory", "--exclude", "--exclude-from", "--files-from", "--transform",
                          "--use-compress-program", "--owner", "--group", "--mode", "--mtime", "--newer",
                          "--blocking-factor", "--format", "--label", "--tape-length", "--volno-file", "--strip-components"})
-_CURL_VALUES = frozenset({"--data", "--data-binary", "--data-urlencode", "--data-ascii", "--data-raw", "--json",
-                          "--form", "--form-string", "--upload-file", "--config", "--header", "--variable",
-                          "--url-query"})
 _GIT_READERS = frozenset({"show", "diff", "log", "blame", "annotate", "cat-file", "grep", "archive", "difftool"})
 _FIND_NAMES = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"})
 
@@ -1834,18 +1833,764 @@ def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | No
         for index in range(1, len(shell.argv)):
             if (text := shell.text(index)) and text.startswith("if="):
                 yield [Value(text[3:])]
-    elif name == "curl":
-        for option, values in option_pairs(shell.argv, short="dFTKH", long=_CURL_VALUES, start=1):
-            text = _single(values)
-            if option in ("-T", "--upload-file", "-K", "--config"):
-                yield values
-            elif option and option not in ("--form-string", "--data-raw") and text and (
-                    match := re.search(r"(?:^|[=\w-])[@<](.+)$", text)):
-                yield [Value(match[1].split(";")[0] if option in ("-F", "--form") else match[1])]
+
+
+# Network clients: what curl, wget and PowerShell's web cmdlets read from the disk and send on. Where the guard can't
+# tell what one reads, such as a URL, a file to send or a config file only the shell knows, it denies.
+
+_CURL_VALUES = frozenset((  # curl 8's long options taking a value. One missing makes the guard read its value as a
+    # URL too, at no cost; one taking no value would hide the URL after it.
+    "abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config connect-timeout connect-to "
+    "continue-at cookie cookie-jar create-file-mode crlfile curves data data-ascii data-binary data-raw "
+    "data-urlencode delegation dns-interface dns-ipv4-addr dns-ipv6-addr dns-servers doh-url dump-header ech "
+    "egd-file engine etag-compare etag-save expect100-timeout form form-string ftp-account ftp-alternative-to-user "
+    "ftp-method ftp-port ftp-ssl-ccc-mode happy-eyeballs-timeout-ms haproxy-clientip header hostpubmd5 "
+    "hostpubsha256 hsts interface ip-tos ipfs-gateway json keepalive-time key key-type krb libcurl limit-rate "
+    "local-port login-options mail-auth mail-from mail-rcpt max-filesize max-redirs max-time netrc-file noproxy "
+    "oauth2-bearer output output-dir parallel-max pass pinnedpubkey preproxy proto proto-default proto-redir proxy "
+    "proxy-cacert proxy-capath proxy-cert proxy-cert-type proxy-ciphers proxy-crlfile proxy-header proxy-key "
+    "proxy-key-type proxy-pass proxy-pinnedpubkey proxy-service-name proxy-tls13-ciphers proxy-tlsauthtype "
+    "proxy-tlspassword proxy-tlsuser proxy-user proxy1.0 pubkey quote random-file range rate referer request "
+    "request-target resolve retry retry-delay retry-max-time sasl-authzid service-name sigalgs socks4 socks4a "
+    "socks5 socks5-gssapi-service socks5-hostname speed-limit speed-time ssl-sessions stderr telnet-option "
+    "tftp-blksize time-cond tls-max tls13-ciphers tlsauthtype tlspassword tlsuser trace trace-ascii trace-config "
+    "unix-socket upload-file upload-flags url url-query user user-agent variable vlan-priority write-out").split())
+_CURL_SHORT = {**dict.fromkeys("ACDEPQUXYcemortuxyz", ""), "b": "cookie", "d": "data", "F": "form",
+               "H": "header", "K": "config", "T": "upload-file", "w": "write-out"}  # Short options taking a value.
+_CURL_AT = frozenset({"data", "data-ascii", "data-binary", "json", "header", "proxy-header", "write-out"})
+_CURL_NAMED = frozenset({"data-urlencode", "url-query", "variable"})  # @file and name@file read; name=text doesn't.
+_CURL_FILES = frozenset({"upload-file", "etag-compare"})
+_CURL_READS = _CURL_AT | _CURL_NAMED | _CURL_FILES | {"form", "cookie", "config", "url", "proto-default",
+                                                     "proto-redir"}
+_CURL_VARIABLES = ("CURL_HOME", "XDG_CONFIG_HOME", "HOME")
+_WGET_READS = frozenset({"input-file", "post-file", "body-file", "load-cookies", "input-metalink", "config",
+                         "execute"})
+_WGET_SHORT = {**dict.fromkeys("aBoOPQtTUwlARDIXn", ""), "e": "execute", "i": "input-file"}
+_WGETRC_READS = frozenset({"input", "postfile", "bodyfile", "loadcookies", "inputmetalink"})  # Without case, - or _.
+_SYSTEM_WGETRC = ("/etc/wgetrc", "/usr/local/etc/wgetrc", "/opt/homebrew/etc/wgetrc")
+_IPV6 = re.compile(r"\[(?:[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*(?:%[\w.~-]+)?)?\]")  # Or `[]`: curl's glob leaves both.
+_RANGE = re.compile(r"\[(?:([A-Za-z])-([A-Za-z])|(\d+)-[ \t]*(\d+))(?::(\d+))?\]")
+_WEB_CMDLETS = frozenset({"invoke-webrequest", "iwr", "invoke-restmethod", "irm"})
+_WEB_VALUES = ("uri", "method", "custommethod", "body", "infile", "outfile", "headers", "contenttype", "form",
+               "websession", "sessionvariable", "sv", "credential", "certificate", "certificatethumbprint",
+               "useragent", "proxy", "proxycredential", "timeoutsec", "connectiontimeoutseconds",
+               "operationtimeoutseconds", "maximumredirection", "maximumretrycount", "retryintervalsec",
+               "transferencoding", "authentication", "token", "sslprotocol", "httpversion", "unixsocket",
+               "responseheadersvariable", "statuscodevariable", "maximumfollowrellink", *_PWSH_COMMON)
+_WEB = (*_WEB_VALUES, "usebasicparsing", "usedefaultcredentials", "noproxy", "proxyusedefaultcredentials",
+        "disablekeepalive", "skipcertificatecheck", "skipheadervalidation", "skiphttperrorcheck", "passthru",
+        "preserveauthorizationonredirect", "allowunencryptedauthentication", "resume", "allowinsecureredirect",
+        "preservehttpmethodonredirect", "followrellink", *_PWSH_SWITCHES)
+
+
+@dataclass
+class _Fetch:
+    """What a network client may read from the disk and send on: the arguments naming files, and why it may read
+    one the guard can't tell, each of which denies."""
+    files: list[list[Value] | None] = field(default_factory=list)
+    opaque: list[str] = field(default_factory=list)
+
+
+def _fetches(context: _Context, shell: Shell) -> _Fetch:
+    fetch, name = _Fetch(), shell.program
+    if name == "curl":
+        _Curl(context, shell, fetch).read()
     elif name == "wget":
-        for option, values in option_pairs(shell.argv, long=frozenset({"--post-file", "--body-file"}), start=1):
-            if option in ("--post-file", "--body-file"):
-                yield values
+        _wget(context, shell, fetch)
+    alias = shell.dialect == "pwsh" and context.nt and name in ("curl", "wget")  # Windows PowerShell's aliases.
+    if alias or name in _WEB_CMDLETS:
+        _web_cmdlet(context, shell, fetch, alias=alias)
+    return fetch
+
+
+class _Curl:
+    """One curl command's local reads, as curl 8 reads its arguments, config files and URLs. An older curl also
+    takes a unique prefix of a long option, so a prefix reads as each option it may stand for as well."""
+
+    def __init__(self, context: _Context, shell: Shell, fetch: _Fetch):
+        self.context, self.shell, self.fetch = context, shell, fetch
+        self.urls: list[tuple[list[Value] | None, str | None]] = []  # Each URL's values and its known start.
+        self.as_file = False  # --proto-default file makes a URL without a scheme a file: URL.
+        self.depth = 0  # Config files read inside one another.
+
+    def read(self) -> None:
+        first = self.shell.text(1) if len(self.shell.argv) > 1 else None
+        if not first or not (first.startswith("-q") or first == "--disable"):
+            for body in _default_configs(self.context, self.shell, self.fetch, _curl_variables(self.context),
+                                         _curlrc_paths(self.context), {".curlrc", "_curlrc", "curlrc"}):
+                self.config(body)
+        self.arguments()
+        for values, head in self.urls:
+            self.url(values, head)
+
+    def deny(self, reason: str) -> None:
+        self.fetch.opaque.append(reason)
+
+    def head(self, index: int) -> str | None:
+        return self.shell.heads[index] if index < len(self.shell.heads) else None
+
+    def arguments(self) -> None:
+        """The command's words, as curl reads them: `--` ends options, and every word not an option is a URL."""
+        words, index, options = self.shell.argv, 1, True
+        while index < len(words):
+            values, text, head = words[index], self.shell.text(index), self.head(index)
+            index += 1
+            if not options or (text is not None and not text.startswith("-")):
+                self.urls.append((values, head))
+            elif text == "--":
+                options = False
+            elif text is None:
+                self.unknown(values, head)
+            elif text.startswith("--"):
+                index = self.long(text[2:], index)
+            else:
+                index = self.short(text[1:], index)
+
+    def unknown(self, values: list[Value] | None, head: str | None) -> None:
+        """A word where an option may stand that only the shell knows, or that may take several values."""
+        if values is not None:
+            if any(value.feed is None and value.text.startswith("-") for value in values):
+                self.deny("it gives curl an option only the shell knows, which may read a file holding secrets.")
+            else:
+                self.urls.append((values, head))
+        elif head and head.startswith("-"):
+            if not (len(head) > 1 and _CURL_SHORT.get(head[1]) == ""):  # Unless a value for an option reading none.
+                self.deny("it gives curl an option only the shell knows, which may read a file holding secrets.")
+        else:
+            self.urls.append((None, head))
+
+    def long(self, name: str, index: int) -> int:
+        """A long option, which takes the word after it when it takes a value."""
+        words, expand = self.shell.argv, name.startswith("expand-")
+        name = name.removeprefix("expand-")
+        given = (words[index], self.head(index)) if index < len(words) else None
+        if name in _CURL_VALUES:
+            if given:
+                self.option(name, *given, expand=expand)
+            return index + 1
+        for option in sorted(_CURL_VALUES):
+            if given and name and option.startswith(name):  # The word after stays a URL as well.
+                self.option(option, *given, expand=expand)
+        return index
+
+    def short(self, letters: str, index: int) -> int:
+        """Short options run together: the first taking a value takes the rest of the word, or the next word."""
+        words = self.shell.argv
+        for position, letter in enumerate(letters, 1):
+            if (name := _CURL_SHORT.get(letter)) is None:
+                continue
+            if rest := letters[position:]:
+                self.option(name, [Value(rest)], rest)
+                return index
+            if index < len(words):
+                self.option(name, words[index], self.head(index))
+            return index + 1
+        return index
+
+    def option(self, name: str, values: list[Value] | None, head: str | None, *, expand: bool = False) -> None:
+        """What an option reads. With --expand-, curl fills a value's `{{name}}` from its variables, so such a value
+        is unknown."""
+        if name not in _CURL_READS:
+            return
+        if expand and values and any(value.feed is None and "{{" in value.text for value in values):
+            values, head = None, values[0].text.partition("{{")[0] if len(values) == 1 else None
+        if name == "url":
+            self.urls.append((values, head))
+            for value in values or []:
+                if value.feed is None and value.text.startswith("@"):
+                    self.url_file(value.text[1:])
+        elif name == "proto-default":
+            self.as_file |= values is None or any(value.text.lower() == "file" for value in values)
+        elif name == "proto-redir":
+            if values is None or any(_redirects_to_file(value.text) for value in values):
+                self.deny("it lets curl follow redirects to file: URLs, which may read secrets.")
+        elif values is None:
+            if not _curl_known(name, head):
+                self.deny(f"it gives curl --{name} a value only the shell knows, which may name a file holding "
+                          "secrets.")
+        else:
+            for value in values:
+                if value.feed is not None:  # What find or a pipe hands on.
+                    if value.feed.program == "find":
+                        self.fetch.files.append([value])
+                    else:
+                        self.deny(f"it gives curl --{name} values another command hands on, which may name a file "
+                                  "holding secrets.")
+                elif name == "config":
+                    self.config_file(value)
+                else:
+                    for text in _curl_files(name, value.text):
+                        self.file(name, value if text == value.text else Value(text))
+
+    def file(self, name: str, value: Value) -> None:
+        """A file an option reads; `-`, or `.` for -T, is standard input, which the guard reads on its own."""
+        if value.text == "-" or (name == "upload-file" and value.text == "."):
+            return
+        found = [value]
+        if name == "upload-file":  # curl globs what it uploads.
+            if (expanded := _curl_globs(value.text)) is None:
+                self.deny(f"it gives curl {_quoted(value.text)}, a glob of more files than the guard reads, which "
+                          "may read secrets.")
+                return
+            found += [Value(text) for text in expanded if text != value.text]
+        self.fetch.files.append(found)
+
+    def url_file(self, text: str) -> None:
+        """A file of URLs, which a newer curl reads for --url @file."""
+        if text == "-":
+            self.deny("it gives curl URLs on input the guard can't read, which may be file: URLs reading secrets.")
+            return
+        self.fetch.files.append([Value(text)])
+        if (body := _client_config(self.context, self.shell, self.fetch, text, "the URL file")) is not None:
+            for line in body.split("\n"):
+                if (line := line.strip(" \t\r")) and not line.startswith("#"):
+                    self.urls.append(([Value(line)], line))
+
+    def config_file(self, value: Value) -> None:
+        """A -K config file. For `-`, its input: a here-document or here-string, or a file `<` redirects."""
+        text = value.text
+        if text == "-":
+            redirected = [values for operator, values in self.shell.redirects if operator == "<"]
+            if redirected and (source := _single(redirected[-1])) is not None:
+                text = source
+            elif not redirected and self.shell.stdin and len(self.shell.stdin) == 1:
+                self.config(self.shell.stdin[0].text)
+                return
+            else:
+                self.deny("it gives curl a config on input the guard can't read, which may make curl read secrets.")
+                return
+        self.fetch.files.append([value if text == value.text else Value(text)])
+        if (body := _client_config(self.context, self.shell, self.fetch, text, "the config file")) is not None:
+            self.config(body)
+
+    def config(self, body: str) -> None:
+        """The options a config file gives, as curl's parseconfig reads each line: `option = value`, the option
+        named with or without dashes."""
+        if self.depth >= NESTING_LIMIT:
+            self.deny("it nests curl config files deeper than the guard reads, which may make curl read secrets.")
+            return
+        self.depth += 1
+        for option, param in _curl_config(body):
+            if option.startswith("-") and not option.startswith("--"):
+                for position, letter in enumerate(option[1:], 2):
+                    if (name := _CURL_SHORT.get(letter)) is not None:
+                        if (given := option[position:] or param) is not None:
+                            self.option(name, [Value(given)], given)
+                        break
+            elif param is not None:  # An option taking a value fails without one.
+                name = option.removeprefix("--")
+                expand = name.startswith("expand-")
+                name = name.removeprefix("expand-")
+                for match in [name] if name in _CURL_VALUES else [
+                        candidate for candidate in sorted(_CURL_VALUES) if name and candidate.startswith(name)]:
+                    self.option(match, [Value(param)], param, expand=expand)
+        self.depth -= 1
+
+    def url(self, values: list[Value] | None, head: str | None) -> None:
+        """The files a URL reads: a file: URL's, or with --proto-default file, those of a URL without a scheme."""
+        nt = self.context.nt
+        if values is None:
+            if _url_scheme(head or "", nt) in (None, "file"):
+                self.deny("it gives curl a URL only the shell knows, which may be a file: URL reading secrets.")
+            return
+        for value in values:
+            if value.feed is not None:
+                if value.feed.program != "find":
+                    self.deny("it gives curl URLs another command hands on, which may be file: URLs reading secrets.")
+                elif self.as_file:
+                    self.fetch.files.append([value])
+                continue
+            if _url_scheme(value.text, nt) not in (None, "file"):
+                continue
+            if (expanded := _curl_globs(value.text)) is None:
+                self.deny(f"it gives curl {_quoted(value.text)}, a glob of more URLs than the guard reads, which may "
+                          "read secrets.")
+                continue
+            paths = [path for url in dict.fromkeys([value.text, *expanded])
+                     for path in _file_url_paths(url, nt, self.as_file)]
+            if paths:
+                self.fetch.files.append([Value(path) for path in dict.fromkeys(paths)])
+
+
+def _curl_files(name: str, text: str) -> list[str]:
+    """The files a curl option reads given its value."""
+    if name in _CURL_AT:
+        return [text[1:]] if text.startswith("@") else []
+    if name in _CURL_NAMED:
+        cut = re.search("[@=]", text.removeprefix("+" if name == "url-query" else "%"))
+        return [text[text.index("@") + 1:]] if cut and cut[0] == "@" else []
+    if name == "form":
+        return _form_files(text)
+    if name == "cookie":
+        return [] if "=" in text else [text]
+    return [text] if name in _CURL_FILES else []
+
+
+def _curl_known(name: str, head: str | None) -> bool:
+    """Whether the known start of a value only the shell knows shows that a curl option reads no file with it."""
+    if not head:
+        return False
+    if name in _CURL_AT:
+        return not head.startswith("@")
+    if name in _CURL_NAMED:
+        cut = re.search("[@=]", head.removeprefix("+" if name == "url-query" else "%"))
+        return bool(cut) and cut[0] == "="
+    return name == "cookie" and "=" in head
+
+
+def _form_files(text: str) -> list[str]:
+    """The files a curl form field reads: its `@` files, a comma between several, its `<` file, and a `headers=@`
+    or `headers=<` file, each before the `;` parameters after it, quoted or not."""
+    content = text.partition("=")[2]
+    pieces: list[tuple[str, str]] = []  # Each piece with the separator before it.
+    piece, separator, quoted, index = "", "", False, 0
+    while index < len(content):
+        char = content[index]
+        index += 1
+        if quoted and char == "\\" and index < len(content):
+            piece += content[index]
+            index += 1
+        elif char == '"':
+            quoted = not quoted
+        elif char in ";," and not quoted:
+            pieces.append((separator, piece))
+            piece, separator = "", char
+        else:
+            piece += char
+    pieces.append((separator, piece))
+    files, listed = [], content.startswith("@")
+    for position, (separator, piece) in enumerate(pieces):
+        if position == 0 and piece[:1] in ("@", "<"):
+            files.append(piece[1:])
+        elif separator == "," and listed:
+            files.append(piece)
+        elif separator == ";" and (match := re.fullmatch(r"\s*headers\s*=\s*[@<](.*)", piece, re.IGNORECASE)):
+            files.append(match[1])
+    return [file.strip() for file in files if file.strip()]
+
+
+def _redirects_to_file(text: str) -> bool:
+    """Whether a --proto-redir list lets a redirect reach a file: URL. curl starts from its default protocols, file
+    not among them, and reads each item in turn: `=` sets, `-` removes, `+` or none adds, and `all` is every one."""
+    allowed = False
+    for item in text.lower().split(","):
+        item = item.strip()
+        mode, name = (item[0], item[1:]) if item[:1] in ("+", "-", "=") else ("+", item)
+        if name in ("all", "file"):
+            allowed = mode != "-"
+        elif mode == "=":
+            allowed = False
+    return allowed
+
+
+def _curl_config(text: str) -> Iterator[tuple[str, str | None]]:
+    """A curl config file's options with their values, as curl's parseconfig reads each line: blank lines and
+    lines starting `#`, `/` or `*` are comments; an option is a word, ended by `=` or `:` unless it starts with a
+    dash; a quoted value reads escapes, and an unquoted one ends at a space."""
+    for line in text.split("\n"):
+        line = line.lstrip(" \t\v\f\r")
+        if not line or line[0] in "#/*":
+            continue
+        dashed = line.startswith("-")
+        option = re.match(r"[^ \t\v\f\r]+" if dashed else r"[^ \t\v\f\r=:]+", line)
+        if option is None:
+            continue
+        rest = line[option.end():].lstrip(" \t\v\f\r" if dashed else " \t\v\f\r=:")
+        if rest.startswith('"'):
+            value, index = "", 1
+            while index < len(rest) and rest[index] != '"':
+                if rest[index] == "\\" and index + 1 < len(rest):
+                    index += 1
+                    value += {"t": "\t", "n": "\n", "r": "\r", "v": "\v"}.get(rest[index], rest[index])
+                else:
+                    value += rest[index]
+                index += 1
+            yield option[0], value
+        else:
+            yield option[0], re.split(r"[ \t\v\f\r]", rest, maxsplit=1)[0] or None
+
+
+def _url_scheme(text: str, nt: bool) -> str | None:
+    """The scheme curl reads a URL by, lowercased: letters, digits, `+`, `-` or `.` before `:/`. On Windows a drive
+    letter is no scheme."""
+    if nt and re.match(r"[A-Za-z]:[\\/]", text):
+        return None
+    match = re.match(r"([A-Za-z][A-Za-z0-9+.-]*):/", text)
+    return match[1].lower() if match else None
+
+
+def _file_url_paths(url: str, nt: bool, as_file: bool) -> list[str]:
+    """The local paths a curl file: URL reads, both with `.` and `..` folded as curl folds them and as written: its
+    host empty, localhost or 127.0.0.1, on Windows a drive or a UNC host too; its query and fragment dropped and
+    `%XX` decoded. A URL without a scheme reads as one only when `as_file`, under --proto-default file."""
+    scheme = _url_scheme(url, nt)
+    if scheme == "file":
+        rest = url[5:]
+    elif scheme is None and as_file:
+        rest = "//" + url
+    else:
+        return []
+    rest = re.split(r"[?#]", rest, maxsplit=1)[0]
+    if rest.startswith("//"):
+        after = rest[2:]
+        if re.match(r"[A-Za-z][:|](?:[\\/]|$)", after):
+            if not nt:
+                return []
+            rest = after
+        elif host := re.match(r"(?:localhost|127\.0\.0\.1)(?=/)", after, re.IGNORECASE):
+            rest = after[host.end():]
+        elif after.startswith("/"):
+            rest = after
+        elif nt and re.match(r'[^\\/:*?"<>|]+/', after):
+            rest = "//" + after  # A UNC path.
+        else:
+            return []
+    if nt:
+        rest = re.sub(r"^/?([A-Za-z])[:|](?=[\\/]|$)", r"\1:", rest)
+    elif re.match(r"/?[A-Za-z][:|](?:[\\/]|$)", rest):
+        return []  # curl takes a drive letter only on Windows.
+    found = []
+    for form in dict.fromkeys((rest, _dedotted(rest))):
+        text = unquote(form, errors="surrogateescape")
+        if text and "\0" not in text:
+            found.append(text.replace("/", "\\") if nt else text)
+    return found
+
+
+def _dedotted(path: str) -> str:
+    """A URL path without `.` and `..` segments, as curl folds them before the system reads the path."""
+    kept: list[str] = []
+    for segment in path.split("/"):
+        if segment == "..":
+            if len(kept) > 1 or (kept and kept[0]):
+                kept.pop()
+        elif segment != ".":
+            kept.append(segment)
+    return "/".join(kept) or ("/" if path.startswith("/") else "")
+
+
+def _curl_globs(text: str) -> list[str] | None:
+    """The texts curl's globbing makes of a URL or upload: `{a,b}` sets and `[1-9]`, `[01-10]` or `[a-z]` ranges
+    with an optional `:step`, a backslash escaping a brace or bracket, and an IPv6 literal or `[]` left alone. None
+    past GLOB_LIMIT; a glob curl rejects stays as written."""
+    parts: list[tuple[int, Callable[[int], str]]] = []
+    literal, index = "", 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and text[index + 1:index + 2] in ("{", "}", "[", "]"):
+            literal += text[index + 1]
+            index += 2
+        elif char == "[" and (skip := _IPV6.match(text, index)):
+            literal += skip[0]
+            index = skip.end()
+        elif char in "{[":
+            found = _glob_set(text, index) if char == "{" else _glob_range(text, index)
+            if found is None:
+                return [text]
+            count, show, index = found
+            parts += [(1, lambda _, text=literal: text), (count, show)]
+            literal = ""
+        elif char in "}]":
+            return [text]
+        else:
+            literal += char
+            index += 1
+    parts.append((1, lambda _, text=literal: text))
+    total = 1
+    for count, _ in parts:
+        total *= count
+        if total > GLOB_LIMIT:
+            return None
+    return ["".join(show(place) for (_, show), place in zip(parts, places))
+            for places in product(*(range(count) for count, _ in parts))]
+
+
+def _glob_set(text: str, index: int) -> tuple[int, Callable[[int], str], int] | None:
+    """A `{a,b}` set from its brace: how many items, the item at each place and where it ends. curl rejects `{}`
+    and a brace or bracket inside one."""
+    items, item, index = [], "", index + 1
+    if text.startswith("}", index):
+        return None
+    while index < len(text):
+        char = text[index]
+        index += 1
+        if char in "{[]":
+            return None
+        if char in ",}":
+            items.append(item)
+            item = ""
+            if char == "}":
+                return len(items), lambda place: items[place], index
+        elif char == "\\" and index < len(text):
+            item += text[index]
+            index += 1
+        else:
+            item += char
+    return None
+
+
+def _glob_range(text: str, index: int) -> tuple[int, Callable[[int], str], int] | None:
+    """A `[a-z]` or `[1-10]` range from its bracket, with an optional `:step` and the zero padding of a first number
+    written with leading zeros: how many items, the item at each place and where it ends."""
+    match = _RANGE.match(text, index)
+    if match is None:
+        return None
+    letter, last_letter, first, last, step = match.groups()
+    low, high = (ord(letter), ord(last_letter)) if letter else (int(first), int(last))
+    by = int(step) if step is not None else 1
+    if not by or (low == high and by != 1) or (low != high and (low > high or by > high - low)) or (
+            letter and high - low > 25):
+        return None
+    numbers = range(low, high + 1, by)
+    if letter:
+        return len(numbers), lambda place: chr(numbers[place]), match.end()
+    pad = len(first) if first.startswith("0") else 0
+    return len(numbers), lambda place: str(numbers[place]).zfill(pad), match.end()
+
+
+def _curl_variables(context: _Context) -> tuple[str, ...]:
+    return (*_CURL_VARIABLES, *(("USERPROFILE", "APPDATA") if context.nt else ()))
+
+
+def _curlrc_paths(context: _Context) -> list[str]:
+    """The default config files curl may read: .curlrc in $CURL_HOME, $XDG_CONFIG_HOME and the home folder, and
+    curlrc in a .config folder there; on Windows also _curlrc, in %APPDATA% and beside curl.exe."""
+    env, join = context.env, context.path.join
+    folders = [*(env.get(name) for name in _curl_variables(context)), context.home]
+    if context.nt and (profile := env.get("USERPROFILE")):
+        folders += [join(profile, "Application Data"), *_program_dirs(context, "curl")]
+    names = (".curlrc", "_curlrc") if context.nt else (".curlrc",)
+    found = [join(folder, name) for folder in folders if folder for name in names]
+    for folder in (env.get("XDG_CONFIG_HOME"), *(join(home, ".config") for home in (
+            env.get("CURL_HOME"), env.get("HOME"), context.home) if home)):
+        found += [join(folder, "curlrc"), join(folder, ".curlrc")] if folder else []
+    return _local_paths(context, found)
+
+
+def _wgetrc_paths(context: _Context) -> list[str]:
+    """The default config files wget may read: $WGETRC, .wgetrc in the home folder, the system wgetrc, and on
+    Windows wget.ini or .wgetrc beside wget.exe."""
+    join = context.path.join
+    found = [context.env.get("WGETRC"), context.home and join(context.home, ".wgetrc")]
+    found += [] if context.nt else list(_SYSTEM_WGETRC)
+    found += [join(folder, name) for folder in _program_dirs(context, "wget") for name in ("wget.ini", ".wgetrc")]
+    return _local_paths(context, found)
+
+
+def _local_paths(context: _Context, paths: Iterable[str | None]) -> list[str]:
+    """Absolute paths, each once, without UNC paths, which would wait on the network."""
+    resolved = (context.resolve(path, None) for path in paths if path)
+    return [path for path in dict.fromkeys(resolved) if path and not context.remote(path)]
+
+
+def _program_dirs(context: _Context, name: str) -> list[str]:
+    """On Windows, the folders on PATH holding `name`.exe."""
+    if not context.nt:
+        return []
+    folders = (context.env.get("PATH") or "").split(";")
+    return [folder for folder in folders if folder and not context.remote(folder)
+            and os.path.isfile(context.path.join(folder, f"{name}.exe"))]
+
+
+def _config_text(path: str) -> str | None:
+    """A regular file's text, or None when it doesn't exist or can't be read; past CONFIG_LIMIT bytes, a
+    GuardError."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None
+        with open(path, "rb") as handle:
+            data = handle.read(CONFIG_LIMIT + 1)
+    except (OSError, ValueError):
+        return None
+    if len(data) > CONFIG_LIMIT:
+        raise GuardError(f"{path!r} holds more than the {CONFIG_LIMIT} bytes the guard reads")
+    return data.decode("utf-8", errors="surrogateescape")
+
+
+def _client_config(context: _Context, shell: Shell, fetch: _Fetch, text: str, what: str) -> str | None:
+    """The text of a file a network client reads options or URLs from, or None after a deny: when the guard can't
+    place or read it, or another command in the call may write it first."""
+    path = context.resolve(text, shell.cwd)
+    body = _config_text(path) if path is not None and not context.remote(path) else None
+    if path is None or body is None:
+        fetch.opaque.append(f"it gives {shell.program} {what} {_quoted(text)}, which the guard can't read and which "
+                            f"may make {shell.program} read secrets.")
+        return None
+    if _written(context, shell, [path], {context.path.basename(path).lower()}):
+        fetch.opaque.append(f"it may change {_quoted(text)} before {shell.program} reads it, which may make "
+                            f"{shell.program} read secrets.")
+        return None
+    return body
+
+
+def _default_configs(context: _Context, shell: Shell, fetch: _Fetch, variables: tuple[str, ...],
+                     paths: list[str], names: set[str]) -> list[str]:
+    """The texts of the default config files a network client reads, or none after a deny: when the call sets a
+    variable that moves them, or another command in it may write one first."""
+    given = {name.upper() for name in shell.environment} if context.nt else shell.environment
+    if moved := next((name for name in variables if name in given), None):
+        fetch.opaque.append(f"it runs {shell.program} where the call sets {moved}, which moves the config files "
+                            f"{shell.program} reads and may make it read secrets.")
+        return []
+    if _written(context, shell, paths, names):
+        fetch.opaque.append(f"it may change a {shell.program} config file before {shell.program} reads it, which "
+                            f"may make {shell.program} read secrets.")
+        return []
+    return [body for path in paths if (body := _config_text(path)) is not None]
+
+
+def _written(context: _Context, client: Shell, paths: list[str], names: set[str]) -> bool:
+    """Whether another command of the call's reading may write a config file a client reads: output redirected into
+    one, or a command other than a plain reader with a word holding one's name, as a copy or an interpreter's code
+    may; while the call names one, also a redirect or such a command with a word only the shell knows. `names` are
+    lowercase file names."""
+    named = any(name in _outside_messages(context) for name in names)
+    keys = {context.key(path) for path in paths}
+    for shell in context.commands:
+        if shell is client or shell.reading != client.reading:
+            continue
+        for operator, values in shell.redirects:
+            for target in context.targets(values, shell.cwd) if _WRITES.fullmatch(operator) else []:
+                if (target.path is None and named) or (target.path and context.key(target.path) in keys):
+                    return True
+        if _acts(shell) and not _tamper_safe(context, shell) and any(
+                (word is None and named) or (word and any(name in word for name in names))
+                for word in _words(shell)):
+            return True
+    return False
+
+
+def _wget(context: _Context, shell: Shell, fetch: _Fetch) -> None:
+    """wget's local reads: the files its options name, what `-e` and its config files run, and its default config
+    files unless --no-config. A long option cut to a prefix reads as each option it may stand for. wget takes no
+    file: URLs."""
+    words, configs, defaults = shell.argv, [], True
+    index, options = 1, True
+    while index < len(words):
+        values, text = words[index], shell.text(index)
+        head = shell.heads[index] if index < len(shell.heads) else None
+        index += 1
+        given: tuple[list[Value] | None, str | None] | None = None
+        names: list[str] = []
+        if not options or (text is not None and not text.startswith("-")) or text == "-":
+            continue
+        if text == "--":
+            options = False
+        elif text is None:
+            if (any(value.feed is None and value.text.startswith("-") for value in values) if values is not None
+                    else not _wget_known(head)):
+                fetch.opaque.append("it gives wget an argument only the shell knows, which may be an option reading "
+                                    "a file holding secrets.")
+        elif text.startswith("--"):
+            name, equals, value = text[2:].partition("=")
+            defaults &= name != "no-config"
+            names = [name] if name in _WGET_READS else [
+                option for option in sorted(_WGET_READS) if name and option.startswith(name)]
+            if names and equals:
+                given = ([Value(value)], value)
+            elif names and index < len(words):
+                given = (words[index], shell.heads[index] if index < len(shell.heads) else None)
+                index += 1
+        else:
+            for position, letter in enumerate(text[1:], 2):
+                if (name := _WGET_SHORT.get(letter)) is None:
+                    continue
+                names = [name] if name else []
+                if rest := text[position:]:
+                    given = ([Value(rest)], rest)
+                elif index < len(words):
+                    given = (words[index], shell.heads[index] if index < len(shell.heads) else None)
+                    index += 1
+                break
+        for name in names:
+            if given is not None:
+                configs += _wget_option(context, fetch, name, given[0])
+    if defaults:
+        for body in _default_configs(context, shell, fetch, ("WGETRC", "HOME"), _wgetrc_paths(context),
+                                     {".wgetrc", "wgetrc", "wget.ini"}):
+            fetch.files.extend([Value(path)] for path in _wgetrc_reads(context, body))
+    for text in configs:
+        if (body := _client_config(context, shell, fetch, text, "the config file")) is not None:
+            fetch.files.extend([Value(path)] for path in _wgetrc_reads(context, body))
+
+
+def _wget_option(context: _Context, fetch: _Fetch, name: str, values: list[Value] | None) -> list[str]:
+    """What one wget option reads; the config files it names, to read once all are known."""
+    if values is None:
+        fetch.opaque.append(f"it gives wget --{name} a value only the shell knows, which may name a file holding "
+                            "secrets.")
+        return []
+    configs = []
+    for value in values:
+        if value.feed is not None:
+            if value.feed.program == "find" and name != "execute":
+                fetch.files.append([value])
+            else:
+                fetch.opaque.append(f"it gives wget --{name} values another command hands on, which may name a "
+                                    "file holding secrets.")
+        elif name == "execute":
+            fetch.files.extend([Value(path)] for path in _wgetrc_reads(context, value.text))
+        elif value.text != "-":  # Standard input: URLs, which wget reads no file by.
+            fetch.files.append([value])
+            configs += [value.text] if name == "config" else []
+    return configs
+
+
+def _wget_known(head: str | None) -> bool:
+    """Whether the known start of a word only the shell knows shows wget reads no file by it: a URL, or a value
+    given to an option reading none."""
+    if not head:
+        return False
+    if not head.startswith("-"):
+        return True
+    if head.startswith("--"):
+        name, equals, _ = head[2:].partition("=")
+        return bool(equals and name) and not any(option.startswith(name) for option in _WGET_READS)
+    return len(head) > 1 and _WGET_SHORT.get(head[1]) == ""
+
+
+def _wgetrc_reads(context: _Context, text: str) -> list[str]:
+    """The files a wgetrc, or one `-e` command, reads: input, post_file, body_file, load_cookies and
+    input_metalink, named without regard to case, `-` or `_`."""
+    found = []
+    for line in text.split("\n"):
+        match = re.fullmatch(r"[ \t]*([\w-]+)[ \t]*=[ \t]*(.*?)[ \t\r]*", line)
+        if match and match[2] and re.sub("[-_]", "", match[1].lower()) in _WGETRC_READS:
+            found.append(context.expand_home(match[2]))
+    return found
+
+
+def _web_cmdlet(context: _Context, shell: Shell, fetch: _Fetch, *, alias: bool) -> None:
+    """What PowerShell's web cmdlets send from the disk: the -InFile, the files a -Form names, and on Windows, where
+    Windows PowerShell reads file: URIs and rooted paths, the -Uri. Called by a curl or wget alias, arguments the
+    cmdlet doesn't take make it fail."""
+    named, positional = _pwsh_arguments(context, shell, _WEB, _WEB_VALUES)
+    if alias and any(name not in _WEB for name in named):
+        return
+    for values in named.get("infile", []):
+        if values is None:
+            fetch.opaque.append("it gives a web cmdlet an -InFile only the shell knows, which may name a file "
+                                "holding secrets.")
+        else:
+            fetch.files.append(values)
+    if "form" in named:
+        fetch.files.append(None)  # A form's files show only by name: see `_named_secret`.
+    for values in [*named.get("uri", []), *positional] if context.nt else []:
+        if values is None or any(value.feed is not None for value in values):
+            fetch.opaque.append("it gives a web cmdlet a URI only the shell knows, which may be a file holding "
+                                "secrets.")
+        elif paths := [path for value in values for path in _uri_paths(value.text)]:
+            fetch.files.append([Value(path) for path in paths])
+
+
+def _uri_paths(text: str) -> list[str]:
+    """The local paths Windows PowerShell's web cmdlets read for a URI: a file: URI's, or a path from a drive or a
+    UNC share, which they take as one."""
+    if re.match(r"file:[A-Za-z][:|]", text, re.IGNORECASE):
+        text = "file:///" + text[5:]
+    if re.match(r"file:", text, re.IGNORECASE):
+        return _file_url_paths(text, True, False)
+    return [text] if re.match(r"[A-Za-z]:[\\/]|[\\/]{2}", text) else []
 
 
 def _search_globs(shell: Shell) -> Iterator[str]:
@@ -1886,6 +2631,7 @@ def _secret_rule(context: _Context) -> Iterator[Finding]:
     reads: list[str] = []
     unplaced: list[str] = []  # Paths in a folder the guard cannot resolve.
     unknown = False  # A read of a value only the shell knows.
+    opaque: list[str] = []  # Why a network client may read a file the guard can't tell.
     patterns: list[str] = []
     if context.tool == "Read" and isinstance(path := context.data.get("file_path"), str):
         reads.append(context.resolve(path, context.cwd) or path)
@@ -1900,6 +2646,9 @@ def _secret_rule(context: _Context) -> Iterator[Finding]:
             if not shell.wrapper:
                 arguments.extend(_reader_values(context, shell))
                 patterns.extend(_search_globs(shell))
+                fetch = _fetches(context, shell)
+                arguments.extend(fetch.files)
+                opaque.extend(fetch.opaque)
             for values in arguments:
                 for value in values or []:
                     if value.feed is not None and value.feed.program == "find":
@@ -1929,6 +2678,8 @@ def _secret_rule(context: _Context) -> Iterator[Finding]:
     for text in dict.fromkeys(unplaced):  # Any folder may be a credential folder, such as ~/.aws.
         yield Finding(rule, f"it reads {_quoted(text)} in a folder the guard cannot resolve, which may hold secrets.",
                       context.how_user(rule))
+    for text in dict.fromkeys(opaque):
+        yield Finding(rule, text, context.how_user(rule))
     if unknown and (named := _named_secret(_outside_messages(context))):
         yield Finding(rule, f"it reads a value only the shell knows, and the command names {_quoted(named)}, which "
                             "may hold secrets.", context.how_user(rule))
