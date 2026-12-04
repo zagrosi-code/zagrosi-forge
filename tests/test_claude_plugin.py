@@ -162,7 +162,10 @@ def test_copied_package_runs_shared_workflows_and_resumes(package, tmp_path, dep
     baseline_command = entry["commands"]["verify_baseline"]
     baseline = follow([*baseline_command[:baseline_command.index("--") + 1], *compatibility_argv])
     assert baseline["outcome"] == "passed"
-    assert run_process(test_argv, cwd=target).returncode != 0
+    # The new test fails first: the captured red run its green reruns.
+    red = run(helper(package, "implement-verify", "--planning-dir", planning, "--target-dir", target,
+                     "--section", SECTION, "--", *test_argv), target, success=False)
+    assert red["outcome"] == "failed"
     source.write_text("def normalize(value):\n    return value.strip()\n", encoding="utf-8")
     candidate = run(helper(package, "implement-verify", "--planning-dir", planning, "--target-dir", target,
                            "--section", SECTION, "--stage", "candidate", "--", *compatibility_argv), target)

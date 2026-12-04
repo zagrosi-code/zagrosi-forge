@@ -37,7 +37,11 @@ LAYOUT_TOKENS = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDEN
                  tokenize.ENDMARKER}
 
 PROSE_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".adoc", ".org"}
-PROSE_NAMES = {"LICENSE", "NOTICE", "COPYING", "AUTHORS", "CHANGELOG", "CONTRIBUTORS"}
+PROSE_NAMES = {"LICENSE", "NOTICE", "COPYING", "AUTHORS", "CHANGELOG", "CONTRIBUTORS", "README"}
+# Plain text that build tools read is code whatever its suffix: pip requirements and constraints, in files or folders
+# named for them, and CMake, Meson and runtime pins.
+BUILD_TEXT = re.compile(r"(?:.*/)?(?:[^/]*(?:requirements|constraints)[^/]*(?:/.*)?|CMakeLists|meson_options|runtime)"
+                        r"\.txt", re.IGNORECASE)
 GENERATED_NAMES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "go.sum",
                    "Cargo.lock", "uv.lock", "poetry.lock", "Gemfile.lock", "composer.lock", "Pipfile.lock"}
 METADATA_NAMES = {".gitignore", ".gitattributes", ".gitmodules", ".editorconfig", ".mailmap"}
@@ -109,6 +113,13 @@ def sensitive_tags(path: str, lines) -> list[str]:
     return sorted(tags)
 
 
+def is_prose(name: str) -> bool:
+    """Documentation by suffix, or by a conventional name such as LICENSE without one, unless a build tool reads it."""
+    path = PurePosixPath(name)
+    return not BUILD_TEXT.fullmatch(name) and (
+        path.suffix.lower() in PROSE_SUFFIXES or (not path.suffix and path.name.upper() in PROSE_NAMES))
+
+
 def _unscored_kind(item: dict, lines: list[str] | None, measured: bool) -> str | None:
     path = PurePosixPath(item["path"])
     if item["kind"] == "deleted":
@@ -119,7 +130,7 @@ def _unscored_kind(item: dict, lines: list[str] | None, measured: bool) -> str |
         return "non-text"
     if is_test_path(item["path"]):
         return "tests"
-    if path.suffix.lower() in PROSE_SUFFIXES or (not path.suffix and path.name.upper() in PROSE_NAMES):
+    if is_prose(item["path"]):
         return "prose"
     if path.name in GENERATED_NAMES or path.suffix == ".lock":
         return "generated"

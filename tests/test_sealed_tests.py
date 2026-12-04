@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import MANUAL_WAIVER, ROOT
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
@@ -99,7 +99,7 @@ def record(forge, capsys, p):
     code, recorded = invoke(forge, capsys, "implement-record-section", "--sections-dir", p.planning / "sections",
                             "--target-dir", p.target, "--section", SECTION, "--review-status", "pass",
                             "--verification-source", "attestation", "--verification-outcome", "passed",
-                            "--verification", "python3 -m unittest discover", "--depth", "standard", "--flight", "off")
+                            "--verification", "python3 -m unittest discover", *MANUAL_WAIVER, "--depth", "standard", "--flight", "off")
     assert code == 0, recorded
 
 
@@ -281,7 +281,7 @@ def test_commitment_tamper_is_refused(forge, capsys, project, tamper, expected):
     status, blocked = invoke(forge, capsys, "implement-record-section", "--sections-dir", project.planning / "sections",
                              "--target-dir", project.target, "--section", SECTION, "--review-status", "pass",
                              "--verification-source", "attestation", "--verification-outcome", "passed",
-                             "--verification", "python3 -m unittest discover", "--depth", "standard")
+                             "--verification", "python3 -m unittest discover", *MANUAL_WAIVER, "--depth", "standard")
     assert status == 1 and blocked["blocking_gates"] == ["sealed-tests"], blocked
 
 
@@ -331,7 +331,7 @@ def test_implement_setup_pins_the_seal(forge, capsys, project, change):
     status, blocked = invoke(forge, capsys, "implement-record-section", "--sections-dir", project.planning / "sections",
                              "--target-dir", project.target, "--section", SECTION, "--review-status", "pass",
                              "--verification-source", "attestation", "--verification-outcome", "passed",
-                             "--verification", "python3 -m unittest discover", "--depth", "standard")
+                             "--verification", "python3 -m unittest discover", *MANUAL_WAIVER, "--depth", "standard")
     assert status == 1 and blocked["blocking_gates"] == ["sealed-tests"], blocked
     status, refused = seal(forge, capsys, project, "--reseal-reason", "start over")
     assert status == 1 and refused["error_code"] == "sealed-missing", refused

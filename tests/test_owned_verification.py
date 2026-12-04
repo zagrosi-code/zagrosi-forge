@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import declare_test_command
+from forge_test_helpers import declare_test_command, seed_red
 from test_compact_plan import SECTION
 from test_verification_receipts import workspace, invoke, record_args, verify_args
 from test_verification_repositories import git, another_commit
@@ -101,6 +101,7 @@ def test_creation_of_missing_ignored_owned_input_invalidates_receipts(owned_work
 def test_postflight_rejects_ignored_owned_change_after_recording(owned_workspace, capsys, owned):
     _, planning, target = owned_workspace
     select_ownership(owned_workspace, owned)
+    seed_red(planning, SECTION, CHECK)
     verified = capture(owned_workspace, capsys)
     code, result = invoke(owned_workspace, capsys, *record_args(
         owned_workspace, "--verification-receipt", verified["receipt_path"]))
@@ -132,6 +133,7 @@ def test_verifier_cannot_change_ignored_owned_source_and_pass(owned_workspace, c
 def test_unrelated_ignored_cache_keeps_owned_verification_current(owned_workspace, capsys, owned):
     forge, planning, target = owned_workspace
     select_ownership(owned_workspace, owned)
+    seed_red(planning, SECTION, CHECK)
     verified = capture(owned_workspace, capsys)
     cache = target / "cache"
     cache.mkdir()

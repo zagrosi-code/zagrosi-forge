@@ -1,4 +1,5 @@
 """Superseded receipt bytes stay inspectable without enlarging current evidence."""
+from datetime import datetime, timezone
 import errno
 import hashlib
 import json
@@ -28,7 +29,9 @@ def captured(workspace, monkeypatch, outcomes):
     def capture(command, target, timeout):
         calls.append(command)
         failed = bool(outcomes) and outcomes.pop(0) == "failed"
-        return {"source": "captured", "command": command, "exit_code": 3 if failed else 0,
+        moment = datetime.now(timezone.utc).isoformat()  # As _capture times each run.
+        return {"source": "captured", "command": command, "started_at": moment, "finished_at": moment,
+                "exit_code": 3 if failed else 0,
                 "outcome": "failed" if failed else "passed", "seconds": 0.25,
                 "stdout_tail": "counter-input rejected" if failed else "counter-input passed",
                 "stderr_tail": "", "stdout_truncated": False, "stderr_truncated": False}
@@ -63,6 +66,9 @@ def test_history_failed_receipt_survives_later_pass_without_payload_growth(works
         assert old["outcome"] == "failed" and old["command"] == current["command"] == ["history-check"]
         assert old["stdout_tail"] == "counter-input rejected" and old["seconds"] == 0.25
     assert forge.verification.integration_report(planning, target)["success"]
+    # That pass reran the failure on unchanged inputs, which proves no change; record a rerun after one.
+    (target / "change.txt").write_text("changed\n")
+    assert verify(workspace, capsys, "--section", SECTION)[0] == 0
     code, recorded = invoke(workspace, capsys, *record_args(
         workspace, "--verification-receipt", str(paths[0])))
     assert code == 0 and recorded["record"]["verification_result"] == json.loads(paths[0].read_bytes())
