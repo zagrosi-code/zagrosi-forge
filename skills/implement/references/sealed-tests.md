@@ -40,10 +40,12 @@ After the contract review and before plan postflight:
 python3 "{plugin_root}/scripts/zagrosi_skills.py" sealed-tests seal --planning-dir "{planning_dir}" --target-dir "{target_dir}" --from "{staging}" --author "{provider}:{model}" -- {command naming the sealed folder}
 ```
 
-Sealing removes the staged files; the plan records only a commitment and counts
-per requirement. `--mutation-threshold` sets the mutation score (default 0.6).
-Keep sealed folders out of formatters and rewriting hooks. Teams share seals with
-`git push origin 'refs/nicodeen/sealed/*'`; teammates fetch them with
+Sealing removes the staged files and prints `tests`, one per marker comment
+naming a requirement, and `tests_per_requirement`, where a test naming two
+requirements counts for each; the plan records only a commitment and those
+counts per requirement. `--mutation-threshold` sets the mutation score (default
+0.6). Keep sealed folders out of formatters and rewriting hooks. Teams share
+seals with `git push origin 'refs/nicodeen/sealed/*'`; teammates fetch them with
 `git fetch origin 'refs/nicodeen/sealed/*:refs/nicodeen/sealed/*'`.
 Forge-era seals live under `refs/forge/sealed/*`.
 
@@ -76,9 +78,9 @@ and the mutation gate, in that order; the review is not repeated.
    The built-in gate mutates Python: operators, constants, conditions and
    returns first, then statements. It drops a call whose result goes unused,
    deletes an assignment, `del`, `raise`, `break`, `await` or `yield`, empties a
-   `for` loop's iterable, and swaps two adjacent statements that share no name
-   when one may fail and the other records lasting state, such as journaling
-   before a send. Logging calls, `return`, `continue`, `assert`, imports and
+   `for` loop's iterable, and swaps two adjacent statements, neither binding a
+   name the other uses, when one may fail and the other records lasting state,
+   such as journaling before a send. Logging calls, `return`, `continue`, `assert`, imports and
    docstrings get no statement mutant.
    It runs at most 100 mutants; statement mutants fill only the slots the
    others leave, so earlier mutants keep their ids.
