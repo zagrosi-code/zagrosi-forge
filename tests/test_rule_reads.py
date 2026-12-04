@@ -27,9 +27,14 @@ def call(identifier, name, data):
     return {"type": "tool_use", "id": identifier, "name": name, "input": data}
 
 
-def returned(identifier, text, error=False):
-    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": identifier,
-                                                       "content": text, "is_error": error}]}}
+def returned(identifier, text, error=False, interpreted=None):
+    """A tool result; `interpreted` is the CLI's note on a nonzero status it did not log as an error."""
+    event = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": identifier,
+                                                        "content": text, "is_error": error}]}}
+    if interpreted is not None:
+        event["tool_use_result"] = {"stdout": text, "stderr": "", "interrupted": False, "isImage": False,
+                                    "returnCodeInterpretation": interpreted}
+    return event
 
 
 def write_log(path, events):
@@ -409,31 +414,39 @@ def test_a_failed_shell_write_is_a_possible_edit_not_the_first_edit(tmp_path):
     assert cents["first_read_step"] == 4
 
 
-def test_a_failed_cd_leaves_the_shell_folder_unknown(tmp_path):
+def test_a_failed_call_leaves_the_shell_where_it_started(tmp_path):
     workspace = workspace_with_rules(tmp_path / "workspace")
     edit = said("m9", call("t9", "Edit", {"file_path": str(workspace / "src/shop/orders.py"), "old_string": "a",
                                           "new_string": "b"}))
 
     def tax_after(*calls):
         events = []
-        for number, (command, text, error) in enumerate(calls, 1):
+        for number, (command, text, error, *note) in enumerate(calls, 1):
             events += [said(f"m{number}", call(f"t{number}", "Bash", {"command": command})),
-                       returned(f"t{number}", text, error)]
+                       returned(f"t{number}", text, error, *note)]
         result = audit(write_log(tmp_path / "events.jsonl", [*events, edit, returned("t9", "ok")]), workspace, BASELINE,
                        ["src/shop/orders.py"], TEXTS)
         tax = next(row for row in result["rule_files"] if row["path"] == "docs/adr/0002-tax.md")
         return tax, result["opaque_steps"]
 
-    # The shell stayed where it was, so the next call ran in a folder the log cannot tell: unknown, not a no.
+    # The CLI keeps a call's folder only when the call ends with status zero, so the next call runs where the failed
+    # one started; the failed cd still leaves its own call's folder unknown.
     tax, opaque = tax_after(("cd docs/adrs", "cd: no such file or directory: docs/adrs", True),
                             ("cat docs/adr/0002-tax.md", "tax rules", False))
-    assert (tax["read_before_first_edit"], opaque) == (None, [1, 2])
-    # Nor does a read after the failed cd in the same call count.
+    assert (tax["first_read_step"], opaque) == (2, [1])
+    tax, opaque = tax_after(("cd docs/adr && pytest -q", "1 failed", True),
+                            ("cat docs/adr/0002-tax.md", "tax rules", False))
+    assert (tax["read_before_first_edit"], opaque) == (True, [])
+    # A read after the failed cd in the same call never counts.
     tax, opaque = tax_after(("cd docs/adrs; cat ../adr/0002-tax.md", "cd: no such file or directory: docs/adrs", True))
     assert (tax["first_read_step"], opaque) == (None, [1])
-    # A call that failed after moving into a folder the workspace holds still moved there.
+    # Nor does a call that failed after moving into a folder the workspace holds leave the shell there.
     tax, opaque = tax_after(("cd docs/adr && pytest -q", "1 failed", True), ("cat 0002-tax.md", "tax rules", False))
-    assert (tax["read_before_first_edit"], opaque) == (True, [])
+    assert (tax["read_before_first_edit"], opaque) == (False, [])
+    # A grep without matches ends with status 1, which the CLI logs as no error: the shell stays where it started.
+    tax, opaque = tax_after(("cd docs/adr && grep -c zz 0001-cents.md", "0", False, "No matches found"),
+                            ("cat 0002-tax.md", "tax rules", False))
+    assert (tax["read_before_first_edit"], opaque) == (False, [])
 
 
 TAX = "docs/adr/0002-tax.md"
@@ -481,9 +494,24 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"diff <(cat docs/adr/0001-cents.md) <(cat {TAX})", "", False)], (None, None, [1], 2, False)),
     ([(f"python3 -c \"print(open('{TAX}').read())\"", "tax rules", False)], (None, None, [1], 2, False)),
     ([("echo \"$(date)\"", "Fri", False)], (None, None, [1], 2, True)),
-    # So may one that names a folder holding it.
+    # So may one that names a folder holding it, or a path after a variable or a substitution.
     ([("find docs/adr -type f -exec cat {} +", "tax rules", False)], (None, None, [1], 2, False)),
     ([("find src -type f -exec cat {} +", "", False)], (None, None, [1], 2, True)),
+    ([("grep -rl tax docs | xargs cat", "tax rules", False)], (None, None, [1], 2, False)),
+    ([(f'cat "$ROOT"/{TAX}', "tax rules", False)], (None, None, [1], 2, False)),
+    ([(f"head $(pwd)/{TAX}", "tax rules", False)], (None, None, [1], 2, False)),
+    # The CLI logs a grep without matches as no error, though the call ended with status 1: its status proves nothing.
+    ([(f"test -f build/x || exit 1; cat {TAX}; grep -c tax src/shop/orders.py", "0", False, "No matches found")],
+     (None, None, [], 2, False)),
+    ([("sed -i 's/a/b/' src/shop/orders.py && grep -n tax src/shop/orders.py", "", False, "No matches found")],
+     (None, None, [1], 2, True)),
+    # The CLI keeps a call's folder only after status zero, and never after `exit` or `exec` ended the shell.
+    ([("cd src && python -m pytest -q", "1 failed", True), f"cat {TAX}"], (2, True, [], 3, False)),
+    ([("cd src; exit 0", "", False), f"cat {TAX}"], (None, None, [2], 3, False)),
+    # zsh runs a pipeline's last stage in the shell itself, bash in a subshell, so its cd, exit or exec may count.
+    ([("printf x | cd docs/adr; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
+    ([("printf x | { cd docs/adr; }; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
+    ([(f"printf x | exit 0; cat {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     # A cd in a list sent to the background moves only that list's shell.
     ([("cd docs && sleep 9 &", "", False), f"cat {TAX}"], (2, True, [], 3, False)),
     # Substitution, arrays and quoted text spanning lines run apart from the shell or not at all: the folder stays.
@@ -499,9 +527,9 @@ def test_a_call_shows_only_what_its_status_proves(tmp_path, calls, expected):
             events += [said(f"m{number}", call(f"t{number}", "Read", {"file_path": str(workspace / item[1])})),
                        returned(f"t{number}", "tax rules")]
             continue
-        command, text, error = item if isinstance(item, tuple) else (item, "tax rules", False)
+        command, text, error, *note = item if isinstance(item, tuple) else (item, "tax rules", False)
         events += [said(f"m{number}", call(f"t{number}", "Bash", {"command": command})),
-                   returned(f"t{number}", text, error)]
+                   returned(f"t{number}", text, error, *note)]
     number = len(calls) + 1
     events += [said(f"m{number}", call(f"t{number}", "Edit", {
         "file_path": str(workspace / "src/shop/orders.py"), "old_string": "a", "new_string": "b"})),
@@ -552,6 +580,19 @@ def test_each_step_behind_an_unknown_open_is_named(tmp_path):
         said("m2", call("t2", "Bash", {"command": f"cat {TAX}"}))])
     tax = next(row for row in audit(log, workspace, BASELINE, [], TEXTS)["rule_files"] if row["path"] == TAX)
     assert (tax["opened"], tax["unsure_open_steps"], tax["unsure_read_steps"]) == (None, [1, 2], [])
+
+
+def test_unsure_steps_list_each_step_once_and_never_a_sure_one(tmp_path):
+    # A step lists once however many of its commands may have opened the file, never as unsure where it surely opened
+    # it, and still as a possible read where a command the audit cannot follow names it.
+    workspace = workspace_with_rules(tmp_path / "workspace")
+    log = write_log(tmp_path / "events.jsonl", [
+        said("m1", call("t1", "Bash", {"command": f"if true; then cat {TAX}; grep -c x {TAX}; fi"})),
+        returned("t1", "tax rules\n0"),
+        said("m2", call("t2", "Bash", {"command": f"cat {TAX} | wc -l; python3 -c \"print(open('{TAX}').read())\""})),
+        returned("t2", "3\ntax rules")])
+    tax = next(row for row in audit(log, workspace, BASELINE, [], TEXTS)["rule_files"] if row["path"] == TAX)
+    assert (tax["opened"], tax["unsure_open_steps"], tax["unsure_read_steps"]) == (True, [1], [1, 2])
 
 
 @pytest.mark.parametrize("script", [
@@ -737,6 +778,7 @@ def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaqu
     # `exec` without a command keeps its redirections for the rest of the shell, a subshell's for that subshell.
     ("exec >log.txt; cat docs/adr/0002-tax.md", False), ("(exec >log.txt); cat docs/adr/0002-tax.md", True),
     ("exec 2>/dev/null; cat docs/adr/0002-tax.md", True), ("exec >log.txt | cat; cat docs/adr/0002-tax.md", True),
+    ("printf x | exec >log.txt; cat docs/adr/0002-tax.md", False),
 ])
 def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, command, content):
     # A search, a count or a file takes the output, as with grep on the file itself: opened, content unseen.

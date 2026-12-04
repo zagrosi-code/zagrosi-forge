@@ -230,7 +230,8 @@ def judge_trial(trial: Path, model: str, effort: str, batch_steps: int = BATCH_S
     A call is recorded as in flight before it starts, so an interrupted run still shows the attempt, and an unfinished
     record is unknown. Before any call, claude_version refuses another CLI version, and subscription_only refuses
     credential settings and any sign-in but a claude.ai subscription. Before each later call the CLI must still report
-    the version the first ran on, so one judgment never mixes two CLIs.
+    the version the first ran on, so one judgment never mixes two CLIs. Each finished call is saved before the next
+    begins.
     """
     require_effort("claude", effort)
     if batch_steps < 1:
@@ -284,6 +285,9 @@ def judge_trial(trial: Path, model: str, effort: str, batch_steps: int = BATCH_S
         result["calls"].append(call)
         if result["error"]:
             break
+        if start + batch_steps < len(logged):
+            # Keep the finished call before the next version check, which a stop may interrupt.
+            save(path, {**result, "error": f"incomplete: steps after {batch[-1]['step']} were not judged"})
     if result["error"] is None:
         by_step = {step["step"]: step for step in logged}
         result["turns"] = [{"step": row["step"], "kind": row["kind"], "reason": row["reason"],

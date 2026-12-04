@@ -24,7 +24,8 @@ def steps(events_path: Path, result_chars: int | None = RESULT_CHARS) -> list[di
     subagent call a step ran under, None in the main loop, `subagent` whether there is one, `parent` the number of the
     step that made that call, None when the log holds none, and `turn` numbers the model's responses in log order.
     `offset` is where the log holds the call, `opened` where it holds the first event of the call's response and
-    `done` where it holds the result, None when none came back.
+    `done` where it holds the result, None when none came back. `interpreted` is the CLI's note on a nonzero status it
+    did not log as an error, such as "No matches found" for a grep that matched nothing, else None.
 
     Claude Code logs each content block of a message as its own event, so a step's intent is the text logged
     earlier under the same message ID. Steps of one response share its turn: the model wrote them all before any of
@@ -49,17 +50,22 @@ def steps(events_path: Path, result_chars: int | None = RESULT_CHARS) -> list[di
                 elif block.get("type") == "tool_use" and isinstance(block.get("name"), str):
                     step = {"step": len(found) + 1, "turn": turn, "tool": block["name"],
                             "input": block["input"] if isinstance(block.get("input"), dict) else {},
-                            "intent": "\n".join(said), "result": "", "error": None,
+                            "intent": "\n".join(said), "result": "", "error": None, "interpreted": None,
                             "agent": agent, "subagent": agent is not None, "parent": numbers.get(agent),
                             "offset": offset, "opened": opened, "done": None}
                     found.append(step)
                     if isinstance(block.get("id"), str):
                         pending[block["id"]], numbers[block["id"]] = step, step["step"]
         elif event.get("type") == "user":
-            for block in content:
-                if (isinstance(block, dict) and block.get("type") == "tool_result"
-                        and isinstance(block.get("tool_use_id"), str) and block["tool_use_id"] in pending):
+            results = [block for block in content if isinstance(block, dict) and block.get("type") == "tool_result"]
+            # The CLI's own record of a result, which notes a nonzero status it did not log as an error, belongs to
+            # the event's one result.
+            note = event.get("tool_use_result") if len(results) == 1 else None
+            note = note.get("returnCodeInterpretation") if isinstance(note, dict) else None
+            for block in results:
+                if isinstance(block.get("tool_use_id"), str) and block["tool_use_id"] in pending:
                     step = pending.pop(block["tool_use_id"])
                     step["result"] = result_text(block.get("content"))[:result_chars]
                     step["error"], step["done"] = bool(block.get("is_error")), offset
+                    step["interpreted"] = note if isinstance(note, str) and note else None
     return found

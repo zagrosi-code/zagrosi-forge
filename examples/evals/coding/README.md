@@ -498,13 +498,15 @@ though not inside a function. Two measures read a finished Claude trial:
   shell read such as `cat` or `sed -n`, `git show REV:PATH` or Git output that
   prints the file's patch, the first step and turn that read its content,
   whether it was opened (unknown when only steps the audit cannot confirm may
-  have opened it, as `unsure_open_steps` lists; `unsure_read_steps` lists those
-  that may have shown its content, which a call without a logged result never
-  did) and whether its content was read before the first edit, and the rule
-  files covering a changed path that no step opened or may have opened, though
-  an opaque step that names none of them still may have. A step the audit cannot
-  follow may have opened any rule file it names, within quotes and substitutions
-  too, by a path, a glob or a folder holding it. A turn is
+  have opened it, as `unsure_open_steps` lists; `unsure_read_steps` lists the
+  other steps that may have shown its content, which a call without a logged
+  result never did) and whether its content was read before the first edit, and
+  the rule files covering a changed path that no step opened or may have opened,
+  though an opaque step that names none of them still may have. A step the audit
+  cannot follow may have opened any rule file it names, within quotes and
+  substitutions too, by a path, a glob or a folder holding it: an absolute name
+  where it lands in the workspace, any other, such as one after a variable,
+  wherever it fits there. A turn is
   one model response; a step counts before the first edit only when its result
   is logged before the response holding that edit began, since a response is
   written before the results of its own calls come back and agents that run at
@@ -518,10 +520,12 @@ though not inside a function. Two measures read a finished Claude trial:
   succeeded. A call that returned zero shows only that its last pipeline
   succeeded, unless `||` joined it, and each before it that `&&` joined, unless
   `exit` or `exec` may have ended it first; a write anywhere else may have
-  failed, so it makes the step opaque. An `exit` with a nonzero status, or with
-  none right after `||`, never ran in a shell or subshell that ended with status
-  zero, and `exec` with a command runs that command. A call without a logged
-  result, and a
+  failed, so it makes the step opaque. The CLI logs a grep without matches, a
+  diff that found differences and a find that could not read a folder as no
+  error but notes the nonzero status, which the audit counts as nonzero. An
+  `exit` with a nonzero status, or with none right after `||`, never ran in a
+  shell or subshell that ended with status zero, and `exec` with a command runs
+  that command. A call without a logged result, and a
   Bash call sent to the background or moved there by the CLI, shows nothing: its
   reads never count and its writes are possible edits. A command after `&&` or
   `||` behind one whose status the audit cannot tell, in an `if` or a loop, in a
@@ -532,10 +536,15 @@ though not inside a function. Two measures read a finished Claude trial:
   and command, arithmetic and process substitution and an array's values stand
   for values the log does not hold. Front matter
   `paths:` or `globs:` sets a rule file's scope; otherwise `AGENTS.md` and
-  `CLAUDE.md` cover their folder and other rule files the repository. The
-  shell's folder carries over between Bash calls, except where the CLI notes
-  that it reset the folder or ran the command in the background; a `cd` in a
-  subshell or in a list sent to the background moves only that shell. The log does
+  `CLAUDE.md` cover their folder and other rule files the repository. The CLI
+  keeps the folder a Bash call's shell ends in for the next call only when the
+  call ended with status zero and no `exit` or `exec` ended the shell first, and
+  unless it notes that it reset the folder or ran the command in the
+  background; otherwise the next call starts where this one did. A `cd` in a
+  subshell or in a list sent to the background moves only that shell. Of a
+  pipeline's several stages, bash runs each in a subshell and zsh the last in
+  the shell itself, and the log does not say which shell ran the call, so a
+  `cd`, `exit`, `exec` or `set` in the last stage may change the shell. The log does
   not say whether a subagent shares the main shell, so a folder counts only
   where both readings agree. After a `cd` the log cannot resolve, one out of the
   workspace, one into a folder the workspace does not hold, one the call may
@@ -568,8 +577,8 @@ though not inside a function. Two measures read a finished Claude trial:
   the judgment it interrupted as unknown. Each judgment keeps its
   `prompt_version`; compare wrong-turn counts only between matrices judged with
   the same one, never as one series across versions. The judge runs without tools from an empty folder,
-  labels at most `--batch-steps` (200) steps per call and records each call
-  before it starts.
+  labels at most `--batch-steps` (200) steps per call, records each call
+  before it starts and saves it as soon as it finishes.
   It judges trials in schedule order and stops at the first that would take it
   past K calls, or past `--max-attempts N` writer runs and judge calls in the
   whole matrix, and at the first failed call. `--subscription-only` and

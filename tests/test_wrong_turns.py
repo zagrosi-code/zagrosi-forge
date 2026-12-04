@@ -410,6 +410,25 @@ def test_a_failed_version_check_stops_before_any_call(judge_setup, monkeypatch):
 
 
 @posix_only
+def test_a_finished_call_is_saved_before_the_next_version_check(judge_setup, monkeypatch):
+    # A stop during the version check before the next call, such as SIGTERM, keeps the finished call's reply.
+    tmp_path, executable, _ = judge_setup
+    trial, checks, check = tmp_path / "matrix/summary-lean-1-plain", [], coding_trial_judge.cli_version
+
+    def stopped(*args):
+        checks.append(args)
+        if len(checks) > 1:
+            raise KeyboardInterrupt("signal 15")
+        return check(*args)
+    monkeypatch.setattr(coding_trial_judge, "cli_version", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        judge_trial(trial, "claude-opus-5-5", "high", batch_steps=1, executable=str(executable))
+    saved = json.loads((trial / "wrong-turns.json").read_text())
+    assert [call["error"] for call in saved["calls"]] == [None] and saved["calls"][0]["reply"]
+    assert saved["wrong_turns"] is None and saved["error"].startswith("incomplete")
+
+
+@posix_only
 def test_judge_runs_on_the_cli_sign_in_and_version_the_writers_were_pinned_to(judge_setup, monkeypatch):
     tmp_path, executable, _ = judge_setup
     # Only the matrix's pinned CLI can answer: no `claude` is on PATH.
