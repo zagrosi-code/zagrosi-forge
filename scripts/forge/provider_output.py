@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import re
 
+from . import provider_antigravity
+
 ERROR_LIMIT = 300
 
 
@@ -33,7 +35,9 @@ def api_message(message: str) -> str:
 def provider_error(provider: str, raw: str) -> str | None:
     """Return the provider's own error report from a failed request's complete stdout."""
     try:
-        if provider == "codex":
+        if provider == "antigravity":
+            messages = [provider_antigravity.error(json_lines(raw))]
+        elif provider == "codex":
             # Earlier error events can be retry notices; the failed turn, then the last error, is final.
             failed, errors = [], []
             for event in json_lines(raw):
@@ -111,8 +115,10 @@ def codex_output(raw: str) -> dict:
             **({"native_session_id": session} if isinstance(session, str) and session else {})}
 
 
-def review_output(provider: str, raw: str) -> dict:
-    if provider == "codex":
+def review_output(provider: str, raw: str, requested_model: str | None = None) -> dict:
+    if provider == "antigravity":
+        result = provider_antigravity.review(json_lines(raw), requested_model)
+    elif provider == "codex":
         result = codex_output(raw)
     else:
         data = json.loads(raw)

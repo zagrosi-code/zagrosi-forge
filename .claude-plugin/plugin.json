@@ -1,7 +1,7 @@
 {
   "name": "nicodeen",
   "displayName": "nicodeen",
-  "version": "0.8.16",
+  "version": "0.8.17",
   "description": "Habit-forming project decomposition, planning and test-first implementation.",
   "author": {
     "name": "Zagrosi",
@@ -13,6 +13,14 @@
   "keywords": [
     "claude-code",
     "codex",
+    "gemini-cli",
+    "grok-build",
+    "opencode",
+    "copilot-cli",
+    "mistral-vibe",
+    "qwen-code",
+    "kimi-code",
+    "antigravity",
     "planning",
     "tdd",
     "implementation",

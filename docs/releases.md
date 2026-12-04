@@ -1,5 +1,15 @@
 # Releases
 
+## 0.8.17 — run workflows and review code with more providers
+
+- Run the seven nicodeen skills in Grok Build, Gemini CLI or OpenCode. The [workflow guide](provider-workflows.md) covers setup, discovery and launching a task in a separate repository with your chosen model.
+- `provider-review` now accepts `grok`, `mistral` and `deepseek` with an exact model ID. Each sends the bounded review packet to the provider's HTTPS API. `provider-status` reports whether the corresponding credential variable is set, without contacting the service. See [API reviewers](../skills/nicodeen/references/providers.md#api-reviewers).
+- Qwen Code, Kimi Code CLI, GitHub Copilot CLI and Mistral Vibe can run workflows with their own permissions. Z.ai GLM workflows use OpenCode. See the [host guide](provider-workflows.md) for each setup.
+- Add packet reviewers for Alibaba Qwen, Moonshot Kimi and Z.ai GLM, plus [local Ollama reviews](../skills/nicodeen/references/providers.md#local-ollama-reviewer) that check the server has disabled cloud inference before transmitting a packet.
+- [Google Antigravity](provider-antigravity.md) can run a nicodeen workflow and provide an independent packet review through `agy`. Select the workflow host and reviewer separately.
+
+Grok Build 1.0.100, Gemini CLI 0.62.0 and OpenCode 1.17.3 and 2.4.4 each ran the packaged team-status helper in a disposable repository using a scripted local model. Qwen Code 0.29.4, Kimi Code CLI 2.9.0, GitHub Copilot CLI 1.0.121, Mistral Vibe 3.2.1 and OpenCode 2.4.4 with Z.ai GLM also loaded the packaged skill and ran its helper against local model fixtures. The new hosted reviewers passed local TLS protocol tests. Ollama 0.32.14 completed a review with a local model and cloud inference disabled. Antigravity CLI 1.5.24 ran the packaged helper, edited and tested a separate project, and returned a packet review using a scripted Gemini endpoint.
+
 ## 0.8.16 — Finish lists every kept amendment and re-anchor, and re-anchor bases read their own attributes
 
 - `whole_change_review.amendments` and `whole_change_review.reanchors` list what each section's live compatibility pair keeps as well as what progress saved, so an event progress lost, anywhere in an amendment chain, no longer hides an amendment or re-anchor from the whole-change review; event fields are checked to be text before use as keys. A `reanchored` event whose `superseded` a hand edit made other than text, such as a list, names no re-anchor, where it stopped amendment and re-anchor runs with `TypeError`.

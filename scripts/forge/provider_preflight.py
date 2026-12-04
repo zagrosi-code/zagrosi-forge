@@ -35,7 +35,7 @@ def check_cli(argv: list[str], workspace: Path, execute) -> dict:
         report["reason"] = "The CLI help probe did not complete within its bounds."
         return report
     help_text = help_result["stdout"] + "\n" + help_result.get("stderr", "")
-    if help_result["returncode"] == 0 and re.search(r"(?im)^\s*(?:usage|options|flags):", help_text):
+    if help_result["returncode"] == 0 and re.search(r"(?im)^\s*(?:usage(?: of [\w.-]+)?|options|flags):", help_text):
         unsupported = "--forge-unsupported-option-check"
         control = execute([*argv, unsupported, "--help"], workspace, **bounds)
         if _complete(control) and control["returncode"] and unsupported in _rejected_flags(control, [unsupported]):
