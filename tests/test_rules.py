@@ -388,6 +388,18 @@ def test_comment_and_code_span_openers_in_indented_code_are_text(forge, tmp_path
     assert warnings == []
     assert forge.markdown.visible_markdown(opener + "REQ-001\n") == opener + "REQ-001\n"
 
+@pytest.mark.parametrize(("example", "ids", "warnings"), [
+    ("```html\n<!--\n```\n", ["R-REAL-001"], []),
+    ("- **R-SPAN-001** MUST: Open a comment with `<!--` only in templates.\n", ["R-SPAN-001", "R-REAL-001"], []),
+    ("<!--\n- **R-OLD-001** MUST: A retired rule.\n\n-->\n", ["R-REAL-001"], []),
+    ("<!-- R-REAL-001 is hidden too\n", [],
+     [".actual/rules/guide.md line 3 opens a comment that never closes, so nothing after it counts."]),
+], ids=["fence", "code-span", "multi-line-comment", "unclosed-comment"])
+def test_comment_openers_count_only_outside_fences_and_code_spans(forge, tmp_path, example, ids, warnings):
+    write(tmp_path, ".actual/rules/guide.md", f"### Rules\n\n{example}- **R-REAL-001** MUST: Keep the real rule.\n")
+    rules, found = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ids and found == warnings, (rules, found)
+
 
 def test_tabs_expand_to_stops_four_columns_apart(forge, tmp_path):
     # After "-" and a tab an item's text starts at column 4, so a line indented eight columns is code; after "-"
