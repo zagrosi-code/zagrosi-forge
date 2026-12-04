@@ -181,8 +181,8 @@ def test_a_fence_that_never_closes_in_lessons_warns(forge, tmp_path):
     ("a/[x]/*", ["a/[x]/b"], ["a/x/b"]),
 ])
 def test_globs_stay_within_segments_and_literals_cover_subtrees(forge, pattern, matches, misses):
-    assert all(forge.rule_sources.glob_match(pattern, path) for path in matches)
-    assert not any(forge.rule_sources.glob_match(pattern, path) for path in misses)
+    assert [forge.rule_sources.glob_match(pattern, path) for path in [*matches, *misses]] == (
+        [True] * len(matches) + [False] * len(misses))
 
 
 def test_globs_never_backtrack_exponentially(forge):
@@ -890,6 +890,12 @@ def test_select_refusals(forge, capsys, tmp_path, args, error):
     assert code == 1 and not payload["success"] and payload["error_code"] == error, payload
 
 
+def test_rules_requires_an_action(forge, capsys):
+    with pytest.raises(SystemExit) as raised:
+        forge.entrypoint.main(["rules"])
+    assert raised.value.code == 2 and "the following arguments are required: rules_action" in capsys.readouterr().err
+
+
 def test_check_requires_a_verdicts_file(forge, capsys, tmp_path):
     with pytest.raises(SystemExit) as raised:
         forge.entrypoint.main(["rules", "check", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path),
@@ -978,6 +984,7 @@ def test_touched_paths_never_leave_the_target_through_a_linked_folder(forge, cap
         (target / "linked").symlink_to(tmp_path / "outside", target_is_directory=True)
         (target / "src/alias.py").symlink_to(target / "src/labels.py")
         (target / "loop").symlink_to(target / "loop")
+        (tmp_path / "alias").symlink_to(target, target_is_directory=True)
     except OSError:
         pytest.skip("This system cannot create symbolic links.")
     code, payload = select(forge, capsys, target, "--touched", "loop/x.md")
@@ -993,6 +1000,9 @@ def test_touched_paths_never_leave_the_target_through_a_linked_folder(forge, cap
     # A linked file is still a path of its own: only the folders it lies in decide where it is.
     code, payload = select(forge, capsys, target, "--touched", "src/alias.py")
     assert code == 0 and payload["touched"] == ["src/alias.py"] and ids(payload) == ["everything"], payload
+    # An absolute path through a link to the target itself names a file inside it.
+    code, payload = select(forge, capsys, target, "--touched", str(tmp_path / "alias/src/labels.py"))
+    assert code == 0 and payload["touched"] == ["src/labels.py"] and ids(payload) == ["everything"], payload
 
 
 @pytest.mark.parametrize("indent", ["", "   "])
@@ -1620,7 +1630,7 @@ def test_gate_warns_pre_gate_runs_and_refuses_a_bad_record(forge, capsys, tmp_pa
                 {**good, "quoted": {"labels-pure": []}}, {**good, "seen": 1}, {**good, "verdicts": {}},
                 {**good, "limit": 0}, {**good, "limit": forge.rules.MAX_LIMIT + 1}, {**good, "version": 2},
                 {**good, "stage": "plan"}, {**good, "words": 1}, {**good, "limit": "all"},
-                {**good, "limit": True}):
+                {**good, "limit": True}, {**good, "quoted": []}, {**good, "known": [1]}):
         write(planning, "implementation/code_review/rules.json", json.dumps(bad))
         assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record", bad
     for bad in ('{"version": 1, "version": 1}', "[" * 100_000):

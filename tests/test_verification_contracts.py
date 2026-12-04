@@ -454,6 +454,7 @@ def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp
     assert markdown.markdown_headings(" # Plan\n#hashtag\n## Goal ##\n    # Code\n") == ["Plan", "Goal"]
     assert markdown.largest_part("Intro.\n\n  ## One\nword\n\n  ## Two\nmany more words here\n") == ("`## Two`", 5)
     assert markdown.passing_review("Verdict: pass\n#42 fixed in the retry path.\n", allow_legacy=True)
+    assert not markdown.passing_review("  ## Review\n\nVerdict: pass\n", allow_legacy=True)  # headings are no body
     contract = "  ## Retry contract\nKeep retries idempotent.\n## Next\nOther.\n"
     assert modules.context_links.heading_contract(contract, "retry-contract") == (0, 2)
     spec = tmp_path / "codex-spec.md"
