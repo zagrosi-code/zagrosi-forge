@@ -855,6 +855,16 @@ def test_hand_written_mutants_never_lift_a_failing_or_untested_gate(forge, capsy
     assert forge.mutation._score(hand, 0.6, [])["outcome"] == "passed"
     assert forge.mutation._score(rows("killed", 1) + hand, 0.6, ["src/app.js"])["outcome"] == "passed"
     assert forge.mutation._score(rows("survived", 1) + hand, 0.6, [])["outcome"] == "passed"  # Under five built-in.
+    surviving = rows("killed", 5) + rows("survived", 5, "hand-written")  # Built-in alone 1.0; surviving wrong versions
+    assert forge.mutation._score(surviving, 0.6, [])["outcome"] == "failed"  # still fail the whole score.
+
+    def listed(status, count, origin=None):
+        return [{"path": "src/app.py", "line": 1, "description": "edit", **row} for row in rows(status, count, origin)]
+
+    edge = listed("killed", 1) + listed("survived", 4) + listed("killed", 5, "hand-written")  # Exactly 0.6 in all.
+    failed = {**forge.mutation._score(edge, 0.6, []), "threshold": 0.6, "mutants": edge, "unmutated": []}
+    assert failed["outcome"] == "failed" and "Built-in mutants alone score 0.2 over 5 mutants" in str(
+        forge.mutation._failure(failed))
     untested = forge.mutation._failure({"outcome": "untested", "score": 1.0, "threshold": 0.6, "unmutated": ["src/app.js"],
                                         "mutants": hand})
     assert untested.code == "mutation-untested" and "wrong versions cannot stand in" in str(untested)
@@ -1061,6 +1071,7 @@ def test_wrong_versions_load_checks_each_entry(forge, tmp_path):
     outer = ("--- a/src/calc.py\n+++ b/src/calc.py\n@@ -1 +1 @@\n-A = 1\n+A = 9\n@@ -3 +3 @@\n-C = 3\n+C = 9\n")
     assert "changes no line the change touches" in refusal("outer.diff", outer.encode())  # Line 2 sits between edits.
     assert "larger than 1 MiB" in refusal("big.diff", b"x" * ((1 << 20) + 1))
+    assert "does not parse" in refusal("edge.diff", b"x" * (1 << 20))  # 1 MiB itself is within the limit.
     assert "not UTF-8" in refusal("latin.diff", "--- a/src/calc.py\n# caf\xe9\n".encode("latin-1"))
     if symlinks_work(tmp_path):
         (tmp_path / "real.diff").write_text(wrong_version("src/calc.py", 2, "B = 1", "B = 2"))
@@ -1077,6 +1088,10 @@ def test_wrong_versions_load_checks_each_entry(forge, tmp_path):
     (folder / "notes.txt").write_text("why\n")
     assert wrong.saved(planning) is False and wrong.entries(planning) == [folder / "notes.txt"]
     (folder / "notes.txt").unlink()
+    (folder / "pair.diff").write_text(  # Only its second edited line is on the change.
+        "--- a/src/calc.py\n+++ b/src/calc.py\n@@ -1,2 +1,2 @@\n-A = 1\n-B = 1\n+A = 9\n+B = 9\n")
+    assert [(item["line"], item["end_line"]) for item in wrong.load(planning, target, changed)] == [(1, 2)]
+    (folder / "pair.diff").unlink()
     (folder / "b.diff").write_bytes(("\ufeff" + wrong_version("src/calc.py", 2, "B = 1", "B = 2")).encode())
     (folder / "y.diff").write_text(wrong_version("src/broken.py", 2, "y = 2", "y = 3"))
     assert wrong.saved(planning)
