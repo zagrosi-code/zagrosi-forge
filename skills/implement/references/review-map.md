@@ -122,7 +122,8 @@ counts as mutated in full, so a run limited to some lines must give `paths`,
 even `[]`. A mutant may carry `origin: hand-written`, a builder's wrong version:
 the map counts these in its sources line, notes them in detected reasons, such
 as `2 mutants detected (1 hand-written)`, proves or weakens only the lines its
-edits change, not unchanged lines between them, and heads a surviving one
+edits change, listed in `edited` (else found by comparing `original` and
+`mutated`), not unchanged lines between them, and heads a surviving one
 `+++ mutant H001 (hand-written)`, showing those unchanged lines as context.
 `lines` maps a file to the `[start, end]`
 ranges of changed lines where every mutant the built-in gate could make ran; a

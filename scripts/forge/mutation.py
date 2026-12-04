@@ -389,7 +389,7 @@ def _hand_written(index: int, version: dict) -> dict:
     """A wrong version's record fields before it runs."""
     return {"id": f"H{index:03d}", "path": version["path"], "line": version["line"], "end_line": version["end_line"],
             "operator": HAND_WRITTEN, "description": version["description"], "original": version["original"],
-            "mutated": version["mutated"], "origin": HAND_WRITTEN}
+            "mutated": version["mutated"], "origin": HAND_WRITTEN, "edited": version["edited"]}
 
 
 def _builtin(copy: Path, env: dict[str, str], argv: list[str], changed: dict[str, set[int]],

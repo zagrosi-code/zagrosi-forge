@@ -24,6 +24,7 @@ HUNK = re.compile(r"@@ -(\d{1,9})(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@")
 FILE_CHANGES = ("new file mode", "deleted file mode", "rename from", "rename to", "copy from", "copy to",
                 "Binary files", "GIT binary patch")
 WHOLE_FILE = "creates, deletes, renames or copies a file, or changes a binary one"
+Run = tuple[int, list[str], list[str]]  # a run of removed and added lines: its first current line, 0-based, and both
 
 
 def _refused(entry: str, reason: str) -> SealError:
@@ -127,11 +128,13 @@ def _target(entry: str, old: str, new: str, changed: dict[str, set[int]]) -> str
     return named[0]
 
 
-def apply(entry: str, text: str, hunks) -> str:
-    """The text with the hunks applied; each removed and context line must match the current file."""
+def apply(entry: str, text: str, hunks) -> tuple[str, list[Run]]:
+    """The text with the hunks applied, and their runs of removed and added lines, each placed by its hunk's own line
+    numbers; each removed and context line must match the current file."""
     current = split_lines(text, keepends=True)
     ending = next((found[0] for line in current if (found := BREAK.search(line))), "\n")
     result: list[str] = []
+    runs: list[Run] = []
     position = 0
 
     def put(lines: list[str]) -> None:
@@ -149,33 +152,41 @@ def apply(entry: str, text: str, hunks) -> str:
             raise _refused(entry, f"does not match the current file at line {start}")
         put(current[position:first])
         position = first
+        fresh = True  # a context line or the hunk's start ends a run
         for kind, line, ends in rows:
+            if kind == " ":
+                fresh = True
+            elif fresh:
+                runs.append((position, [], []))
+                fresh = False
             if kind == "+":
                 put([line + (ending if ends else "")])
+                runs[-1][2].append(line)
                 continue
             if BREAK.sub("", current[position]) != line:
                 raise _refused(entry, f"does not match the current file at line {position + 1}")
             if kind == " ":
                 put([current[position]])
+            else:
+                runs[-1][1].append(line)
             position += 1
     put(current[position:])
-    return "".join(result)
+    return "".join(result), runs
 
 
-def span(text: str, mutated: str) -> tuple[int, int, str, str]:
-    """The smallest span of current lines an edit changes, their text and their replacement. A pure insertion spans
-    the line before it, or the first line when it inserts at the top."""
-    old, new = split_lines(text), split_lines(mutated)
-    prefix = 0
-    while prefix < min(len(old), len(new)) and old[prefix] == new[prefix]:
-        prefix += 1
-    suffix = 0
-    while suffix < min(len(old), len(new)) - prefix and old[-1 - suffix] == new[-1 - suffix]:
-        suffix += 1
-    start, end = prefix + 1, len(old) - suffix
-    if start > end:
-        start = end = max(prefix, 1)
-    return start, end, "\n".join(old[start - 1:end]), "\n".join(new[start - 1:len(new) - len(old) + end])
+def edited(runs: list[Run], count: int, changed: set[int]) -> list[int]:
+    """The current lines, 1-based, that the runs of a file of count lines change: removed lines a run does not add
+    back unchanged, and for lines a run only adds, the line just before them, or the line just after them when only
+    that one belongs to the changed lines or they open the file."""
+    lines: set[int] = set()
+    for start, removed, added in runs:
+        for tag, first, last, _, _ in SequenceMatcher(None, removed, added, autojunk=False).get_opcodes():
+            if tag in ("replace", "delete"):
+                lines.update(range(start + first + 1, start + last + 1))
+            elif tag == "insert":
+                beside = [line for line in (start + first, start + first + 1) if 1 <= line <= count]
+                lines.update(next(([line] for line in beside if line in changed), beside[:1]))
+    return sorted(lines)
 
 
 def _opcodes(original: str, mutated: str) -> tuple[list[str], list[str], list[tuple[str, int, int, int, int]]]:
@@ -185,7 +196,8 @@ def _opcodes(original: str, mutated: str) -> tuple[list[str], list[str], list[tu
 
 def touched(original: str, mutated: str) -> list[int]:
     """Indexes of the original lines an edit replaces or removes, and of the line before each insertion (the first
-    line for one at the top): the lines it changes, without unchanged lines between its edits."""
+    line for one at the top): the lines it changes, without unchanged lines between its edits, judged from the texts
+    alone for a hand-written row that lists no edited lines."""
     lines: set[int] = set()
     for tag, start, end, _, _ in _opcodes(original, mutated)[2]:
         if tag != "equal":
@@ -227,12 +239,15 @@ def load(planning: Path, target: Path, changed: dict[str, set[int]]) -> list[dic
             source = (target / name).read_bytes().decode("utf-8")
         except UnicodeDecodeError:
             raise _refused(entry, f"edits {name}, which is not UTF-8 text") from None
-        mutated = apply(entry, source, hunks)
-        line, end_line, original, replacement = span(source, mutated)
-        if mutated == source or not changed[name].intersection(line + index for index in touched(original, replacement)):
+        mutated, runs = apply(entry, source, hunks)
+        old = split_lines(source)
+        lines = edited(runs, len(old), changed[name])  # From the hunks' own line numbers: equal lines cannot move them.
+        if mutated == source or not changed[name].intersection(lines):
             raise _refused(entry, "changes no line the change touches")
+        new, line, end_line = split_lines(mutated), lines[0], lines[-1]  # Lines outside them keep text and place.
         # A file this Python cannot compile in the first place still runs: only the target's interpreter can judge it.
-        versions.append({"path": name, "line": line, "end_line": end_line, "description": path.stem,
-                         "original": original, "mutated": replacement, "source": mutated,
+        versions.append({"path": name, "line": line, "end_line": end_line, "edited": lines, "description": path.stem,
+                         "original": "\n".join(old[line - 1:end_line]),
+                         "mutated": "\n".join(new[line - 1:len(new) - len(old) + end_line]), "source": mutated,
                          "compiles": not name.endswith(".py") or compiles(mutated) or not compiles(source)})
     return versions

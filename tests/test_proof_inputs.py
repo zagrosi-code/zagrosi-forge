@@ -167,6 +167,12 @@ def test_mutation_results_validate(inputs, tmp_path):
     (lambda data: data["mutants"][1].update(id="M1"), r"mutants\[1\]\.id 'M1' repeats"),
     (lambda data: (data["mutants"][0].update(id="M2"), data["mutants"][1].pop("id")),  # fallback id M2 is taken
      r"mutants\[1\]\.id 'M2' repeats"),
+    (lambda data: data["mutants"][1].update(edited=[3]), r"mutants\[1\]\.edited"),  # only on a hand-written row
+    (lambda data: data["mutants"][1].update(origin="hand-written", edited=[4]), r"mutants\[1\]\.edited"),
+    (lambda data: data["mutants"][1].update(origin="hand-written", edited=[]), r"mutants\[1\]\.edited"),
+    (lambda data: data["mutants"][1].update(origin="hand-written", edited=[3, 3]), r"mutants\[1\]\.edited"),
+    (lambda data: data["mutants"][1].update(origin="hand-written", edited=[True]), r"mutants\[1\]\.edited"),
+    (lambda data: data["mutants"][1].update(origin="hand-written", edited="3"), r"mutants\[1\]\.edited"),
     (lambda data: data.update(kind="other"), "forge-mutation-results"),
     (lambda data: data.update(paths="src/app.py"), "paths"),
     (lambda data: data.update(mutants={}), "mutants"),
@@ -181,6 +187,15 @@ def test_malformed_mutation_results_name_the_field(inputs, tmp_path, change, mes
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match=message):
         inputs.load_mutations(path)
+
+
+def test_hand_written_rows_keep_their_edited_lines(inputs, tmp_path):
+    data = mutation_results()
+    data["mutants"][1].update(origin="hand-written", end_line=5, edited=[3, 5])
+    path = tmp_path / "mutation.json"
+    path.write_text(json.dumps(data))
+    rows = inputs.load_mutations(path)["mutants"]
+    assert (rows[1]["edited"], rows[0]["edited"]) == ([3, 5], None)
 
 
 def test_mutation_snapshot_digest_is_kept(inputs, tmp_path):

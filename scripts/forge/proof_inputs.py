@@ -342,10 +342,16 @@ def _mutant(item, index: int) -> dict:
     origin = item.get("origin")
     if origin not in (None, HAND_WRITTEN):
         raise ValueError(f"{where}.origin must be {HAND_WRITTEN} or null.")
+    edited = item.get("edited")  # the lines a wrong version's hunks change, as the gate read them
+    if edited is not None and (origin != HAND_WRITTEN or not isinstance(edited, list) or not edited or any(
+            type(number) is not int for number in edited) or edited != sorted(set(edited))
+            or not line <= edited[0] <= edited[-1] <= end_line):
+        raise ValueError(f"{where}.edited must list lines from line to end_line in order, each once, on a "
+                         f"{HAND_WRITTEN} row only.")
     return {"id": str(item.get("id") or f"M{index + 1}"), "path": path.as_posix(), "line": line,
             "end_line": end_line, "operator": str(item.get("operator") or ""), "original": item["original"],
             "mutated": item.get("mutated"), "description": item.get("description"), "status": status,
-            "outcome": outcome, "suite": suite, "killed_by": killed_by, "origin": origin}
+            "outcome": outcome, "suite": suite, "killed_by": killed_by, "origin": origin, "edited": edited}
 
 
 def load_mutations(path: Path) -> dict:

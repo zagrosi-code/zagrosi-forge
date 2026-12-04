@@ -88,13 +88,15 @@ and the mutation gate, in that order; the review is not repeated.
    copy of one changed non-test file, on lines the change touches, and from the
    target folder save `diff -u FILE COPY`, naming FILE with `/`, as
    `{planning_dir}/implementation/verification/wrong-versions/NAME.diff`; keep
-   nothing else in that folder. Up to 20 run in name order after the built-in
-   mutants as `H001` onward, with origin `hand-written`; survivors name their
-   origin. They take slots of the 100 before statement mutants, never from the
-   other operators, so the gate refuses more than those leave room for. A file
-   other than Python gets a comment line in the no-op control, so tests that
-   read its bytes are caught. Wrong versions count like built-in mutants, but
-   never lift built-in mutants that fail the threshold on their own, and a
+   nothing else in that folder. The gate places each edit by the diff's own line
+   numbers: lines it only adds count for the line just before them, or the line
+   after when only that one is changed. Up to 20 run in name order after the
+   built-in mutants as `H001` onward, with origin `hand-written`; survivors name
+   their origin. They take slots of the 100 before statement mutants, never from
+   the other operators, so the gate refuses more than those leave room for. A
+   file other than Python gets a comment line in the no-op control, so tests
+   that read its bytes are caught. Wrong versions count like built-in mutants,
+   but never lift built-in mutants that fail the threshold on their own, and a
    change with unmutated files stays `untested` until a built-in mutant scores.
    The final gate reads the folder again, so rerun the gate after editing it;
    `--report` runs refuse wrong versions.

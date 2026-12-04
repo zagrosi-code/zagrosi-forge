@@ -803,6 +803,7 @@ def test_wrong_versions_span_the_lines_they_change(forge, capsys, project):
     rows = [row for row in receipt(project)["mutants"] if row.get("origin")]
     assert [(row["description"], row["line"], row["end_line"], row["status"]) for row in rows] == [
         ("insert", 3, 3, "survived"), ("two-hunks", 1, 4, "killed")]  # Dead code after a return survives.
+    assert [row["edited"] for row in rows] == [[3], [1, 4]]
     assert rows[0]["original"] == "        return total - 10"
     assert rows[0]["mutated"] == "        return total - 10\n        total = 0"
 
@@ -888,6 +889,9 @@ def test_final_gate_rederives_hand_written_mutants(forge, capsys, project):
     def rescored(rows):
         return {**saved, "mutants": rows, **forge.mutation._score(rows, saved["threshold"], saved["unmutated"])}
 
+    moved = {**saved, "mutants": [{**row, "edited": [row["end_line"] + 1]} if row.get("origin") else row
+                                  for row in saved["mutants"]]}
+    assert mutation_gate_error(forge, capsys, project, moved) == "mutation-record-invalid"
     ran = rescored([{**row, "status": "killed"} if row["status"] == "error" else row for row in saved["mutants"]])
     assert mutation_gate_error(forge, capsys, project, ran) == "mutation-record-invalid"  # g-broken cannot have run.
     posed = rescored([{**row, "origin": "hand-written"} if row["id"] == "M001" else row for row in saved["mutants"]])
@@ -1018,6 +1022,24 @@ def test_hand_written_rows_prove_only_the_lines_they_change(forge):
     assert "+++ mutant H001 (hand-written)\n-a = 1\n+a = 9\n b = 2\n-c = 3\n+c = 9\n" in markdown, markdown
 
 
+def test_hand_written_rows_credit_the_lines_their_hunks_edit(forge, tmp_path):
+    text = ["send()", "send()", "x = 1"]
+    files = [{"path": "src/app.py", "kind": "modified", "old_path": None, "added": [1, 2, 3], "removed": 0, "binary": False}]
+    coverage = {"src/app.py": {"executed": {1, 2, 3}, "missing": set(), "contexts": {}}}
+    row = {"id": "H001", "path": "src/app.py", "line": 1, "end_line": 3, "operator": "hand-written",
+           "original": "\n".join(text), "mutated": "send()\nx = 2", "description": "split", "status": "killed",
+           "suite": None, "killed_by": [], "origin": "hand-written", "edited": [1, 3]}
+    path = tmp_path / "mutation.json"
+    path.write_text(json.dumps({"version": 1, "kind": "forge-mutation-results", "tool": "forge-builtin", "paths": [],
+                                "mutants": [row]}))
+    mutations = forge.proof_inputs.load_mutations(path)  # The review map reads the receipt through this.
+    mapped = forge.review_map.build("a" * 40, files, {"src/app.py": text}.get, coverage, mutations,
+                                    coverage_source="integration", current_digest=None)
+    # Comparing the texts alone would place its edits on lines 2 and 3.
+    assert [(item["start"], item["end"], item["status"]) for item in mapped["files"][0]["ranges"]] == [
+        (1, 1, "proven"), (2, 2, "weak"), (3, 3, "proven")]
+
+
 def test_wrong_versions_in_other_languages_get_a_comment_control(forge, capsys, project):
     fix_source(project)
     git(project.target, "commit", "-qam", "fix")
@@ -1099,6 +1121,44 @@ def test_wrong_versions_load_checks_each_entry(forge, tmp_path):
             for item in wrong.load(planning, target, changed)] == [("b", 2, "B = 2", True), ("y", 2, "y = 3", True)]
 
 
+def test_wrong_versions_place_edits_by_their_hunk_line_numbers(forge, tmp_path):
+    planning, target = tmp_path / "plan", tmp_path / "target"
+    folder = planning / WRONG
+    folder.mkdir(parents=True)
+    (target / "src").mkdir(parents=True)
+    (target / "src/app.py").write_text("send()\nsend()\nx = 1\n")
+    (target / "src/pay.py").write_text("def pay(total):\n    return total\n\n\ndef refund(total):\n    return -total\n")
+    (target / "src/calc.py").write_text("A = 1\nB = 2\nC = 3\n")
+
+    def load(path, changed, hunks):
+        (folder / "wrong.diff").write_text(f"--- a/{path}\n+++ b/{path}\n{hunks}")
+        try:
+            row, = forge.wrong_versions.load(planning, target, {path: changed})
+        finally:
+            (folder / "wrong.diff").unlink()
+        return row["line"], row["end_line"], row["edited"], row["original"], row["mutated"]
+
+    def refused(path, changed, hunks):
+        with pytest.raises(forge.sealed.SealError, match="changes no line the change touches"):
+            load(path, changed, hunks)
+
+    first = "@@ -1,2 +1 @@\n-send()\n send()\n"  # It deletes the first of two equal calls.
+    assert load("src/app.py", {1}, first) == (1, 1, [1], "send()", "")
+    refused("src/app.py", {2}, first)  # The second reads the same, but the hunk keeps it.
+    again = "@@ -1,2 +1,3 @@\n send()\n+send()\n send()\n"  # Added lines touch the line before them,
+    assert load("src/app.py", {1}, again) == (1, 1, [1], "send()", "send()\nsend()")
+    assert load("src/app.py", {2}, again) == (2, 2, [2], "send()", "send()\nsend()")  # or the changed one after.
+    early = "@@ -1,2 +1,3 @@\n def pay(total):\n+    return 0\n     return total\n"
+    assert load("src/pay.py", {2}, early) == (2, 2, [2], "    return total", "    return 0\n    return total")
+    refused("src/pay.py", {6}, early)  # Neither line beside it is part of the change.
+    split = "@@ -1,3 +1,2 @@\n-send()\n send()\n-x = 1\n+x = 2\n"
+    assert load("src/app.py", {1, 3}, split) == (1, 3, [1, 3], "send()\nsend()\nx = 1", "send()\nx = 2")
+    refused("src/app.py", {2}, split)  # The equal line between its edits stays.
+    # A line removed and added back unchanged is no edit, so it cannot place one on the change.
+    refused("src/app.py", {1}, "@@ -1,3 +1,3 @@\n-send()\n+send()\n send()\n-x = 1\n+x = 2\n")
+    refused("src/calc.py", {2}, "@@ -1,3 +1,3 @@\n-A = 1\n-B = 2\n-C = 3\n+A = 9\n+B = 2\n+C = 9\n")
+
+
 def test_wrong_version_diffs_apply_like_patch(forge):
     wrong = forge.wrong_versions
     text = "a = 1\nb = 2\n\nc = 3"  # The last line has no line break.
@@ -1106,12 +1166,12 @@ def test_wrong_version_diffs_apply_like_patch(forge):
             "+c = 4\r\n")  # CRLF, and a blank context line without its space.
     old, new, hunks = wrong.parse("x", diff)
     assert (old, new) == ("x.py", "x.py")
-    assert wrong.apply("x", text, hunks) == "a = 1\nb = 2\n\nc = 4\n"
-    assert wrong.span(text, "a = 1\nb = 2\n\nc = 4\n") == (4, 4, "c = 3", "c = 4")
+    patched, runs = wrong.apply("x", text, hunks)
+    assert (patched, runs, wrong.edited(runs, 4, set())) == ("a = 1\nb = 2\n\nc = 4\n", [(3, ["c = 3"], ["c = 4"])], [4])
     top = wrong.parse("top", "--- x.py\t2026-12-04\n+++ x.py.wrong\t2026-12-04\n@@ -0,0 +1 @@\n+z = 0\n")
     assert top[:2] == ("x.py", "x.py.wrong")
-    assert wrong.apply("top", "a\r\nb\r\n", top[2]) == "z = 0\r\na\r\nb\r\n"
-    assert wrong.span("a\nb\n", "z = 0\na\nb\n") == (1, 1, "a", "z = 0\na")
+    patched, runs = wrong.apply("top", "a\r\nb\r\n", top[2])
+    assert (patched, wrong.edited(runs, 2, set()), wrong.edited(runs, 2, {2})) == ("z = 0\r\na\r\nb\r\n", [1], [1])
     for bad in ("@@ -1 +1 @@\n-a\n+b\n", "--- a/x.py\n@@ -1 +1 @@\n-a\n+b\n", "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n",
                 "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n+c\n", "--- a/x.py\n+++ b/x.py\n@@ one @@\n",
                 f"--- a/x.py\n+++ b/x.py\n@@ -{'9' * 5000} +1 @@\n-a\n+b\n"):

@@ -269,8 +269,11 @@ def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], changed:
             edited.add(path)  # this file changed after the mutation run
             tainted.update(span)
             continue
-        if mutant.get("origin") == proof_inputs.HAND_WRITTEN and mutant["mutated"] is not None:
-            # A wrong version spans the lines between its edits too, but changes only some of them.
+        # A wrong version spans the lines between its edits too, but changes only some of them: those its hunks
+        # edit, when the row lists them, else those comparing its texts finds.
+        if mutant.get("edited") is not None:
+            span = [(path, number) for number in mutant["edited"]]
+        elif mutant.get("origin") == proof_inputs.HAND_WRITTEN and mutant["mutated"] is not None:
             span = [(path, mutant["line"] + index) for index in wrong_versions.touched(original, mutant["mutated"])]
         if mutant["outcome"] == "ignored":
             stats["ignored"] += any(number in changed[path] for _, number in span)
