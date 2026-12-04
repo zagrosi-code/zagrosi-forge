@@ -381,6 +381,8 @@ def code_span_end(text: str, run: str, position: int, next_line: int) -> int | N
     close = re.compile(rf"(?<!`){run}(?!`)").search(text, position)
     if not close:
         return None
+    if close.start() < next_line:  # closes on the opener's own line, so no later line can open a fence
+        return close.end()
     line_end = LINE_BREAK.search(text, close.end())
     rows = text[next_line:line_end.start() if line_end else len(text)].splitlines()
     return None if any(markdown_fence_opening(row) for row in rows) else close.end()

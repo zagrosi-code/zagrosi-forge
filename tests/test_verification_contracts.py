@@ -277,6 +277,26 @@ def test_atx_headings_read_as_commonmark_does(modules, line, heading):
     assert modules.markdown.atx_heading(line) == heading
 
 
+def test_code_spans_that_close_on_their_own_line_never_scan_past_it(modules, monkeypatch):
+    # Many spans on one long line stay linear: only a span that closes on a later line looks for fences between.
+    markdown, searched = modules.markdown, []
+    line_break = markdown.LINE_BREAK
+    text = " ".join(["`x`"] * 2000) + "\n`open\nclose` <!-- hidden -->\n"
+    fenced = "x ```a\n```\n<!-- kept --> [x](x.md)\n```\n"  # a closing run that starts a line can open a fence
+    assert "<!-- kept -->" in markdown.visible_markdown(fenced) and modules.context_links.local_links(fenced) == []
+    expected = markdown.visible_markdown(text)
+    assert "hidden" not in expected and expected.startswith("`x` `x`")
+
+    class Spy:
+        def search(self, text, position):
+            searched.append(position)
+            return line_break.search(text, position)
+
+    monkeypatch.setattr(markdown, "LINE_BREAK", Spy())
+    assert markdown.visible_markdown(text) == expected
+    assert len(searched) == 1, len(searched)
+
+
 def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp_path):
     markdown = modules.markdown
     text = f"  ## Checks\nRun the suite.\n\n   ## Regression\n{REGRESSION}"

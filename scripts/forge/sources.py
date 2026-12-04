@@ -184,7 +184,7 @@ TEST_MANIFEST = {
     "test_usage_lines.py": "60554d5d4cc5db9b20db234f71f2ed8f94f08e6ef603338da648231ef4d297b9",
     "test_usertest_exhibits.py": "91d4e74cd4d704406ab7d5b5190137b347a4910755d1b092017e906ee088f06e",
     "test_verification_allowance.py": "810afedd1a0695b43b219c40d2d719f994ba0a6b4d9b882b8d10250dfc5bf2f2",
-    "test_verification_contracts.py": "df5088ac3de6f527d8efdf410db5749478bd0befd9ea104838ae1c2698069162",
+    "test_verification_contracts.py": "daa3c3474ad6d191b07df5e6c7d0410043e19550aa23c58b04be12cd1b431dca",
     "test_verification_diagnostics.py": "4f20581def7ebfe519507df6c912e234f61632128c2ad6c8ea56592a50ebdf91",
     "test_verification_history.py": "460af2872503a12d9747494e5e0a97a952548c04aff60bb4e53ee35bc7129cb7",
     "test_verification_preparation.py": "cf39fda75a6aafbc98f52d405443a16ce18a9ec312e61a6ed7d0dd93e8f1c836",
