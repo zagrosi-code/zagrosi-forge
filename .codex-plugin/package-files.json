@@ -339,6 +339,7 @@
   "tests/test_interview.py",
   "tests/test_invoice_contract.py",
   "tests/test_lessons.py",
+  "tests/test_lock_files.py",
   "tests/test_mutable_state.py",
   "tests/test_mutable_state_safety.py",
   "tests/test_mutation_gate.py",
