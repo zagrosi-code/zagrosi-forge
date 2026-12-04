@@ -189,11 +189,14 @@ def test_copied_evidence_rejects_unbound_or_relabelled_results(workspace, corrup
     assert forge.compatibility.evidence_error(planning, target, SECTION, evidence)
 
 
-@pytest.mark.parametrize("payload", ["{}", "[]", "{broken", '{"version": 1, "version": 1}'])
+@pytest.mark.parametrize("payload", ["{}", "[]", "{broken", '{"version": 1, "version": 1}', "untimed"])
 def test_malformed_origin_is_preserved_without_replacement(workspace, payload):
     forge, planning, _ = workspace
     activate(workspace)
     path = forge.compatibility.receipt_path(planning, SECTION)
+    if payload == "untimed":  # A whole pair whose origin no longer says when it was captured.
+        pair = json.loads(path.read_text())
+        payload = json.dumps({**pair, "origin": {**pair["origin"], "captured_at": "pending"}})
     path.write_text(payload)
     with pytest.raises(ValueError):
         activate(workspace)
@@ -280,6 +283,7 @@ def test_status_is_read_only_and_tracks_actionable_recovery(workspace):
     contract(source_paths=["src"], check_paths=["src/checks.py"]),
     contract(check_paths=["checks.py", "./checks.py"]),
     contract(check_provenance={"source": [], "author": "Someone"}),
+    contract(check_provenance={"source": "writer", "author": "TODO"}),
 ])
 def test_invalid_declarations_fail_closed(workspace, value):
     with pytest.raises(ValueError):

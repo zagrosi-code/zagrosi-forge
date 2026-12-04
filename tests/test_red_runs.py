@@ -119,13 +119,16 @@ def test_exits_without_a_verdict_are_no_red_run(ws, capsys, exit_code):
     assert f"exit {exit_code}" in result["error"]
 
 
-@pytest.mark.parametrize("field", ["command", "started_at", "finished_at"])
-def test_a_failing_receipt_missing_a_field_is_no_red_run(ws, capsys, field):
+@pytest.mark.parametrize("field,problem", [("command", "the receipt is incomplete"),
+                                           ("started_at", "the receipt is incomplete"),
+                                           ("finished_at", "the receipt is incomplete"),
+                                           ("version", "only a captured run can fail first")])
+def test_a_failing_receipt_missing_a_field_is_no_red_run(ws, capsys, field, problem):
     assert verify(ws, capsys)[1]["outcome"] == "failed"
     red = json.loads((ws[1] / "implementation/verification" / f"{SECTION}.json").read_text())
     assert ws[0].red_runs.red_problem(red) is None
     del red[field]
-    assert ws[0].red_runs.red_problem(red) == "the receipt is incomplete"
+    assert ws[0].red_runs.red_problem(red) == problem
 
 
 def test_a_failing_run_that_rewrites_its_inputs_is_no_red(ws, capsys):
@@ -221,6 +224,13 @@ def test_a_green_without_its_start_time_pairs_with_no_red(ws, capsys):
     del green["started_at"]
     path.write_text(json.dumps(green))
     assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2]) is None
+
+
+def test_a_green_reads_stale_once_its_tree_changes(ws, capsys):
+    red_then_green(ws, capsys)
+    (ws[2] / "check.py").write_text((ws[2] / "check.py").read_text() + "# reviewed\n")
+    assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2]) == "stale"
+    assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2], check_fresh=False) == "paired"
 
 
 def test_a_journey_red_is_rerun_as_that_journey(ws, capsys):
@@ -553,6 +563,16 @@ def test_a_stored_refactor_waiver_names_its_coverage(ws, capsys, coverage):
     edit_record(ws, lambda saved: saved["red_waiver"].update(coverage=coverage))
     assert SECTION not in completed(ws)
     assert [(finding.code, "names its coverage, baseline or differential" in finding.message)
+            for finding in stored_findings(ws)] == [("invalid-red-evidence", True)]
+
+
+def test_a_stored_waiver_holds_only_the_keys_of_its_kind(ws, capsys):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    assert record(ws, capsys, "--red-waiver", "config", "Settings only")[0] == 0
+    edit_record(ws, lambda saved: saved["red_waiver"].update(coverage="baseline"))  # Only a refactor names coverage.
+    assert SECTION not in completed(ws)
+    assert [(finding.code, "a config waiver holds only kind, reason" in finding.message)
             for finding in stored_findings(ws)] == [("invalid-red-evidence", True)]
 
 
