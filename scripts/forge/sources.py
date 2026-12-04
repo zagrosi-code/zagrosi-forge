@@ -141,7 +141,7 @@ TEST_MANIFEST = {
     "test_review_map.py": "3ad73ca47ab9b0dd11aa43dbfbd3862912f6569b8c91959761d4e4f7ca9b23ba",
     "test_review_packet.py": "1d3fe5f0139af4200961ee523c8bdbf33a040425058586a8dfa2f7a57a11c21d",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
-    "test_rules.py": "22d1dffbda0a12ad5b4277a1ef06cce514e1067cf6ab93f2f5dd8bac390a2e54",
+    "test_rules.py": "2ecf24f66d78cd672a626d7dc3ee3a08bf682b9a067558768da4565cc77ff94d",
     "test_runtime_binding.py": "833ff518ccb72a12c6d18dd9b2f9c22f192e95a9110f741edc1f03b33f9b558f",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
     "test_runtime_loading.py": "53d1f1f6cdb337940edc868015ff13eefd1fb0a65633bae9761f7b073404f05c",

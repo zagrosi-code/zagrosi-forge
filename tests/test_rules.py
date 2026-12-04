@@ -209,10 +209,24 @@ def test_adr_layouts_govern_only_when_accepted_active_or_without_status(forge, t
 
 
 def test_adr_text_is_capped_near_500_characters(forge, tmp_path):
-    write(tmp_path, "docs/adr/0001-long.md", NYGARD.replace("We will keep decision records.", "word " * 400))
-    rule = forge.rule_sources.load(tmp_path)[0][0]
-    decision = rule["text"].removeprefix("Record architecture decisions: ")
-    assert decision.endswith("…") and 490 <= len(decision) <= 501 and rule["source"] == "docs/adr/0001-long.md"
+    write(tmp_path, "docs/adr/0001-long.md", NYGARD.replace("We will keep decision records.", "alpha " * 200))
+    write(tmp_path, "docs/adr/0002-one-word.md", NYGARD.replace("We will keep decision records.", "w" * 600))
+    rules = forge.rule_sources.load(tmp_path)[0]
+    # Cut at the last space within 500 characters, dropping the word it splits; a text without one is cut at 500.
+    assert [rule["text"].removeprefix("Record architecture decisions: ") for rule in rules] == [
+        " ".join(["alpha"] * 83) + "…", "w" * 500 + "…"]
+    assert rules[0]["source"] == "docs/adr/0001-long.md"
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_sources_of_at_most_256_kib_are_read(forge, tmp_path, extra):
+    head = b"# Keep one ledger\n\n## Decision\n\nBalance every entry.\n\n## Consequences\n\n"
+    write(tmp_path, "docs/adr/0001-ledger.md", head + b"x" * (forge.rule_sources.MAX_BYTES - len(head) + extra))
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    if extra:
+        assert (rules, warnings) == ([], ["docs/adr/0001-ledger.md is skipped: it is over 256 KiB."])
+    else:
+        assert [rule["text"] for rule in rules] == ["Keep one ledger: Balance every entry."] and warnings == []
 
 
 def test_adr_statuses_naming_both_kinds_warn_and_the_first_status_found_counts(forge, tmp_path):
@@ -225,6 +239,13 @@ def test_adr_statuses_naming_both_kinds_warn_and_the_first_status_found_counts(f
     assert [rule["id"] for rule in rules] == ["ADR-0003"]
     assert warnings == ["docs/adr/0001-mixed.md has status 'Proposed, then Accepted', which names a retired state "
                         "beside an accepted one; it does not govern."]
+
+
+def test_status_lines_count_only_before_the_first_section_heading(forge, tmp_path):
+    write(tmp_path, "docs/adr/0001-queue.md", "# 1. Queue jobs\n\n## Context\n\nStatus: the cron runner is deprecated.\n"
+          "\n## Decision\n\nQueue every job.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["ADR-0001"] and warnings == [], (summary(rules), warnings)
 
 
 def test_superseded_adrs_never_govern_through_the_link_to_their_successor(forge, tmp_path):
@@ -254,6 +275,13 @@ def test_adrs_without_a_title_or_decision_use_the_file_name_and_body(forge, tmp_
     [rule], _ = forge.rule_sources.load(tmp_path)
     assert (rule["title"], rule["line"]) == ("cache tokens", 1)
     assert rule["text"] == "cache tokens: Status: accepted Cache tokens for an hour."
+
+
+def test_adr_ids_from_names_keep_their_first_60_characters(forge, tmp_path):
+    stem = "keep-every-service-on-the-shared-postgresql-cluster-for-ledgers"
+    write(tmp_path, f"docs/decisions/{stem}.md", MADR2)
+    [rule], _ = forge.rule_sources.load(tmp_path)
+    assert len(stem) > 61 and rule["id"] == f"ADR-{stem[:60]}", rule["id"]
 
 
 def test_adrs_sharing_a_number_take_their_names_as_ids(forge, tmp_path):
@@ -625,6 +653,15 @@ def test_title_words_are_whole_runs_keep_short_plurals_and_may_be_single(forge, 
         assert code == 0 and ids(payload) == expected, (text, payload)
     assert forge.rules.words("TLS logs class userProfile") == {"tls", "log", "class", "userprofile", "user", "profile"}
     assert forge.rules.words("userProfile", parts=False) == {"userprofile"}
+
+
+def test_title_words_of_five_letters_or_more_match_the_words_they_begin(forge, capsys, tmp_path):
+    write(tmp_path, "docs/adr/0001-index.md", "# Index pages\n\n## Decision\n\nRebuild them nightly.\n")
+    write(tmp_path, "docs/adr/0002-indexing.md", "# Indexing jobs\n\n## Decision\n\nRun them hourly.\n")
+    write(tmp_path, "docs/adr/0003-sort.md", "# Sort pages\n\n## Decision\n\nSort them by date.\n")
+    for text, expected in (("indexing pages", ["ADR-0001"]), ("index jobs", ["ADR-0002"]), ("sorting pages", [])):
+        code, payload = select(forge, capsys, tmp_path, "--words", text)
+        assert code == 0 and ids(payload) == expected, (text, payload)
 
 
 def test_rank_puts_binding_rules_first_then_paths_levels_and_sources(forge, capsys, tmp_path):
@@ -1284,7 +1321,8 @@ def test_gate_warns_pre_gate_runs_and_refuses_a_bad_record(forge, capsys, tmp_pa
             "known": ["labels-pure", "no-sleep"], "quoted": {}, "checked_at": "2026-12-04T00:00:00+00:00"}
     for bad in ({**good, "version": True}, {**good, "quoted": {"labels-pure": "sideways"}}, {**good, "touched": [1]},
                 {**good, "quoted": {"labels-pure": []}}, {**good, "seen": 1}, {**good, "verdicts": {}},
-                {**good, "limit": 0}, {**good, "limit": forge.rules.MAX_LIMIT + 1}):
+                {**good, "limit": 0}, {**good, "limit": forge.rules.MAX_LIMIT + 1}, {**good, "version": 2},
+                {**good, "stage": "plan"}, {**good, "words": 1}):
         write(planning, "implementation/code_review/rules.json", json.dumps(bad))
         assert forge.rules.gate_report(planning, target)["error_code"] == "rules-bad-record", bad
     for bad in ('{"version": 1, "version": 1}', "[" * 100_000):
