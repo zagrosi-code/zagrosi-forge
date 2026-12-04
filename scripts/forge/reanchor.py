@@ -6,7 +6,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import shlex
 import subprocess
 import tempfile
@@ -153,54 +153,101 @@ def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason:
 
 def _next_action(target: Path, commit: str | None, declared: dict[str, Any]) -> str:
     """How to capture the fresh baseline on the original source without losing work. The restore overwrites every
-    tracked file under the paths, whoever changed it, so every change is committed first, new files included; a bare
-    stash leaves new files behind, on a stack every checkout of the repository shares. Git leaves out of a commit the
-    changes to files it marks assume-unchanged or skip-worktree, so those marks are cleared first and set again after
-    the WIP commit is undone, as that reset rebuilds the entries. A commit is the user's to allow, so a refused one
-    goes to the user. Git runs in the target, whose paths the declaration lists, and reads them literally, so
-    `app/[slug]` matches no other folder. `--attr-source`, from Git 2.41, reads the commit's attributes, not the work
-    tree's, and `--no-overlay` removes tracked files the commit lacks, such as a move's destination, which the paths
-    name once the section has created it. Without --base no commit is proven, so the agent names the one activation
-    started from; the baseline capture refuses any source but the origin, and the work comes back either way."""
+    tracked file under the paths, whoever changed it, so every change is saved first in a WIP commit, new files
+    included, which the reset then undoes, keeping every change, so nothing a commit should leave out stays in history;
+    a bare stash leaves new files behind, on a stack every checkout of the repository shares. A commit is the user's to
+    allow, so the agent asks first, and undoes a refused one's save before it asks. `add --sparse` takes in edits to
+    files a sparse checkout leaves out that the work tree holds again. Git runs in the target, whose paths the
+    declaration lists, and reads them literally, so `app/[slug]` matches no other folder. `--attr-source`, from Git
+    2.41, reads the commit's attributes, not the work tree's, and `--no-overlay` removes tracked files the commit lacks,
+    such as a move's destination, which the paths name once the section has created it. Without --base no commit is
+    proven, so the agent names the one activation started from; the baseline capture refuses any source but the
+    origin, and the work comes back either way."""
     moved = [path for path in declared.get("source_moves", {}).values() if os.path.lexists(target / path)]
     paths = [*declared["source_paths"], *moved]
     name, listed = commit or "<commit>", shlex.join(paths)
     git, source = f"git -C {shlex.quote(str(target))} --literal-pathspecs", "" if commit else (
         " from the commit activation started from")
-    hidden = _hidden(target, paths)
-    files = sorted({path for names in hidden.values() for path in names})
-    marks, them = ("its mark", "it") if len(files) == 1 else ("their marks", "them")
-    unmark, remark = (" and ".join(f"{git} update-index --{prefix}{flag} -- {shlex.join(names)}"
-                                   for flag, names in hidden.items()) for prefix in ("no-", ""))
-    clear = (f"Git hides changes to {', '.join(files)} from a commit, so first clear {marks} with {unmark}; "
-             if files else "")
-    again = f"then mark {them} again with {remark}; " if files else "then "
-    return (f"{clear}commit every uncommitted change first, new files included ({git} add -A, then a commit; a WIP "
-            f"commit will do, never a bare git stash; if hooks refuse it or commits are not yours to make, ask the "
-            f"user), as the restore below overwrites every tracked file under its paths, and let nothing edit them "
-            f"until the work is back; restore the original source{source} with {git} --attr-source={name} checkout "
-            f"--no-overlay {name} -- {listed}, which needs Git 2.41 or later, reads that commit's attributes and "
-            f"removes the files there it lacks; capture --stage baseline with its checks; bring the work back with "
-            f"{git} checkout --no-overlay HEAD -- {listed}, even if the baseline is refused; if you made a WIP commit, "
-            f"undo it with {git} reset HEAD~1, which keeps every change, and never push it; {again}capture --stage "
-            f"candidate with the same command; a re-anchor closes no work")
+    save, refused, restored, reset = _mark_steps(target, paths, git, listed)
+    return (f"a WIP commit saves the work, so if commits are not yours to make, ask the user first; {save}commit every "
+            f"uncommitted change, new files included, with {git} add -A --sparse and a WIP commit, never a bare git "
+            f"stash; if hooks refuse the commit, undo the save with {git} reset{refused} and ask the user; the restore "
+            f"below overwrites every tracked file under its paths, so let nothing edit them until the work is back; "
+            f"restore the original source{source} with {git} --attr-source={name} checkout --no-overlay {name} -- "
+            f"{listed}, which needs Git 2.41 or later, reads that commit's attributes and removes the files there it "
+            f"lacks; {restored}capture --stage baseline with its checks; bring the work back with {git} checkout "
+            f"--no-overlay HEAD -- {listed}, even if the baseline is refused; if you made a WIP commit, undo it with "
+            f"{git} reset HEAD~1, which keeps every change, and never push it; {reset}then capture --stage candidate "
+            f"with the same command; a re-anchor closes no work")
 
 
-def _hidden(target: Path, paths: list[str]) -> dict[str, list[str]]:
-    """The files under `paths` whose changes Git leaves out of a commit, by the flag that hides them. A sparse checkout
-    marks the files it leaves out skip-worktree too: the work tree lacks them, so they hold no change, and with the
-    mark cleared a commit would delete them, so they stay out. An index Git cannot read hides none here: the restore's
-    own Git commands then fail, naming why."""
+class _Marks(NamedTuple):
+    """Index marks under the restore's paths. `clear` holds, by flag, the files whose changes Git leaves out of a
+    commit, which the save unmarks; `again` those of them HEAD holds, as the reset that undoes the save takes the others
+    out of the index, where no mark holds. `absent` holds the skip-worktree files the work tree lacks, as a sparse
+    checkout leaves them: they hold no change, and once unmarked a commit would delete them, but a checkout writes them
+    where its commit holds another version. `sparse` says a sparse checkout is on, whose `reapply` takes them out
+    again."""
+    clear: dict[str, list[str]]
+    again: dict[str, list[str]]
+    absent: list[str]
+    sparse: bool
+
+
+def _marks(target: Path, paths: list[str]) -> _Marks:
+    """The marks under `paths`, naming each file as the file system spells it. Raises ValueError when Git cannot say."""
+    from .attestation import _git
+
+    clear: dict[str, list[str]] = {}
+    absent: list[str] = []
+    for raw, flag in diffs.hidden_entries(_git(target, "ls-files", "-v", "-z", "--", *paths)):
+        name = os.fsdecode(raw)
+        if flag == "skip-worktree" and not os.path.lexists(target / name):
+            absent.append(name)
+        else:
+            clear.setdefault(flag, []).append(name)
+    held = set(os.fsdecode(_git(target, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *paths)).split("\0")
+               if clear else ())
+    again = {flag: kept for flag, names in clear.items() if (kept := [name for name in names if name in held])}
+    sparse = _git(target, "config", "--type=bool", "--default=false", "core.sparseCheckout").strip() == b"true"
+    return _Marks(clear, again, absent, sparse)
+
+
+def _mark_steps(target: Path, paths: list[str], git: str, listed: str) -> tuple[str, str, str, str]:
+    """What next_action says of the marks under `paths`: before the save, after a refused commit, after the restore
+    and after the reset. When Git cannot say which files it hides, it names how to find them, as the restore would
+    overwrite their edits. A sparse checkout's `reapply` runs before the marks are set again, as it would write a file
+    it finds marked inside its patterns."""
     try:
-        hidden = diffs.hidden_paths(target)
-    except (OSError, ValueError):
-        return {}
-    found: dict[str, list[str]] = {}
-    for path, flag in hidden:
-        if (any(PurePosixPath(path).is_relative_to(root) for root in paths)
-                and (flag == "assume-unchanged" or os.path.lexists(target / path))):
-            found.setdefault(flag, []).append(path)
-    return found
+        marks = _marks(target, paths)
+    except ValueError as exc:
+        unknown = (f"Git could not say which files under the paths it hides from a commit ({exc}), so list them with "
+                   f"{git} ls-files -v -- {listed}: clear the marks on those it tags in lowercase or with S that the "
+                   f"work tree holds, with {git} update-index --no-assume-unchanged or --no-skip-worktree, and set them "
+                   f"again after any reset; if a sparse checkout is on, run {git} sparse-checkout reapply after the "
+                   f"restore and after the reset; ")
+        return unknown, "", "", ""
+    files = sorted({name for names in marks.clear.values() for name in names})
+    unmark, remark = (" and ".join(f"{git} update-index --{prefix}{flag} -- {shlex.join(names)}"
+                                   for flag, names in found.items())
+                      for prefix, found in (("no-", marks.clear), ("", marks.again)))
+    which = "its mark" if len(files) == 1 else "their marks"
+    save = f"Git hides changes to {', '.join(files)} from a commit, so clear {which} with {unmark}; " if files else ""
+    again = f"set the marks again with {remark}" if marks.again else ""
+    restored = out = ""
+    if marks.sparse:
+        restored = (f"run {git} sparse-checkout reapply, as a checkout writes files the sparse checkout leaves out "
+                    "wherever its commit holds another version; ")
+        out = f"run {git} sparse-checkout reapply again; "
+    elif marks.absent:
+        one, names = len(marks.absent) == 1, ", ".join(marks.absent)
+        keep = f"{git} update-index --skip-worktree -- {shlex.join(marks.absent)}"
+        restored = (f"a checkout writes {names}, which Git marks skip-worktree and the work tree lacks, wherever its "
+                    f"commit holds another version, so set {'its mark' if one else 'their marks'} again with {keep} "
+                    f"and delete {'it if the restore wrote it' if one else 'those the restore wrote'}; ")
+        out = (f"set the {'mark' if one else 'marks'} on {names} again with {keep} and delete "
+               f"{'it if the checkout wrote it' if one else 'those the checkout wrote'}; ")
+    return save, f", {again}" if again else "", restored, f"{out}{again}; " if again else out
 
 
 def _restore(planning: Path, section: str, found: _Found) -> int:

@@ -258,12 +258,16 @@ review packet show each re-anchor with its finding and what it changed;
 pair as well as progress, so an event progress lost still shows.
 
 To capture the fresh baseline without losing work, commit every uncommitted
-change first, not only the section's, new files included (`git add -A`): the
-restore overwrites every tracked file under its paths, whoever changed it. A WIP
-commit will do, but never a bare `git stash`, which leaves new files behind on a
-stack every checkout of the repository shares; if a hook refuses the commit, or
-commits are not yours to make, ask the user. Let nothing edit under the paths
-until the work is back. In the target, restore the original source with
+change first, not only the section's, new files included, in a WIP commit made
+after `git add -A --sparse`: the restore overwrites every tracked file under its
+paths, whoever changed it, and `--sparse` takes in edits to files a sparse
+checkout leaves out that the work tree holds again; never a bare `git stash`,
+which leaves new files behind on a stack every checkout of the repository
+shares. A commit is the user's to allow: if commits are not yours to
+make, ask the user first, and if a hook refuses the commit, undo the save with
+`git reset`, set any marks you cleared again, as below, and ask the user. Let
+nothing edit under the paths until the work is back. In the target, restore the
+original source with
 `git --literal-pathspecs --attr-source=<base> checkout --no-overlay <base> -- <paths>`,
 naming the declared source paths and each move destination the section has
 created. `--attr-source` reads the base's `.gitattributes`, where a plain
@@ -276,18 +280,25 @@ later too: with an older Git, leave out `--attr-source` only if no attributes
 changed since that commit. Ignored files stay, and so do the folders holding
 them: before the baseline, remove those the section created under the paths,
 such as `__pycache__` in a package it added. Without `--base`, name the commit
-activation started from; the baseline capture refuses any source but the
-origin. After the baseline, even a refused one, bring the work back with
+activation started from; the baseline capture refuses any source but the origin.
+After the baseline, even a refused one, bring the work back with
 `git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`, which writes it
-in checkout form, with the section's attributes; undo a WIP commit you made
-with `git reset HEAD~1`, which keeps every change, and never push it; then
-capture the candidate. Git leaves out of a commit the changes to files it marks
-assume-unchanged or skip-worktree: before the save, clear those marks under the
-paths, with one `git update-index --no-assume-unchanged` or `--no-skip-worktree`
-call for each flag, and set them again after the reset, which rebuilds those
-entries. Leave the marks a sparse checkout set on files the work tree lacks: a
-commit would delete them. The command's `next_action` names these commands with
-the target, paths and hidden files filled in, and the base when `--base` proved
+in checkout form, with the section's attributes; undo the WIP commit with
+`git reset HEAD~1`, which keeps every change, and never push it; then capture
+the candidate.
+
+Git leaves out of a commit the changes to files it marks assume-unchanged or
+skip-worktree: before the save, clear those marks under the paths, with one
+`git update-index --no-assume-unchanged` or `--no-skip-worktree` call for each
+flag, and set them again after the reset, which rebuilds those entries, on the
+files HEAD holds; the reset leaves files HEAD lacks untracked, where no mark
+holds. Leave the marks a sparse checkout set on files the work tree lacks: a
+commit would delete them. A checkout writes such a file wherever its commit
+holds another version, so after the restore, and again after the reset, run
+`git sparse-checkout reapply` before you set any marks again; where no sparse
+checkout is on, set the skip-worktree marks on those files again and delete
+those the checkout wrote. The command's `next_action` names these commands with
+the target, paths and marked files filled in, and the base when `--base` proved
 one.
 
 Setup, capture and record refuse a changed declaration with

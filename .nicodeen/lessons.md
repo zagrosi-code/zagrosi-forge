@@ -131,9 +131,9 @@ Only `implement-reanchor` prints them, so a session resumed after the restore se
 ## A re-anchor's WIP commit meets the user's hooks
 applies_when: changing the restore the re-anchor's `next_action` names, or how it saves the work
 retire_when: the restore saves the work without a commit
-Hooks can refuse or reformat the WIP commit, so the work can come back reformatted; `next_action` sends a refused commit to the user. A scratch index (`GIT_INDEX_FILE`, `git add -A`, `git write-tree`) would need no commit, but must keep the skip-worktree marks a sparse checkout sets on files the work tree lacks, or it saves them as deleted.
+Hooks can refuse or reformat the WIP commit, so the work can come back reformatted; `next_action` undoes a refused commit's save and sends it to the user. A scratch index (`GIT_INDEX_FILE`, `git add -A`, `git write-tree`) would need no commit, but must keep the skip-worktree marks a sparse checkout sets on files the work tree lacks, or it saves them as deleted.
 
 ## Runs save a hand-edited change's pair copy again
 applies_when: changing how `progress_steps`, `lost_amendments` or `lost_reanchors` match saved events
 retire_when: amendment chain positions admit an event that names no step
-Runs match amendment steps by chain position, so they save again the copy of a change whose event a hand edit left naming no step; skipping it would misalign every later step. Finish drops that saved copy for the hand-edited event, by the notes runs give it.
+Runs match amendment steps by chain position, counting each amended event that keeps a compatibility object. When a hand edit strips it from the last such event, a later run saves that step again, and Finish drops the saved copy by the notes runs give it; when it strips an earlier one, later amendment and re-anchor runs refuse with `amendment-conflict`. Re-anchors match by superseded receipt, so a run saves again one whose event names none.

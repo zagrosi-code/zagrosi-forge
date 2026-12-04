@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import itertools
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -310,10 +311,13 @@ def test_reanchor_names_a_restore_that_keeps_the_work(forge, tmp_path, capsys):
     assert code == 0, payload
     action, at = payload["next_action"], in_target(forge, planning)
     restore = f"{at} --attr-source={base} checkout --no-overlay {base} -- src"
-    back = f"{at} checkout --no-overlay HEAD -- src"
-    assert f"commit every uncommitted change first, new files included ({at} add -A, then a commit" in action, action
-    assert "never a bare git stash" in action and "even if the baseline is refused" in action, action
-    assert "if hooks refuse it or commits are not yours to make, ask the user" in action, action
+    back, save = f"{at} checkout --no-overlay HEAD -- src", f"{at} add -A --sparse"
+    # Only a WIP commit saves it, which the reset undoes, so nothing a commit should leave out stays in history.
+    assert action.startswith("a WIP commit saves the work, so if commits are not yours to make, ask the user first; "
+                             f"commit every uncommitted change, new files included, with {save} and a WIP commit, "
+                             f"never a bare git stash; if hooks refuse the commit, undo the save with {at} reset and "
+                             "ask the user; "), action
+    assert "even if the baseline is refused" in action and "sparse-checkout" not in action, action
     undo = f"{at} reset HEAD~1"
     assert f"if you made a WIP commit, undo it with {undo}, which keeps every change, and never push it" in action
     assert restore in action and back in action and action.index(restore) < action.index(back) < action.index(undo)
@@ -322,7 +326,7 @@ def test_reanchor_names_a_restore_that_keeps_the_work(forge, tmp_path, capsys):
     # base's attributes and the removed file give the origin back, and every change returns in checkout form.
     other = "def extra(value):\n    return value  # Someone else's edit.\n"
     (target / "src/extra.py").write_text(other)
-    git(target, *shlex.split(f"{at} add -A")[1:])
+    git(target, *shlex.split(save)[1:])
     git(target, "commit", "-q", "-m", "WIP")
     git(target, *shlex.split(restore)[1:])
     assert not (target / "src/added.py").exists()
@@ -344,9 +348,10 @@ def test_reanchor_names_a_restore_that_keeps_the_work(forge, tmp_path, capsys):
     assert (f"from the commit activation started from with {at} --attr-source=<commit> checkout --no-overlay "
             "<commit> -- src") in payload["next_action"], payload
     reference = " ".join((ROOT / "skills/implement/references/compatibility.md").read_text(encoding="utf-8").split())
-    for phrase in ("commit every uncommitted change first", "never a bare `git stash`", "ask the user",
-                   "`git reset HEAD~1`", "never push it", "assume-unchanged or skip-worktree",
-                   "set them again after the reset",
+    for phrase in ("commit every uncommitted change", "`git add -A --sparse`", "never a bare `git stash`",
+                   "ask the user first", "undo the save with `git reset`", "`git reset HEAD~1`", "never push it",
+                   "assume-unchanged or skip-worktree", "set them again after the reset", "files HEAD lacks",
+                   "`git sparse-checkout reapply`", "delete those the checkout wrote",
                    "`git --literal-pathspecs --attr-source=<base> checkout --no-overlay <base> -- <paths>`",
                    "each move destination the section has created", "Ignored files stay",
                    "`git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`", "needs Git 2.41 or later too",
@@ -358,12 +363,14 @@ def test_reanchor_names_files_git_hides_from_the_save(forge, tmp_path, capsys):
     planning, target = workspace(tmp_path)
     write_checks(target)
     base = history_repository(target)["base"]
-    # A sparse checkout leaves src/extra.py, under the declared folder, out of the work tree, marked skip-worktree.
+    # src/extra.py, under the declared folder, is marked skip-worktree and left out of the work tree, as a sparse
+    # checkout leaves a file, and a later commit changes it, as a merge would.
     git(target, "update-index", "--skip-worktree", "src/extra.py")
     (target / "src/extra.py").rename(tmp_path / "extra.py")
     declare(planning, {**declared(planning), "source_paths": ["src"]})
     assert setup(forge, capsys, planning, target)[0] == 0
     assert verify(forge, capsys, planning, target, "baseline")[0] == 0
+    changed = commit_left_out(target, tmp_path, "src/extra.py")
     # Git trusts the index for a file marked assume-unchanged, so git add -A misses an edit to it, and a restore
     # overwrites it.
     git(target, "update-index", "--assume-unchanged", "src/labels.py")
@@ -372,24 +379,193 @@ def test_reanchor_names_files_git_hides_from_the_save(forge, tmp_path, capsys):
     code, payload = reanchor(forge, capsys, planning)
     assert code == 0, payload
     action, at = payload["next_action"], in_target(forge, planning)
-    clear, mark = f"{at} update-index --no-assume-unchanged -- src/labels.py", f"{at} update-index --assume-unchanged"
-    # The file the sparse checkout leaves out holds no change, and clearing its mark would commit it as deleted.
-    assert action.startswith(f"Git hides changes to src/labels.py from a commit, so first clear its mark with {clear}; "
-                             "commit every uncommitted change first"), action
-    assert f"never push it; then mark it again with {mark} -- src/labels.py; capture --stage candidate" in action
-    # Following it keeps the edit and leaves the sparse file out, and both marks hold again.
+    clear, mark = (f"{at} update-index --{flag}assume-unchanged -- src/labels.py" for flag in ("no-", ""))
+    out = f"{at} update-index --skip-worktree -- src/extra.py"
+    # The file left out holds no change, and clearing its mark would commit it as deleted; a checkout of the commit
+    # activation started from writes it, though, as that commit holds another version.
+    assert (f"ask the user first; Git hides changes to src/labels.py from a commit, so clear its mark with {clear}; "
+            "commit every uncommitted change") in action, action
+    assert f"undo the save with {at} reset, set the marks again with {mark} and ask the user; " in action, action
+    assert ("lacks; a checkout writes src/extra.py, which Git marks skip-worktree and the work tree lacks, wherever "
+            f"its commit holds another version, so set its mark again with {out} and delete it if the restore wrote "
+            "it; capture --stage baseline") in action, action
+    assert (f"never push it; set the mark on src/extra.py again with {out} and delete it if the checkout wrote it; set "
+            f"the marks again with {mark}; then capture --stage candidate") in action, action
+    # Following it keeps the edit, leaves the other file out, and both marks hold again.
     git(target, *shlex.split(clear)[1:])
-    git(target, "add", "-A")
+    git(target, *shlex.split(f"{at} add -A --sparse")[1:])
     git(target, "commit", "-q", "-m", "WIP")
     git(target, *shlex.split(f"{at} --attr-source={base} checkout --no-overlay {base} -- src")[1:])
+    assert (target / "src/extra.py").exists()
+    leave_out(target, out, "src/extra.py")
+    assert verify(forge, capsys, planning, target, "baseline")[0] == 0
+    git(target, *shlex.split(f"{at} checkout --no-overlay HEAD -- src")[1:])
+    git(target, *shlex.split(f"{at} reset HEAD~1")[1:])
+    leave_out(target, out, "src/extra.py")
+    git(target, *shlex.split(mark)[1:])
+    assert (target / "src/labels.py").read_text() == EDITED and not (target / "src/extra.py").exists()
+    assert git(target, "ls-files", "-v", "src") == "S src/extra.py\nh src/labels.py"
+    assert git(target, "rev-parse", "HEAD") == changed
+    assert git(target, "status", "--porcelain", "--untracked-files=no") == ""
+    assert verify(forge, capsys, planning, target, "candidate")[0] == 0
+
+
+def test_a_refused_save_sets_the_marks_again(forge, tmp_path, capsys):
+    planning, target = hidden_edit(forge, tmp_path, capsys)
+    action, at = reanchor(forge, capsys, planning)[1]["next_action"], in_target(forge, planning)
+    clear, mark = (f"{at} update-index --{flag}assume-unchanged -- src/labels.py" for flag in ("no-", ""))
+    assert f"if hooks refuse the commit, undo the save with {at} reset, set the marks again with {mark} and" in action
+    # A hook refuses the WIP commit once the save cleared the mark and staged the edit; undoing it leaves the edit
+    # unstaged and hidden again, as it was, so no later commit takes it.
+    hook = target / ".git/hooks/commit-msg"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    git(target, *shlex.split(clear)[1:])
+    git(target, *shlex.split(f"{at} add -A --sparse")[1:])
+    assert subprocess.run(["git", "commit", "-q", "-m", "WIP"], cwd=target, capture_output=True, check=False).returncode
+    git(target, *shlex.split(f"{at} reset")[1:])
+    git(target, *shlex.split(mark)[1:])
+    assert git(target, "ls-files", "-v", "src/labels.py") == "h src/labels.py"
+    assert git(target, "status", "--porcelain", "--untracked-files=no") == ""
+    assert (target / "src/labels.py").read_text() == EDITED
+
+
+def test_reanchor_marks_again_only_files_head_holds(forge, tmp_path, capsys):
+    planning, target = hidden_edit(forge, tmp_path, capsys, new=["src/new.py"])
+    action, at = reanchor(forge, capsys, planning)[1]["next_action"], in_target(forge, planning)
+    # The reset takes a file HEAD lacks out of the index, where no mark holds, so naming it would fail the call.
+    clear = f"{at} update-index --no-assume-unchanged -- src/labels.py src/new.py"
+    mark = f"{at} update-index --assume-unchanged -- src/labels.py"
+    assert f"so clear their marks with {clear};" in action and f"set the marks again with {mark}; then" in action
+    follow(forge, capsys, planning, target, at, clear, mark)
+    assert git(target, "ls-files", "-v", "src") == "H src/extra.py\nh src/labels.py"
+    assert (target / "src/new.py").read_text() == "NEW = 2\n" and (target / "src/labels.py").read_text() == EDITED
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Only POSIX file names hold a backslash")
+def test_reanchor_names_hidden_files_as_git_spells_them(forge, tmp_path, capsys):
+    planning, target = hidden_edit(forge, tmp_path, capsys, committed=["src/a\\b.py"])
+    action, at = reanchor(forge, capsys, planning)[1]["next_action"], in_target(forge, planning)
+    names = shlex.join(["src/a\\b.py", "src/labels.py"])
+    clear, mark = (f"{at} update-index --{flag}assume-unchanged -- {names}" for flag in ("no-", ""))
+    assert f"so clear their marks with {clear};" in action and f"set the marks again with {mark}; then" in action
+    follow(forge, capsys, planning, target, at, clear, mark)
+    listed = git(target, "ls-files", "-v", "-z", "src").rstrip("\0").split("\0")
+    assert listed == ["h src/a\\b.py", "H src/extra.py", "h src/labels.py"]
+    assert (target / "src/a\\b.py").read_text() == "NEW = 2\n" and (target / "src/labels.py").read_text() == EDITED
+
+
+def test_reanchor_names_how_to_find_hidden_files_git_cannot_list(forge, tmp_path, capsys, monkeypatch):
+    planning = hidden_edit(forge, tmp_path, capsys)[0]
+
+    def unreadable(_listing: bytes):
+        raise ValueError("index file corrupt")
+
+    monkeypatch.setattr(forge.diffs, "hidden_entries", unreadable, raising=False)
+    action, at = reanchor(forge, capsys, planning)[1]["next_action"], in_target(forge, planning)
+    # The restore would overwrite an edit Git hides, so next_action names how to find them rather than none.
+    assert ("ask the user first; Git could not say which files under the paths it hides from a commit (index file "
+            f"corrupt), so list them with {at} ls-files -v -- src") in action, action
+
+
+@pytest.mark.parametrize("work", ["changed", "edited"])
+def test_reanchor_restores_a_sparse_checkout(forge, tmp_path, capsys, work):
+    planning, target = workspace(tmp_path)
+    write_checks(target)
+    base = history_repository(target)["base"]
+    git(target, "sparse-checkout", "set", "--no-cone", "/*", "!/src/extra.py")
+    declare(planning, {**declared(planning), "source_paths": ["src"]})
+    assert setup(forge, capsys, planning, target)[0] == 0
+    assert verify(forge, capsys, planning, target, "baseline")[0] == 0
+    head = base
+    if work == "changed":
+        # A commit changes the file the sparse checkout leaves out, as a merge would, so a checkout of the commit
+        # activation started from writes it.
+        head = commit_left_out(target, tmp_path, "src/extra.py")
+    else:
+        # Work on it brings it back to the work tree, where Git no longer marks it, and only git add --sparse saves it.
+        (target / "src/extra.py").write_text("def extra(value):\n    return value  # Edited.\n")
+    (target / "src/labels.py").write_text(EDITED)
+    add_check(planning, target)
+    code, payload = reanchor(forge, capsys, planning)
+    assert code == 0, payload
+    action, at = payload["next_action"], in_target(forge, planning)
+    reapply = f"{at} sparse-checkout reapply"
+    assert (f"lacks; run {reapply}, as a checkout writes files the sparse checkout leaves out wherever its commit "
+            "holds another version; capture --stage baseline") in action, action
+    assert f"never push it; run {reapply} again; then capture --stage candidate" in action, action
+    git(target, *shlex.split(f"{at} add -A --sparse")[1:])
+    git(target, "commit", "-q", "-m", "WIP")
+    git(target, *shlex.split(f"{at} --attr-source={base} checkout --no-overlay {base} -- src")[1:])
+    git(target, *shlex.split(reapply)[1:])
     assert not (target / "src/extra.py").exists()
     assert verify(forge, capsys, planning, target, "baseline")[0] == 0
     git(target, *shlex.split(f"{at} checkout --no-overlay HEAD -- src")[1:])
     git(target, *shlex.split(f"{at} reset HEAD~1")[1:])
-    git(target, *shlex.split(f"{mark} -- src/labels.py")[1:])
-    assert (target / "src/labels.py").read_text() == EDITED and not (target / "src/extra.py").exists()
-    assert git(target, "ls-files", "-v", "src") == "S src/extra.py\nh src/labels.py"
+    git(target, *shlex.split(reapply)[1:])
+    assert git(target, "rev-parse", "HEAD") == head and (target / "src/labels.py").read_text() == EDITED
+    if work == "changed":
+        assert git(target, "ls-files", "-v", "src") == "S src/extra.py\nH src/labels.py"
+        assert not (target / "src/extra.py").exists()
+    else:
+        assert (target / "src/extra.py").read_text() == "def extra(value):\n    return value  # Edited.\n"
     assert verify(forge, capsys, planning, target, "candidate")[0] == 0
+
+
+def hidden_edit(forge, tmp_path, capsys, new=(), committed=()):
+    """A started section whose work is an edit Git hides: to src/labels.py, marked assume-unchanged, as is each file of
+    `new`, staged after activation, and of `committed`, committed before it. Review then declares one more check."""
+    planning, target = workspace(tmp_path)
+    write_checks(target)
+    history_repository(target)
+    for name in committed:
+        (target / name).write_text("NEW = 1\n")
+    if committed:
+        commit_at(target, "2000-01-06T00:00:00+00:00", "more source")
+    declare(planning, {**declared(planning), "source_paths": ["src"]})
+    assert setup(forge, capsys, planning, target)[0] == 0
+    assert verify(forge, capsys, planning, target, "baseline")[0] == 0
+    for name in new:
+        (target / name).write_text("NEW = 1\n")
+        git(target, "add", "--", name)
+    for name in (*new, *committed):
+        (target / name).write_text("NEW = 2\n")
+    git(target, "update-index", "--assume-unchanged", "--", "src/labels.py", *new, *committed)
+    (target / "src/labels.py").write_text(EDITED)
+    add_check(planning, target)
+    return planning, target
+
+
+def follow(forge, capsys, planning, target, at, clear, mark):
+    """Saves the work as next_action says, restores the commit activation started from for the baseline, brings the
+    work back, undoes the save and sets the marks again, then captures the candidate."""
+    head = git(target, "rev-parse", "HEAD")
+    git(target, *shlex.split(clear)[1:])
+    git(target, *shlex.split(f"{at} add -A --sparse")[1:])
+    git(target, "commit", "-q", "-m", "WIP")
+    git(target, *shlex.split(f"{at} --attr-source={head} checkout --no-overlay {head} -- src")[1:])
+    assert verify(forge, capsys, planning, target, "baseline")[0] == 0
+    git(target, *shlex.split(f"{at} checkout --no-overlay HEAD -- src")[1:])
+    git(target, *shlex.split(f"{at} reset HEAD~1")[1:])
+    git(target, *shlex.split(mark)[1:])
+    assert verify(forge, capsys, planning, target, "candidate")[0] == 0
+
+
+def commit_left_out(target, tmp_path, path: str) -> str:
+    """Commits another version of `path`, which the work tree lacks, keeping it out and marked, as a merge does."""
+    version = tmp_path / "left-out.py"
+    version.write_text("def extra(value):\n    return value.strip()\n")
+    blob = git(target, "hash-object", "-w", str(version))
+    git(target, "update-index", "--cacheinfo", f"100644,{blob},{path}")
+    git(target, "update-index", "--skip-worktree", "--", path)
+    git(target, "commit", "-q", "-m", "a merged change to a file left out")
+    return git(target, "rev-parse", "HEAD")
+
+
+def leave_out(target, command: str, path: str) -> None:
+    """Sets a left-out file's mark again and deletes it if a checkout wrote it, as next_action says."""
+    git(target, *shlex.split(command)[1:])
+    (target / path).unlink(missing_ok=True)
 
 
 def in_target(forge, planning) -> str:
