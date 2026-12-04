@@ -329,6 +329,16 @@ def test_a_list_item_closes_its_earlier_siblings(modules, monkeypatch):
     assert len(sizes) > 2000 and max(sizes) <= 2, max(sizes)
 
 
+@pytest.mark.parametrize("text", [
+    "Press ` to start.\n\nSee <!-- R-OLD-001 --> and use `x`.\n",
+    "Press ` to start.\n### Notes\nSee <!-- R-OLD-001 --> and use `x`.\n",
+], ids=["blank-line", "heading"])
+def test_a_code_span_never_closes_past_its_paragraph(modules, text):
+    # A stray backtick stays text when its paragraph ends first, so the comment after it still hides what it holds.
+    visible = modules.markdown.visible_markdown(text)
+    assert "R-OLD-001" not in visible and visible.endswith("`x`.\n"), visible
+
+
 def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp_path):
     markdown = modules.markdown
     text = f"  ## Checks\nRun the suite.\n\n   ## Regression\n{REGRESSION}"

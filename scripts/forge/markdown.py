@@ -375,17 +375,19 @@ LINE_BREAK = re.compile(r"[\r\n]")
 def code_span_end(text: str, run: str, position: int, next_line: int) -> int | None:
     """Where the code span opened by the backtick `run` closes, searching from `position`, or None.
 
-    A fence opener on a later line, from `next_line` through the closing run's whole line,
-    ends the paragraph first; a line that only starts with backticks, like "```x```", does not.
+    The span stays in its paragraph: a blank line, a heading or a fence opener, on a later line from `next_line`
+    through the closing run's whole line, ends the paragraph first; a line that only starts with backticks, like
+    "```x```", does not.
     """
     close = re.compile(rf"(?<!`){run}(?!`)").search(text, position)
     if not close:
         return None
-    if close.start() < next_line:  # closes on the opener's own line, so no later line can open a fence
+    if close.start() < next_line:  # closes on the opener's own line, so no later line can end the paragraph
         return close.end()
     line_end = LINE_BREAK.search(text, close.end())
     rows = text[next_line:line_end.start() if line_end else len(text)].splitlines()
-    return None if any(markdown_fence_opening(row) for row in rows) else close.end()
+    ends = any(not row.strip() or markdown_fence_opening(row) or atx_heading(row) for row in rows)
+    return None if ends else close.end()
 
 
 def _indent(line: str) -> int:
