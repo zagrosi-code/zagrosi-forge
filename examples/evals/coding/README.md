@@ -516,27 +516,36 @@ though not inside a function. Two measures read a finished Claude trial:
   to a file, a search or a count, as in `cat FILE | grep WORD`, or that runs
   after `exec >FILE` sent the shell's output to a file. Redirections apply in
   order, so `2>/dev/null >&2` sends nothing to the agent, and output sent to
-  standard error reaches it unless that went elsewhere. A program the audit does
-  not know, given a read's output through a pipe, may show it or not, and a
-  descriptor beyond the standard three may copy the agent's output: either
-  leaves the content unknown. A redirection that gives a rule file to another
-  program's or a compound command's standard input opens it and may show it. The
-  first edit is the first write under `src/` or `tests/` the log shows happened:
-  an editing tool call whose result came back without an error, or a redirect,
-  with or without a command, `tee`, `sed -i`, `rm`, `touch`, `cp` or `mv` that
-  the Bash call's status shows succeeded; `<>` writes only a file it creates, so
-  it is a possible edit, never a seen one. A redirection without a command may
-  show its input, as zsh runs `cat`, or a pager for a lone input, where bash
-  only opens the file. A call that returned zero shows only that its last
-  pipeline succeeded, unless `||` joined it, and each before it that `&&`
-  joined, unless `exit` or `exec` may have ended it first; a write anywhere else
-  may have failed, so it makes the step opaque. The CLI logs a grep without
-  matches, a diff that found differences and a find that could not read a folder
-  as no error but notes the nonzero status, which the audit counts as nonzero;
-  the log seldom holds that note for a subagent's call, where such a status
-  reads as zero. An `exit` with a nonzero status, or with none right after `||`,
-  never ran in a shell or subshell that ended with status zero, and `exec` with
-  a command runs that command. Some shells ignore `set -e` inside the CLI's
+  standard error, or to a file such as /dev/stderr that copies a descriptor,
+  reaches it unless that went elsewhere. zsh sends output that several
+  redirections of one descriptor, or a redirection and a pipe, name to each
+  place, and `|&` sends standard error where standard output goes after the
+  stage's own redirections; where bash and zsh disagree, the content is unknown.
+  A program the audit does not know, given a read's output through a pipe, may
+  show it or not, and so may a read that names a file or whose own redirection
+  gives it another input, while a descriptor beyond the standard three may copy
+  the agent's output: each leaves the content unknown, and `tee` shows it
+  through /dev/stderr. A redirection that gives a rule file to another program's
+  or a compound command's standard input opens it and may show it; a read shows
+  it only where it names no other file and no pipe feeds it, as bash reads only
+  the last input a command's redirections give it and zsh each in turn, after
+  the pipe. The first edit is the first write under `src/` or `tests/` the log
+  shows happened: an editing tool call whose result came back without an error,
+  or a redirect, with or without a command, `tee`, `sed -i`, `rm`, `touch`, `cp`
+  or `mv` that the Bash call's status shows succeeded; `<>` may create its file,
+  and a command may write into it through the descriptor it opens, so it is a
+  possible edit, never a seen one. A redirection without a command may show its
+  input, as zsh runs `cat`, or a pager for a lone input, where bash only opens
+  the file. A call that returned zero shows only that its last pipeline
+  succeeded, unless `||` joined it, and each before it that `&&` joined, unless
+  `exit` or `exec` may have ended it first; a write anywhere else may have
+  failed, so it makes the step opaque. The CLI logs a grep without matches, a
+  diff that found differences and a find that could not read a folder as no
+  error but notes the nonzero status, which the audit counts as nonzero; the log
+  seldom holds that note for a subagent's call, where such a status reads as
+  zero. An `exit` with a nonzero status, or with none right after `||`, never
+  ran in a shell or subshell that ended with status zero, and `exec` with a
+  command runs that command. Some shells ignore `set -e` inside the CLI's
   wrapper, so it never shows that a command succeeded. It may be on after
   `set -e`, `set -o errexit`, another spelling of that option zsh reads,
   `setopt` or `shopt -o`, and only `set +e` or `set +o errexit` surely turns it
@@ -549,15 +558,20 @@ though not inside a function. Two measures read a finished Claude trial:
   may have failed under `set -e` in a call or subshell that did not surely end
   with status zero, or whose redirection may have failed, to or from a file
   other than /dev/null or copying a descriptor beyond the standard three, or
-  with a glob in a call whose result says a glob matched no file, which zsh then
-  skips, or that the CLI cut, may not have run, so a read there never counts and
-  leaves an answer it could change unknown. bash 3.2 refuses a whole call that
-  holds `|&`, which zsh runs, so only status zero shows that any of it ran.
-  Shell words are read after quoting, brace expansion and `*`, `?` and `[...]`
-  globs, which match no leading `.` of a name; bash reads `**` as `*` and zsh's
-  `**/` crosses folders, so a file only one of them matches may have been read.
-  A number that touches a redirection names a descriptor, as in `2>file`. Quoted
-  text may span lines, and command, arithmetic and process substitution and an
+  with a glob where the call's result notes that a glob matched no file, which
+  zsh then skips, where the CLI cut that result, or where the shell's standard
+  error then went where the agent may not see the note, or after `set -f` or
+  another command that may leave globs as written, which fails a read, may not
+  have run, so a read there never counts and leaves an answer it could change
+  unknown. bash 3.2 refuses a whole call that holds `|&` or `&>>`, which zsh
+  runs, so only status zero shows that any of it ran. Shell words are read after
+  quoting, brace expansion and `*`, `?` and `[...]` globs, which match no
+  leading `.` of a name; bash reads `**` and `***` as `*`, and zsh's `**/` and
+  `***/` cross folders, so a file only one of them matches may have been read. A
+  number that touches a redirection names a descriptor, as in `2>file`; zsh
+  reads only one digit so, and `10>file` there is the word 10 and `>file`, so
+  where that command's output goes, and whether it ran, is unknown. Quoted text
+  may span lines, and command, arithmetic and process substitution and an
   array's values stand for values the log does not hold. Front matter `paths:`
   or `globs:` sets a rule file's scope; otherwise `AGENTS.md` and `CLAUDE.md`
   cover their folder and other rule files the repository. The CLI keeps the
@@ -588,14 +602,15 @@ though not inside a function. Two measures read a finished Claude trial:
   or a function. The audit follows nothing of a call after `eval`, `source`, `.`
   or `trap`, which run code it does not follow, now or on a later signal, that
   may move or end the shell or change the status it ends with, so the folder
-  after it is unknown. Wrappers such as `env`, `timeout` and `uv run` are looked
-  through; each runs a program apart from the shell, so a command of the shell's
-  own behind one, such as `cd` or `set`, changes nothing there and may not run
-  at all. bash's `command` runs a command of the shell's own in the shell and
-  zsh's runs a program, and `builtin` runs only the shell's own commands, so a
-  command behind either may not run or change the shell; `command -v` runs
-  nothing. Steps that name `..` or the matrix folder beyond the workspace, or
-  edit outside it with an editing tool, are listed as `outside_references`.
+  after it is unknown. Wrappers such as `env`, `timeout` and `uv run`, and zsh's
+  `noglob` and `nocorrect`, which bash does not find, are looked through; each
+  runs a program apart from the shell, so a command of the shell's own behind
+  one, such as `cd` or `set`, changes nothing there and may not run at all.
+  bash's `command` runs a command of the shell's own in the shell and zsh's runs
+  a program, and `builtin` runs only the shell's own commands, so a command
+  behind either may not run or change the shell; `command -v` runs nothing.
+  Steps that name `..` or the matrix folder beyond the workspace, or edit
+  outside it with an editing tool, are listed as `outside_references`.
 - `trial_matrix.py judge DIR --model M --effort E --max-calls K` has a Claude
   model label every step on track or a wrong turn (`off_goal`, `redo`, `undo`,
   `convention`) and writes `wrong-turns.json` with the exact prompt, model,

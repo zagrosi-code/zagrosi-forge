@@ -530,8 +530,10 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"cat {TAX} 2>&1; true", "tax rules", False)], (1, True, [], 2, False)),
     # Redirections apply in order: `>&2` after `2>/dev/null` sends the output to /dev/null too.
     ([(f"cat {TAX} 2>/dev/null >&2; true", "", False)], (None, False, [], 2, False)),
-    # `<>` creates its file when it is missing and writes nothing else, so it is a possible edit, never a seen one.
+    # `<>` may create its file, and a command may write into it through the descriptor it opens: a possible edit, never
+    # a seen one.
     ([("true 3<>src/shop/orders.py", "", False), f"cat {TAX}"], (2, None, [1], 3, False)),
+    ([("printf x 1<>src/shop/orders.py", "", False), f"cat {TAX}"], (2, None, [1], 3, False)),
     # zsh skips a command whose glob matched nothing, noting it; the CLI may cut that note from a long output.
     ([(f"cat {TAX} notes/*.txt", "zsh:1: no matches found: notes/*.txt", True)], (None, None, [], 2, False)),
     ([(f"cat {TAX} src/*.py; false", "tax rules\n\n... [12 lines truncated] ...\n\nx", True)],
@@ -539,12 +541,28 @@ TAX = "docs/adr/0002-tax.md"
     ([(f"cat {TAX} src/*.py; python -m pytest -q", "tax rules\n1 failed", True)], (1, True, [], 2, False)),
     ([(f"ls notes/*.txt; cat {TAX}", "zsh:1: no matches found: notes/*.txt\ntax rules", False)],
      (1, True, [], 2, False)),
+    # zsh writes that note where the shell's standard error goes: a group's or `exec`'s redirection may hide it, the
+    # command's own cannot. Only the shell's note counts, never a file's text.
+    ([(f"{{ cat {TAX} notes/*.txt; }} 2>/dev/null; echo done", "done", False)], (None, None, [], 2, False)),
+    ([(f"exec 2>/dev/null; cat {TAX} notes/*.txt; echo done", "done", False)], (None, None, [], 2, False)),
+    ([(f"cat {TAX} notes/*.txt 2>/dev/null; echo done", "tax rules\ndone", False)], (1, True, [], 2, False)),
+    ([(f"cat {TAX} docs/adr/*.md; echo done", "tax rules\nthe lookup returns no match.\ndone", False)],
+     (1, True, [], 2, False)),
+    # Globs may stay as written after `set -f`, zsh's `set -F`, `set -o noglob`, `setopt` or `shopt -o`, which fails a
+    # read; zsh's `noglob` runs its command without them, and bash finds no such command.
+    *[([(f"{options}; cat docs/adr/*.md; echo done", "tax rules\ndone", False)], (None, None, [], 2, False))
+      for options in ("set -f", "set -F", "set -o noglob", "set +o glob", "setopt noglob", "shopt -so noglob")],
+    ([("set -euo pipefail; cat docs/adr/*.md; echo done", "tax rules\ndone", False)], (1, True, [], 2, False)),
+    ([(f"noglob cat {TAX}; echo done", "tax rules\ndone", False)], (None, None, [], 2, False)),
     # A compound command's or a program's standard input may show the file it reads.
     ([(f"{{ cat; }} < {TAX}", "tax rules", False)], (None, None, [], 2, False)),
     ([(f"python3 tools/check.py < {TAX}", "ok", False)], (None, None, [], 2, False)),
     # bash 3.2 refuses a whole call holding `|&`, which zsh runs: only status zero shows that it ran.
     ([(f"cat {TAX} |& head -5", "", True)], (None, None, [], 2, False)),
     ([(f"cat {TAX} |& head -5", "tax rules", False)], (1, True, [], 2, False)),
+    # So does it one holding `&>>`.
+    ([(f"cat {TAX}; python -m pytest -q &>> build/test.log",
+       "bash: -c: line 1: syntax error near unexpected token `>'", True)], (None, None, [], 2, False)),
     # zsh's `chdir` moves like `cd`, which bash does not have; `cd` with two operands moves where the shell picks.
     ([("chdir docs/adr; cat 0002-tax.md", "tax rules", False)], (None, None, [1], 2, False)),
     ([("chdir docs/adr && cat 0002-tax.md", "tax rules", False)], (1, True, [], 2, False)),
@@ -922,6 +940,14 @@ def test_words_are_read_as_the_shell_reads_them(tmp_path, command, opened, opaqu
     ("exec >log.txt; cat docs/adr/0002-tax.md", False), ("(exec >log.txt); cat docs/adr/0002-tax.md", True),
     ("exec 2>/dev/null; cat docs/adr/0002-tax.md", True), ("exec >log.txt | cat; cat docs/adr/0002-tax.md", True),
     ("printf x | exec >log.txt; cat docs/adr/0002-tax.md", False),
+    # A file that names a descriptor copies it. zsh sends output that several redirections of one descriptor name to
+    # each; `|&` sends standard error where standard output goes after the stage's own redirections.
+    ("cat docs/adr/0002-tax.md > /dev/stderr", True), ("cat docs/adr/0002-tax.md 1>/dev/fd/2", True),
+    ("cat docs/adr/0002-tax.md > notes.txt >&2", True), ("cat docs/adr/0002-tax.md >&2 |& grep -c tax", True),
+    ("{ cat docs/adr/0002-tax.md >&2; } |& grep -c tax", False), ("cat docs/adr/0002-tax.md &>> notes.txt", False),
+    # `tee` copies the text to its files, and /dev/stderr shows it.
+    ("cat docs/adr/0002-tax.md | tee /dev/stderr | wc -l", True),
+    ("cat docs/adr/0002-tax.md | tee notes.txt | wc -l", False),
 ])
 def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, command, content):
     # A search, a count or a file takes the output, as with grep on the file itself: opened, content unseen.
@@ -935,8 +961,18 @@ def test_a_read_shows_content_only_where_its_output_reaches_the_agent(tmp_path, 
     "cat docs/adr/0002-tax.md | cksum", "cat docs/adr/0002-tax.md | head -n 5 2>&3; true",
     # A descriptor beyond the standard three may copy the agent's output.
     "cat docs/adr/0002-tax.md >&3", "exec 3>&1; cat docs/adr/0002-tax.md >&3",
-    # bash 3.2 reads `&>>` as `&` and `>>`, sending the command to the background with its output.
-    "cat docs/adr/0002-tax.md &>> notes.txt",
+    # zsh reads one digit before a redirection as a descriptor, bash several: `10>` is the word 10 and `>` in zsh.
+    "cat docs/adr/0002-tax.md 10>/dev/null", "cat docs/adr/0002-tax.md | head -n 20>notes.txt",
+    # A read that names a file, or whose own redirection gives it another input, may not read the pipe or the file
+    # before it: bash reads the last input a command's redirections give it, zsh each in turn after the pipe.
+    "cat README.md < docs/adr/0002-tax.md", "cat docs/adr/0002-tax.md | head -n 5 < README.md",
+    "cat docs/adr/0002-tax.md | cat README.md", "cat docs/adr/0002-tax.md | sort -o sorted.txt",
+    "cat < docs/adr/0002-tax.md < README.md", "cat < docs/adr/0002-tax.md <<< x",
+    # zsh also sends output a redirection takes from a pipe, or from another redirection, to each.
+    "cat docs/adr/0002-tax.md 2>&1 >/dev/null | head -2", "cat docs/adr/0002-tax.md > /dev/null | head -2",
+    "cat docs/adr/0002-tax.md >&2 > notes.txt",
+    # Git, like other programs, may show what a redirection gives its standard input.
+    "git stripspace < docs/adr/0002-tax.md",
 ])
 def test_a_read_whose_output_may_reach_the_agent_shows_unknown_content(tmp_path, command):
     result = bash_audit(tmp_path, (command, "1"))[1]
@@ -949,6 +985,8 @@ def test_a_read_whose_output_may_reach_the_agent_shows_unknown_content(tmp_path,
     ("cat **/*.md", [], [*RULES]), ("cat docs/**/*.md", RULES[1:], []), ("cat docs/**", [], []),
     ("cat */lessons.md", [], []), ("cat .*/lessons.md", [".nicodeen/lessons.md"], []),
     ("head -n 3 .nicodeen/*", [".nicodeen/lessons.md"], []),
+    # zsh's `***/` crosses folders as `**/` does; bash reads it as `*/`.
+    ("cat ***/0002-tax.md", [], ["docs/adr/0002-tax.md"]),
 ])
 def test_shell_globs_match_as_bash_and_zsh_read_them(tmp_path, command, sure, maybe):
     workspace = workspace_with_rules(tmp_path / "workspace")
