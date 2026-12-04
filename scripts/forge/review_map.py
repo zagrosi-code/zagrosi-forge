@@ -18,7 +18,8 @@ import tokenize
 from typing import Any
 import unicodedata
 
-from . import command_args, mutable_inputs, output, proof_inputs, sections, storage, verification, verification_allowance
+from . import (command_args, mutable_inputs, output, proof_inputs, sections, storage, verification, verification_allowance,
+               wrong_versions)
 from .markdown import is_test_path
 from .mutants import BUILTIN, STATEMENT_OPERATORS
 from .policy import ENV_PREFIXES
@@ -271,8 +272,10 @@ def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], changed:
         elif mutant["outcome"] == "ignored":
             stats["ignored"] += on_change
             tainted.update(span)
-        else:
-            for key in span:
+        else:  # A wrong version spans the lines between its edits too, but changes only some of them.
+            hand = mutant.get("origin") == proof_inputs.HAND_WRITTEN and mutant["mutated"] is not None
+            for key in ([(path, mutant["line"] + index) for index in wrong_versions.touched(original, mutant["mutated"])]
+                        if hand else span):
                 by_line.setdefault(key, []).append(mutant)
     spans = mutations.get("lines") or {}
     listed = {item["path"] for item in mutations["mutants"]}
@@ -324,13 +327,16 @@ def _reason(group: dict, unproven: str, path: str, evidence: dict) -> str:
                 "executed; no mutant at these lines" if path in evidence["listed"] else
                 "executed, never mutation-tested")
     sealed = sum(item["suite"] == "sealed" for item in group["detected"].values())
+    hand = sum(item.get("origin") == proof_inputs.HAND_WRITTEN for item in group["detected"].values())
+    notes = [f"{sealed} by sealed tests"] * bool(sealed) + [f"{hand} {proof_inputs.HAND_WRITTEN}"] * bool(hand)
     detected = _plural(len(group["detected"]), "mutant") + " detected"
-    return (f"{detected} ({sealed} by sealed tests)" if sealed else detected) if group["detected"] else (
+    return (f"{detected} ({', '.join(notes)})" if notes else detected) if group["detected"] else (
         "executed; nothing to mutate")
 
 
 def _survivor(item: dict) -> dict:
-    return {key: item[key] for key in ("id", "line", "end_line", "operator", "original", "mutated", "description")}
+    return {**{key: item[key] for key in ("id", "line", "end_line", "operator", "original", "mutated", "description")},
+            **({"origin": item["origin"]} if item.get("origin") else {})}
 
 
 def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, unproven: str):
@@ -339,7 +345,7 @@ def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, 
     executed = entry["executed"] if entry else set()
     nearest = _coverage_lookup(entry, lines)
     groups: list[dict[str, Any]] = []
-    found: dict[str, set[str]] = {"detected": set(), "undetected": set()}
+    found: dict[str, set[str]] = {"detected": set(), "undetected": set(), proof_inputs.HAND_WRITTEN: set()}
     for number in sorted(set(item["added"])):
         if number > len(lines) or number in noncode:
             continue
@@ -359,6 +365,8 @@ def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, 
         last["tainted"] |= (path, number) in tainted
         for mutant in here:
             found[mutant["outcome"]].add(mutant["id"])
+            if mutant.get("origin") == proof_inputs.HAND_WRITTEN:
+                found[proof_inputs.HAND_WRITTEN].add(mutant["id"])
             if mutant["outcome"] != "detected":
                 last["survived"][mutant["id"]] = mutant
         last["detected"].update((mutant["id"], mutant) for mutant in proof)
@@ -384,7 +392,7 @@ def _file_map(item: dict, lines: list[str], entry: dict | None, evidence: dict, 
                              "score": round(gap * (1 + decisions) * (1 + 2 * len(tags)), 1)})
     counts = {status: sum(item["lines"] for item in ranges if item["status"] == status) for status in STATUSES}
     return ({"path": path, "kind": item["kind"], **counts, "removed": item["removed"], "ranges": ranges},
-            hotspots, len(found["detected"]), len(found["undetected"]))
+            hotspots, len(found["detected"]), len(found["undetected"]), len(found[proof_inputs.HAND_WRITTEN]))
 
 
 def build(base: str, files: list[dict], read: Callable[[str], list[str] | None], coverage: dict | None,
@@ -411,20 +419,20 @@ def build(base: str, files: list[dict], read: Callable[[str], list[str] | None],
     if coverage_source == "supplied":  # a report not tied to the green run may predate this code
         evidence["uncredited"], evidence["credited"] = evidence["credited"], set()
         evidence["uncredited_lines"], evidence["credited_lines"] = evidence["credited_lines"], set()
-    mapped, hotspots, detected, survived = [], [], 0, 0
+    mapped, hotspots, detected, survived, hand = [], [], 0, 0, 0
     matched = sum(coverage is not None and item["path"] in coverage for item in scored)
     for item in scored:
         entry = None if coverage is None else coverage.get(item["path"])
         unproven = ("no coverage source" if coverage is None else "file missing from coverage" if entry is None
                     else "no green test executes these lines")
-        file_map, spots, found, lived = _file_map(item, texts[item["path"]], entry, evidence, unproven)
+        file_map, spots, found, lived, written = _file_map(item, texts[item["path"]], entry, evidence, unproven)
         if file_map["ranges"]:
             mapped.append(file_map)
         else:  # only lines that carry no status changed
             unscored.append({"path": item["path"], "kind": "comments", "added": len(item["added"]),
                              "removed": item["removed"]})
         hotspots.extend(spots)
-        detected, survived = detected + found, survived + lived
+        detected, survived, hand = detected + found, survived + lived, hand + written
     # Any line no test runs outranks lines tests run, however long or complex.
     hotspots.sort(key=lambda spot: (spot["status"] != "unproven", -spot["score"], spot["path"], spot["start"]))
     totals = {status: sum(item[status] for item in mapped) for status in STATUSES}
@@ -434,7 +442,7 @@ def build(base: str, files: list[dict], read: Callable[[str], list[str] | None],
         "coverage": {"source": coverage_source, "matched_files": matched},
         "mutation": {"source": None, "loaded": mutations is not None,
                      "tool": mutations["tool"] if mutations else None,
-                     "detected": detected, "survived": survived, **stats,
+                     "detected": detected, "survived": survived, **({"hand_written": hand} if hand else {}), **stats,
                      "matched_files": sum(path in evidence["listed"] or path in evidence["tested"] for path in texts)},
         "summary": {"score": totals["proven"] * 100 // measured if measured else None, **totals,
                     "measured": measured, "survivors": survived},
@@ -465,7 +473,8 @@ def _diff(path: str, survivor: dict) -> list[str]:
     if survivor["mutated"] is None:  # the tool described the edit without giving its text
         what = " ".join((survivor["description"] or survivor["operator"] or "unnamed edit").split())
         return [f"Mutant {_shown(survivor['id'])} at {_code(where)}: {_shown(what)}."]
-    body = [f"--- {_shown(where)}", f"+++ mutant {_shown(survivor['id'])}",
+    origin = f" ({proof_inputs.HAND_WRITTEN})" if survivor.get("origin") == proof_inputs.HAND_WRITTEN else ""
+    body = [f"--- {_shown(where)}", f"+++ mutant {_shown(survivor['id'])}{origin}",
             *(f"-{line}" for line in survivor["original"].split("\n")),
             *(f"+{line}" for line in survivor["mutated"].split("\n") if survivor["mutated"])]
     fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", "\n".join(body))), default=0))
@@ -487,6 +496,7 @@ def _sources(result: dict) -> str:
     mutation = result["mutation"]
     if mutation["loaded"]:
         notes = [f"{mutation['detected']} detected", f"{mutation['survived']} surviving"]
+        notes += [f"{mutation['hand_written']} {proof_inputs.HAND_WRITTEN}"] if mutation.get("hand_written") else []
         notes += [f"{mutation['stale']} stale dropped"] if mutation["stale"] else []
         notes += [f"{mutation['ignored']} errored or skipped"] if mutation["ignored"] else []
         mutants = f"mutation results ({', '.join(notes)})"

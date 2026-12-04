@@ -73,6 +73,27 @@ and the mutation gate, in that order; the review is not repeated.
    of the command. The copy holds no virtual environment, so run Python through
    the target's interpreter (`.venv/bin/python -m pytest`), and drops variables
    named like secrets unless `--keep-env NAME` passes one.
+   The built-in gate mutates Python: operators, constants, conditions and
+   returns first, then statements. It drops a call whose result goes unused,
+   deletes an assignment, `del`, `raise`, `break`, `await` or `yield`, empties a
+   `for` loop's iterable, and swaps two adjacent statements that share no name
+   when one may fail and the other records lasting state, such as journaling
+   before a send. Logging calls, `return`, `continue`, `assert`, imports and
+   docstrings get no statement mutant.
+   It runs at most 100 mutants; statement mutants fill only the slots the
+   others leave, so earlier mutants keep their ids.
+   To test what no operator writes, save wrong versions: each a unified diff
+   (`git diff --relative` from the target folder, or `diff -u`) of one changed
+   non-test file that edits lines the change touches, at
+   `{planning_dir}/implementation/verification/wrong-versions/NAME.diff`; keep
+   nothing else in that folder. Up to 20 run in name order after the built-in
+   mutants, within the 100, as `H001` onward with origin `hand-written`;
+   survivors name their origin. A file other than Python gets a comment line in
+   the no-op control, so tests that read its bytes are caught. Wrong versions
+   count like built-in mutants, but never lift built-in mutants that fail the
+   threshold on their own, and a change with unmutated files stays `untested`
+   until a built-in mutant scores. The final gate reads the folder again, so
+   rerun the gate after editing it; `--report` runs refuse wrong versions.
    For other languages, or after `mutation-untested`, pass the project's tool and
    its report, for example
    `--report reports/mutation/mutation.json -- npx stryker run --reporters json --mutate={changed_ranges}`

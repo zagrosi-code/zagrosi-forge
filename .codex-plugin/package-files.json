@@ -194,6 +194,7 @@
   "scripts/forge/verification_allowance.py",
   "scripts/forge/why.py",
   "scripts/forge/workflows.py",
+  "scripts/forge/wrong_versions.py",
   "scripts/zagrosi_skills.py",
   "skills/cleanup/SKILL.md",
   "skills/cleanup/agents/openai.yaml",

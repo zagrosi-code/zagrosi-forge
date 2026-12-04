@@ -4,7 +4,7 @@ The plan's verified seal supplies the base commit and threshold, never the gate'
 line. Every run uses a copy of the target, so mutants never touch the real tree; the record
 follows the review-map v1 shape (`forge-mutation-results`). Records are local evidence like
 other receipts: the final gate regenerates built-in mutants and checks tool rows against the
-current change, but cannot authenticate a hand-written tool report.
+current change, but cannot authenticate a forged tool report.
 """
 
 from __future__ import annotations
@@ -21,10 +21,11 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 
-from . import gates, markdown, mutable_inputs, sealed, storage, verification
+from . import gates, markdown, mutable_inputs, sealed, storage, verification, wrong_versions
 from .child_process import execute
 from .mutants import BUILTIN, STATEMENT_OPERATORS, build, mutants, split_lines
 from .policy import ENV_PREFIXES, PRODUCT
+from .proof_inputs import HAND_WRITTEN
 from .sealed import Archive, SealError
 
 KIND = "forge-mutation-results"
@@ -306,10 +307,11 @@ def _sample(items: list, limit: int) -> list:
 
 
 def _altered(copy: Path, names: list[str], change, argv: list[str], env: dict[str, str], timeout: float) -> dict:
+    """Run the tests with each named file replaced by change(name, raw), then restore the files."""
     originals = {name: (copy / name).read_bytes() for name in names}
     try:
         for name, raw in originals.items():
-            (copy / name).write_bytes(change(raw))
+            (copy / name).write_bytes(change(name, raw))
         return _run(argv, copy, env, timeout)
     finally:
         for name, raw in originals.items():
@@ -369,9 +371,24 @@ def _selection(root: Path, changed: dict[str, set[int]], slots: int) -> _Selecti
     return _Selection(chosen, len(existing) + len(statements), unmutated, paths, lines)
 
 
+def _status(copy: Path, name: str, source: str | None, argv: list[str], env: dict[str, str], limit: float) -> str:
+    """A mutant's status: error when it does not compile, so it never runs; else what the tests make of it."""
+    if source is None:
+        return "error"
+    result = _altered(copy, [name], lambda _name, _raw: source.encode("utf-8"), argv, env, limit)
+    return "timeout" if result["timed_out"] else "survived" if result["returncode"] == 0 else "killed"
+
+
+def _hand_written(index: int, version: dict) -> dict:
+    """A wrong version's record fields before it runs."""
+    return {"id": f"H{index:03d}", "path": version["path"], "line": version["line"], "end_line": version["end_line"],
+            "operator": HAND_WRITTEN, "description": version["description"], "original": version["original"],
+            "mutated": version["mutated"], "origin": HAND_WRITTEN}
+
+
 def _builtin(copy: Path, env: dict[str, str], argv: list[str], changed: dict[str, set[int]],
-             timeout: float, estimate: bool) -> dict:
-    selection = _selection(copy, changed, MAX_MUTANTS)
+             timeout: float, estimate: bool, wrong: list[dict]) -> dict:
+    selection = _selection(copy, changed, MAX_MUTANTS - len(wrong))  # Wrong versions take their slots first.
     chosen = selection.chosen
     baseline = _run(argv, copy, env, timeout)
     if not _passed(baseline):
@@ -379,41 +396,43 @@ def _builtin(copy: Path, env: dict[str, str], argv: list[str], changed: dict[str
                         "Make them pass there first.", **_tails(baseline))
     summary = {"tool": BUILTIN, "available": selection.available, "unmutated": selection.unmutated}
     if estimate:  # A full run adds a second baseline, two controls, the mutants and a final run.
-        return {**summary, "mutants": len(chosen), "baseline_seconds": baseline["seconds"],
-                "projected_seconds": round(baseline["seconds"] * (len(chosen) + 5 if chosen else 1), 1)}
+        runs = len(chosen) + len(wrong)
+        return {**summary, "mutants": len(chosen), "wrong_versions": len(wrong), "baseline_seconds": baseline["seconds"],
+                "projected_seconds": round(baseline["seconds"] * (runs + 5 if runs else 1), 1)}
     limit = min(timeout, baseline["seconds"] * 3 + 10)
-    modules = sorted({name for name, _ in chosen})
+    modules = sorted({name for name, _ in chosen} | {version["path"] for version in wrong if version["path"].endswith(".py")})
+    # Other files a wrong version edits get a comment line, so a suite that checks their bytes cannot kill it.
+    marked = [name for name in sorted({version["path"] for version in wrong} - set(modules))
+              if _commented(name, (copy / name).read_bytes()) is not None]
     controls = {"baseline_seconds": baseline["seconds"], "negative": None, "positive": None}
-    if modules:
+    if modules or marked:
         if not _passed(again := _run(argv, copy, env, limit)):
             raise _unstable(again)
-        negative = _altered(copy, modules, lambda raw: raw + f"\npass  # {CONTROL}\n".encode(), argv, env, limit)
+        negative = _altered(copy, modules + marked, _inert, argv, env, limit)
         if not _passed(negative):
             raise SealError("mutation-suite-nonspecific", "The tests fail when a no-op line is added to changed code, so "
                             "they check source bytes or syntax trees, not behavior. Leave those checks out of the "
                             "mutation command with the test tool's selection options.", **_tails(negative))
-        positive = _altered(copy, modules, lambda _raw: f'raise RuntimeError("{CONTROL}")\n'.encode(), argv, env, limit)
-        if _passed(positive):
-            raise SealError("mutation-sandbox-not-loaded", "The tests pass while every changed module raises on import: "
-                            "they load code from outside the copy (an installed package or absolute path) or never import it.",
-                            modules=modules)
-        controls.update(negative="passed", positive="failed")
+        controls["negative"] = "passed"
+        if modules:
+            positive = _altered(copy, modules, lambda _name, _raw: f'raise RuntimeError("{CONTROL}")\n'.encode(),
+                                argv, env, limit)
+            if _passed(positive):
+                raise SealError("mutation-sandbox-not-loaded", "The tests pass while every changed module raises on "
+                                "import: they load code from outside the copy (an installed package or absolute path) or "
+                                "never import it.", modules=modules)
+            controls["positive"] = "failed"
+        if marked:
+            controls["marked"] = marked
     records = []
     for index, (name, mutant) in enumerate(chosen, 1):
-        path = copy / name
-        original = path.read_bytes()
-        source, mutated, compiles = build(path.read_text(encoding="utf-8"), mutant)
-        status = "error"  # A mutant that does not compile is recorded, not run.
-        if compiles:
-            path.write_bytes(source.encode("utf-8"))
-            try:
-                result = _run(argv, copy, env, limit)
-            finally:
-                path.write_bytes(original)
-            status = "timeout" if result["timed_out"] else "survived" if result["returncode"] == 0 else "killed"
+        source, mutated, compiles = build((copy / name).read_text(encoding="utf-8"), mutant)
         records.append({"id": f"M{index:03d}", "path": name, **{key: mutant[key] for key in (
             "line", "end_line", "operator", "description", "original")}, "mutated": mutated,
-            "status": status, "suite": None, "killed_by": []})
+            "status": _status(copy, name, source if compiles else None, argv, env, limit), "suite": None, "killed_by": []})
+    for index, version in enumerate(wrong, 1):  # After the built-in mutants, so their ids never move.
+        status = _status(copy, version["path"], version["source"] if version["compiles"] else None, argv, env, limit)
+        records.append({**_hand_written(index, version), "status": status, "suite": None, "killed_by": []})
     if records and not _passed(final := _run(argv, copy, env, limit)):
         raise _unstable(final)
     return {**summary, "controls": controls, "mutants": records, "paths": selection.paths, "lines": selection.lines}
@@ -502,16 +521,31 @@ def _mutated(lines: list[str], replacement) -> str | None:
     return lines[0][:start - 1] + text + lines[-1][end - 1:]
 
 
+def _commented(name: str, raw: bytes) -> bytes | None:
+    """The file with a comment line appended, or None when its kind takes none."""
+    comment = sealed.COMMENTS.get(PurePosixPath(name).suffix.lower())
+    if not comment or (name.endswith(".php") and raw.rstrip().endswith(b"?>")):
+        return None
+    return raw + (b"\n" if raw and not raw.endswith(b"\n") else b"") + f"{comment} {CONTROL}\n".encode()
+
+
+def _inert(name: str, raw: bytes) -> bytes:
+    """The file with a line that changes no behavior: a no-op statement in Python, else a comment line."""
+    if name.endswith(".py"):
+        return raw + f"\npass  # {CONTROL}\n".encode()
+    commented = _commented(name, raw)
+    return raw if commented is None else commented
+
+
 def _mark(copy: Path, names: list[str]) -> list[str]:
     """Append a comment line to each changed file that takes one, so suites that check source bytes fail the tool's
     own first run; return the files marked."""
     marked = []
     for name in names:
-        path, comment = copy / name, sealed.COMMENTS.get(PurePosixPath(name).suffix.lower())
-        raw = path.read_bytes()
-        if comment and not (name.endswith(".php") and raw.rstrip().endswith(b"?>")):
+        path = copy / name
+        if (commented := _commented(name, path.read_bytes())) is not None:
             marked.append(name)
-            path.write_bytes(raw + (b"\n" if raw and not raw.endswith(b"\n") else b"") + f"{comment} {CONTROL}\n".encode())
+            path.write_bytes(commented)
     return marked
 
 
@@ -574,31 +608,51 @@ def _external(copy: Path, env: dict[str, str], argv: list[str], report_name: str
             "mutants": records, "paths": []}
 
 
+def _rate(records: list[dict]) -> tuple[float | None, int]:
+    """The share of scored mutants detected, and how many scored."""
+    detected = sum(record["status"] in DETECTED for record in records)
+    scored = detected + sum(record["status"] in UNDETECTED for record in records)
+    return (round(detected / scored, 4) if scored else None), scored
+
+
 def _score(records: list[dict], threshold: float, unmutated: list[str]) -> dict:
-    """Score over detected and undetected mutants; a run that scores nothing while files stay unmutated is untested."""
-    counts = Counter(record["status"] for record in records)
-    detected = sum(counts[status] for status in DETECTED)
-    scored = detected + sum(counts[status] for status in UNDETECTED)
-    score = round(detected / scored, 4) if scored else None
-    if scored >= MIN_SCORED:
-        outcome = "passed" if score is not None and score >= threshold else "failed"
+    """Score over detected and undetected mutants. A run whose built-in mutants score nothing while files stay
+    unmutated is untested, and hand-written mutants never lift built-in ones that fail the threshold on their own."""
+    score, scored = _rate(records)
+    own, own_scored = _rate([record for record in records if record.get("origin") != HAND_WRITTEN])
+    if unmutated and not own_scored:
+        outcome = "untested"
+    elif scored >= MIN_SCORED:
+        failing = (score is not None and score < threshold) or (
+            own_scored >= MIN_SCORED and own is not None and own < threshold)
+        outcome = "failed" if failing else "passed"
     else:
-        outcome = "untested" if unmutated and not scored else "unscored"
+        outcome = "unscored"
+    counts = Counter(record["status"] for record in records)
     return {"counts": dict(sorted(counts.items())), "score": score, "outcome": outcome}
 
 
 def _survivors(records: list[dict]) -> list[dict]:
-    return [{key: record[key] for key in ("path", "line", "description")}
+    return [{**{key: record[key] for key in ("path", "line", "description")},
+             **({"origin": record["origin"]} if record.get("origin") else {})}
             for record in records if record["status"] in UNDETECTED][:SURVIVOR_LIMIT]
 
 
 def _failure(receipt: dict) -> SealError:
+    score, threshold = receipt["score"], receipt["threshold"]
+    hand = any(record.get("origin") == HAND_WRITTEN for record in receipt["mutants"])
     if receipt["outcome"] == "untested":
-        return SealError("mutation-untested", f"No mutant was scored and {PRODUCT} could not mutate some changed files "
-                         "(another language, or syntax this Python cannot parse); pass a mutation tool's report with "
-                         "--report.", unmutated=receipt["unmutated"])
-    return SealError("mutation-score-low", f"Mutation score {receipt['score']} is below the sealed threshold "
-                     f"{receipt['threshold']}.", score=receipt["score"], threshold=receipt["threshold"],
+        return SealError("mutation-untested", f"No {'built-in ' if hand else ''}mutant was scored and {PRODUCT} could not mutate "
+                         "some changed files (another language, or syntax this Python cannot parse); "
+                         + ("wrong versions cannot stand in for those, so remove them and pass a mutation tool's report "
+                            "with --report." if hand else "pass a mutation tool's report with --report."),
+                         unmutated=receipt["unmutated"])
+    message = f"Mutation score {score} is below the sealed threshold {threshold}."
+    if hand and score is not None and score >= threshold:  # the built-in mutants failed on their own
+        own, scored = _rate([record for record in receipt["mutants"] if record.get("origin") != HAND_WRITTEN])
+        message = (f"Built-in mutants alone score {own} over {scored} mutants, below the sealed threshold {threshold}; "
+                   f"hand-written mutants, which bring the score to {score}, cannot lift them.")
+    return SealError("mutation-score-low", message, score=score, threshold=threshold,
                      survivors=_survivors(receipt["mutants"]))
 
 
@@ -617,13 +671,18 @@ def run(args) -> int:
             with verification._verification_lock(planning):  # Runs happen in the copy, outside the lock.
                 archive = sealed._revealed(planning, target, record)
                 changed, generated = changed_lines(planning, target, archive)
+                if args.report and wrong_versions.saved(planning):
+                    raise SealError("mutation-wrong-version-invalid", "Wrong versions run only in the built-in gate; "
+                                    f"drop --report or empty implementation/verification/{wrong_versions.FOLDER}/.",
+                                    entry=wrong_versions.FOLDER)
+                wrong = [] if args.report else wrong_versions.load(planning, target, changed)
                 before = mutable_inputs.verification_snapshot(planning, target)
                 notes = [] if args.estimate and args.report else _copy(target, planning, copy)
             env, dropped, kept = _environment(copy, args.keep_env)
             command = _program(argv, copy, target)
             try:
                 found = (_external(copy, env, command, args.report, changed, args.timeout, args.estimate) if args.report
-                         else _builtin(copy, env, command, changed, args.timeout, args.estimate))
+                         else _builtin(copy, env, command, changed, args.timeout, args.estimate, wrong))
             except SealError as exc:
                 exc.details.update({**({"copy_notes": notes} if notes else {}), **({"dropped_env": dropped} if dropped else {})})
                 raise
@@ -644,8 +703,10 @@ def run(args) -> int:
                 raise SealError("mutation-stale", "Code or plan changed during the mutation run; run it again.")
             verification._archive_receipts(planning, [path])
             storage.write_json(path, receipt)
+        hand = Counter(row["status"] for row in receipt["mutants"] if row.get("origin") == HAND_WRITTEN)
         summary = {"receipt_path": str(path), **{key: receipt[key] for key in (
             "tool", "outcome", "score", "threshold", "counts", "available", "unmutated")},
+            **({"hand_written": dict(sorted(hand.items()))} if hand else {}),
             "survivors": _survivors(receipt["mutants"]), **listed}
         if receipt["outcome"] not in PASSING:
             failure = _failure(receipt)
@@ -675,28 +736,41 @@ def _checked(receipt, record: dict, archive: Archive) -> dict:
 
 
 def _identity(path: str, mutant: dict) -> tuple:
-    return path, mutant["line"], mutant.get("end_line"), mutant.get("operator"), mutant.get("description")
+    return path, mutant["line"], mutant.get("end_line"), mutant.get("operator"), mutant.get("description"), mutant.get("origin")
 
 
-def _bound(receipt: dict, changed: dict[str, set[int]], target: Path) -> None:
-    """The record covers the current change: built-in mutants, full files and considered lines regenerate; tool rows
-    sit on changed lines and claim no file or line without a mutant."""
+def _bound(receipt: dict, changed: dict[str, set[int]], target: Path, planning: Path) -> None:
+    """The record covers the current change: built-in mutants, full files, considered lines and the saved wrong
+    versions regenerate; tool rows sit on changed lines, claim no file or line without a mutant and stand in for no
+    wrong version."""
     records = receipt["mutants"]
     if receipt["tool"] == BUILTIN:
-        selection = _selection(target, changed, MAX_MUTANTS)
+        try:
+            wrong = [(_hand_written(index, version), version["compiles"])
+                     for index, version in enumerate(wrong_versions.load(planning, target, changed), 1)]
+        except SealError as exc:
+            raise SealError("mutation-record-invalid", f"The mutation record cannot match its wrong versions: {exc}",
+                            **exc.details) from None
+        selection = _selection(target, changed, MAX_MUTANTS - len(wrong))
+        built, hand = records[:len(selection.chosen)], records[len(selection.chosen):]
         problem = ("its mutants are not the ones the change gives"
                    if [_identity(name, mutant) for name, mutant in selection.chosen]
-                   != [_identity(item["path"], item) for item in records] else
+                   != [_identity(item["path"], item) for item in built] else
+                   "its hand-written mutants are not the wrong versions saved now"
+                   if len(hand) != len(wrong) or any(
+                       {key: item.get(key) for key in row} != row or (item.get("status") == "error") == compiles
+                       for item, (row, compiles) in zip(hand, wrong, strict=True)) else
                    "its unmutated files differ" if receipt["unmutated"] != selection.unmutated else
                    "the files it marks mutated in full differ" if receipt.get("paths") != selection.paths else
                    "the lines it marks as having every mutant run differ" if receipt.get("lines") != selection.lines
                    else None)
     else:
-        problem = ("a tool report claims files or lines without a mutant" if receipt.get("paths") != [] or "lines" in receipt
+        problem = ("a tool report cannot stand in for the saved wrong versions" if wrong_versions.saved(planning) else
+                   "a tool report claims files or lines without a mutant" if receipt.get("paths") != [] or "lines" in receipt
                    else "it names unmutated files outside the change" if not set(receipt["unmutated"]) <= set(changed)
-                   else None if all(item["path"] in changed and changed[item["path"]].intersection(
+                   else None if all("origin" not in item and item["path"] in changed and changed[item["path"]].intersection(
                        range(item["line"], item["end_line"] + 1)) for item in records)
-                   else "a mutant sits off the changed lines")
+                   else "a tool row sits off the changed lines or claims to be hand-written")
     if problem:
         raise SealError("mutation-record-invalid", f"The mutation record does not match the current change: {problem}. "
                         "Run mutation-gate again.")
@@ -716,7 +790,7 @@ def gate(planning: Path, target_dir=None) -> dict | None:
         receipt = _checked(storage.load_json(path), record, archive)
         if receipt.get("snapshot") != mutable_inputs.verification_snapshot(planning, target):
             raise SealError("mutation-stale", "Code or plan changed after the mutation gate; run it again.")
-        _bound(receipt, changed_lines(planning, target, archive)[0], target)
+        _bound(receipt, changed_lines(planning, target, archive)[0], target, planning)
         if receipt["outcome"] not in PASSING:
             raise _failure(receipt)
         payload = {"success": True, "outcome": receipt["outcome"], "score": receipt["score"],

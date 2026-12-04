@@ -175,6 +175,33 @@ def built(forge, text, lines):
             for item in forge.mutants.mutants(text, lines)]
 
 
+WRONG = "implementation/verification/wrong-versions"
+
+
+def wrong_version(path, line, before, after):
+    return f"--- a/{path}\n+++ b/{path}\n@@ -{line} +{line} @@\n-{before}\n+{after}\n"
+
+
+def write_wrong_versions(p, versions):
+    folder = p.planning / WRONG
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, text in versions.items():
+        (folder / name).write_text(text, newline="")  # The exact bytes, line endings included, on every system.
+    return folder
+
+
+LABEL_LINE = "    return value.strip()"
+LABEL_VERSIONS = {  # One built-in mutant sits on line 2; these seven hand-written ones do too.
+    "a-unstripped.diff": wrong_version("src/labels.py", 2, LABEL_LINE, "    return value"),
+    "b-left.diff": wrong_version("src/labels.py", 2, LABEL_LINE, "    return value.lstrip()"),
+    "c-right.diff": wrong_version("src/labels.py", 2, LABEL_LINE, "    return value.rstrip()"),
+    "d-suffix.diff": wrong_version("src/labels.py", 2, LABEL_LINE, '    return value.strip() + "x"'),
+    "e-upper.diff": wrong_version("src/labels.py", 2, LABEL_LINE, "    return value.upper().strip()"),
+    "f-spaces.diff": wrong_version("src/labels.py", 2, LABEL_LINE, '    return value.strip(" ")'),
+    "g-broken.diff": wrong_version("src/labels.py", 2, LABEL_LINE, "    return value.strip("),
+}
+
+
 def symlinks_work(folder):
     try:
         (folder / "probe-link").symlink_to(folder, target_is_directory=True)
@@ -735,3 +762,289 @@ def test_final_gate_needs_a_current_record_bound_to_the_seal(forge, capsys, proj
     assert final_gates(forge, capsys, project)["mutation-score"]["success"]
     (project.target / "src/pricing.py").write_text(PRICING.replace("10", "20"))
     assert final_gates(forge, capsys, project)["mutation-score"]["payload"]["error_code"] == "mutation-stale"
+
+
+def test_wrong_versions_run_as_hand_written_mutants(forge, capsys, project):
+    build(forge, capsys, project, LABELS, pricing=None)
+    write_wrong_versions(project, LABEL_VERSIONS)
+    status, estimate = gate(forge, capsys, project, "--estimate")
+    assert status == 0 and estimate["mutants"] == 1 and estimate["wrong_versions"] == 7, estimate
+    status, result = gate(forge, capsys, project)
+    assert status == 0 and result["outcome"] == "passed" and result["score"] == 0.8571, result
+    assert result["counts"] == {"error": 1, "killed": 6, "survived": 1}
+    assert result["hand_written"] == {"error": 1, "killed": 5, "survived": 1}
+    assert result["survivors"] == [{"path": "src/labels.py", "line": 2, "description": "f-spaces", "origin": "hand-written"}]
+    rows = receipt(project)["mutants"]
+    assert [(row["id"], row.get("origin")) for row in rows] == [("M001", None)] + [
+        (f"H{index:03d}", "hand-written") for index in range(1, 8)]
+    first = rows[1]
+    assert {key: first[key] for key in ("path", "line", "end_line", "operator", "description", "original", "mutated",
+                                        "status", "suite", "killed_by")} == {
+        "path": "src/labels.py", "line": 2, "end_line": 2, "operator": "hand-written", "description": "a-unstripped",
+        "original": LABEL_LINE, "mutated": "    return value", "status": "killed", "suite": None, "killed_by": []}
+    assert rows[-1]["status"] == "error"  # It does not compile, so it never ran.
+    assert (project.target / "src/labels.py").read_text() == "def normalize(value):\n    return value.strip()\n"
+    assert final_gates(forge, capsys, project)["mutation-score"]["success"]
+
+
+def test_wrong_versions_span_the_lines_they_change(forge, capsys, project):
+    build(forge, capsys, project, STRONG)
+    write_wrong_versions(project, {
+        "insert.diff": "--- src/pricing.py\t2026-12-04\n+++ src/pricing.py\t2026-12-04\n@@ -3,0 +4 @@\n+        total = 0\n",
+        "two-hunks.diff": ("diff --git a/src/pricing.py b/src/pricing.py\nindex 1..2 100644\n--- a/src/pricing.py\n"
+                           "+++ b/src/pricing.py\n@@ -1,2 +1,2 @@\n-def discount(total, member):\n+def discount(total, member=1):\n"
+                           "     if member and total >= 100:\r\n@@ -4 +4 @@\n-    return total\n+    return total + 1\n"),
+    })
+    status, result = gate(forge, capsys, project)
+    assert status == 0, result
+    rows = [row for row in receipt(project)["mutants"] if row.get("origin")]
+    assert [(row["description"], row["line"], row["end_line"], row["status"]) for row in rows] == [
+        ("insert", 3, 3, "survived"), ("two-hunks", 1, 4, "killed")]  # Dead code after a return survives.
+    assert rows[0]["original"] == "        return total - 10"
+    assert rows[0]["mutated"] == "        return total - 10\n        total = 0"
+
+
+def test_invalid_wrong_versions_are_refused(forge, capsys, project):
+    build(forge, capsys, project, LABELS, pricing=None)
+    (project.target / "src/report.py").write_text("x = 1\n")
+    good = LABEL_VERSIONS["a-unstripped.diff"]
+    cases = {
+        "garbage": {"garbage.diff": "not a diff\n"},
+        "short hunk": {"short.diff": good.replace("@@ -2 +2 @@", "@@ -2,2 +2,2 @@")},
+        "two files": {"two.diff": good + wrong_version("src/report.py", 1, "x = 1", "x = 2")},
+        "creates": {"new.diff": "--- /dev/null\n+++ b/src/new.py\n@@ -0,0 +1 @@\n+x = 1\n"},
+        "deletes": {"gone.diff": "--- a/src/labels.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-def normalize(value):\n-" + LABEL_LINE[1:] + "\n"},
+        "renames": {"moved.diff": "diff --git a/src/labels.py b/src/names.py\nsimilarity index 90%\nrename from src/labels.py\n"
+                                  "rename to src/names.py\n" + good},
+        "unchanged file": {"init.diff": "--- a/src/__init__.py\n+++ b/src/__init__.py\n@@ -0,0 +1 @@\n+x = 1\n"},
+        "test file": {"test.diff": wrong_version("tests/test_unit.py", 1, "import unittest", "import os")},
+        "mismatch": {"stale.diff": wrong_version("src/labels.py", 2, "    return value.trim()", "    return value")},
+        "unchanged line": {"name.diff": wrong_version("src/labels.py", 1, "def normalize(value):", "def normalize(text):")},
+        "not a diff": {"notes.txt": "why\n"},
+        "too many": {f"w{index:02d}.diff": good for index in range(21)},
+    }
+    for case, versions in cases.items():
+        folder = write_wrong_versions(project, versions)
+        status, result = gate(forge, capsys, project)
+        assert status == 1 and result["error_code"] == "mutation-wrong-version-invalid", (case, result)
+        assert result["entry"] == (WRONG.rsplit("/", 1)[-1] if case == "too many" else next(iter(versions))), case
+        assert not (project.planning / RECEIPT).exists(), case
+        for entry in folder.iterdir():
+            entry.unlink()
+    write_wrong_versions(project, {"a.diff": good})
+    status, result = gate(forge, capsys, project, "--report", "reports/mutation.json")
+    assert status == 1 and result["error_code"] == "mutation-wrong-version-invalid", result
+
+
+def test_hand_written_mutants_never_lift_a_failing_or_untested_gate(forge, capsys, project):
+    def rows(status, count, origin=None):
+        return [{"status": status, **({"origin": origin} if origin else {})} for _ in range(count)]
+
+    built_in, hand = rows("killed", 2) + rows("survived", 3), rows("killed", 5, "hand-written")
+    assert forge.mutation._score(built_in + hand, 0.6, []) == {
+        "counts": {"killed": 7, "survived": 3}, "score": 0.7, "outcome": "failed"}
+    assert forge.mutation._score(hand, 0.6, ["src/app.js"])["outcome"] == "untested"
+    assert forge.mutation._score(hand, 0.6, [])["outcome"] == "passed"
+    assert forge.mutation._score(rows("killed", 1) + hand, 0.6, ["src/app.js"])["outcome"] == "passed"
+    assert forge.mutation._score(rows("survived", 1) + hand, 0.6, [])["outcome"] == "passed"  # Under five built-in.
+    untested = forge.mutation._failure({"outcome": "untested", "score": 1.0, "threshold": 0.6, "unmutated": ["src/app.js"],
+                                        "mutants": hand})
+    assert untested.code == "mutation-untested" and "wrong versions cannot stand in" in str(untested)
+    build(forge, capsys, project, WEAK)  # Nine built-in survivors, then 14 wrong versions the suite kills.
+    write_wrong_versions(project, {f"raise-{index:02d}.diff": wrong_version(
+        "src/pricing.py", 3, "        return total - 10", f"        raise ValueError({index})") for index in range(14)})
+    status, result = gate(forge, capsys, project)
+    assert status == 1 and result["error_code"] == "mutation-score-low" and result["score"] == 0.6087, result
+    assert result["counts"] == {"killed": 14, "survived": 9} and result["hand_written"] == {"killed": 14}
+    assert "Built-in mutants alone score 0.0 over 9 mutants" in result["error"], result["error"]
+
+
+def test_final_gate_rederives_hand_written_mutants(forge, capsys, project):
+    build(forge, capsys, project, LABELS, pricing=None)
+    versions = {name: LABEL_VERSIONS[name] for name in ("a-unstripped.diff", "b-left.diff", "g-broken.diff")}
+    folder = write_wrong_versions(project, versions)
+    assert gate(forge, capsys, project)[0] == 0
+    saved = receipt(project)
+    assert final_gates(forge, capsys, project)["mutation-score"]["success"]
+
+    def rescored(rows):
+        return {**saved, "mutants": rows, **forge.mutation._score(rows, saved["threshold"], saved["unmutated"])}
+
+    ran = rescored([{**row, "status": "killed"} if row["status"] == "error" else row for row in saved["mutants"]])
+    assert mutation_gate_error(forge, capsys, project, ran) == "mutation-record-invalid"  # g-broken cannot have run.
+    posed = rescored([{**row, "origin": "hand-written"} if row["id"] == "M001" else row for row in saved["mutants"]])
+    assert mutation_gate_error(forge, capsys, project, posed) == "mutation-record-invalid"
+    (folder / "g-broken.diff").unlink()
+    saved = {**rescored([row for row in saved["mutants"] if row["description"] != "g-broken"])}
+    (project.planning / RECEIPT).write_text(json.dumps(saved))
+    assert gate(forge, capsys, project)[0] == 0
+    saved = receipt(project)
+    (folder / "b-left.diff").write_text(LABEL_VERSIONS["c-right.diff"])  # Edited after the run.
+    assert mutation_gate_error(forge, capsys, project, saved) == "mutation-record-invalid"
+    (folder / "b-left.diff").unlink()
+    assert mutation_gate_error(forge, capsys, project, saved) == "mutation-record-invalid"
+    (folder / "b-left.diff").write_text("not a diff\n")
+    assert mutation_gate_error(forge, capsys, project, saved) == "mutation-record-invalid"
+    (folder / "b-left.diff").write_text(versions["b-left.diff"])
+    assert final_gates(forge, capsys, project)["mutation-score"]["success"]
+    relabeled = {**saved, "mutants": [{**row, "origin": None} if row.get("origin") else row for row in saved["mutants"]]}
+    assert mutation_gate_error(forge, capsys, project, relabeled) == "mutation-record-invalid"
+    kept = [row for row in saved["mutants"] if not row.get("origin")]
+    tool = {**{key: value for key, value in saved.items() if key != "lines"}, "tool": "stryker", "paths": [], "mutants": kept,
+            **forge.mutation._score(kept, saved["threshold"], saved["unmutated"])}
+    assert mutation_gate_error(forge, capsys, project, tool) == "mutation-record-invalid"
+    (folder / "a-unstripped.diff").unlink()
+    (folder / "b-left.diff").unlink()
+    assert mutation_gate_error(forge, capsys, project, tool) is None  # Without wrong versions it stands.
+
+
+def test_review_map_shows_hand_written_origin(forge, tmp_path):
+    rows = [
+        {"id": "M001", "path": "src/app.py", "line": 2, "original": "    return x + 1", "mutated": "    return x - 1",
+         "status": "killed", "suite": "sealed", "killed_by": ["t"]},
+        {"id": "H001", "path": "src/app.py", "line": 2, "original": "    return x + 1", "mutated": "    return x",
+         "status": "killed", "origin": "hand-written", "description": "drop-one"},
+        {"id": "H002", "path": "src/app.py", "line": 3, "original": "    y = 2", "mutated": "    y = 3",
+         "status": "survived", "origin": "hand-written", "description": "three"},
+    ]
+    path = tmp_path / "mutation.json"
+    path.write_text(json.dumps({"version": 1, "kind": "forge-mutation-results", "tool": "forge-builtin", "paths": [],
+                                "mutants": rows}))
+    loaded = forge.proof_inputs.load_mutations(path)
+    assert [item["origin"] for item in loaded["mutants"]] == [None, "hand-written", "hand-written"]
+    files = [{"path": "src/app.py", "kind": "modified", "old_path": None, "added": [2, 3], "removed": 0, "binary": False}]
+    coverage = {"src/app.py": {"executed": {1, 2, 3}, "missing": set(), "contexts": {}}}
+    texts = {"src/app.py": ["def f(x):", "    return x + 1", "    y = 2"]}
+    result = forge.review_map.build("a" * 40, files, texts.get, coverage, loaded, coverage_source="integration",
+                                    current_digest=None)
+    assert [(item["start"], item["status"], item["reason"]) for item in result["files"][0]["ranges"]] == [
+        (2, "proven", "2 mutants detected (1 by sealed tests, 1 hand-written)"), (3, "weak", "1 surviving mutant")]
+    assert result["mutation"]["hand_written"] == 2
+    assert result["files"][0]["ranges"][1]["survivors"][0]["origin"] == "hand-written"
+    markdown = forge.review_map.render_markdown(result)
+    assert "+++ mutant H002 (hand-written)" in markdown and "2 hand-written" in markdown
+    path.write_text(json.dumps({"version": 1, "kind": "forge-mutation-results", "mutants": [{**rows[1], "origin": "robot"}]}))
+    with pytest.raises(ValueError, match="origin"):
+        forge.proof_inputs.load_mutations(path)
+
+
+def test_hand_written_rows_prove_only_the_lines_they_change(forge):
+    text = ["a = 1", "b = 2", "c = 3"]
+    files = [{"path": "src/app.py", "kind": "modified", "old_path": None, "added": [1, 2, 3], "removed": 0, "binary": False}]
+    coverage = {"src/app.py": {"executed": {1, 2, 3}, "missing": set(), "contexts": {}}}
+
+    def ranges(status):
+        row = {"id": "H001", "path": "src/app.py", "line": 1, "end_line": 3, "operator": "hand-written",
+               "original": "\n".join(text), "mutated": "a = 9\nb = 2\nc = 9", "description": "ends", "status": status,
+               "origin": "hand-written", "outcome": "detected" if status == "killed" else "undetected", "suite": None,
+               "killed_by": []}
+        mutations = {"tool": "forge-builtin", "paths": set(), "lines": {}, "snapshot_digest": None, "mutants": [row]}
+        mapped = forge.review_map.build("a" * 40, files, {"src/app.py": text}.get, coverage, mutations,
+                                        coverage_source="integration", current_digest=None)
+        return [(item["start"], item["end"], item["status"], item["reason"]) for item in mapped["files"][0]["ranges"]]
+
+    assert ranges("killed") == [(1, 1, "proven", "1 mutant detected (1 hand-written)"),
+                                (2, 2, "weak", "executed; no mutant at these lines"),
+                                (3, 3, "proven", "1 mutant detected (1 hand-written)")]
+    assert ranges("survived") == [(1, 3, "weak", "1 surviving mutant")]  # One weak range, as before.
+
+
+def test_wrong_versions_in_other_languages_get_a_comment_control(forge, capsys, project):
+    fix_source(project)
+    git(project.target, "commit", "-qam", "fix")
+    assert seal(forge, capsys, project)[0] == 0
+    widget = "export const twice = (value) => value * 2;\n"
+    (project.target / "src/widget.js").write_text(widget)
+    (project.target / "tests").mkdir(exist_ok=True)
+    (project.target / "tests/test_unit.py").write_text(SMOKE + (  # Reads the file's bytes, so it kills any edit.
+        "\n    def test_bytes(self):\n        with open('src/widget.js') as handle:\n"
+        f"            self.assertEqual(handle.read(), {widget!r})\n"))
+    status, revealed = reveal(forge, capsys, project)
+    assert status == 0, revealed
+    write_wrong_versions(project, {"thrice.diff": wrong_version(
+        "src/widget.js", 1, widget.rstrip("\n"), "export const twice = (value) => value * 3;")})
+    status, result = gate(forge, capsys, project)
+    assert status == 1 and result["error_code"] == "mutation-suite-nonspecific", result
+    (project.target / "tests/test_unit.py").write_text(SMOKE)
+    status, result = gate(forge, capsys, project)
+    assert status == 1 and result["error_code"] == "mutation-untested" and result["hand_written"] == {"survived": 1}, result
+    assert receipt(project)["controls"]["marked"] == ["src/widget.js"]
+
+
+def test_wrong_versions_load_checks_each_entry(forge, tmp_path):
+    wrong = forge.wrong_versions
+    planning, target = tmp_path / "plan", tmp_path / "target"
+    folder = planning / WRONG
+    folder.mkdir(parents=True)
+    (target / "src").mkdir(parents=True)
+    (target / "src/calc.py").write_text("A = 1\nB = 1\nC = 3\n")
+    (target / "src/broken.py").write_text("x = (1\ny = 2\n")  # No Python compiles this, so only the run can judge it.
+    changed = {"src/calc.py": {2}, "src/broken.py": {1, 2}}
+
+    def refusal(name, data):
+        (folder / name).write_bytes(data)
+        try:
+            with pytest.raises(forge.sealed.SealError) as caught:
+                wrong.load(planning, target, changed)
+        finally:
+            (folder / name).unlink()
+        assert caught.value.code == "mutation-wrong-version-invalid" and caught.value.details["entry"] == name
+        return str(caught.value)
+
+    outer = ("--- a/src/calc.py\n+++ b/src/calc.py\n@@ -1 +1 @@\n-A = 1\n+A = 9\n@@ -3 +3 @@\n-C = 3\n+C = 9\n")
+    assert "changes no line the change touches" in refusal("outer.diff", outer.encode())  # Line 2 sits between edits.
+    assert "larger than 1 MiB" in refusal("big.diff", b"x" * ((1 << 20) + 1))
+    assert "not UTF-8" in refusal("latin.diff", "--- a/src/calc.py\n# caf\xe9\n".encode("latin-1"))
+    if symlinks_work(tmp_path):
+        (tmp_path / "real.diff").write_text(wrong_version("src/calc.py", 2, "B = 1", "B = 2"))
+        (folder / "link.diff").symlink_to(tmp_path / "real.diff")
+        with pytest.raises(forge.sealed.SealError, match="not a regular .diff file"):
+            wrong.load(planning, target, changed)
+        (folder / "link.diff").unlink()
+        folder.rmdir()
+        folder.symlink_to(tmp_path, target_is_directory=True)
+        with pytest.raises(forge.sealed.SealError, match="must be a folder"):
+            wrong.saved(planning)
+        folder.unlink()
+        folder.mkdir()
+    (folder / "notes.txt").write_text("why\n")
+    assert wrong.saved(planning) is False and wrong.entries(planning) == [folder / "notes.txt"]
+    (folder / "notes.txt").unlink()
+    (folder / "b.diff").write_bytes(("\ufeff" + wrong_version("src/calc.py", 2, "B = 1", "B = 2")).encode())
+    (folder / "y.diff").write_text(wrong_version("src/broken.py", 2, "y = 2", "y = 3"))
+    assert wrong.saved(planning)
+    assert [(item["description"], item["line"], item["mutated"], item["compiles"])
+            for item in wrong.load(planning, target, changed)] == [("b", 2, "B = 2", True), ("y", 2, "y = 3", True)]
+
+
+def test_wrong_version_diffs_apply_like_patch(forge):
+    wrong = forge.wrong_versions
+    text = "a = 1\nb = 2\n\nc = 3"  # The last line has no line break.
+    diff = ("--- a/x.py\r\n+++ b/x.py\r\n@@ -2,3 +2,3 @@\r\n b = 2\r\n\r\n-c = 3\r\n\\ No newline at end of file\r\n"
+            "+c = 4\r\n")  # CRLF, and a blank context line without its space.
+    old, new, hunks = wrong.parse("x", diff)
+    assert (old, new) == ("x.py", "x.py")
+    assert wrong.apply("x", text, hunks) == "a = 1\nb = 2\n\nc = 4\n"
+    assert wrong.span(text, "a = 1\nb = 2\n\nc = 4\n") == (4, 4, "c = 3", "c = 4")
+    top = wrong.parse("top", "--- x.py\t2026-12-04\n+++ x.py.wrong\t2026-12-04\n@@ -0,0 +1 @@\n+z = 0\n")
+    assert top[:2] == ("x.py", "x.py.wrong")
+    assert wrong.apply("top", "a\r\nb\r\n", top[2]) == "z = 0\r\na\r\nb\r\n"
+    assert wrong.span("a\nb\n", "z = 0\na\nb\n") == (1, 1, "a", "z = 0\na")
+    for bad in ("@@ -1 +1 @@\n-a\n+b\n", "--- a/x.py\n@@ -1 +1 @@\n-a\n+b\n", "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n",
+                "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n+c\n", "--- a/x.py\n+++ b/x.py\n@@ one @@\n"):
+        with pytest.raises(forge.sealed.SealError, match="does not parse"):
+            wrong.parse("bad", bad)
+    assert wrong.parse("twice", diff.replace("\r\n", "\r\r\n")) == (old, new, hunks)  # Saved through CRLF twice.
+    assert wrong.parse("marked", "\ufeff" + diff) == (old, new, hunks)
+    quoted = '--- "a/src/caf\\303\\251.py"\n+++ "b/src/caf\\303\\251.py"\n@@ -1 +1 @@\n-a\n+b\n'
+    assert wrong.parse("quoted", quoted)[:2] == ("src/café.py", "src/café.py")
+    mode = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\ndiff --git a/x.py b/x.py\n" + diff
+    with pytest.raises(forge.sealed.SealError, match="names more than one file"):
+        wrong.parse("mode", mode)
+    with pytest.raises(forge.sealed.SealError, match="that line ends the file"):  # Nothing glues onto a last line.
+        wrong.apply("glued", "x = 1\ny = 2", wrong.parse("glued", "--- x.py\n+++ x.py\n@@ -2,0 +3 @@\n+z = 3\n")[2])
+    late = "--- x.py\n+++ x.py\n@@ -4 +4 @@\n-c = 3\n+c = 4\n@@ -1 +1 @@\n-a = 1\n+a = 2\n"
+    with pytest.raises(forge.sealed.SealError, match="out of order"):
+        wrong.apply("late", text, wrong.parse("late", late)[2])
+    assert wrong.touched("a\nb\nc", "A\nb\nC") == [0, 2] and wrong.touched("a\nb", "") == [0, 1]
+    assert wrong.touched("a", "a\nz") == [0] and wrong.touched("a", "z\na") == [0]

@@ -114,15 +114,20 @@ of those lines, the `mutated` text or a `description`, and a `status`:
 - `error` or `skipped`: no evidence; its lines stay weak
 
 A mutant whose `original` text no longer matches its lines is stale. Results
-whose `snapshot.source_digest`, a SHA-256 hex digest, differs from the
-receipt's are stale as a whole, and only results with a matching digest credit
-lines that have no mutant. If no changed code file appears in the results, the
-map says so. `paths` lists the files mutated in full. Without it, every file
-with a mutant counts as mutated in full, so a run limited to some lines must
-give `paths`, even `[]`. `lines` maps a file to the `[start, end]` ranges of
-changed lines where every mutant the built-in gate could make ran; a line there
-without a mutant had nothing to mutate. The built-in gate writes both, and the
-final gate regenerates them; a tool report gives `paths: []` and no `lines`.
+whose `snapshot.source_digest`, a SHA-256 hex digest, differs from the receipt's
+are stale as a whole, and only results with a matching digest credit lines that
+have no mutant. If no changed code file appears in the results, the map says so.
+`paths` lists the files mutated in full. Without it, every file with a mutant
+counts as mutated in full, so a run limited to some lines must give `paths`,
+even `[]`. A mutant may carry `origin: hand-written`, a builder's wrong version:
+the map counts these in its sources line, notes them in detected reasons, such
+as `2 mutants detected (1 hand-written)`, proves or weakens only the lines its
+edits change, not unchanged lines between them, and heads a surviving one
+`+++ mutant H001 (hand-written)`. `lines` maps a file to the `[start, end]`
+ranges of changed lines where every mutant the built-in gate could make ran; a
+line there without a mutant had nothing to mutate. The built-in gate writes
+both, and the final gate regenerates them; a tool report gives `paths: []` and
+no `lines`.
 
 ## Run
 

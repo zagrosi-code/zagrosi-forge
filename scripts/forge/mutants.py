@@ -13,6 +13,7 @@ import bisect
 import io
 import re
 import tokenize
+from itertools import pairwise
 
 COMPARE: dict[type[ast.cmpop], str] = {ast.Lt: "<=", ast.LtE: "<", ast.Gt: ">=", ast.GtE: ">", ast.Eq: "!=", ast.NotEq: "==",
            ast.Is: "is not", ast.IsNot: "is", ast.In: "not in", ast.NotIn: "in"}
@@ -302,7 +303,7 @@ def _statement_edits(source: _Source, tree: ast.AST):
             elif (isinstance(statement, ast.For) and not _names(statement.iter)[0] & captured
                   and not (isinstance(statement.iter, (ast.Tuple, ast.List)) and not statement.iter.elts)):
                 yield *source.span(statement.iter), "()", "loop", ""
-        for first, second in zip(block, block[1:]):
+        for first, second in pairwise(block):
             (start, end), (after, last) = source.span(first), source.span(second)
             before, later = source.text[start:end], source.text[after:last]
             if before != later and _swappable(first, second, local):
@@ -332,14 +333,18 @@ def mutants(text: str, lines: set[int]) -> list[dict]:
     return results
 
 
+def compiles(text: str) -> bool:
+    """Whether the text compiles as Python."""
+    try:
+        compile(text, "<mutant>", "exec")
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    return True
+
+
 def build(text: str, mutant: dict) -> tuple[str, str, bool]:
     """The mutated file, the mutant's lines in it, and whether the file still compiles."""
     start, end, replacement = mutant["edit"]
     mutated = text[:start] + replacement + text[end:]
-    try:
-        compile(mutated, "<mutant>", "exec")
-        compiles = True
-    except (SyntaxError, ValueError, RecursionError):
-        compiles = False
     shift = len(BREAK.findall(replacement)) - len(BREAK.findall(text[start:end]))
-    return mutated, "\n".join(split_lines(mutated)[mutant["line"] - 1:mutant["end_line"] + shift]), compiles
+    return mutated, "\n".join(split_lines(mutated)[mutant["line"] - 1:mutant["end_line"] + shift]), compiles(mutated)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from itertools import pairwise
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -28,6 +29,7 @@ MAX_REPORT_BYTES = 256 * 1024 * 1024  # parsing JSON this size already takes gig
 DETECTED = {"killed", "timeout"}
 UNDETECTED = {"survived", "no_coverage"}
 IGNORED = {"error", "skipped"}
+HAND_WRITTEN = "hand-written"  # a builder's wrong version, not a tool's mutant
 
 
 class GitError(ValueError):
@@ -304,7 +306,7 @@ def _line_ranges(value) -> dict[str, list[tuple[int, int]]] | None:
             isinstance(name, str) and _posix_relative(name) and isinstance(spans, list) and all(
                 isinstance(span, list) and len(span) == 2 and all(type(number) is int for number in span)
                 and 1 <= span[0] <= span[1] for span in spans)
-            and all(earlier[1] < later[0] for earlier, later in zip(spans, spans[1:])) for name, spans in value.items()):
+            and all(earlier[1] < later[0] for earlier, later in pairwise(spans)) for name, spans in value.items()):
         raise ValueError("Malformed mutation results: lines must map target-relative paths to ordered, disjoint "
                          "[start, end] line ranges.")
     return {PurePosixPath(name).as_posix(): [(start, end) for start, end in spans] for name, spans in value.items()}
@@ -337,10 +339,13 @@ def _mutant(item, index: int) -> dict:
     suite = item.get("suite")
     if suite not in (None, "normal", "sealed"):
         raise ValueError(f"{where}.suite must be normal, sealed or null.")
+    origin = item.get("origin")
+    if origin not in (None, HAND_WRITTEN):
+        raise ValueError(f"{where}.origin must be {HAND_WRITTEN} or null.")
     return {"id": str(item.get("id") or f"M{index + 1}"), "path": path.as_posix(), "line": line,
             "end_line": end_line, "operator": str(item.get("operator") or ""), "original": item["original"],
             "mutated": item.get("mutated"), "description": item.get("description"), "status": status,
-            "outcome": outcome, "suite": suite, "killed_by": killed_by}
+            "outcome": outcome, "suite": suite, "killed_by": killed_by, "origin": origin}
 
 
 def load_mutations(path: Path) -> dict:
