@@ -122,6 +122,13 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   variables, or gives Git `core.attributesFile`, `core.excludesFile` or `core.ignoreCase` with
   `-c`, is denied. A file is binary when its first 8,000 bytes hold a NUL byte, whatever its
   attributes say.
+- `force-push-default` reads what a push sends as Git does: its refspecs, `remote.<name>.push`,
+  and `push.default` with the branch's upstream, so `push.default=upstream` on a branch that
+  tracks `main` sends `main`, and `matching` sends every branch. It reads the push with HEAD where
+  it is when the call starts and, since a move may fail or not run, also where each `git switch`,
+  `checkout`, `symbolic-ref HEAD`, `branch -m`, `rebase` with a branch, `rebase --continue`,
+  `--skip` or `--abort`, `stash branch` or `bisect reset` before it in the same repository may
+  move HEAD. A branch it can't name, as after `git switch -`, counts as the default branch.
 - `guard-tamper` also judges what a command reaches below the folders it names: `find -delete`,
   recursive deletes, `rsync --delete`, `del /s`, `git rm`, and what a command does with the files
   `find`, `Get-ChildItem` or `Get-Item` hand it: through `-exec`, `xargs` or a pipe, past
@@ -290,8 +297,11 @@ The guard is best effort. It never gives full protection:
   command in the same call writes and index changes made by Git commands other than `git add`.
 - A recursive read, such as `grep -r key .` or `tar -czf all.tgz .`, passes unless the folder
   itself is a secret folder such as `~/.ssh`, even when files inside hold secrets.
-- Git configuration the agent changes, such as a remote URL or an alias, and the branch it switches
-  to count from the next call.
+- Git configuration the agent changes, such as a remote URL, an alias, the upstream that
+  `git branch -u` or a new branch's start point sets, or the default branch that
+  `git remote set-head` records, counts from the next call. So does a branch change that a program
+  other than Git makes, such as `make`: in `make && git push --force-with-lease`, the guard reads
+  HEAD where it is when the call starts.
   The install that creates the config trusts `origin` as it stands, so check the `push_allow` it
   reports.
 - A Git alias that runs a shell command, one starting with `!`, is denied, since the guard doesn't

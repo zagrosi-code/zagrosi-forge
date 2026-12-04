@@ -348,10 +348,33 @@ class _Context(ShellReader):
 
     @cached_property
     def pushes(self) -> list[_Push]:
-        """Each `git push` and `git send-pack` the call runs, read once for both push rules."""
-        calls = [self.git_call(shell) for shell in self.commands] if self.shell_call else []
-        return [push for call in calls if call and call.command in ("push", "send-pack")
-                and (push := _push(self, call))]
+        """Each `git push` and `git send-pack` the call runs, read once for both push rules: with HEAD where it is when
+        the call starts, and again with HEAD where each Git command before it in the same shell's reading of the call
+        may move it in the same repository, or one the guard cannot tell. A move may fail or not run, so HEAD may
+        still be anywhere it was before. A reading lists only branches no earlier reading of the push lists."""
+        calls = [(shell, self.git_call(shell)) for shell in self.commands] if self.shell_call else []
+        if not any(call and call.command in ("push", "send-pack") for _, call in calls):
+            return []
+        found: list[_Push] = []
+        moves: list[tuple[str, str | None, _Head]] = []  # (dialect, repository, where HEAD may move)
+        for shell, call in calls:
+            if call is None:
+                continue
+            if call.command not in ("push", "send-pack"):
+                if (head := _moved(self, call)) is not None:
+                    moves.append((shell.dialect, _repository(self, call), head))
+                continue
+            where = _repository(self, call) if moves else None
+            heads = dict.fromkeys(head for dialect, place, head in moves
+                                  if dialect == shell.dialect and (None in (place, where) or place == where))
+            seen: set[tuple[tuple[str, ...], str | None, str | None, bool]] = set()
+            for head in (None, *heads):
+                for push in _push(self, call, head):
+                    key = (tuple(push.urls or ()), push.remote)
+                    push.branches = [branch for branch in push.branches if (*key, *branch) not in seen]
+                    seen.update((*key, *branch) for branch in push.branches)
+                    found.append(push)
+        return found
 
     def expand_home(self, text: str) -> str:
         return self.home + text[1:] if self.home and re.match(r"~(?:$|[\\/])", text) else text
@@ -882,15 +905,25 @@ def _delete_rule(context: _Context) -> Iterator[Finding]:
 _DEFAULTS = frozenset({"main", "master"})  # The branches a remote names no default for may use.
 
 
+@dataclass(frozen=True)
+class _Head:
+    """A branch HEAD may name when a push runs, once `git <after>` earlier in the call moves it there: None for one
+    the guard cannot name, which a push then reads as each default branch in turn, marked `unnamed`."""
+    branch: str | None
+    after: str
+    unnamed: bool = False
+
+
 @dataclass
 class _Push:
-    """One `git push` or `git send-pack`: the URLs it reaches, the branches it forces or deletes, and why either
-    is unknown."""
+    """One `git push` or `git send-pack`, with HEAD where it is when the call starts or at `head`: the URLs it
+    reaches, the branches it forces or deletes, and why either is unknown."""
     urls: list[str] | None = None
     error: str | None = None
     remote: str | None = None
     branches: list[tuple[str | None, bool]] = field(default_factory=list)  # (branch or None for every, deletes)
     defaults: frozenset[str] = _DEFAULTS
+    head: _Head | None = None
 
 
 def _url(url: str, context: _Context, cwd: str | None, *, pattern: bool = False) -> str:
@@ -963,13 +996,113 @@ _PUSH_ALIASES = {"-n": "--dry-run", "-f": "--force", "-d": "--delete", "-u": "--
 _TRUE = frozenset({"", "true", "yes", "on", "1"})
 
 
-def _push(context: _Context, call: _GitCall) -> _Push | None:
-    """The destination and branches of a `git push` or `git send-pack`; None for a dry run."""
+_BRANCH_VALUES = frozenset({"--set-upstream-to", "--contains", "--no-contains", "--with", "--without", "--merged",
+                            "--no-merged", "--forked", "--sort", "--points-at", "--format", "--delete-merged"})
+_BRANCH_NAMES = _negatable(*_BRANCH_VALUES, "--verbose", "--quiet", "--track", "--set-upstream", "--unset-upstream",
+                           "--color", "--remotes", "--abbrev", "--all", "--delete", "--move", "--omit-empty", "--copy",
+                           "--list", "--show-current", "--create-reflog", "--edit-description", "--dry-run", "--force",
+                           "--column", "--ignore-case", "--recurse-submodules")
+_REBASE_VALUES = frozenset({"--onto", "--trailer", "--whitespace", "--empty", "--exec", "--strategy",
+                            "--strategy-option"})
+_REBASE_NAMES = _negatable(*_REBASE_VALUES, "--keep-base", "--verify", "--quiet", "--verbose", "--stat", "--signoff",
+                           "--committer-date-is-author-date", "--reset-author-date", "--ignore-date",
+                           "--ignore-whitespace", "--force-rebase", "--ff", "--continue", "--skip", "--abort", "--quit",
+                           "--edit-todo", "--show-current-patch", "--apply", "--merge", "--interactive",
+                           "--preserve-merges", "--rerere-autoupdate", "--keep-empty", "--autosquash", "--update-refs",
+                           "--gpg-sign", "--autostash", "--allow-empty-message", "--rebase-merges", "--fork-point",
+                           "--root", "--reschedule-failed-exec", "--reapply-cherry-picks")
+
+
+def _named(command: str, name: str | None) -> _Head | None:
+    """A move to branch `name`; `-` and `@{…}` name one by history, which the guard does not read. None for an empty
+    name, which Git refuses."""
+    return None if name == "" else _Head(None if name is None or name == "-" or "@{" in name else name, command)
+
+
+def _moved(context: _Context, call: _GitCall) -> _Head | None:
+    """Where a Git command may move HEAD: to a branch it names, creates or renames to, to the branch a stopped rebase
+    returns to, or to one the guard cannot name. None when it leaves HEAD on its branch, checks out paths or detaches
+    HEAD, from where an implicit push stops."""
+    command = call.command or ""
+    if command in ("switch", "checkout"):
+        options, words, paths = _split(call)
+        if made := next((name for name in ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan")
+                         if name in options), None):
+            return _named(command, _single(options[made]))
+        if command == "checkout" and (paths or options.keys() & {"--patch", "-p", "--pathspec-from-file"}):
+            return None
+        if options.keys() & {"--detach", "-d"}:
+            return None
+        if options.keys() & {"--track", "-t"}:
+            return _Head(None, command)  # A branch named after the remote-tracking one it starts from.
+        return _named(command, words[0]) if words and (command == "switch" or len(words) == 1) else None
+    if command == "symbolic-ref":
+        names = _negatable("--quiet", "--delete", "--short", "--recurse")
+        pairs = list(option_pairs(call.args, short="m", names=names))
+        operands = [_single(values) for option, values in pairs if option is None]
+        if "--delete" in _settled(pairs, {"-d": "--delete"}) or len(operands) != 2 or operands[0] not in ("HEAD", None):
+            return None  # It reads or deletes a reference, or sets one other than HEAD.
+        if (target := operands[1]) is not None and target.startswith("refs/heads/"):
+            return _Head(target.removeprefix("refs/heads/"), command)
+        return _Head(None, command) if target is None or target.startswith("refs/") else None
+    if command == "branch":
+        pairs = list(option_pairs(call.args, short="u", optional="t", long=_BRANCH_VALUES, names=_BRANCH_NAMES))
+        operands = [_single(values) for option, values in pairs if option is None]
+        options = _settled(pairs, {"-m": "--move", "-M": "--move", "-c": "--copy", "-C": "--copy"})
+        # A rename of HEAD's branch moves HEAD with it; one of another branch counts too.
+        return _named(command, operands[-1]) if "--move" in options and 0 < len(operands) < 3 else None
+    if command == "rebase":
+        pairs = list(option_pairs(call.args, short="CxsX", optional="Sr", long=_REBASE_VALUES, names=_REBASE_NAMES))
+        options = _settled(pairs)
+        if options.keys() & {"--continue", "--skip", "--abort"}:
+            return _rebased(context, call)
+        operands = [_single(values) for option, values in pairs if option is None]
+        index = 0 if "--root" in options else 1  # The branch it switches to before it starts.
+        return _named(command, operands[index]) if len(operands) > index and not options.keys() & {
+            "--quit", "--edit-todo", "--show-current-patch"} else None
+    if command == "stash":
+        _, words, _ = _split(call)
+        return _named(command, words[1]) if len(words) > 1 and words[0] == "branch" else None
+    if command == "bisect" and call.texts()[:1] in (["reset"], [None]):
+        return _Head(None, command)  # It returns HEAD to the branch the bisect started on.
+    return None
+
+
+def _rebased(context: _Context, call: _GitCall) -> _Head | None:
+    """The branch a stopped rebase returns HEAD to, as its state names it; None when it started detached or no rebase
+    is stopped, so the command fails."""
+    try:
+        for line in _git_lines(context.git_text(call, "rev-parse", "--git-path", "rebase-merge/head-name",
+                                                "--git-path", "rebase-apply/head-name")):
+            if (path := context.resolve(line, call.cwd, follow=True)) and os.path.isfile(path):
+                with open(path, encoding="utf-8", errors="surrogateescape") as handle:
+                    name = handle.read().strip()
+                return _Head(name.removeprefix("refs/heads/"), "rebase") if name.startswith("refs/heads/") else None
+    except (GuardError, OSError):
+        return _Head(None, "rebase")
+    return None
+
+
+def _repository(context: _Context, call: _GitCall) -> str | None:
+    """The repository whose branches a Git command reads and moves, which its work trees share; None where the guard
+    cannot tell or outside Git."""
+    try:
+        lines = _git_lines(context.git_text(call, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    except GuardError:
+        return None
+    path = context.resolve(lines[0], call.cwd, follow=True) if len(lines) == 1 else None
+    return context.key(path) if path else None
+
+
+def _push(context: _Context, call: _GitCall, head: _Head | None = None) -> list[_Push]:
+    """The destination and branches of a `git push` or `git send-pack` with HEAD where it is when the call starts, or
+    at `head`: one reading, or one per default branch of the remote for a `head` the guard cannot name, whose implicit
+    remote then must not depend on the branch. No reading for a dry run, which sends nothing."""
     pairs = list(option_pairs(call.args, short="o", long=frozenset(
         {"--repo", "--push-option", "--receive-pack", "--exec"}), names=_PUSH_NAMES))
     options = _settled(pairs, _PUSH_ALIASES)
     if "--dry-run" in options:
-        return None
+        return []
     operands = [_single(values) for option, values in pairs if option is None]
     explicit = "--repo" in options
     repository = _single(options["--repo"]) if explicit else None
@@ -980,7 +1113,8 @@ def _push(context: _Context, call: _GitCall) -> _Push | None:
     tags = "--tags" in options  # It pushes tags alone unless refspecs name more.
     if operands:
         repository, explicit = operands[0], True
-    push = _Push()
+    push = _Push(head=head)
+    unnamed = head is not None and head.branch is None
     current: str | None = None
     config: dict[str, list[str]] = {}
     try:
@@ -990,13 +1124,21 @@ def _push(context: _Context, call: _GitCall) -> _Push | None:
             key, _, value = entry.partition("\n")
             if key:
                 config.setdefault(key, []).append(value)
-        head = context.git(call, "symbolic-ref", "--short", "-q", "HEAD")
-        current = head.stdout.decode("utf-8", "surrogateescape").strip() if not head.returncode else None
+        if head is None:
+            found = context.git(call, "symbolic-ref", "--short", "-q", "HEAD")
+            current = found.stdout.decode("utf-8", "surrogateescape").strip() if not found.returncode else None
+        else:
+            current = head.branch
         remotes = {key[7:-4] for key in config if key.startswith("remote.") and key.endswith(".url")}
         if not explicit:
-            repository = next((values[-1] for values in (
-                config.get(f"branch.{current}.pushremote"), config.get("remote.pushdefault"),
-                config.get(f"branch.{current}.remote")) if values), None)
+            # A branch the guard cannot name may be any configured one, or one with no settings.
+            branches = [None, *{key[7:].rpartition(".")[0] for key in config if key.startswith("branch.")}] if (
+                unnamed) else [current]
+            reached = {_push_remote(config, branch) for branch in branches}
+            if len({name or "origin" for name in reached}) > 1 and head is not None:
+                raise GuardError(f"the remote depends on the branch git {head.after} moves HEAD to, which the guard "
+                                 f"cannot name")
+            repository = next((name for name in reached if name), None)
             if repository is None and "origin" not in remotes:
                 raise GuardError("no push destination is configured")
             repository = repository or "origin"
@@ -1023,22 +1165,32 @@ def _push(context: _Context, call: _GitCall) -> _Push | None:
     except GuardError as exc:
         push.error, current, config = str(exc), None, {}
     specs = operands[1:] or ([] if tags else config.get(f"remote.{push.remote}.push", []) if push.remote else [])
-    destinations = [_refspec(spec, current, force, deletes) for spec in specs]
-    if every:
-        destinations.append((None, force, deletes))
-    if not specs and not every and not tags:
-        mode = "matching" if send else (config.get("push.default") or ["simple"])[-1].lower()
-        if mode == "matching":
+    mode = "matching" if send else (config.get("push.default") or ["simple"])[-1].lower()
+    readings = []
+    for branch in sorted(push.defaults) if unnamed else [current]:  # An unnamed branch counts as each default one.
+        destinations = [_refspec(spec, branch, force, deletes) for spec in specs]
+        if every:
             destinations.append((None, force, deletes))
-        elif mode != "nothing" and current:
-            merge = (config.get(f"branch.{current}.merge") or [""])[-1].removeprefix("refs/heads/")
-            branch = merge if mode in ("upstream", "tracking") and merge else current
-            destinations.append((branch, force, deletes))
-        elif mode != "nothing" and push.error:
-            destinations.append((None, force, deletes))  # Git failed, so the pushed branch stays unknown.
-    push.branches = [(branch, removes) for branch, forced, removes in destinations
-                     if (forced or removes) and branch != ""]
-    return push
+        if not specs and not every and not tags:
+            if mode == "matching":
+                destinations.append((None, force, deletes))
+            elif mode != "nothing" and branch:
+                merge = (config.get(f"branch.{branch}.merge") or [""])[-1].removeprefix("refs/heads/")
+                destinations.append((merge if mode in ("upstream", "tracking") and merge else branch, force, deletes))
+            elif mode != "nothing" and push.error:
+                destinations.append((None, force, deletes))  # Git failed, so the pushed branch stays unknown.
+        readings.append(replace(push, head=replace(head, branch=branch, unnamed=True) if head and unnamed else head,
+                                branches=[(name, removes) for name, forced, removes in destinations
+                                          if (forced or removes) and name != ""]))
+    return readings
+
+
+def _push_remote(config: dict[str, list[str]], branch: str | None) -> str | None:
+    """The remote an implicit push from `branch` reaches, as Git picks it: its push remote, remote.pushdefault, then
+    its remote; None for origin. A detached HEAD, `branch` None, has remote.pushdefault alone."""
+    found = (config.get(f"branch.{branch}.pushremote") if branch else None) or config.get("remote.pushdefault") or (
+        config.get(f"branch.{branch}.remote") if branch else None)
+    return found[-1] if found else None
 
 
 def _default_branches(context: _Context, call: _GitCall, remote: str) -> frozenset[str]:
@@ -1090,6 +1242,9 @@ def _force_push_rule(context: _Context) -> Iterator[Finding]:
     rule = RULES[2]
     for push in context.pushes:
         where = f"the default branch of {push.remote}" if push.remote else "a default branch"
+        if push.head:  # Read with HEAD where an earlier Git command in the call may move it.
+            where += f", if git {push.head.after} moves HEAD to {_quoted(push.head.branch or '')}" + (
+                ", which the guard cannot rule out" if push.head.unnamed else "")
         urls = push.urls or []
         for branch, removes in push.branches:
             names = sorted(push.defaults) if branch is None else [branch] if branch in push.defaults else []

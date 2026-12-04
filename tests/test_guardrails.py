@@ -1370,6 +1370,85 @@ def test_push_rules_scope_force_push_allows_to_a_destination(guard, repo):
     assert guard.decide(bash("git push --mirror up", repo), repo) is None
 
 
+@pytest.fixture
+def feature(repo):
+    """`repo` on `feature`, switched to from `main`, with `feature2` tracking its own branch on origin."""
+    for branch in ("feature", "feature2"):
+        git(repo, "branch", branch)
+    git(repo, "update-ref", "refs/remotes/origin/feature2", "HEAD")
+    git(repo, "config", "branch.feature2.remote", "origin")
+    git(repo, "config", "branch.feature2.merge", "refs/heads/feature2")
+    git(repo, "switch", "-q", "feature")
+    allow(repo, push_remote=["github.com/acme/app"])
+    return repo
+
+
+@pytest.mark.parametrize("command, moved", [
+    ("git switch main && git push --force origin", 'if git switch moves HEAD to "main".'),  # Codex's case.
+    ("git checkout main && git push --force origin", 'if git checkout moves HEAD to "main".'),
+    ("git switch main; git push --force-with-lease origin", '"main"'),
+    ("git checkout -B main origin/main && git push -f origin HEAD", 'if git checkout moves HEAD to "main".'),
+    ("git switch -c main2 && git branch -M main && git push -f", 'if git branch moves HEAD to "main".'),
+    ("git symbolic-ref HEAD refs/heads/main && git push -f origin", 'if git symbolic-ref moves HEAD to "main".'),
+    ("git rebase origin/main main && git push --force-with-lease origin", 'if git rebase moves HEAD to "main".'),
+    ("git -c alias.co=checkout co main -- && git push -f origin", 'if git checkout moves HEAD to "main".'),
+    ("[ -n \"$X\" ] && git switch main; git push -f origin", 'if git switch moves HEAD to "main".'),
+    ("(cd sub && git switch main); git push -f origin", 'if git switch moves HEAD to "main".'),
+    ("git switch - && git push --force origin", 'if git switch moves HEAD to "main", which the guard cannot rule out.'),
+    ("git checkout @{-1} && git push -f origin HEAD", "which the guard cannot rule out."),
+    ('git symbolic-ref HEAD "$(cat name)" && git push -f',
+     'if git symbolic-ref moves HEAD to "main", which the guard cannot rule out.'),
+    ("git checkout --track origin/main && git push -f origin", "which the guard cannot rule out."),
+    ("git bisect reset && git push -f origin", 'if git bisect moves HEAD to "main", which the guard cannot rule out.'),
+])
+def test_force_push_default_follows_branch_changes_earlier_in_the_call(guard, feature, command, moved):
+    text = denied(guard, feature, bash(command, feature), host="claude")
+    assert rules_of(text) == ["force-push-default"] and 'it force-pushes "main", the default branch of origin' in text
+    assert moved in text, command
+
+
+def test_force_push_default_keeps_the_branch_a_move_may_leave(guard, feature):
+    for command in ("git switch feature2 && git push --force origin", "git push --force origin; git switch main",
+                    "git switch main && git push --force origin feature", "git switch --detach main && git push -f",
+                    "git checkout main -- README.md && git push -f origin",
+                    "make && git push --force-with-lease origin", "git rebase --continue && git push -f origin",
+                    "git branch -c main copy && git push -f origin"):
+        assert guard.decide(bash(command, feature), feature, host="claude") is None, command
+    other = feature / "other"
+    other.mkdir()
+    git(other, "-c", "init.defaultBranch=main", "init", "-q")
+    assert guard.decide(bash("git -C other switch main && git push --force origin", feature), feature,
+                        host="claude") is None
+    git(feature, "switch", "-q", "main")  # A move that fails leaves HEAD on main.
+    assert '"main", the default branch of origin.' in denied(guard, feature, bash(
+        "git switch nowhere; git push --force origin", feature), host="claude")
+    if os.name == "nt":  # Codex's two readings of the call, POSIX and PowerShell, each keep their own order.
+        git(feature, "switch", "-q", "feature")
+        assert guard.decide(bash("git push --force origin; git switch main", feature), feature, host="codex") is None
+
+
+def test_force_push_default_reads_a_stopped_rebase_and_push_default(guard, feature):
+    state = Path(git(feature, "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge").strip())
+    state.mkdir()
+    (state / "head-name").write_text("refs/heads/main\n", encoding="utf-8")
+    assert 'if git rebase moves HEAD to "main".' in denied(guard, feature, bash(
+        "git rebase --continue && git push --force-with-lease origin", feature), host="claude")
+    (state / "head-name").write_text("detached HEAD\n", encoding="utf-8")
+    assert guard.decide(bash("git rebase --abort && git push -f origin", feature), feature, host="claude") is None
+    shutil.rmtree(state)
+    git(feature, "config", "push.default", "upstream")  # feature2 now pushes to the main it tracks.
+    git(feature, "config", "branch.feature2.merge", "refs/heads/main")
+    assert guard.decide(bash("git push --force origin", feature), feature, host="claude") is None
+    assert 'if git switch moves HEAD to "feature2".' in denied(guard, feature, bash(
+        "git switch feature2 && git push --force origin", feature), host="claude")
+    git(feature, "config", "branch.feature.merge", "refs/heads/main")
+    assert '"main", the default branch of origin.' in denied(guard, feature, bash("git push --force origin", feature),
+                                                             host="claude")
+    git(feature, "config", "branch.feature.pushRemote", "fork")  # A branch it cannot name may reach either remote.
+    assert "the remote depends on the branch git switch moves HEAD to" in denied(guard, feature, bash(
+        "git switch - && git push", feature), host="claude")
+
+
 # Rule secret-read.
 
 @pytest.fixture
