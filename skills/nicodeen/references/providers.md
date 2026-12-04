@@ -118,13 +118,14 @@ model flags.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" provider-status --check-auth
 ```
 
-For these three reviewers, sign in through the native CLI. The CLI handles credentials.
+For the native reviewers, sign in through the corresponding CLI. The CLI handles credentials.
 
 | Provider | Login | nicodeen reviewer |
 |---|---|---|
 | OpenAI / ChatGPT | `codex login` | `--provider codex` |
 | Anthropic / Claude | `claude auth login` | `--provider claude` |
 | Google / Gemini | Run `gemini`, select the native sign-in flow | `--provider gemini` |
+| Google Antigravity | Run `agy` and authenticate | `--provider antigravity` |
 
 Existing native API-key configuration also works; never request keys in chat.
 Availability/login checks do not prove access to every model. Requests use the

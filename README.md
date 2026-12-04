@@ -12,7 +12,7 @@
 </p>
 
 **Highly habit-forming.** nicodeen takes a task from brief to tested, reviewed change.
-Run it in Codex, Claude Code or [seven other coding CLIs](docs/provider-workflows.md).
+Run it in Codex, Claude Code or [eight other coding CLIs](docs/provider-workflows.md).
 
 - **Plans first:** requirements, owned files and proving tests; [examples](skills/nicodeen/references/examples.md) settle ambiguity.
 - **Builds test-first** with sealed tests, a mutation gate and [attestations](docs/attestations.md); any session or host resumes it from disk.

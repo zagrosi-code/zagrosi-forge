@@ -6,6 +6,16 @@ The examples use a POSIX shell. Set `plugin_root` to the absolute path of a comp
 
 For Qwen Code and Kimi Code CLI, see [Qwen and Kimi setup](provider-qwen-kimi.md). For GitHub Copilot CLI and Mistral Vibe, see [Copilot and Vibe setup](provider-copilot-vibe.md).
 
+## Choose a writer and reviewers
+
+Choose the workflow host and a model available in that host. It runs planning, implementation and the other nicodeen skills. To change hosts between stages, point the next host at the same project and resume the saved plan. Keep one writer for the active section.
+
+Choose packet reviewers independently. For example, Kimi Code can implement a section, then Antigravity and local Ollama can each review the same packet. Each reviewer needs its own configuration and model identifier. Run `provider-status --pretty` to see the built-in choices. [Reviewer setup and commands](../skills/nicodeen/references/providers.md)
+
+## Google Antigravity
+
+See [Antigravity setup](provider-antigravity.md) to run the skills through Google's `agy` CLI.
+
 ## Gemini CLI
 
 Link the checkout’s skills once. Review the seven names at the confirmation prompt. Gemini uses unqualified skill names, so check their listed locations if you already have a skill called `plan` or `debug`. The links track changes in this checkout. [Gemini agent skills](https://geminicli.com/docs/cli/skills/)

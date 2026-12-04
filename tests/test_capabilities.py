@@ -109,7 +109,7 @@ def test_review_capabilities_works_without_vendor_clis(tmp_path: Path, mode: str
     assert payload["baseline"]["agent_review"] == {
         "available": True, "mandatory": True, "execution": "agent_review",
     }
-    assert set(payload["external"]) == {"codex", "claude", "gemini"}
+    assert set(payload["external"]) == {"codex", "claude", "gemini", "antigravity"}
     assert all(
         item == {"available": False, "path": None, "execution": "not_configured"}
         for item in payload["external"].values()
@@ -132,7 +132,8 @@ def test_review_capabilities_never_executes_detected_model_clis(monkeypatch, cap
     assert forge.capabilities.review_capabilities(argparse.Namespace(planning_dir=None, config=None)) == 0
     payload = json.loads(capsys.readouterr().out)
 
-    assert set(payload["external"]) == {"codex", "claude", "gemini"}
+    assert set(payload["external"]) == {"codex", "claude", "gemini", "antigravity"}
+    assert payload["external"]["antigravity"]["path"] == "/unused/bin/agy"
     assert all(item["available"] and item["execution"] == "opt_in" for item in payload["external"].values())
 
 

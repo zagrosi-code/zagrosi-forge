@@ -26,7 +26,7 @@ def status(monkeypatch, capsys):
             response = {"returncode": 0, "timed_out": False, "seconds": .1, "stderr": "secret"}
             if "--version" in argv:
                 response["stdout"] = {"codex": "codex-cli 0.134.0", "claude": "2.1.298 (Claude Code)",
-                                      "gemini": "0.39.2"}[argv[0].rsplit("/", 1)[-1]]
+                                      "gemini": "0.39.2", "agy": "1.5.24"}[argv[0].rsplit("/", 1)[-1]]
             elif "--forge-unsupported-option-check" in argv:
                 response.update(stdout="", returncode=2,
                                 stderr="error: unknown option '--forge-unsupported-option-check'")
@@ -62,12 +62,12 @@ def test_missing_executable_is_unavailable_without_probes(status):
 
 def test_help_acceptance_is_not_authentication_and_hidden_flags_do_not_fail(status):
     rows, calls = status()
-    assert len(calls) == 9
-    assert [row["cli"]["version"] for row in rows] == ["0.134.0", "2.1.298", "0.39.2"]
+    assert len(calls) == 12
+    assert [row["cli"]["version"] for row in rows] == ["0.134.0", "2.1.298", "0.39.2", "1.5.24"]
     assert all(row["cli"]["status"] == "compatible" for row in rows)
     for argv, _, _ in calls:
         if "--help" in argv:
-            assert any(flag in argv for flag in ("--ignore-user-config", "--safe-mode", "--skip-trust"))
+            assert any(flag in argv for flag in ("--ignore-user-config", "--safe-mode", "--skip-trust", "--disable-slash-commands"))
 
 
 @pytest.mark.parametrize("control", [

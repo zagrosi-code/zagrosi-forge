@@ -14,6 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROMPT_FLAGS = {
+    "antigravity": "--prompt-interactive",
     "copilot": "--interactive", "gemini": "--prompt-interactive", "grok": "--",
     "opencode": "--prompt", "qwen": "--prompt-interactive", "vibe": "--",
 }
@@ -82,6 +83,16 @@ def opencode_mode(command: list[str], target: Path) -> list[str]:
     return ["mini"] if match[1] == "2" else []
 
 
+def verify_antigravity_model(command: list[str], model: str, target: Path) -> None:
+    # The interactive CLI silently runs unknown slugs on its default model.
+    catalog = subprocess.run([*command, "models"], cwd=target, stdin=subprocess.DEVNULL,
+                             capture_output=True, encoding="utf-8", timeout=30)
+    if catalog.returncode:
+        raise ValueError("Could not list Antigravity models. Run 'agy models' in the target project.")
+    if not any(row.startswith(model + "\t") for row in catalog.stdout.splitlines()):
+        raise ValueError("Unknown Antigravity model. Select an exact slug from 'agy models'.")
+
+
 def run_kimi(command: list[str], *, model: str, target: Path, plugin_root: Path,
              prompt: str, dry_run: bool) -> int:
     """Hand a task to the Kimi TUI. Its --prompt mode silently approves ordinary tool calls."""
@@ -131,20 +142,33 @@ def main() -> int:
     helper = ROOT / "scripts/zagrosi_skills.py"
     if not (skill.is_file() and helper.is_file()):
         parser.error("Run this launcher from a complete nicodeen installation.")
-    prompt = (f"Activate the installed nicodeen skill from {skill}. "
+    activation = f"Activate the installed nicodeen skill from {skill}. "
+    if args.host == "antigravity":
+        linked_skill = target / ".agents/skills/nicodeen/SKILL.md"
+        if not args.dry_run and (not linked_skill.is_file() or linked_skill.resolve() != skill.resolve()):
+            parser.error(f"Register {skill.parent} at {linked_skill.parent} before launching Antigravity.")
+        activation = (f"Read and follow the nicodeen skill at {linked_skill}. "
+                      f"Verify this project link resolves to {skill}. ")
+    prompt = (activation +
               "Resolve symlinks when checking its location. If it is missing or comes from another "
               "installation, stop and report its location. "
               f"Run the bundled helper at {helper} with {sys.executable}. Use the current working directory as the target.\n\n"
               f"Follow the target project's contribution rules when editing it.\n\n{args.task}")
     try:
+        executable = "agy" if args.host == "antigravity" else args.host
         need_executable = args.host == "opencode" or not args.dry_run
-        command = host_command(args.host) if need_executable else [args.host]
+        command = host_command(executable) if need_executable else [executable]
+        if args.host == "antigravity" and not args.dry_run:
+            verify_antigravity_model(command, args.model, target)
         if args.host == "kimi":
             return run_kimi(command, model=args.model, target=target, plugin_root=ROOT,
                             prompt=prompt, dry_run=args.dry_run)
         arguments = []
         for flag in PACKAGE_FLAGS.get(args.host, ()):
             arguments.extend([flag, str(ROOT)])
+        if args.host == "antigravity":
+            # agy derives both its primary workspace and native shell directory from --add-dir.
+            arguments.extend(["--add-dir", str(target)])
         if args.host == "qwen":
             # Override the user's configured fallback chain on capacity errors for this session.
             arguments.extend(["--fallback-model", args.model])
@@ -156,7 +180,7 @@ def main() -> int:
         if args.host == "copilot" and os.environ.get("COPILOT_PROVIDER_WIRE_MODEL"):
             overrides["COPILOT_PROVIDER_WIRE_MODEL"] = args.model
         if args.dry_run:
-            preview = {"argv": [args.host, *arguments], "cwd": str(target)}
+            preview = {"argv": [executable, *arguments], "cwd": str(target)}
             if overrides:
                 preview["env"] = overrides
             print(json.dumps(preview))
