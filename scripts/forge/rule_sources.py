@@ -108,10 +108,30 @@ def _skipped(segments: list[str], positions: set[int]) -> set[int]:
     return found
 
 
+def _any_name(segment: str) -> bool:
+    """Whether a segment matches every name, as `*`s and at most one `?` do, `**` among them, since no name is empty."""
+    return set(segment) <= {"*", "?"} and "*" in segment and segment.count("?") <= 1
+
+
+def _covering(segments: list[str]) -> range:
+    """The positions from which the remaining segments match every path of one or more segments: one or more `**`s,
+    optionally followed by one final segment that matches any name, as a final `**` or that segment takes one."""
+    if not _any_name(segments[-1]):
+        return range(0)
+    end = len(segments) - (segments[-1] != "**")
+    start = end
+    while start and segments[start - 1] == "**":
+        start -= 1
+    return range(start, end)
+
+
 def glob_reaches(pattern: str, path: str, *, folder: bool, every: bool) -> bool:
     """Whether a glob matches a file, as `glob_match` reads it, or a folder: one path under it, or with `every`
-    each path under it. After the folder's segments some pattern segments must remain, and for `every` only `**`
-    ones; a pattern without wildcards covers its subtree, so it reads as one ending in `**`."""
+    each path under it. After the folder's segments some pattern segments must remain, and for `every` they must be
+    one or more `**`s, optionally followed by one final segment that matches any name, as in `**` or `**/*`; a pattern
+    without wildcards covers its subtree, so it reads as one ending in `**`. Each way the segments line up with the
+    folder's is judged alone, so a pattern that covers a folder only through several, such as `**/*/*` for `src`,
+    does not cover it."""
     if not folder:
         return glob_match(pattern, path)
     segments = pattern.split("/")
@@ -123,8 +143,8 @@ def glob_reaches(pattern: str, path: str, *, folder: bool, every: bool) -> bool:
         positions = _skipped(segments, {position + (segments[position] != "**") for position in positions
                                         if position < len(segments)
                                         and (segments[position] == "**" or _named(part, segments[position]))})
-    return any(position < len(segments) and (not every or set(segments[position:]) == {"**"})
-               for position in positions)
+    reach = _covering(segments) if every else range(len(segments))
+    return any(position in reach for position in positions)
 
 
 # Reading ----------------------------------------------------------------------------------------------------------

@@ -191,6 +191,9 @@ def test_globs_never_backtrack_exponentially(forge):
     assert not forge.rule_sources.glob_match("a/" + "*" * 30 + "z", "a/" + "b" * 40)
     assert not forge.rule_sources.glob_match("*a" * 30 + "b", "a" * 60)
     assert not forge.rule_sources.glob_match("**/*/" * 12 + "z", "/".join(["d"] * 40))
+    # A rule file may hold 256 KiB, so whether an exclude covers a folder is settled once per pattern, not once per
+    # way its segments line up.
+    assert not forge.rule_sources.glob_reaches("**/" * 60_000 + "x", "src", folder=True, every=True)
     assert time.monotonic() - start < 2
 
 
@@ -942,11 +945,22 @@ def test_touched_paths_resolve_inside_the_target_and_folders_warn(forge, capsys,
     ("src/jobs/x", "src", True, False), ("src/*/**", "src", True, False), ("src/*/**", "src/jobs", True, True),
     ("lib/**", "src/jobs", False, False), ("*.py", "src", False, False),
     ("src/[ab]/**", "src/[ab]", True, True), ("src/[ab]/**", "src/a", False, False),
+    ("src/**/*", "src", True, True), ("src/**/*", "src/jobs", True, True), ("**/*", "src/jobs", True, True),
+    ("src/**/**", "src", True, True), ("src/**/***", "src", True, True), ("src/**/*/**", "src", True, False),
+    ("src/**/*/*", "src", True, False), ("src/*/*", "src", True, False), ("src/*/*", "src/jobs", True, False),
+    ("src/*", "src", True, False),
+    ("src/**/?*", "src", True, True), ("src/**/??*", "src", True, False), ("src/**/?", "src", True, False),
+    ("src/**/*.py", "src", True, False), ("src/**", "src", True, True), ("src/**/**/*", "src", True, True),
+    ("**/*", "src", True, True), ("src/**/[!.]*", "src", True, False), ("src/**/[!.]*", "src/[!.]x", True, False),
+    ("**/*/*", "src", True, False),  # covers src only by lining up two ways, which no single way shows
 ])
 def test_a_folder_is_reached_by_globs_that_can_match_a_path_under_it(forge, pattern, folder, some, every):
     reaches = forge.rule_sources.glob_reaches
     assert (reaches(pattern, folder, folder=True, every=False), reaches(pattern, folder, folder=True, every=True)) == (
         some, every)
+    # Every file under the folder matches a pattern that reaches all of them, and none matches one that reaches none.
+    under = [forge.rule_sources.glob_match(pattern, f"{folder}/{rest}") for rest in ("a", ".b.py", "x/y", "x/y/z.txt")]
+    assert (not every or all(under)) and (some or not any(under))
     # A file keeps exact matching, whichever kind of pattern asks.
     exact = forge.rule_sources.glob_match(pattern, folder)
     assert (reaches(pattern, folder, folder=False, every=False) is exact
@@ -959,7 +973,8 @@ def test_touched_folders_select_rules_that_could_match_a_file_under_them(forge, 
     write(tmp_path, ".nicodeen/lessons.md", lesson("Wide", "wide", "src/**", "should") + lesson("Jobs", "jobs", "src/jobs/**")
           + lesson("Not jobs", "not-jobs", "src/**, !src/jobs/**") + lesson("Python", "python", "src/jobs/*.py")
           + lesson("Not top", "not-top", "src/**, !src/*") + lesson("Top", "top", "src/*")
-          + lesson("Not top python", "not-top-python", "src/**, !src/*.py"))
+          + lesson("Not top python", "not-top-python", "src/**, !src/*.py")
+          + lesson("Not src files", "not-src-files", "src/**, tests/**, !src/**/*"))
     write(tmp_path, ".actual/rules/billing.md", RULE_FILE)
     code, payload = select(forge, capsys, tmp_path, "--touched", "src/jobs")
     assert code == 0 and ids(payload) == ["jobs", "python", "not-top", "not-top-python", "wide"], payload
@@ -970,10 +985,44 @@ def test_touched_folders_select_rules_that_could_match_a_file_under_them(forge, 
     # A folder holding a rule's root holds the files the rule covers; a folder beside the root holds none of them.
     assert ids(select(forge, capsys, tmp_path, "--touched", "services")[1]) == ["R-BIL-001", "R-BIL-002"]
     assert ids(select(forge, capsys, tmp_path, "--touched", "services/other")[1]) == []
+    # An exclude ending in `**/*` matches every file under src, as one ending in `**` does, so only tests select it.
+    (tmp_path / "tests").mkdir()
+    assert ids(select(forge, capsys, tmp_path, "--touched", "tests")[1]) == ["not-src-files"]
     # A file is never a folder, even one named like it.
     write(tmp_path, "lib/jobs", "not a folder\n")
     write(tmp_path, ".nicodeen/lessons.md", lesson("Lib jobs", "lib-jobs", "lib/jobs/**"))
     assert ids(select(forge, capsys, tmp_path, "--touched", "lib/jobs")[1]) == []
+
+
+WHOLE_FOLDER = ["src/**", "src/**/*", "src/**/**/*", "**/*", "src/**/?*"]
+
+
+@pytest.mark.parametrize("entry", ["touched", "plan", "finish"])
+@pytest.mark.parametrize("form", [*WHOLE_FOLDER, "src/*", "src/*/**", "src/**/*.py", "src/**/[!.]*"])
+def test_a_folder_exclude_drops_a_rule_only_when_it_matches_every_file_under_the_folder(forge, capsys, tmp_path, form,
+                                                                                        entry):
+    # Each segment matches as fnmatch does with `[` taken literally, so `**/*` and `**/?*` match every file under a
+    # folder as `**` does; any other exclude leaves a file under it uncovered and the folder selects the rule. An
+    # include reaches the folder in every form. A touched folder, a plan-owned one and Finish's fallback agree.
+    target, planning = labels_target(tmp_path / "repo", repository=False), make_plan(tmp_path / "plan")
+    section = planning / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text().replace("```text\nsrc/labels.py\n", "```text\nsrc\n", 1))
+    write(target, ".nicodeen/lessons.md", lesson("Excluded", "excluded", f"src/**, !{form}")
+          + lesson("Included", "included", form))
+    args = ("--touched", "src") if entry == "touched" else ("--planning-dir", str(planning), "--stage", entry)
+    code, payload = select(forge, capsys, target, *args)
+    expected = ["included"] if form in WHOLE_FOLDER else ["excluded", "included"]
+    assert code == 0 and "src" in payload["touched"] and sorted(ids(payload)) == expected, payload
+    assert (forge.rules.FALLBACK in payload["warnings"]) is (entry == "finish"), payload
+
+
+def test_a_dirs_only_exclude_is_refused_rather_than_read_as_covering_a_folder(forge, capsys, tmp_path):
+    (tmp_path / "src").mkdir()
+    write(tmp_path, ".nicodeen/lessons.md", lesson("Dirs only", "dirs-only", "src/**, !src/**/"))
+    code, payload = select(forge, capsys, tmp_path, "--touched", "src")
+    assert code == 0 and ids(payload) == [] and payload["warnings"][0] == (
+        ".nicodeen/lessons.md: lesson 'Dirs only' is skipped until the lessons gate's problems with it are fixed."), payload
+    assert not forge.lessons.check(tmp_path)["success"]
 
 
 def test_touched_paths_never_leave_the_target_through_a_linked_folder(forge, capsys, tmp_path):

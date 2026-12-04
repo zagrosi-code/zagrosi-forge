@@ -115,10 +115,12 @@ except in an ADR or rule file that does not govern.
 
 ## Globs
 
-Only `*` and `?` are wildcards. They match within one path segment, a whole `**`
-segment matches any number of segments (at least one when it ends the pattern), and
-matching is case-sensitive. A pattern without wildcards also covers
-everything under it: `src/jobs` covers `src/jobs/retry.py`.
+nicodeen matches globs itself, one path segment at a time, as Python's `fnmatch`
+does with `[` taken literally. Only `*` and `?` are wildcards. They match within one
+path segment, a whole `**` segment matches any number of segments (at least one when
+it ends the pattern), and matching is case-sensitive. A pattern without wildcards
+also covers everything under it: `src/jobs` covers `src/jobs/retry.py`. A trailing
+`/` makes an empty segment, so such a path is refused.
 
 ## Selecting rules
 
@@ -130,19 +132,24 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" rules select --planning-dir "{
 
 `--touched` names a file and is repeatable. A folder, with a warning, selects each
 rule whose paths could match a file under it, such as `src/jobs/*.py` for
-`src/jobs`, unless an exclude matches every file under it, such as `!src/jobs/**` or
-`!src/**`, but not `!src/*`. A path that leaves the target, by name or through a
-linked folder, or runs through a link that loops, is refused. With a planning
-directory, `--stage plan` adds every section's owned files and `--stage finish` the
-change since implement setup: both sides of a rename, or only the side outside the
-plan when a file moves into or out of it, and untracked files Git does not ignore,
-but not edits or files already there at setup, which setup snapshots, the lessons
-file, the plan's own files when the plan sits at the target root, or nested
-repositories and the commits they record. Once `integrity-scan --base` saves another
-base, as after a rebase, the change runs from that commit instead. A file over 256
-KiB counts by its path, without lines to quote; setup leaves untracked ones out of
-its snapshot, so one already there counts as added. When the change cannot be read,
-without a recorded base or Git, Finish uses the owned files and warns why.
+`src/jobs`, unless an exclude covers the folder: some way of matching the folder's
+segments leaves only one or more `**` segments, optionally followed by one that
+matches any name, and an exclude without wildcards reads as one ending in `/**`. For
+`src`, `!src`, `!src/**`, `!src/**/*` and `!**/*` cover it, while `!src/*`,
+`!src/*/**` and `!src/**/*.py` do not. Touched folders, folders a section owns and
+Finish's fallback to them read it alike. A path that leaves the target, by name or
+through a linked folder, or runs through a link that loops, is refused. With a
+planning directory, `--stage plan` adds every section's owned files and
+`--stage finish` the change since implement setup: both sides of a rename, or only
+the side outside the plan when a file moves into or out of it, and untracked files
+Git does not ignore, but not edits or files already there at setup, which setup
+snapshots, the lessons file, the plan's own files when the plan sits at the target
+root, or nested repositories and the commits they record. Once
+`integrity-scan --base` saves another base, as after a rebase, the change runs from
+that commit instead. A file over 256 KiB counts by its path, without lines to quote;
+setup leaves untracked ones out of its snapshot, so one already there counts as
+added. When the change cannot be read, without a recorded base or Git, Finish uses
+the owned files and warns why.
 
 A rule with a root or paths covers a touched file under its root that one of its
 paths matches and no `!` path does. Roots and excludes are hard limits. Its depth is
@@ -267,3 +274,8 @@ opener inside a paragraph as text when nothing in the paragraph closes it, but
 nicodeen still reads it as a comment: it hides the text up to a later `-->`, or to
 the end of the file with a warning, which fails the rules gate in a rule file or
 ADR. Write such an opener in backticks.
+
+An exclude covers a folder only when a single way of matching the folder's
+segments leaves the shape described under Selecting rules. One that covers it only
+through several, such as `!**/*/*` for `src`, still selects the rule for that
+folder; name the files instead of the folder.
