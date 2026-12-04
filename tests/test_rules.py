@@ -125,6 +125,26 @@ def test_superseded_lessons_stop_governing(forge, tmp_path):
     assert summary(forge.rule_sources.load(tmp_path)[0]) == [(None, None, ".nicodeen/lessons.md", 8, None, [])]
 
 
+def test_fenced_examples_in_lessons_are_neither_entries_nor_fields(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md",
+          "## Keep handlers pure\nid: pure-handlers\nlevel: MUST\npaths: src/**\napplies_when: changing src/\n"
+          "retire_when: handlers leave src/\n\nAn entry in this file reads:\n\n````markdown\n## Retry jobs\n"
+          "id: retry-jobs\nlevel: MUST NOT\npaths: jobs/**\napplies_when: changing jobs/\nretire_when: never\n"
+          "```\n````\n\nIts fields open the entry:\n\n~~~\nlevel: SHOULD\n~~~\n")
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and report["entries"] == 1 and "warnings" not in report, report
+    rules, warnings = forge.lessons.rules(tmp_path)
+    assert summary(rules) == [("pure-handlers", "MUST", ".nicodeen/lessons.md", 1, "", ["src/**"])], warnings
+    assert warnings == []
+
+
+def test_fields_only_inside_a_fence_leave_a_lesson_lacking_them(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md",
+          "## Pin the clock\n\n```\napplies_when: a test reads the time\nretire_when: the suite freezes time\n```\n")
+    assert forge.lessons.check(tmp_path)["problems"] == ["Lesson 'Pin the clock' lacks applies_when.",
+                                                          "Lesson 'Pin the clock' lacks retire_when."]
+
+
 @pytest.mark.parametrize(("pattern", "matches", "misses"), [
     ("src/**", ["src/a.py", "src/jobs/b.py"], ["src", "lib/src/a.py"]),
     ("**/test_*.py", ["test_a.py", "a/b/test_c.py"], ["a/test_c.txt", "a/Test_c.py"]),

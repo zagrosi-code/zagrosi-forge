@@ -295,24 +295,6 @@ def _heading(line: str) -> tuple[int, str] | None:
     return (len(match[1]), match[2].rstrip(" \t#")) if match else None
 
 
-def _unfenced(lines: list[str]) -> list[str]:
-    """Lines with fenced code and its fences blanked, so a `#` comment in a code sample is never a heading.
-
-    A fence closes only at a line of its own character, at least as long, with nothing after it."""
-    result, fence = [], None
-    for line in lines:
-        if fence:
-            if _markdown.markdown_fence_closes(line, *fence):
-                fence = None
-            result.append("")
-        elif opening := _markdown.markdown_fence_opening(line):
-            fence = opening[:2]
-            result.append("")
-        else:
-            result.append(line)
-    return result
-
-
 def _section(lines: list[str], title: re.Pattern[str]) -> str:
     """The text under the first level-two heading whose title matches, up to the next heading of level one or two."""
     collected: list[str] | None = None
@@ -381,7 +363,7 @@ def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any
     header, body, offset = front_matter(read_source(target_dir, relative))
     if not isinstance(header, dict):
         raise SourceError("has a YAML header that is not a mapping")
-    lines = _unfenced(body.split("\n"))
+    lines = _markdown.markdown_unfenced_lines(body.split("\n"))
     governing, warning = _standing(relative, _adr_status(header, lines))
     if not governing:
         return None, warning
@@ -439,7 +421,7 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]], l
     warnings: list[str] = []
     current: dict[str, Any] | None = None
     in_rules = False
-    for index, line in enumerate(_unfenced(body.split("\n"))):
+    for index, line in enumerate(_markdown.markdown_unfenced_lines(body.split("\n"))):
         number = offset + index + 1
         heading = _heading(line)
         if heading:

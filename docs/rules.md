@@ -85,6 +85,10 @@ that is not a rule. When rules share an id, the first of rule files, then ADRs,
 then lessons keeps it, so a lesson never hides a rule nicodeen only reads; each
 later one is skipped with a warning.
 
+In every source, fenced code, such as an example entry, is never a heading, a
+status, a rule or a rule line. A fence closes only at a line of its own character,
+at least as long as the opening, with nothing after it.
+
 ## Globs
 
 Only `*` and `?` are wildcards. They match within one path segment, a whole `**`

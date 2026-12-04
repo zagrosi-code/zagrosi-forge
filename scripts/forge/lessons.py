@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import markdown as _markdown
 from . import policy as _policy
 from . import rule_sources as _rule_sources
 
@@ -106,25 +107,25 @@ def _patterns(fields: dict[str, str]) -> list[str]:
 
 
 def _entries(text: str) -> list[dict[str, Any]]:
-    """Each `## ` entry: its title, title line, text, rule fields, problems, the defects among them and warnings."""
+    """Each `## ` entry: its title, title line, text, rule fields, problems, the defects among them and warnings.
+
+    Fenced code, such as an example entry, never starts an entry or gives one a field."""
     entries: list[dict[str, Any]] = []
     owners: dict[str, str] = {}
-    starts = [match.start() for match in re.finditer(r"^## ", text, flags=re.MULTILINE)]
-    line, previous = 1, 0
-    for start, end in zip(starts, [*starts[1:], len(text)]):
-        line, previous = line + text.count("\n", previous, start), start
-        body = text[start + 3:end]
-        title, _, rest = body.partition("\n")
-        title = title.strip()
-        fields, defects, warnings = _fields(title, rest.split("\n"), line)
+    lines = text.split("\n")
+    visible = _markdown.markdown_unfenced_lines(lines)
+    starts = [index for index, line in enumerate(visible) if line.startswith("## ")]
+    for start, end in zip(starts, [*starts[1:], len(lines)]):
+        title, rest = lines[start][3:].strip(), visible[start + 1:end]
+        fields, defects, warnings = _fields(title, rest, start + 1)
         if (identifier := fields.get("id")) and identifier in owners:
             defects.append(f"Lesson '{title}' repeats the id {identifier!r} of lesson '{owners[identifier]}'.")
         elif identifier:
             owners[identifier] = title
         missing = [f"Lesson '{title}' lacks {field}." for field in FIELDS
-                   if not re.search(rf"^{field}:[ \t]*\S", body, re.MULTILINE)]
-        entries.append({"title": title, "line": line, "text": body.strip(), "fields": fields,
-                        "problems": missing + defects, "defects": defects, "warnings": warnings})
+                   if not any(re.match(rf"{field}:[ \t]*\S", line) for line in rest)]
+        entries.append({"title": title, "line": start + 1, "text": "\n".join(lines[start:end])[3:].strip(),
+                        "fields": fields, "problems": missing + defects, "defects": defects, "warnings": warnings})
     return entries
 
 
