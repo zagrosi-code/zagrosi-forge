@@ -127,3 +127,13 @@ On timeout `subprocess.run` kills git alone; on Windows it then waits on pipes a
 applies_when: changing what resume, status or the Stop hook say about a re-anchored section
 retire_when: resume or status name the save, restore and return the re-anchor's `next_action` gives
 Only `implement-reanchor` prints them, so a session resumed after the restore sees the base's source, with the work in a WIP commit at HEAD, and nothing says so.
+
+## The re-anchor restore's save misses hidden edits and needs a commit
+applies_when: changing the restore the re-anchor's `next_action` names, or how it saves the work
+retire_when: the restore keeps edits to files Git marks assume-unchanged or skip-worktree, leaves sparse files the work tree lacks alone, and needs no commit
+`git add -A` leaves out edits to files Git marks assume-unchanged or skip-worktree, and the restore overwrites them. Clearing every mark under the paths first is wrong too: a sparse file the work tree lacks is committed as deleted, and the restore brings it back for the baseline. Hooks can also refuse or reformat the WIP commit; a scratch index (`GIT_INDEX_FILE`, `git add -A`, `git write-tree`) saves the work without a commit.
+
+## Runs save a hand-edited change's pair copy again
+applies_when: changing how `progress_steps`, `lost_amendments` or `lost_reanchors` match saved events
+retire_when: runs and Finish agree on when an event naming no step or receipt holds a change
+Finish drops a pair copy equal to a saved event that names no step or receipt, but runs match amendment steps by chain position, so skipping that copy would misalign every later step. A later amendment or re-anchor run saves the copy again, and Finish then lists both saved events.

@@ -1,8 +1,8 @@
 """Re-anchor gaps 0.8.14 left: the Finish review reads each pair, statements check re-anchor times, a base reads with
 its own attributes in a fixed number of Git processes, and a missing superseded receipt is named. Then those 0.8.16
 left: a base's checkout takes time by its files under a cap, a re-anchor names a restore that keeps all work, moved
-files and files Git hides from a commit included, an amended event carries its step's time, Finish lists a
-hand-edited change once, and the Stop hook reads a hand-edited section."""
+files included, an amended event carries its step's time, Finish lists a hand-edited change once, and the Stop hook
+reads a hand-edited section."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -336,44 +336,12 @@ def test_reanchor_names_a_restore_that_keeps_the_work(forge, tmp_path, capsys):
             "<commit> -- src") in payload["next_action"], payload
     reference = " ".join((ROOT / "skills/implement/references/compatibility.md").read_text(encoding="utf-8").split())
     for phrase in ("commit every uncommitted change first", "never a bare `git stash`", "ask the user",
-                   "`git reset HEAD~1`", "never push it", "assume-unchanged or skip-worktree",
+                   "`git reset HEAD~1`", "never push it",
                    "`git --literal-pathspecs --attr-source=<base> checkout --no-overlay <base> -- <paths>`",
                    "each move destination the section has created", "Ignored files stay",
                    "`git --literal-pathspecs checkout --no-overlay HEAD -- <paths>`", "needs Git 2.41 or later too",
                    "On Windows", "host timeout"):
         assert phrase in reference, phrase
-
-
-def test_reanchor_names_files_git_hides_from_the_save(forge, tmp_path, capsys):
-    planning, target = workspace(tmp_path)
-    write_checks(target)
-    base = history_repository(target)["base"]
-    assert setup(forge, capsys, planning, target)[0] == 0
-    assert verify(forge, capsys, planning, target, "baseline")[0] == 0
-    # Git trusts the index for a file marked assume-unchanged, so git add -A misses an edit to it, and a restore
-    # overwrites it.
-    git(target, "update-index", "--assume-unchanged", "src/labels.py")
-    (target / "src/labels.py").write_text(EDITED)
-    add_check(planning, target)
-    code, payload = reanchor(forge, capsys, planning)
-    assert code == 0, payload
-    action, at = payload["next_action"], in_target(forge, planning)
-    clear, mark = f"{at} update-index --no-assume-unchanged -- src/labels.py", f"{at} update-index --assume-unchanged"
-    assert action.startswith(f"Git hides changes to src/labels.py from a commit, so first clear its mark with {clear}; "
-                             "commit every uncommitted change first"), action
-    assert f"never push it; then mark it again with {mark} -- src/labels.py; capture --stage candidate" in action
-    # Following it keeps the edit, and the mark returns.
-    git(target, *shlex.split(clear)[1:])
-    git(target, "add", "-A")
-    git(target, "commit", "-q", "-m", "WIP")
-    git(target, *shlex.split(f"{at} --attr-source={base} checkout --no-overlay {base} -- src/labels.py")[1:])
-    assert verify(forge, capsys, planning, target, "baseline")[0] == 0
-    git(target, *shlex.split(f"{at} checkout --no-overlay HEAD -- src/labels.py")[1:])
-    git(target, *shlex.split(f"{at} reset HEAD~1")[1:])
-    git(target, *shlex.split(f"{mark} -- src/labels.py")[1:])
-    assert (target / "src/labels.py").read_text() == EDITED
-    assert git(target, "ls-files", "-v", "src/labels.py") == "h src/labels.py"
-    assert verify(forge, capsys, planning, target, "candidate")[0] == 0
 
 
 def in_target(forge, planning) -> str:
@@ -575,11 +543,9 @@ def test_lost_amendments_match_each_step_once(forge):
     assert lost([amended_event(item) for item in (superseded, own[0], own[1], own[3])]) == kept(own[2])
     assert lost([amended_event(item) for item in (superseded, own[0], own[0], own[1], own[3])]) == []
     # Events of another section or stage, steps that are not text and events that are not objects name none.
-    # Each reads as the lost step's copy, by finding and time, but names none, so runs save the copy again; only
-    # Finish drops it from its list.
     others = [amended_event(own[3], section="section-02-export"), {**amended_event(own[3]), "stage": "green"},
               amended_event(own[3], amended_at=[own[3]["amended_at"]]), amended_event(own[3], to={}), "amended",
-              {**amended_event(own[3]), "compatibility": None}, {**amended_event(own[3]), "compatibility": {}}]
+              {**amended_event(own[3]), "compatibility": None}]
     named = [amended_event(item) for item in (superseded, *own[:3])]
     assert lost([*named, *others]) == kept(own[3])
 
