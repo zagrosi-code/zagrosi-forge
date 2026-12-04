@@ -89,12 +89,13 @@ that is not a rule. When rules share an id, the first of rule files, then ADRs,
 then lessons keeps it, so a lesson never hides a rule nicodeen only reads; each
 later one is skipped with a warning.
 
-In every source, HTML comments and fenced code, such as an example entry, are never
-a heading, a status, a rule or a rule line, and a lesson's text leaves out its
-comments. A fence closes only at a line of its own character, at least as long as
-the opening, with nothing after it. A comment or fence that never closes runs to the
-end of the file, as Markdown renders it, and warns, except in an ADR or rule file
-that does not govern.
+In every source, HTML comments, fenced code and indented code, such as an example
+entry, are never a heading, a status, a rule or a rule line, and a lesson's text
+leaves out its comments. Indented code starts after a blank line, four columns past
+the margin or past the content of an open list item. A fence closes only at a line
+of its own character, at least as long as the opening, with nothing after it. A
+comment or fence that never closes runs to the end of the file, as Markdown renders
+it, and warns, except in an ADR or rule file that does not govern.
 
 ## Globs
 
@@ -133,14 +134,14 @@ the root's segments plus the path's segments before its first wildcard, so
 
 An unscoped rule, such as an ADR, matches when two of its title words, or its only
 one, are among the words of the touched paths, `--words` and the plan's section
-titles, each its first `#` heading outside comments and fenced code. Words are
-case-folded runs of letters. A title keeps its runs whole, so `PostgreSQL` there
-needs `postgresql`; the words it is matched against also split each run where a
-lowercase letter meets an uppercase one, so `userProfile` gives `userprofile`,
-`user` and `profile`. Words under three letters and stopwords such as `use`, `add`,
-`for` and `the` never count, a trailing `s` is dropped from words of four letters or
-more unless another `s` precedes it, and a word of five letters or more also matches
-the words it begins.
+titles, each its first `#` heading outside comments and code. Words are case-folded
+runs of letters. A title keeps its runs whole, so `PostgreSQL` there needs
+`postgresql`; the words it is matched against also split each run where a lowercase
+letter meets an uppercase one, so `userProfile` gives `userprofile`, `user` and
+`profile`. Words under three letters and stopwords such as `use`, `add`, `for` and
+`the` never count, a trailing `s` is dropped from words of four letters or more
+unless another `s` precedes it, and a word of five letters or more also matches the
+words it begins.
 
 Rules rank MUST and MUST NOT first, then path matches before title matches, deeper
 paths and more shared words first, then by level and source. `--limit` (1 to 50,

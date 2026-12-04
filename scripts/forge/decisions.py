@@ -29,8 +29,6 @@ CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
 DELIMITER_RE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?")
 # Blocks that end a table body; any other non-blank line is one more row, as GitHub renders it.
 BLOCK_START_RE = re.compile(r" {0,3}(?:#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|\d{1,9}[.)](?:\s|$)|<)")
-LIST_ITEM_RE = re.compile(r" *(?:[-+*]|\d{1,9}[.)])(?= |$)")
-LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
 
 
 def decision_findings(
@@ -47,7 +45,7 @@ def decision_findings(
     findings: list[_models.Finding] = []
     seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
-        for names, rows, _ in _logs(_unfenced_lines(text)):
+        for names, rows, _ in _logs(_markdown.markdown_visible_lines(text)[0]):
             columns = _columns(names)
             missing = [name for name, index in columns.items() if index < 0]
             if missing:
@@ -74,7 +72,7 @@ def logged_rows(records: Iterable[tuple[Path, str]], requirement_ids: Collection
     logged: dict[str, tuple[dict[str, str], list[str]]] = {}
     seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
-        for names, rows, _ in _logs(_unfenced_lines(text)):
+        for names, rows, _ in _logs(_markdown.markdown_visible_lines(text)[0]):
             columns = _columns(names)
             missing = [name for name, index in columns.items() if index < 0]
             for row in rows:
@@ -89,7 +87,7 @@ def logged_rows(records: Iterable[tuple[Path, str]], requirement_ids: Collection
 
 def logged_only_requirements(text: str) -> set[str]:
     """REQ-* IDs that text names only in decision logs, which cite requirements but never declare them."""
-    lines = _unfenced_lines(text)
+    lines = _markdown.markdown_visible_lines(text)[0]
     logged: set[str] = set()
     for _, _, span in _logs(lines):
         logged.update(_markdown.requirement_ids("\n".join(lines[span])))
@@ -196,37 +194,3 @@ def _clean(cell: str) -> str:
     return cell.strip().strip("`*_ ")
 
 
-def _unfenced_lines(text: str) -> list[str]:
-    """Visible lines with fenced and indented code blanked, so examples never form or join a log.
-
-    Indented code starts after a blank line, four columns past the innermost open list
-    item's content; an item closes only at a less indented line after a blank line. A line
-    that may continue a paragraph, table or list item therefore stays visible.
-    """
-    lines: list[str] = []
-    fence = None
-    items: list[int] = []  # content columns of the open list items
-    code, after_blank = False, True
-    for line in LINE_BREAK_RE.split(_markdown.visible_markdown(text)):
-        expanded = line.expandtabs(4)
-        indent = len(expanded) - len(expanded.lstrip(" "))
-        if fence:
-            if _markdown.markdown_fence_closes(line, *fence):
-                fence = None
-            line = ""
-        elif expanded.strip():
-            if after_blank:
-                items = [column for column in items if column <= indent]
-            code = (after_blank or code) and indent >= (items[-1] if items else 0) + 4
-            if code:
-                line = ""
-            elif opening := _markdown.markdown_fence_opening(line):
-                fence, line = opening[:2], ""
-            elif marker := LIST_ITEM_RE.match(expanded):
-                # One to four spaces lead to the content; otherwise it starts one column past the marker.
-                rest = expanded[marker.end():]
-                gap = len(rest) - len(rest.lstrip(" "))
-                items.append(marker.end() + (gap if 0 < gap <= 4 and rest.strip() else 1))
-        after_blank = not expanded.strip()
-        lines.append(line)
-    return lines

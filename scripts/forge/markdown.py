@@ -159,6 +159,11 @@ def parse_project_config(text: str) -> tuple[dict[str, str], list[str]]:
     return config, errors
 
 
+# CommonMark's line endings: a lone carriage return ends a line too.
+LINE_ENDING = re.compile(r"\r\n|\r|\n")
+LIST_MARKER = re.compile(r" *(?:[-+*]|\d{1,9}[.)])(?= |$)")
+
+
 def markdown_fence_opening(line: str) -> tuple[str, int, str] | None:
     match = re.fullmatch(r" {0,3}(`{3,}|~{3,})([^\r\n]*)", line.rstrip("\r\n"))
     # CommonMark: a backtick fence's info string has no backticks, so "```x```" is inline code.
@@ -174,24 +179,49 @@ def markdown_fence_closes(line: str, marker: str, minimum: int) -> bool:
     return bool(re.fullmatch(rf" {{0,3}}{re.escape(marker)}{{{minimum},}}[ \t]*", line.rstrip("\r\n")))
 
 
-def markdown_unfenced_lines(lines: list[str]) -> tuple[list[str], int | None]:
-    """`lines` with fenced code and its fences blanked, one result per line, so a code sample never reads as structure,
-    and the index of the line opening a fence that never closes, which runs to the end as Markdown renders it.
+def markdown_visible_lines(text: str) -> tuple[list[str], list[tuple[str, int]]]:
+    """`text`'s lines with HTML comments, fenced code and indented code blanked, so neither disabled text nor an
+    example forms or joins structure, and each comment or fence that never closes, which runs to the end as Markdown
+    renders it, by kind and the index of its opening line.
 
-    A fence closes only at a line of its own character, at least as long, with nothing after it."""
-    result: list[str] = []
+    Indented code starts after a blank line, four columns past the innermost open list item's content; an item closes
+    only at a less indented line after a blank line. A line that may continue a paragraph, table or list item
+    therefore stays visible. A fence closes only at a line of its own character, at least as long, with nothing
+    after it."""
+    visible = visible_markdown(text)
+    lines: list[str] = []
     fence, opened = None, 0
-    for index, line in enumerate(lines):
+    items: list[int] = []  # content columns of the open list items
+    code, after_blank = False, True
+    for index, line in enumerate(LINE_ENDING.split(visible)):
+        expanded = line.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip(" "))
         if fence:
             if markdown_fence_closes(line, *fence):
                 fence = None
-            result.append("")
-        elif opening := markdown_fence_opening(line):
-            fence, opened = opening[:2], index
-            result.append("")
-        else:
-            result.append(line)
-    return result, opened if fence else None
+            line = ""
+        elif expanded.strip():
+            if after_blank:
+                items = [column for column in items if column <= indent]
+            code = (after_blank or code) and indent >= (items[-1] if items else 0) + 4
+            if code:
+                line = ""
+            elif opening := markdown_fence_opening(line):
+                fence, opened, line = opening[:2], index, ""
+            elif marker := LIST_MARKER.match(expanded):
+                # One to four spaces lead to the content; otherwise it starts one column past the marker.
+                rest = expanded[marker.end():]
+                gap = len(rest) - len(rest.lstrip(" "))
+                items.append(marker.end() + (gap if 0 < gap <= 4 and rest.strip() else 1))
+        after_blank = not expanded.strip()
+        lines.append(line)
+    # `visible_markdown` hides a comment that never closes to the end: its opener is the first hidden one with no
+    # `-->` after it.
+    last_close = text.rfind("-->")
+    comment = next((len(LINE_ENDING.findall(text, 0, match.start())) for match in re.finditer("<!--", text)
+                    if visible[match.start()] == " " and last_close < match.start() + 4), None)
+    return lines, [(kind, index) for kind, index in (("comment", comment), ("fence", opened if fence else None))
+                   if index is not None]
 
 
 def markdown_h2_sections(text: str) -> list[tuple[str, str]]:

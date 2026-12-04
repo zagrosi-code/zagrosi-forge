@@ -329,6 +329,26 @@ def test_html_comments_never_count_in_any_source(forge, tmp_path):
     assert warnings == []
 
 
+def test_indented_code_never_counts_in_any_source(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md",
+          PLAIN + "\nAn entry opens with:\n\n    id: retry-jobs\n    level: MUST NOT\n")
+    write(tmp_path, ".actual/rules/guide.md", "### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n\n"
+          "An example file reads:\n\n    ### Rules\n    - **R-EX-001** MUST: Follow the example.\n")
+    write(tmp_path, "docs/adr/0007-use-the-outbox.md",
+          "# 7. Use the outbox\n\nA retired record reads:\n\n    Status: Superseded\n\nStatus: Accepted\n")
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and "warnings" not in report, report
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == [None, "R-REAL-001", "ADR-0007"] and warnings == [], (rules, warnings)
+
+
+def test_commented_rules_sections_never_count_and_warnings_keep_their_lines(forge, tmp_path):
+    write(tmp_path, ".actual/rules/old.md", "# Old\n\n<!--\n### Rules\n\n- **R-OLD-001** MUST: A retired rule.\n-->\n")
+    write(tmp_path, ".actual/rules/guide.md", "<!--\nA note\nover three lines\n-->\n### Rules\n\n- not a rule\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert rules == [] and warnings == [
+        ".actual/rules/guide.md line 7 is not a `- **ID** LEVEL: statement` rule; it is skipped."]
+
 def test_a_comment_that_never_closes_warns(forge, tmp_path):
     write(tmp_path, ".nicodeen/lessons.md", PLAIN + "\n<!-- An old note.\n\n" + RULE)
     warning = ".nicodeen/lessons.md line 5 opens a comment that never closes, so nothing after it counts."

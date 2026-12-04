@@ -300,18 +300,12 @@ def _heading(line: str) -> tuple[int, str] | None:
 
 
 def visible_lines(source: str, text: str, offset: int = 0) -> tuple[list[str], list[str]]:
-    """`text`'s lines with HTML comments and fenced code blanked, so disabled text or an example never counts, and a
-    warning naming a comment or fence that never closes, as nothing after it counts; `offset` is the count of lines
-    before `text` in `source`."""
-    visible = _markdown.visible_markdown(text)
-    lines, fence = _markdown.markdown_unfenced_lines(visible.split("\n"))
-    # `visible_markdown` hides a comment that never closes to the end: its opener is the first hidden one with no
-    # `-->` after it.
-    last_close = text.rfind("-->")
-    comment = next((text.count("\n", 0, match.start()) for match in re.finditer("<!--", text)
-                    if visible[match.start()] == " " and last_close < match.start() + 4), None)
+    """`text`'s lines with comments, fenced code and indented code blanked, as `markdown_visible_lines` gives them,
+    and a warning naming a comment or fence that never closes, as nothing after it counts; `offset` is the count of
+    lines before `text` in `source`."""
+    lines, unclosed = _markdown.markdown_visible_lines(text)
     return lines, [f"{source} line {offset + index + 1} opens a {kind} that never closes, so nothing after it counts."
-                   for kind, index in (("comment", comment), ("fence", fence)) if index is not None]
+                   for kind, index in unclosed]
 
 
 def _section(lines: list[str], title: re.Pattern[str]) -> str:

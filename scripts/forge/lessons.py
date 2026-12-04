@@ -110,11 +110,11 @@ def _entries(text: str, name: str) -> tuple[list[dict[str, Any]], list[str]]:
     """Each `## ` entry: its title, title line, text, rule fields, problems, the defects among them and warnings; and
     the file's own warnings.
 
-    HTML comments and fenced code never start an entry or give one a field; an entry's text keeps its fenced
-    examples and leaves out comments, which hold disabled text."""
+    HTML comments and fenced or indented code never start an entry or give one a field; an entry's text keeps its
+    code examples and leaves out comments, which hold disabled text."""
     entries: list[dict[str, Any]] = []
     owners: dict[str, str] = {}
-    shown = [line.rstrip() for line in _markdown.visible_markdown(text).split("\n")]
+    shown = [line.rstrip() for line in _markdown.LINE_ENDING.split(_markdown.visible_markdown(text))]
     visible, warnings = _rule_sources.visible_lines(name, text)
     starts = [index for index, line in enumerate(visible) if line.startswith("## ")]
     for start, end in zip(starts, [*starts[1:], len(visible)]):
