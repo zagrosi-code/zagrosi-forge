@@ -505,6 +505,19 @@ def test_comment_openers_count_only_outside_fences_and_code_spans(forge, tmp_pat
     assert [rule["id"] for rule in rules] == ids and found == warnings, (rules, found)
 
 
+@pytest.mark.parametrize("example", [
+    "-   Example:\n\n    ~~~html\n    <!--\n    ~~~\n",
+    "1.  Example:\n    ```html\n    <!--\n    ```\n",
+    "- ~~~html\n  <!--\n  ~~~\n",
+    "- Nested:\n\n  -   Example:\n\n      ~~~html\n      <!--\n      ~~~\n",
+    "-   Example:\n\n    ~~~html\n    <!--\n",
+], ids=["own-line", "ordered-without-a-blank", "on-the-marker-line", "nested", "ended-by-the-item"])
+def test_fences_in_list_items_start_at_the_item_content(forge, tmp_path, example):
+    write(tmp_path, ".actual/rules/guide.md", f"{example}\n### Rules\n\n- **R-REAL-001** MUST: Keep the real rule.\n")
+    rules, warnings = forge.rule_sources.load(tmp_path)
+    assert [rule["id"] for rule in rules] == ["R-REAL-001"] and warnings == [], (rules, warnings)
+
+
 def test_tabs_expand_to_stops_four_columns_apart(forge, tmp_path):
     # After "-" and a tab an item's text starts at column 4, so a line indented eight columns is code; after "-"
     # and four spaces it starts at column 5, and the same line continues the item.

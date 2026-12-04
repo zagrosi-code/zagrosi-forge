@@ -297,6 +297,21 @@ def test_code_spans_that_close_on_their_own_line_never_scan_past_it(modules, mon
     assert len(searched) == 1, len(searched)
 
 
+@pytest.mark.parametrize("text", [
+    "-   Example:\n\n    ~~~\n    <!-- code -->\n    ~~~\n\n    <!-- note -->\n",
+    "- ~~~\n  <!-- code -->\n  ~~~\n  <!-- note -->\n",
+    "-   Example:\n\n    ~~~\n    <!-- code -->\n<!-- note -->\n",
+    "-   Example:\n\n    ~~~\n    x\nText <!-- note -->\n\n    <!-- code -->\n",
+    "-   Text\n        - ~~~\n          <!-- note -->\n\n~~~\n<!-- code -->\n~~~\n",
+], ids=["closes-at-the-item-content", "on-the-marker-line", "ended-by-the-item", "item-ends-with-it",
+        "marker-four-columns-in-continues-the-text"])
+def test_fences_in_list_items_open_and_close_at_the_item_content(modules, text):
+    # A line less indented than the item ends the item and the fence in it, so indented code after it starts from
+    # the page margin again.
+    visible = modules.markdown.visible_markdown(text)
+    assert "<!-- code -->" in visible and "note" not in visible, visible
+
+
 def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp_path):
     markdown = modules.markdown
     text = f"  ## Checks\nRun the suite.\n\n   ## Regression\n{REGRESSION}"

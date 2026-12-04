@@ -95,11 +95,13 @@ Headings are read as CommonMark reads them: up to three spaces may come before t
 part of the title. In every source, HTML comments, fenced code and indented code,
 such as an example entry, are never a heading, a status, a rule or a rule line, and
 a lesson's text leaves out its comments. Indented code starts after a blank line,
-four columns past the margin or past the content of an open list item. A fence
-closes only at a line of its own character, at least as long as the opening, with
-nothing after it, and nothing in code opens a comment. A comment or fence that never
-closes runs to the end of the file, as Markdown renders it, and warns, except in an
-ADR or rule file that does not govern.
+four columns past the margin or past the content of an open list item. A fence in a
+list item, even one on the item's marker line, is measured from the item's content
+as others are from the margin, and a line indented less ends the item and the fence
+with it. A fence closes only at a line of its own character, at least as long as the
+opening, with nothing after it, and nothing in code opens a comment. A comment or
+fence that never closes runs to the end of the file, as Markdown renders it, and
+warns, except in an ADR or rule file that does not govern.
 
 ## Globs
 
