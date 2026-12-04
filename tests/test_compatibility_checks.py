@@ -200,6 +200,17 @@ def test_malformed_origin_is_preserved_without_replacement(workspace, payload):
     assert path.read_text() == payload
 
 
+def test_origin_without_its_capture_time_is_preserved_without_replacement(workspace):
+    forge, planning, _ = workspace
+    pair = activate(workspace)
+    path = forge.compatibility.receipt_path(planning, SECTION)
+    untimed = json.dumps({**pair, "origin": {**pair["origin"], "captured_at": "pending"}})
+    path.write_text(untimed)
+    with pytest.raises(ValueError, match="origin is malformed"):
+        activate(workspace)
+    assert path.read_text() == untimed
+
+
 def test_malformed_history_stage_fails_without_a_traceback_or_overwrite(workspace):
     forge, planning, target = workspace
     pair = activate(workspace)
@@ -280,6 +291,7 @@ def test_status_is_read_only_and_tracks_actionable_recovery(workspace):
     contract(source_paths=["src"], check_paths=["src/checks.py"]),
     contract(check_paths=["checks.py", "./checks.py"]),
     contract(check_provenance={"source": [], "author": "Someone"}),
+    contract(check_provenance={**contract()["check_provenance"], "author": "TODO"}),
 ])
 def test_invalid_declarations_fail_closed(workspace, value):
     with pytest.raises(ValueError):

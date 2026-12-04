@@ -1,11 +1,17 @@
 # Releases
 
-## 0.8.13 — opt-in safety guardrails
+## 0.8.14 — opt-in safety guardrails
 
 - `hooks install --guardrails` adds a `guard` hook to Claude Code or Codex. Before a call runs, it denies recursive or forced deletes of the home folder, a root, the project or anything outside it; `git push` to a remote the allowlist doesn't name, and forcing or deleting the default branch; reads of `.env*` files, private keys and credential files; commits of new screenshots and large binaries; and agent edits to the guard's config, its install or removal, or the hosts' hook settings, including Git commands that would discard uncommitted changes to them. Plain rules decide, never a model, and each reason tells the user how to allow the call.
 - Install creates the allowlist with `origin`'s push URLs while the config is absent, and never changes an existing one. Entries for the default branch can name one destination, as in `github.com/acme/app:main`; a remote with several push URLs needs an entry matching each. The guard reads `.nicodeen/guardrails.json` on every call, and ignores an invalid file whole, so every rule stays on. Errors, unreadable input, calls it can't answer within 20 seconds and runtime files that fail their integrity check are denied; a missing helper lets calls through, so removing nicodeen never locks a project.
 - Each denial is logged, redacted, in a `guardrails/` folder in the active run's state folder or else the project's `.nicodeen/`; that folder ignores itself in Git, and receipts never read it. `hooks self-test` probes every rule through the installed entry, and `hooks uninstall --guardrails` removes only the guard.
 - The [hooks reference](../skills/nicodeen/references/hooks.md#limits) lists what the guard can't see, such as Codex Code Mode `exec` and `apply_patch` before Codex 0.123.
+
+No model trials were run for this release.
+
+## 0.8.13 — records hash the source tree only when a red run pairs
+
+- `implement-record-section` with a manual green typed at recording (`--verification-source attestation` or `inspection`, with no receipt) hashes the source tree only when a captured red run pairs with it, the one case the unchanged-since-red check needs that tree. It used to hash the whole target first, while holding the plan's state lock, so concurrent records in a large checkout waited behind each other's hash.
 
 No model trials were run for this release.
 
