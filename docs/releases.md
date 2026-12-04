@@ -1,5 +1,11 @@
 # Releases
 
+## 0.8.5 — exhibit names stay inside their folder on Windows
+
+- `usertest-exhibit` and every exhibit reader refuse a name Windows reads as rooted, such as `C:/x.png`, which Windows joins as a path outside the evidence folder; POSIX names such as `a:b.png` still record. Recording refuses it as `invalid-name`, like a name holding a backslash.
+
+No model trials were run for this release.
+
 ## 0.8.4 — one page for the human reviewer
 
 - `review-packet` writes `review-packet.md` beside the review map: one page for the person who approves a change, composed from saved records with no model call and no network, so the same records give the same bytes. It lists what needs human eyes first (unproven, then weak, lines; unsupported and confirmed findings; integrity flags; manual evidence; sections whose record no longer holds or with no captured failing run first; user-test exhibits to view; the whole-change rulings), then what captured runs verified, one row per requirement from its sections to files and runs, and where the review map, attestation statement and delivery certificate live. Paths under the checkout or home folder and secrets the output filter knows never appear, and free text from records shows as code. Finish builds it after the review map, before the commit. See [review packet](review-packet.md).

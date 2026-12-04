@@ -150,7 +150,8 @@ Kinds follow the suffix: screenshots (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`),
 `.webm`, `.mov`), transcripts (`.txt`, `.md`, `.log`) and responses (`.json`, `.html`, `.xml`).
 Recording refuses `not-a-folder`, `evidence-inside-target` (a folder inside the repository that
 holds the target), `not-a-file` (links, hard links, pipes, folders and names that leave the folder),
-`invalid-name` (a name readers refuse, such as one holding a backslash, which Windows reads as a folder),
+`invalid-name` (a name Windows reads differently: one holding a backslash, or starting with a drive such
+as `C:/`),
 `unsupported-exhibit`, `exhibit-too-large` (over 64 MiB), `unknown-requirement` and
 `unknown-commit`. Transcripts and responses must be UTF-8 (`not-utf8`) and are scanned with the
 filter that redacts captured output: `exhibit-secret` names up to five lines that look like secrets,
