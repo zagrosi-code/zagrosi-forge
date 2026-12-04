@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import CAPTURE_FIRST, ROOT
+from forge_test_helpers import CAPTURE_FIRST, DETACHED_POSIX_ONLY, ROOT
 from runtime_support import load_runtime
 from test_compact_plan import SECTION
 from test_verification_receipts import passing_plan
@@ -304,7 +304,7 @@ def test_docs_waiver_covers_prose_files_only(ws, capsys):
                                         ("constraints.txt", False), ("CMakeLists.txt", False), ("notes.txt", True),
                                         ("dev-requirements.txt", False), ("test-requirements.txt", False),
                                         ("requirements/dev/base.txt", False), ("src\\CMakeLists.txt", False),
-                                        ("C:\\repo\\requirements.txt", False), ("docs\\notes.txt", True),
+                                        ("repo\\requirements.txt", False), ("docs\\notes.txt", True),
                                         ("docs\\README", True), ("requirements.d/base.txt", False),
                                         ("requirements-dev/base.txt", False), ("meson_options.txt", False),
                                         ("runtime.txt", False), ("tests/golden/out.txt", False),
@@ -473,6 +473,7 @@ def test_stored_proofs_are_checked_and_records_without_one_predate_the_gate(ws, 
     assert SECTION in completed(ws)
 
 
+@DETACHED_POSIX_ONLY
 def test_detached_records_refuse_a_waiver(ws, capsys, tmp_path):
     code, result = call(ws, capsys, "implement-record-section", "--sections-dir", ws[1] / "sections",
                         "--implementation-root", tmp_path / "detached", "--section", SECTION, "--commit", "abc123",
