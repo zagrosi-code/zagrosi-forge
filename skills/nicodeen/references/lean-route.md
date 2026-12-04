@@ -11,14 +11,14 @@ Prefix each with `python3 "{plugin_root}/scripts/zagrosi_skills.py"`; follow its
 1. `team status --target-dir "{target_dir}"`; work solo on `unconfigured`.
    Save a chat brief unchanged as `{planning_dir}/spec.md`, then
    `plan-setup --file "{spec_file}" --plugin-root "{plugin_root}" --target-dir "{target_dir}" --depth lean --model "{model}"`.
-2. Delete each scaffold file's `NICODEEN_SCAFFOLD` line. In `sections/index.md`,
+2. Delete the `NICODEEN_SCAFFOLD` lines. In `sections/index.md`,
    set `runtime` and `test_command` (whole suite, literal argv); write `sections/section-01-contract.md`
    as below. A refactor or change to existing behavior declares `required`
    [compatibility checks](../../implement/references/compatibility.md) instead. Then
    `postflight --phase plan --planning-dir "{planning_dir}" --target-dir "{target_dir}" --depth lean --strict`.
 3. `implement-setup --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth lean`.
    For `required`, capture the baseline now.
-4. Write a failing test and capture it failing:
+4. Write a failing test; capture it failing (a refactor: passing):
    `implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" --section "{section}" -- {test_command argv}`.
 5. Change the code; for `required`, rerun its checks with `--stage candidate`. Capture `test_command` passing:
    `implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" --section "{section}" --integration -- {test_command argv}`.

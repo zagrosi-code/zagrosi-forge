@@ -145,6 +145,33 @@ def test_section_entry_reruns_the_current_red_and_offers_the_waiver(ws, capsys):
     assert entry(ws, capsys)["commands"]["verify_section"][-2:] == ["<command>", "<argument>"]
 
 
+def test_agent_entries_say_to_capture_the_check_failing_first(ws, capsys, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+
+    def action():
+        code, payload = call(ws, capsys, "next-section", "--planning-dir", ws[1], "--target-dir", ws[2])
+        assert code == 0 and "record_options" not in payload, payload  # The compact view agents get.
+        return payload["next_action"]
+
+    assert action() == f"implement {SECTION}: capture its check failing first, or record a --red-waiver"
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    assert action() == f"implement {SECTION} until its captured red check passes"
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0  # The green archives its red, which recording still pairs.
+    assert action() == f"review {SECTION}, then record it: its green reruns its captured red run"
+    assert record(ws, capsys)[0] == 0
+    assert ws[0].state.load_implementation_state(ws[1])["completed_sections"][SECTION]["red_run"]["command"] == CHECK
+
+
+def test_a_started_section_says_to_capture_its_check_failing_first(ws, capsys):
+    code, result = call(ws, capsys, "implement-progress", "--planning-dir", ws[1], "--section", SECTION,
+                        "--stage", "started")
+    assert code == 0, result
+    code, payload = call(ws, capsys, "next-section", "--planning-dir", ws[1], "--full-output")
+    assert code == 0, payload
+    assert payload["next_action"] == f"implement {SECTION}: capture its check failing first, or record a --red-waiver"
+
+
 def test_a_journey_red_is_rerun_as_that_journey(ws, capsys):
     assert verify(ws, capsys)[1]["outcome"] == "failed"
     path = ws[1] / "implementation/verification" / f"{SECTION}.json"
@@ -210,8 +237,23 @@ def test_docs_waiver_covers_prose_files_only(ws, capsys):
     assert code == 1 and result["error_code"] == "invalid-red-waiver" and "--red-waiver" in result["error"]
 
 
+@pytest.mark.parametrize("path,prose", [("README", True), ("docs/README", True), ("requirements.txt", False),
+                                        ("requirements-dev.txt", False), ("requirements/base.txt", False),
+                                        ("constraints.txt", False), ("CMakeLists.txt", False), ("notes.txt", True),
+                                        ("dev-requirements.txt", False), ("test-requirements.txt", False),
+                                        ("requirements/dev/base.txt", False), ("src\\CMakeLists.txt", False),
+                                        ("C:\\repo\\requirements.txt", False), ("docs\\notes.txt", True)])
+def test_docs_waiver_reads_prose_by_name(ws, capsys, path, prose):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys, "--red-waiver", "docs", "Wording only", "--file", path)
+    assert (code, result.get("error_code")) == ((0, None) if prose else (1, "invalid-red-waiver")), result
+
+
 @pytest.mark.parametrize("waiver", [("refactor", "Rename only"), ("manual", "Checked by hand"), ("config", "TBD"),
-                                    ("config", "  "), ("other", "Some reason")])
+                                    ("config", "  "), ("config", "N/A."), ("config", "(none)"), ("config", "-"),
+                                    ("config", "\u2014"), ("config", "TBD\u2026"), ("config", "N/A \u2014"),
+                                    ("config", "\u2014 none \u2014"), ("other", "Some reason")])
 def test_waivers_that_cannot_stand_are_refused(ws, capsys, waiver):
     verdict(ws, 0)
     assert verify(ws, capsys)[0] == 0
@@ -255,15 +297,17 @@ def edit_record(ws, change):
     path.write_text(json.dumps(state))
 
 
+@pytest.mark.parametrize("field", ["files_changed", "test_files"])
 @pytest.mark.parametrize("files", [[None], 3, "README.md", ["README.md", 4]])
-def test_a_stored_docs_waiver_with_malformed_file_lists_is_a_finding(ws, capsys, files):
+def test_a_stored_docs_waiver_with_malformed_file_lists_is_a_finding(ws, capsys, field, files):
     verdict(ws, 0)
     assert verify(ws, capsys)[0] == 0
     assert record(ws, capsys, "--red-waiver", "docs", "README wording only", "--file", "README.md")[0] == 0
-    edit_record(ws, lambda saved: saved.update(files_changed=files))
+    edit_record(ws, lambda saved: saved.update({field: files}))
     saved = json.loads((ws[1] / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"]
     findings = ws[0].state.completion_evidence_findings(ws[1], SECTION, saved[SECTION])
     assert [finding.code for finding in findings] == ["invalid-red-evidence"], findings
+    assert findings[0].message.count("again") == 1, findings  # One way to repair it, said once.
     assert SECTION not in completed(ws)
 
 

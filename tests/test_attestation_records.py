@@ -19,7 +19,8 @@ from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
 
-SCHEMA = ROOT / "scripts/forge/schemas/forge-evidence-v1.schema.json"
+SCHEMAS = ROOT / "scripts/forge/schemas"
+SCHEMA = SCHEMAS / "forge-evidence-v2.schema.json"
 
 
 @pytest.fixture(scope="module")
@@ -267,14 +268,19 @@ def test_schema_validator_reports_paths_and_rejects_bool_integers(runtime):
             errors("x", unsupported)
 
 
-def test_schema_file_matches_pinned_digest(runtime, monkeypatch):
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_schema_files_match_pinned_digests(runtime, monkeypatch, version):
     records = runtime.attestation_records
-    assert hashlib.sha256(SCHEMA.read_bytes()).hexdigest() == records.SCHEMA_SHA256
-    schema = json.loads(SCHEMA.read_text())
-    assert schema["$id"].startswith(records.PREDICATE_TYPE + "/")
-    monkeypatch.setattr(records, "SCHEMA_SHA256", "0" * 64)
+    predicate_type = f"{records.BUILDER_ID}/attestations/evidence/{version}"
+    name, digest = records.SCHEMAS[predicate_type]
+    assert name == f"forge-evidence-{version}.schema.json"
+    assert hashlib.sha256((SCHEMAS / name).read_bytes()).hexdigest() == digest
+    assert json.loads((SCHEMAS / name).read_text())["$id"] == f"{predicate_type}/schema.json"
+    if version == "v1":  # Statements already signed name v1, so its schema never changes.
+        assert digest == "1f099314745064fe7d67c812f546bd4614e298b6028256ebeb30a9febb842592"
+    monkeypatch.setitem(records.SCHEMAS, predicate_type, (name, "0" * 64))
     with pytest.raises(records.EvidenceError) as raised:
-        records.predicate_errors({})
+        records.predicate_errors({}, predicate_type)
     assert raised.value.code == "invalid-schema"
 
 

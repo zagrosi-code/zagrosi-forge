@@ -13,11 +13,6 @@ applies_when: changing `exhibits.read_file` or another read that must not follow
 retire_when: a test replaces the file between `lstat` and `open` and expects `None`
 Without `O_NOFOLLOW` (Windows), the `samestat` check alone stops a swapped file from being read.
 
-## Attestations count no-verdict exits as failing-first runs
-applies_when: changing attestation_records `_failures` or the attestation statement
-retire_when: the statement counts only exits with a verdict (not 125 or 130) as failing first, with its format version raised
-The review packet already leaves out 125, 126, 127 and 130.
-
 ## Packet check output can show temp paths
 applies_when: changing how review_packet.py shows check output or which private paths it maps
 retire_when: the packet maps the system temp folder, `pytest-of-<account>` included, as it maps home

@@ -13,14 +13,13 @@ import subprocess
 from typing import Any
 
 from . import markdown, storage
-from .verification import _argv, _check_managed_path, receipt_path
+from .verification import NO_VERDICT, _argv, _check_managed_path, receipt_path
 
-# Exit codes that are no verdict of the check: a pass whose descendants escaped cleanup (125), a command that
-# could not run (126, 127) and a cancelled run (130).
-NO_VERDICT = frozenset({125, 126, 127, 130})
 WAIVER_KINDS = ("docs", "config", "refactor", "manual")
 MANUAL_SOURCES = ("attestation", "inspection")
 DIGEST = re.compile(r"[0-9a-f]{64}")
+# Punctuation, symbols and spaces around a REASON, in any script.
+EDGES = re.compile(r"^[\W_]+|[\W_]+$")
 EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 WAIVER_HELP = ("--red-waiver KIND REASON, KIND docs (prose files only), config, refactor (needs a baseline or "
                "differential probes) or manual (attestation or inspection green)")
@@ -56,7 +55,7 @@ def red_problem(result: Any) -> str | None:
     if result.get("error"):
         return str(result["error"])
     code = result.get("exit_code")
-    if type(code) is not int or code == 0 or code in NO_VERDICT:
+    if type(code) is not int or code in NO_VERDICT:
         return f"exit {code} is no verdict of the check"
     started, finished = _moment(result.get("started_at")), _moment(result.get("finished_at"))
     if not _argv(result.get("command")) or started is None or finished is None or _digest(result) is None:
@@ -66,10 +65,11 @@ def red_problem(result: Any) -> str | None:
     return None
 
 
-def precedes(red_end: datetime, green_start: datetime, captured: bool) -> bool:
-    """Whether a red run that ended at `red_end` came before its green. Captured runs keep microseconds; manual
-    results and records keep whole seconds, so a manual green compares whole seconds."""
-    return (red_end if captured else red_end.replace(microsecond=0)) <= green_start
+def precedes(red_end: datetime, green_start: datetime, exact: bool) -> bool:
+    """Whether a red run that ended at `red_end` came before its green. Captured runs keep microseconds, so they
+    compare exactly; manual results and records keep whole seconds, so a manual green compares whole seconds, unless
+    `exact` keeps the order of a statement collected before that rule."""
+    return (red_end if exact else red_end.replace(microsecond=0)) <= green_start
 
 
 def _load(planning_dir: Path, path: Path) -> dict | None:
@@ -105,6 +105,20 @@ def current_red(planning_dir: Path, section: str) -> list[str] | None:
     return _rerun(data)
 
 
+def paired_green(planning_dir: Path, section: str) -> bool:
+    """Whether the section's current receipt is a passing capture that reruns a captured red on another tree, so
+    recording needs no new red run."""
+    try:
+        green = _load(planning_dir, receipt_path(planning_dir, section))
+        if (green is None or not _passes(green) or (tree := _digest(green)) is None
+                or _moment(green.get("started_at")) is None):
+            return False
+        pairing, same = _pairing(planning_dir, section, green, tree)[2:]
+    except ValueError:  # Recording refuses the link with its own reason.
+        return False
+    return bool(pairing) and not same
+
+
 def _rerun(run: dict) -> list[str]:
     """The implement-verify options and `--` argv that rerun a captured run, keeping its journey."""
     journey = run.get("journey")
@@ -134,17 +148,24 @@ def _tree(planning_dir: Path, target_dir: Path, section: str, green: dict) -> st
         raise ValueError(f"Cannot read the source tree the green ran on: {exc}") from exc
 
 
-def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiver: list[str] | None) -> dict:
-    """The record field that shows red before green: {"red_run": ...} or {"red_waiver": ...}."""
-    green = record["verification_result"]
+def _pairing(planning_dir: Path, section: str, green: dict, tree: str) -> tuple[list[dict], ...]:
+    """The section's receipts up to its green, their red runs, the reds of the green's check (any captured red, for a
+    manual green) and those of them that failed on the green's own tree."""
     captured = green.get("source") == "captured"
-    tree = _tree(planning_dir, target_dir, section, green)
     start = _moment(green.get("started_at")) if captured else None
     receipts = [data for data in _receipts(planning_dir, section)
                 if start is None or (_moment(data.get("finished_at")) or start) <= start]
     reds = [data for data in receipts if red_problem(data) is None]
     pairing = [red for red in reds if not captured or red["command"] == green["command"]]
-    if same := [red for red in pairing if _digest(red) == tree]:
+    return receipts, reds, pairing, [red for red in pairing if _digest(red) == tree]
+
+
+def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiver: list[str] | None) -> dict:
+    """The record field that shows red before green: {"red_run": ...} or {"red_waiver": ...}."""
+    green = record["verification_result"]
+    tree = _tree(planning_dir, target_dir, section, green)
+    receipts, reds, pairing, same = _pairing(planning_dir, section, green, tree)
+    if same:
         rerun = _verify_command(planning_dir, target_dir, section, same[-1])
         raise RedRunError("unchanged-since-red", (
             f"{section}'s check failed on this same source tree at {same[-1]['finished_at']}, so no change made it "
@@ -207,12 +228,14 @@ def _waiver_problem(waiver: Any, record: dict) -> str | None:
     if not isinstance(waiver, dict) or waiver.get("kind") not in WAIVER_KINDS:
         return f"the waiver KIND must be one of {', '.join(WAIVER_KINDS)}"
     reason = waiver.get("reason")
-    if not markdown.substantive(reason) or not reason.strip().isprintable():
+    # A placeholder dressed in punctuation, such as `N/A.`, `TBD…` or `— none —`, says nothing either.
+    if (not isinstance(reason, str) or not reason.strip().isprintable()
+            or not markdown.substantive(EDGES.sub("", reason))):
         return "give the waiver a REASON, one printable line saying why no captured check can fail first"
     if waiver["kind"] == "docs":
         listed = [record.get(key) or [] for key in ("files_changed", "test_files")]
         if not all(isinstance(paths, list) and all(isinstance(path, str) for path in paths) for paths in listed):
-            return "a docs waiver needs the record's file lists to hold paths; record the section again"
+            return "a docs waiver needs the record's file lists to hold paths"
         files = [path for paths in listed for path in paths]
         if not files:
             return "a docs waiver needs the section's files: pass --file or --test-file for each changed file"
@@ -244,8 +267,8 @@ def stored_problem(record: dict) -> str | None:
             return "a refactor waiver names its coverage, baseline or differential"
         return None
     if (not isinstance(red, dict) or set(red) != {"command", "exit_code", "finished_at", "source_digest"}
-            or not _argv(red["command"]) or type(red["exit_code"]) is not int or red["exit_code"] == 0
-            or red["exit_code"] in NO_VERDICT or not isinstance(red["source_digest"], str)
+            or not _argv(red["command"]) or type(red["exit_code"]) is not int or red["exit_code"] in NO_VERDICT
+            or not isinstance(red["source_digest"], str)
             or not DIGEST.fullmatch(red["source_digest"]) or (finished := _moment(red["finished_at"])) is None):
         return "its red run is malformed"
     if captured and red["command"] != green.get("command"):

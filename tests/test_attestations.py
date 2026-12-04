@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,18 @@ def statement(repo: Path) -> dict:
     return json.loads((repo / STATEMENT).read_text())
 
 
+V1, V2 = (f"https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/{version}" for version in ("v1", "v2"))
+
+
+def as_v1(data: dict) -> None:
+    """A statement as releases before the red-run gate built it: v1, with neither `pre_gate` nor `waiver`."""
+    data.update(predicateType=V1)
+    data["predicate"]["builder"].update(version="0.0.1")
+    for section in data["predicate"]["sections"].values():
+        section.pop("pre_gate")
+        section.pop("waiver", None)
+
+
 def rewrite(repo: Path, change) -> None:
     """Apply `change` to the parsed statement and commit it."""
     data = statement(repo)
@@ -71,7 +84,7 @@ def test_build_writes_statement_bound_to_tree(runtime, tmp_path):
     assert built["tree"] == tree and Path(built["statement_path"]) == (repo / STATEMENT).resolve()
     assert data["_type"] == "https://in-toto.io/Statement/v1"
     assert data["subject"] == [{"name": "source", "digest": {"gitTree": tree}}]
-    assert data["predicateType"] == runtime.attestation_records.PREDICATE_TYPE
+    assert data["predicateType"] == runtime.attestation_records.PREDICATE_TYPE == V2
     assert data["predicate"]["source"] == {"tree": tree, "planning_path": PLAN}
     assert runtime.attestation_records.predicate_errors(data["predicate"]) == []
     commit(repo, "evidence")
@@ -310,15 +323,28 @@ CONFIG, MANUAL = {"kind": "config", "reason": "Settings only."}, {"kind": "manua
      ["invalid-waiver: S is pre-gate yet records a waiver"], []),
     ({"red": [DECLARED], "green": GREEN, "pre_gate": True}, [], []),  # Before the gate any red counted.
     ({"red": [SAME_TREE], "green": GREEN, "pre_gate": True}, [], ["unchanged-since-red: S (pre-gate)"]),
-    ({"red": [], "green": GREEN}, [], ["no-red-run: S (pre-gate)"]),  # Older releases built no pre_gate field.
-    # Collection before the gate lifted exits 125 and 130 as reds; past it they are no red at all.
+    ({"red": [], "green": GREEN}, [], ["no-red-run: S (pre-gate)"]),  # v1 statements, built before the gate.
+    ({"red": [], "green": GREEN, "waiver": "unread"}, [], ["no-red-run: S (pre-gate)"]),  # v1 defines no waiver.
+    # v1 collection lifted exits 125 and 130 as reds; v2 counts only exits with a verdict, pre-gate sections too.
     ({"red": [{**RED, "exit_code": 130}], "green": GREEN}, [], ["invalid-red: S has a red run that gave no verdict (pre-gate)"]),
+    ({"red": [{**RED, "exit_code": 130}], "green": GREEN, "pre_gate": True},
+     ["invalid-red: S has a red run that passed or gave no verdict"], []),
     ({"red": [RED], "late_red": [{**RED, "exit_code": 125}], "green": GREEN, "pre_gate": False},
      ["invalid-red: S has a red run that passed or gave no verdict"], []),
     ({"red": [{**RED, "exit_code": 127}], "green": GREEN}, ["invalid-red: S has a red run that passed or gave no verdict"], []),
 ])
 def test_red_findings_follow_the_gate(runtime, entry, errors, warnings):
-    assert runtime.attestation.red_findings("S", {"late_red": [], **entry}) == (errors, warnings)
+    v1 = "pre_gate" not in entry
+    assert runtime.attestation.red_findings("S", {"late_red": [], **entry}, v1=v1) == (errors, warnings)
+
+
+def test_v2_sections_without_pre_gate_read_as_collected_before_the_gate(runtime):
+    """No v2 build leaves `pre_gate` out; a section without it reads as an older release collected it."""
+    entry = {"red": [{**RED, "exit_code": 130}], "late_red": [], "green": GREEN}
+    lifted = "invalid-red: S has a red run that gave no verdict (pre-gate)"
+    assert runtime.attestation.red_findings("S", entry, v1=False) == ([], [lifted])
+    assert runtime.attestation.red_findings("S", {**entry, "waiver": CONFIG}, v1=False) == (
+        ["invalid-waiver: S is pre-gate yet records a waiver"], [lifted])
 
 
 def test_verify_changed_since_and_predicate_output(runtime, copy, tmp_path):
@@ -470,8 +496,7 @@ def test_ignored_planning_folder_is_checked_only_where_present(runtime, tmp_path
 def test_older_statements_keep_reds_their_release_lifted(runtime, copy, exit_code, error):
     """Collection before the gate lifted exits 125 and 130 as reds, so an older statement may still hold them."""
     def older(data):
-        data["predicate"]["builder"].update(version="0.0.1")
-        entry(data).pop("pre_gate")
+        as_v1(data)
         first_red(data, "captured").update(exit_code=exit_code)
 
     rewrite(copy, older)
@@ -483,6 +508,44 @@ def test_older_statements_keep_reds_their_release_lifted(runtime, copy, exit_cod
     else:
         assert code == 0 and invalid == [f"invalid-red: {SECTION} has a red run that gave no verdict (pre-gate)"], result
         assert invalid[0] in report["warnings"]
+
+
+def test_older_statements_order_a_late_red_by_its_exact_time(runtime, copy):
+    """Collection before the gate filed a red that ended in the second a manual green was recorded as late."""
+    def older(data):
+        as_v1(data)
+        section = entry(data)
+        second = section["recorded_at"]  # Records keep whole seconds.
+        late = {**first_red(data, "captured"), "started_at": second,
+                "finished_at": datetime.fromisoformat(second).replace(microsecond=400_000).isoformat()}
+        section.update(red=[], late_red=[late], green={"kind": "inspection", "outcome": "passed",
+                                                       "evidence": ["Opened the labels page"], "completed_at": None})
+
+    rewrite(copy, older)
+    code, result = verify(runtime, copy)
+    [report] = result["statements"]
+    assert code == 0 and report["errors"] == [], result
+
+
+@pytest.mark.parametrize(("version", "errors", "warnings"), [
+    (V2, [f"no-red-run: {SECTION}"], []),
+    (V1, [], [f"no-red-run: {SECTION} (pre-gate)"]),
+])
+def test_each_predicate_version_verifies_by_its_own_rules(runtime, copy, version, errors, warnings):
+    """v2 carries the red-run gate. v1 statements, built before it, stay verifiable: each section reads as pre-gate,
+    and fields v1 does not define, such as a `waiver`, go unread."""
+    def without_reds(data):
+        data["predicate"]["builder"].update(version="0.0.1")
+        if version == V1:
+            as_v1(data)
+            entry(data).update(waiver="unread")
+        entry(data).update(red=[])
+
+    rewrite(copy, without_reds)
+    code, result = verify(runtime, copy)
+    [report] = result["statements"]
+    assert (code, report["errors"]) == (1 if errors else 0, errors), result
+    assert [warning for warning in report["warnings"] if not warning.startswith("recollect-skipped:")] == warnings
 
 
 def test_verify_skips_recollection_across_versions(runtime, copy):
@@ -567,6 +630,9 @@ CONTENT_EDITS = {
     "uncovered-refactor-waiver": lambda data: entry(data).update(waiver={"kind": "refactor", "reason": "Renames."}),
     "forged-pre-gate": lambda data: entry(data).update(pre_gate=True),
     "dropped-pre-gate": lambda data: entry(data).pop("pre_gate"),
+    "relabeled-v1": lambda data: data.update(predicateType=V1),
+    "unknown-predicate-type": lambda data: data.update(predicateType=V2.replace("/v2", "/v3")),
+    "listed-predicate-type": lambda data: data.update(predicateType=[V2]),
     "red-after-green": lambda data: first_red(data, "captured").update(finished_at=LATER),
     "declared-red-extra-time": lambda data: first_red(data, "declared").update(finished_at=5),
     "failed-green": lambda data: entry(data)["green"].update(exit_code=1),
@@ -613,6 +679,9 @@ SOURCE_EDITS = {
     ("uncovered-refactor-waiver", f"schema: /sections/{SECTION}/waiver: must match exactly one"),
     ("forged-pre-gate", f"recollect-mismatch: sections/{SECTION}$"),
     ("dropped-pre-gate", f"recollect-mismatch: sections/{SECTION}$"),
+    ("relabeled-v1", "recollect-mismatch: predicateType"),
+    ("unknown-predicate-type", f"invalid-statement: predicateType must be {V2} or {V1}"),
+    ("listed-predicate-type", f"invalid-statement: predicateType must be {V2} or {V1}"),
     ("red-after-green", f"red-after-green: {SECTION}"),
     ("declared-red-extra-time", f"recollect-mismatch: sections/{SECTION}$"),
     ("failed-green", f"failed-green: {SECTION}"),

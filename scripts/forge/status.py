@@ -165,7 +165,7 @@ def status_payload(path_text: str) -> dict[str, Any]:
                     section = readiness["next_section"]
                     brief = _resume.resume_brief(planning_dir, section, target_dir=target)
                     details["resume"] = brief
-                    next_action = brief["next_action"] if brief else f"implement {section}"
+                    next_action = brief["next_action"] if brief else _resume.start_action(planning_dir, section)
                 elif readiness["remaining_sections"] and not readiness["ready_sections"]:
                     next_action = "resolve blocked section dependencies"
                 elif not readiness["remaining_sections"]:

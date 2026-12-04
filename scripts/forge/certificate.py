@@ -11,7 +11,7 @@ import re
 import shlex
 
 from . import attestation, output, storage
-from .attestation_records import EvidenceError, moment
+from .attestation_records import PREDICATE_V1, EvidenceError, moment
 # The page's prose names the product only through PRODUCT.
 from .policy import PRODUCT
 
@@ -121,19 +121,20 @@ def _runs(title: str, runs: list[dict], empty: str | None) -> list[str]:
             *([] if runs else [f"<li>{empty}</li>"]), "</ul>"]
 
 
-def _red_gate(entry: dict) -> list[str]:
+def _red_gate(pre_gate: bool, waiver: dict | None) -> list[str]:
     """The waiver recorded instead of a red run, shown first, or the label of a section recorded before red runs were
-    required; a statement without `pre_gate` predates them."""
-    if (waiver := entry.get("waiver")) is not None:
+    required."""
+    if waiver is not None:
         # The schema gives every refactor waiver a coverage; other kinds name none.
         coverage = f"; recorded coverage: {COVERAGE[waiver['coverage']]}" if waiver["kind"] == "refactor" else ""
         return [f'<p class="waiver">Red run waived ({_text(waiver["kind"])}{coverage}): {_text(waiver["reason"])}</p>']
-    if entry.get("pre_gate", True):
+    if pre_gate:
         return ["<p>Pre-gate: recorded before red runs were required, so no red run or waiver was checked then.</p>"]
     return []
 
 
-def _work_item(name: str, entry: dict) -> list[str]:
+def _work_item(name: str, entry: dict, *, v1: bool) -> list[str]:
+    pre_gate, waiver = attestation.red_gate(entry, v1)
     covers = ", ".join(_code(requirement) for requirement in entry["requirements"]) or "no requirement"
     journeys = ", ".join(_code(journey) for journey in entry["journeys"]) or "none"
     return [
@@ -142,8 +143,8 @@ def _work_item(name: str, entry: dict) -> list[str]:
         f"<p>Covers {covers}; {REVIEWS.get(entry['review'], _text(entry['review']))}; recorded "
         f"{_time(entry['recorded_at'])}. Compatibility checks: {COMPATIBILITY.get(entry['compatibility'], 'not recorded')}. "
         f"User journeys: {journeys}.</p>",
-        *_red_gate(entry),
-        *_runs("Failing before the change:", entry["red"], None if entry.get("waiver") is not None else NO_RED),
+        *_red_gate(pre_gate, waiver),
+        *_runs("Failing before the change:", entry["red"], None if waiver is not None else NO_RED),
         *_runs("Passing after the change:", [entry["green"]], None),
         *_runs("Failing during the final review, before the integration run:", entry["late_red"], None),
         *([] if entry["notes"] is None else ["<p>Notes recorded, such as deviations:</p>",
@@ -170,7 +171,7 @@ def _embedded(statement: dict) -> str:
 
 def render(statement: dict) -> bytes:
     """The certificate of a statement that passed `statement_errors`: the same statement gives the same bytes."""
-    predicate = statement["predicate"]
+    predicate, v1 = statement["predicate"], statement["predicateType"] == PREDICATE_V1
     plan, entries, source, builder = predicate["plan"], predicate["sections"], predicate["source"], predicate["builder"]
     built_with = (f"{PRODUCT} {_text(builder['version'])}" if builder["version"] is not None
                   else f"{PRODUCT}; the version was not recorded")
@@ -235,7 +236,7 @@ def render(statement: dict) -> bytes:
         "</section>",
         "<section>",
         "<h2>Work items and their evidence</h2>",
-        *(line for name in plan["sections"] for line in _work_item(name, entries[name])),
+        *(line for name in plan["sections"] for line in _work_item(name, entries[name], v1=v1)),
         "</section>",
         "<section>",
         "<h2>Checks on the whole change</h2>",
@@ -280,8 +281,11 @@ def render(statement: dict) -> bytes:
         "one. Only a signature checked with gh attestation verify ties it to the workflow that signed it.</li>",
         "<li>The records are files the builder's tools wrote. Rechecking shows that the statement, the records and "
         "the delivered files agree, not that the runs happened as recorded or on exactly these files. Times come "
-        "from the builder's clock. Runs reported by the builder and checks by hand were not captured at all. A waived "
-        "red run, its coverage and a pre-gate label are the builder's word alone.</li>",
+        "from the builder's clock and keep whole seconds, so a failing run that ended in the second a check by hand was "
+        "recorded counts as before it. Runs reported by the builder and checks by hand were not captured at all. "
+        "Nothing but the command, the files' digests and the times pairs a failing run with the passing run after it; "
+        "no run identifier links them. A waived red run, its coverage and a pre-gate label are the builder's word "
+        "alone.</li>",
         "<li>Paths in home folders show here as ~/…/NAME; the embedded statement keeps them whole.</li>",
         "</ul>",
         "</section>",

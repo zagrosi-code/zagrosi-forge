@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
-from . import mutable_inputs, output, storage, verification, verification_allowance
+from . import markdown, mutable_inputs, output, storage, verification, verification_allowance
 from .attestation_records import EvidenceError
 from .review_map import RECORDS, _plural
 
@@ -23,8 +23,6 @@ MIN_QUOTE = 8  # non-space characters; shorter quotes match by chance
 MAX_BYTES = 4 * 1024 * 1024
 FIX_LOOP = ("supported", "confirmed")
 TAIL_LINES = 8  # of a check's output shown with its result
-# Exit codes that are no verdict of the check itself; 126, as Direct counts it, is a command a shell could not run.
-NO_VERDICT = {**verification.NO_VERDICT, 126: "the command could not run"}
 
 _ITEM = re.compile(r"(\d{1,9})[.)][ \t]+(?P<text>\S.*)")  # top level only: nested lists are indented
 _STOP = re.compile(r"(?:[-*+][ \t]+)?[*_]{0,2}(?:Reviewed|Limits)[*_]{0,2}[ \t]*:", re.IGNORECASE)
@@ -36,7 +34,7 @@ _EVIDENCE = re.compile(r"[ \t]*[-*+][ \t]+[*_]{0,2}(?P<label>Quote|Receipt)[*_]{
 _LEADING_SEVERITY = re.compile(r"^[`*_ \t\[(]*(" + "|".join(SEVERITIES)
                                + r")(?![\w-])[`*_\])]*[ \t]*[:\u2013\u2014-]?[ \t]*", re.IGNORECASE)
 # A bullet such as `none (no saved run)` or `n/a: quote only` that cites nothing.
-_PLACEHOLDER = re.compile("(?:" + "|".join(re.escape(word) for word in sorted(verification.PLACEHOLDERS) if word)
+_PLACEHOLDER = re.compile("(?:" + "|".join(re.escape(word) for word in sorted(markdown.PLACEHOLDERS) if word)
                           + r")(?![\w/])[ \t.]*(?:$|[:(\u2013\u2014-])", re.IGNORECASE)
 _LOCATION = re.compile(r"(?P<path>[^\s`'\"*()\[\]<>:]+):(?P<start>\d+)(?:-(?P<end>\d+))?(?!\w|\.\w)")
 _CITED = re.compile(r"(?P<path>[^`]+?):(?P<start>\d+)(?:-(?P<end>\d+))?")
@@ -140,7 +138,7 @@ def parse(text: str) -> tuple[list[Parsed], bool, int]:
         elif current is not None and (match := _EVIDENCE.match(line)):
             raw = match["value"].strip()
             value = _code(raw)
-            if value and (value.strip(" -\u2014.").lower() in verification.PLACEHOLDERS
+            if value and (value.strip(" -\u2014.").lower() in markdown.PLACEHOLDERS
                           or not raw.startswith("`") and _PLACEHOLDER.match(raw)):
                 continue
             if match["label"].lower() == "receipt":
@@ -470,9 +468,9 @@ def confirm(args) -> int:
             if reason is None and result["outcome"] == "timed_out" and timeout < args.timeout:
                 reason = (f"The verification allowance stopped the check after {timeout:g} s, before its --timeout; "
                           "that timeout confirms nothing.")
-            if reason is None and (result["exit_code"] in NO_VERDICT
+            if reason is None and (result["exit_code"] in verification.NO_VERDICT
                                    or verification._failure_error({**result, "version": 1}) is not None):
-                why = NO_VERDICT.get(result["exit_code"], f"the run {result['outcome'].replace('_', ' ')}")
+                why = verification.NO_VERDICT.get(result["exit_code"], f"the run {result['outcome'].replace('_', ' ')}")
                 reason = (f"Exit code {result['exit_code']}: {why}, which confirms nothing. Only the check's own "
                           "nonzero exit code or its timeout confirms a finding.")
             finding["confirmations"].append({

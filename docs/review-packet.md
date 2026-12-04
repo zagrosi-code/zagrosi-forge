@@ -32,9 +32,11 @@ The packet has five parts:
   or malformed; findings that are unsupported, or confirmed (with the check that confirmed them and
   the last line it printed), reviews that changed since their check, and a note when no review was
   checked; an integrity scan that did not run or failed, and its flags with their justification;
-  runs that passed on manual evidence; sections not recorded, whose record no longer holds, or with
-  no captured failing run before their passing run (a capture that exited 0, 125, 126, 127 or 130
-  shows no check failing); runtime exhibits to view, missing or changed; and the whole-change
+  runs that passed on manual evidence; sections not recorded, whose record no longer holds, that
+  waive their red run (with the kind and reason, taken on the builder's word), or with no captured
+  failing run before their passing run (a capture that exited 0, 125, 126, 127 or 130 shows no check
+  failing), noting those recorded before red runs were required; runtime exhibits to view, missing or
+  changed; and the whole-change
   rulings recorded at Finish, cut at 600 characters.
 - **Machines verified**, from captured runs and records that still hold: the integration run and its
   source digest, sections passing on a captured run, sections with a captured failing run first,
@@ -42,7 +44,7 @@ The packet has five parts:
   integrity scan when it ran, and how many findings had each status when their review was checked.
 - **Requirements**: one row per requirement with its sections, the files each section recorded (or
   else declared) with proven, weak and unproven line counts once a map is built, the passing run,
-  failing runs before and after it, and journeys.
+  failing runs before it (after `waived (KIND)` for a waiver) and after it, and journeys.
 - **Runtime exhibits (non-verifying)**, when any are recorded, with whether each was scanned for
   secrets and where its file is.
 - **Evidence links**, as paths in the repository: the review map; the attestation statement's path

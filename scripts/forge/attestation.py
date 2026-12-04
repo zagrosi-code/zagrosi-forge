@@ -15,13 +15,15 @@ import subprocess
 
 from . import mutable_inputs, output, policy, storage
 from .actions import uncovered_deferrals
-from .attestation_records import BUILDER_ID, PREDICATE_TYPE, EvidenceError, Records, collect, is_link, moment
+from .attestation_records import BUILDER_ID, PREDICATE_TYPE, PREDICATE_V1, SCHEMAS, EvidenceError, Records, collect
+from .attestation_records import is_link, moment
 from .attestation_records import finishes_before_start, plan_files, predicate_errors, red_time, run_start
-from .red_runs import NO_VERDICT, precedes
+from .red_runs import precedes
 from .handoff_wire import reject_json_constant
 from .json_schema import pointer
 from .policy import DEFERRED_REVIEW
 from .team_git import _REPOSITORY_ENV, _object
+from .verification import NO_VERDICT
 
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 # GitHub's predicate limit; statements are untrusted input and are read as data only.
@@ -322,24 +324,35 @@ def _repeated(names: list[str]) -> list[str]:
     return [name for name, count in Counter(names).items() if count > 1]
 
 
-# Collection before the red-run gate still lifted these exits as reds, so older statements may hold them.
+# v1 collection, before the red-run gate, still lifted these exits as reds, so v1 statements may hold them.
 LIFTED_BEFORE_GATE = frozenset({125, 130})
 
 
-def red_findings(name: str, entry: dict) -> tuple[list[str], list[str]]:
+def red_gate(entry: dict, v1: bool) -> tuple[bool, dict | None]:
+    """A section's pre-gate label and waiver; one without `pre_gate` reads as pre-gate. v1 statements predate the
+    gate, so the fields v1 does not define, `pre_gate` and `waiver`, go unread."""
+    return (True, None) if v1 else (entry.get("pre_gate", True), entry.get("waiver"))
+
+
+def collected_before_gate(entry: dict, v1: bool) -> bool:
+    """Whether a release before the red-run gate collected the section, as every v1 section and any without
+    `pre_gate`: it ordered reds by their exact time and lifted exits 125 and 130 as reds."""
+    return v1 or "pre_gate" not in entry
+
+
+def red_findings(name: str, entry: dict, *, v1: bool) -> tuple[list[str], list[str]]:
     """Errors and warnings about a section's red run: its green reruns a captured red of the same check on another
-    tree (any captured red, for a manual green), or a waiver stands in. Pre-gate sections, and statements built
-    before the gate, only warn."""
-    pre_gate, waiver, green = entry.get("pre_gate", True), entry.get("waiver"), entry["green"]
+    tree (any captured red, for a manual green), or a waiver stands in. Pre-gate sections only warn."""
+    (pre_gate, waiver), green = red_gate(entry, v1), entry["green"]
     captured = green["kind"] == "captured"
     pairing = [red for red in entry["red"]
                if red["kind"] == "captured" and (not captured or red["command"] == green["command"])]
     same = [red for red in pairing if captured and red["source_digest"] == green["source_digest"]]
     errors, findings = [], []
     verdictless = [red for red in entry["red"] + entry["late_red"] if red["kind"] == "captured"
-                   and (red["exit_code"] in (0, *NO_VERDICT) or red["outcome"] != "failed")]
-    if any(not (pre_gate and red["exit_code"] in LIFTED_BEFORE_GATE and red["outcome"] == "failed")
-           for red in verdictless):
+                   and (red["exit_code"] in NO_VERDICT or red["outcome"] != "failed")]
+    lifted = collected_before_gate(entry, v1)
+    if any(not (lifted and red["exit_code"] in LIFTED_BEFORE_GATE and red["outcome"] == "failed") for red in verdictless):
         errors.append(f"invalid-red: {name} has a red run that passed or gave no verdict")
     elif verdictless:
         findings.append(f"invalid-red: {name} has a red run that gave no verdict")
@@ -361,10 +374,10 @@ def statement_errors(statement) -> list[str]:
     """Check a statement on its own: envelope, schema and the evidence chain it claims."""
     if not isinstance(statement, dict) or statement.get("_type") != STATEMENT_TYPE:
         return [f"invalid-statement: _type must be {STATEMENT_TYPE}"]
-    if statement.get("predicateType") != PREDICATE_TYPE:
-        return [f"invalid-statement: predicateType must be {PREDICATE_TYPE}"]
-    predicate = statement.get("predicate")
-    if found := predicate_errors(predicate):
+    if not isinstance(predicate_type := statement.get("predicateType"), str) or predicate_type not in SCHEMAS:
+        return [f"invalid-statement: predicateType must be {PREDICATE_TYPE} or {PREDICATE_V1}"]
+    predicate, v1 = statement.get("predicate"), predicate_type == PREDICATE_V1
+    if found := predicate_errors(predicate, predicate_type):
         return [f"schema: {error}" for error in found]
     if found := _time_errors(predicate):
         return found
@@ -398,13 +411,14 @@ def statement_errors(statement) -> list[str]:
     for name, entry in entries.items():
         if not _passed(entry["green"]):
             errors.append(f"failed-green: {name}")
-        start, captured = moment(run_start(entry["green"]) or entry["recorded_at"]), entry["green"]["kind"] == "captured"
-        if any(not precedes(moment(red_time(red)), start, captured) for red in entry["red"]):
+        start = moment(run_start(entry["green"]) or entry["recorded_at"])
+        exact = entry["green"]["kind"] == "captured" or collected_before_gate(entry, v1)
+        if any(not precedes(moment(red_time(red)), start, exact) for red in entry["red"]):
             errors.append(f"red-after-green: {name}")
-        if any(precedes(moment(red_time(red)), start, captured)
+        if any(precedes(moment(red_time(red)), start, exact)
                or not (finish and moment(red_time(red)) <= moment(finish)) for red in entry["late_red"]):
             errors.append(f"late-red-out-of-order: {name} has a late red run outside its green and integration runs")
-        errors += red_findings(name, entry)[0]
+        errors += red_findings(name, entry, v1=v1)[0]
     return errors
 
 
@@ -498,8 +512,9 @@ def verify_statement(path: Path, target: Path, *, require_records: bool = False,
     errors += statement_errors(statement)
     if errors:
         return report, None
-    predicate = statement["predicate"]
-    warnings += [warning for name, entry in predicate["sections"].items() for warning in red_findings(name, entry)[1]]
+    predicate, v1 = statement["predicate"], statement["predicateType"] == PREDICATE_V1
+    warnings += [warning for name, entry in predicate["sections"].items()
+                 for warning in red_findings(name, entry, v1=v1)[1]]
     if (tree := source_tree(target)) != predicate["source"]["tree"]:
         errors.append(f"tree-mismatch: statement binds {predicate['source']['tree']}, HEAD has {tree}: verify at the "
                       "commit that last changed the statement, or rebuild it for this one")
@@ -515,6 +530,8 @@ def verify_statement(path: Path, target: Path, *, require_records: bool = False,
         strict.append(f"recollect-skipped: built by {policy.PRODUCT} {built}, running {version}; rebuild with "
                       f"{policy.PRODUCT} {version} or verify with {policy.PRODUCT} {built}")
     elif not errors:
+        # This release builds only the current predicate type, so a statement naming it as builder carries that type.
+        errors += [] if statement["predicateType"] == PREDICATE_TYPE else ["recollect-mismatch: predicateType"]
         errors += _recollect_errors(predicate, target, planning)
         report["records_checked"] = True
     return report, statement

@@ -8,8 +8,8 @@ job checks it offline; GitHub can sign it without keys.
 
 The subject is the Git tree of the commit without the statements under `.nicodeen/evidence/` or
 Forge-era `.forge/evidence/` (`gitTree` digest), so committing a statement does not change what it
-attests. Other files in those folders stay source. The predicate, which keeps its Forge-era id,
-`https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1`, records:
+attests. Other files in those folders stay source. The predicate, whose id keeps its Forge-era prefix,
+`https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v2`, records:
 
 - the plan's requirements and manifest sections, and which sections cover each requirement;
 - each section's red runs (failed captures and declared `red` events saved before its green run; a
@@ -27,11 +27,18 @@ A captured run carries its argv, exit code, times and digests of the source snap
 tails. A declared red carries only the text it was saved with and proves no red run: capture the
 failing test with `implement-verify --section` before the fix, then rerun the same argv after it;
 its receipt is kept as red when the passing capture replaces it. The schema is
-[scripts/forge/schemas/forge-evidence-v1.schema.json](../scripts/forge/schemas/forge-evidence-v1.schema.json);
-consumers ignore fields they do not know.
+[scripts/forge/schemas/forge-evidence-v2.schema.json](../scripts/forge/schemas/forge-evidence-v2.schema.json);
+consumers ignore fields they do not know. Statements built before the red-run gate are `.../evidence/v1`
+([schema](../scripts/forge/schemas/forge-evidence-v1.schema.json)), without `pre_gate` or `waiver`;
+verify still reads them.
 
 It does not prove that the tests are good or that the records are true. Receipts are local files an
 agent wrote; a signature proves only which workflow published the statement from which commit.
+Records keep whole seconds, so a red run that ended in the second a manual green was recorded counts
+as before it. A red run pairs with its green by argv, source digests and times; no run ID links the
+two. A waiver, its coverage and a `pre_gate` label are the builder's word, and a v1 type reads every
+section as pre-gate: recollection, which `--require-records` demands, shows only that the statement
+matches its records.
 
 ## Build and verify locally
 
@@ -98,9 +105,12 @@ the records no longer collect); `records_checked` says it did, and the errors sa
 matched. Recollection needs the
 release that built the statement; another release checks the digests and warns
 `recollect-skipped`. Pre-gate sections only warn, labelled `(pre-gate)`: `no-red-run`
-without any red run, `unchanged-since-red`, and `invalid-red` for a red run that exited 125 or
-130, which releases before the gate collected; a statement built before the gate has no
-`pre_gate` and reads as pre-gate. A checkout without the planning
+without any red run and `unchanged-since-red`. Sections that releases before the gate collected,
+every v1 section and any without `pre_gate`, read as pre-gate, keep their reds' exact-time order
+and only warn `invalid-red` for a red run that exited 125 or 130, as those releases collected
+them; in v1, fields it does not define, such as `waiver`, go unread. This release builds only v2,
+so recollection refuses a v1 statement that names it (`recollect-mismatch: predicateType`). A
+checkout without the planning
 folder warns `records-not-checked`. `--require-records` turns `records-not-checked` and
 `recollect-skipped` into errors. Verify only reads data: it never runs a recorded command.
 
@@ -166,10 +176,11 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-path: ${{ steps.verify.outputs.statement }}
-          predicate-type: https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1
+          predicate-type: https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v2
           predicate-path: ${{ runner.temp }}/predicate.json
 ```
 
+`predicate-type` is the type the pinned release builds: `.../evidence/v1` before the red-run gate.
 Both jobs run the same checks. `--require-records` makes CI recollect every predicate: without it, a
 statement that names another release is checked only against record digests. Drop it only if
 planning folders are not committed. `--predicate-output` allows one changed statement, so a pull
@@ -190,7 +201,7 @@ At the commit that last changed the statement (`git log -1 --format=%H -- STATEM
 
 ```bash
 gh attestation verify .nicodeen/evidence/planning/feature.intoto.json --repo OWNER/REPO \
-  --predicate-type https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1 \
+  --predicate-type https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v2 \
   --signer-workflow OWNER/REPO/.github/workflows/nicodeen-evidence.yml --source-ref refs/heads/main
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .nicodeen/evidence/planning/feature.intoto.json
 ```

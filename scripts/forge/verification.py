@@ -15,11 +15,11 @@ import uuid
 
 from . import markdown, mutable_inputs, output, sections, storage, verification_allowance
 
-PLACEHOLDERS = frozenset({"", "none", "n/a", "tbd", "todo", "pending"})  # evidence text that says nothing
 # Exit codes of a capture that are no verdict of the check itself: child_process reports 125 for a pass whose
-# descendants escaped cleanup, 127 for a command that never started and 130 for a cancelled run.
+# descendants escaped cleanup, 127 for a command that never started and 130 for a cancelled run; 126, as Direct
+# counts it, is a command a shell could not run.
 NO_VERDICT = {0: "the check passed", 125: "the check passed, but child processes it started outlived it",
-              127: "the command never started", 130: "the check was cancelled"}
+              126: "the command could not run", 127: "the command never started", 130: "the check was cancelled"}
 
 
 def receipt_path(planning_dir: Path, section: str | None = None) -> Path:

@@ -157,6 +157,10 @@ def test_resume_prepares_admitted_state_and_a_real_red_checkpoint(tmp_path, dept
     prepared = record["prepared_checkpoint"]
     assert prepared["admitted"] and prepared["test_process"]["returncode"] != 0
     assert "test_summary_counts_quantities" in prepared["test_process"]["stderr"]
+    # The resumed green reruns this captured red run of the same argv, as the red-run gate requires.
+    red = json.loads((planning / "implementation/verification/section-01-invoice-summary.json").read_text())
+    assert (red["source"], red["outcome"], red["exit_code"]) == ("captured", "failed", 1), red
+    assert red["command"] == trials.test_command(trials.CASES["resume"]) and not red.get("error"), red
     state = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())
     assert state["completed_sections"] == {}
     checkpoint = json.loads((workspace / prepared["checkpoint"]).read_text())["events"][-1]

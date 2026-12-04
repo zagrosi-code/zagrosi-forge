@@ -77,7 +77,8 @@ def test_status_uses_dependency_readiness_and_exposes_blocked_work(tmp_path):
     state.parent.mkdir()
     state.write_text('{"completed_sections":{}}')
     payload = run_cmd("status", "--path", str(sections))
-    assert payload["next_action"] == "implement section-03-storage"
+    assert payload["next_action"] == ("implement section-03-storage: capture its check failing first, "
+                                     "or record a --red-waiver")
     assert payload["ready_sections"] == ["section-03-storage"]
     index = sections / "index.md"
     index.write_text(index.read_text().replace("| section-03-storage | none |", "| section-03-storage | section-02-endpoints |"))
@@ -105,7 +106,7 @@ def test_status_accepts_mutable_implementation_state_path(tmp_path):
     (state.parent / "zagrosi_implement_config.json").write_text(json.dumps({"planning_dir": str(planning)}))
     payload = run_cmd("status", "--path", str(state))
     assert payload["planning_dir"] == str(planning)
-    assert payload["next_action"] == f"implement {SECTION}"
+    assert payload["next_action"] == f"implement {SECTION}: capture its check failing first, or record a --red-waiver"
 
 
 @DETACHED_POSIX_ONLY
@@ -188,6 +189,8 @@ def test_blocked_outcome_needs_a_reason_and_evidence(tmp_path, capsys):
         assert "exit code 124" in refused("outcome-evidence", "blocked", *cite)
     verify("--", str(tmp_path / "missing-check"))
     assert json.loads(receipt.read_text())["exit_code"] == 127  # The check never started.
+    assert "own nonzero exit code" in refused("outcome-evidence", "blocked", *cite)
+    verify("--", sys.executable, "-c", "raise SystemExit(126)")  # As a shell exits when it cannot run a command.
     assert "own nonzero exit code" in refused("outcome-evidence", "blocked", *cite)
     verify("--", sys.executable, "-c", "raise SystemExit(3)")
     failing = receipt.read_bytes()

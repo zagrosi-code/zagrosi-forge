@@ -103,7 +103,8 @@ def record_section(runtime, repo: Path, *, red: bool = True, section: str = SECT
     if red:
         check(runtime, repo, 1, "--section", section)
         declare_red(runtime, repo, "pytest tests/test_labels.py", section)
-        (repo / f"{section}.py").write_text("labels = True\n")  # The green reruns the red check on a changed tree.
+        # The green reruns the red check on a changed tree; a prose note changes it without adding code to review.
+        (repo / f"{section}.md").write_text("Labels change.\n")
     green = check(runtime, repo, 0, "--section", section)
     code, result = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"),
                        "--target-dir", str(repo), "--section", section, "--review-status", review, "--flight", "off",

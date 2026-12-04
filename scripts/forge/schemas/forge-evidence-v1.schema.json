@@ -217,12 +217,6 @@
             "type": "string",
             "minLength": 1
           }
-        },
-        "pre_gate": {
-          "type": "boolean"
-        },
-        "waiver": {
-          "$ref": "#/$defs/waiver"
         }
       }
     },
@@ -357,53 +351,6 @@
           "$ref": "#/$defs/time"
         }
       }
-    },
-    "waiver": {
-      "oneOf": [
-        {
-          "type": "object",
-          "required": [
-            "kind",
-            "reason"
-          ],
-          "properties": {
-            "kind": {
-              "enum": [
-                "docs",
-                "config",
-                "manual"
-              ]
-            },
-            "reason": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
-            "kind",
-            "reason",
-            "coverage"
-          ],
-          "properties": {
-            "kind": {
-              "const": "refactor"
-            },
-            "reason": {
-              "type": "string",
-              "minLength": 1
-            },
-            "coverage": {
-              "enum": [
-                "baseline",
-                "differential"
-              ]
-            }
-          }
-        }
-      ]
     }
   }
 }

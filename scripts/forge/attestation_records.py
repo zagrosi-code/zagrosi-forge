@@ -16,10 +16,14 @@ from .actions import NOT_REVIEWED, WHOLE_CHANGE_RULINGS
 from .red_runs import precedes, red_problem
 
 BUILDER_ID = "https://github.com/zagrosi-code/zagrosi-forge"
-PREDICATE_TYPE = f"{BUILDER_ID}/attestations/evidence/v1"
-SCHEMA_PATH = Path(__file__).with_name("schemas") / "forge-evidence-v1.schema.json"
-# The runtime verifies only Python sources; this digest binds the schema bytes to them.
-SCHEMA_SHA256 = "d81c85f61d48724566014313b5257d818e99115e220c2b1390ac279a8228c575"
+# v2 adds the red-run gate; statements built before it are v1 and stay verifiable by the rules they were built by.
+PREDICATE_TYPE = f"{BUILDER_ID}/attestations/evidence/v2"
+PREDICATE_V1 = f"{BUILDER_ID}/attestations/evidence/v1"
+# Each version's schema file and digest: the runtime verifies only Python sources, so these bind the schema bytes.
+SCHEMAS = {
+    PREDICATE_V1: ("forge-evidence-v1.schema.json", "1f099314745064fe7d67c812f546bd4614e298b6028256ebeb30a9febb842592"),
+    PREDICATE_TYPE: ("forge-evidence-v2.schema.json", "22f739d77b571ec1a43a1b76f71749c6a39f1c0beb9685353cc01f1c54942bb9"),
+}
 # Forge's records are small; anything larger, or not a regular file, is refused unread.
 RECORD_LIMIT = 16 * 1024 * 1024
 MODEL = re.compile(r"\S+")
@@ -31,10 +35,12 @@ class EvidenceError(ValueError):
         self.code = code
 
 
-def predicate_errors(predicate) -> list[str]:
-    data = SCHEMA_PATH.read_bytes()
-    if hashlib.sha256(data).hexdigest() != SCHEMA_SHA256:
-        raise EvidenceError("invalid-schema", f"Schema bytes differ from the pinned digest: {SCHEMA_PATH}")
+def predicate_errors(predicate, predicate_type: str = PREDICATE_TYPE) -> list[str]:
+    name, digest = SCHEMAS[predicate_type]
+    path = Path(__file__).with_name("schemas") / name
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise EvidenceError("invalid-schema", f"Schema bytes differ from the pinned digest: {path}")
     return json_schema.errors(predicate, json.loads(data))
 
 

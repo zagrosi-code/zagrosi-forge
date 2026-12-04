@@ -167,6 +167,7 @@
   "scripts/forge/review_packet.py",
   "scripts/forge/scheduling.py",
   "scripts/forge/schemas/forge-evidence-v1.schema.json",
+  "scripts/forge/schemas/forge-evidence-v2.schema.json",
   "scripts/forge/scoring.py",
   "scripts/forge/sealed.py",
   "scripts/forge/section_groups.py",

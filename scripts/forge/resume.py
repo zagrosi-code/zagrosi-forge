@@ -12,8 +12,8 @@ from . import state as _state
 from . import storage as _storage
 
 
+# A `started` section takes start_action, which reads its red run.
 NEXT_ACTION = {
-    "started": "implement {section}",
     "red": "implement {section} until the recorded regression passes",
     "green": "review {section}",
     "refactor": "rerun targeted regressions for {section}",
@@ -56,15 +56,29 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
             for name in set((previous or {}).get(group, {})) | set(current.get(group, {}))
             if (previous or {}).get(group, {}).get(name) != current.get(group, {}).get(name)
         ) if isinstance(previous, dict) else []
-        action = NEXT_ACTION.get(event.get("stage"), "revalidate {section} before reusing saved verification")
-        if not fresh and event.get("stage") not in _state.UNPROVEN_OUTCOMES:
-            action = "revalidate changed inputs for {section}; rerun targeted checks and review" if changed else "revalidate {section} before reusing saved verification"
-        return {"section": section, "stage": event.get("stage"), "evidence_current": fresh,
+        stage = event.get("stage")
+        action = (start_action(planning_dir, section) if stage == "started" else
+                  NEXT_ACTION.get(stage, "revalidate {section} before reusing saved verification").format(section=section))
+        if not fresh and stage not in _state.UNPROVEN_OUTCOMES:
+            action = (f"revalidate changed inputs for {section}; rerun targeted checks and review" if changed
+                      else f"revalidate {section} before reusing saved verification")
+        return {"section": section, "stage": stage, "evidence_current": fresh,
                 "changed_inputs": changed, "command": event.get("command"), "result": event.get("result"),
-                "notes": event.get("notes"), "next_action": action.format(section=section), "path": str(path)}
+                "notes": event.get("notes"), "next_action": action, "path": str(path)}
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         return {"section": section, "evidence_current": False, **_output.error_fields(exc),
                 "next_action": f"repair saved progress and revalidate {section}", "path": str(path)}
+
+
+def start_action(planning_dir: Path, section: str) -> str:
+    """A started section's next step: its check fails first, then passes on the changed tree, then it is recorded."""
+    from .red_runs import current_red, paired_green
+
+    if current_red(planning_dir, section) is not None:
+        return f"implement {section} until its captured red check passes"
+    if paired_green(planning_dir, section):
+        return f"review {section}, then record it: its green reruns its captured red run"
+    return f"implement {section}: capture its check failing first, or record a --red-waiver"
 
 
 def section_entry(planning_dir: Path, section: str, *, target_dir: Path | None = None, profile: str | None = None,
@@ -77,7 +91,7 @@ def section_entry(planning_dir: Path, section: str, *, target_dir: Path | None =
     if team is not None and not team["success"]:
         return {**team, "packet": packet, "team": team}
     brief = resume_brief(planning_dir, section, target_dir=target_dir)
-    action = brief["next_action"] if brief else f"implement {section}"
+    action = brief["next_action"] if brief else start_action(planning_dir, section)
     if not packet["success"]:
         action = f"repair context for {section}: {packet['error']}"
     payload = {"success": packet["success"], "packet": packet, "resume": brief, "next_action": action}

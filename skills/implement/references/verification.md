@@ -76,12 +76,14 @@ refuse a saved red run or waiver that contradicts its green as
 `invalid-red-evidence`.
 
 When no captured check can fail first, record a waiver instead:
-`implement-record-section ... --red-waiver KIND "REASON"`, saved as `red_waiver`.
-One that cannot stand is refused as `invalid-red-waiver`, naming the fix. A
-waiver never excuses `unchanged-since-red`.
+`implement-record-section ... --red-waiver KIND "REASON"`, saved as `red_waiver`,
+where REASON is one line that says why, not a placeholder such as `N/A`. One
+that cannot stand is refused as `invalid-red-waiver`, naming the fix. A waiver
+never excuses `unchanged-since-red`.
 
 - `docs`: every `--file` and `--test-file`, at least one, is prose, such as
-  Markdown.
+  Markdown or a README; files build tools read, such as `requirements.txt`,
+  `constraints.txt` or `CMakeLists.txt`, are not.
 - `config`: configuration only, taken on trust.
 - `refactor`: behavior-preserving, with the green's argv captured passing by
   plain `implement-verify --section` before the change (a baseline;

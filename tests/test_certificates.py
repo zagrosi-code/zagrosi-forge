@@ -404,12 +404,26 @@ def test_waived_and_pre_gate_work_items_say_so(runtime, tmp_path):
 def test_waivers_name_a_refactors_coverage(runtime, attested, waiver, shown):
     entry = statement(attested)["predicate"]["sections"][SECTION]
     entry.update(red=[], waiver=waiver)
-    item = "".join(runtime.certificate._work_item(SECTION, entry))
+    item = "".join(runtime.certificate._work_item(SECTION, entry, v1=False))
     assert f'<p class="waiver">{shown}</p>' in item and "None recorded" not in item and "Pre-gate" not in item
 
 
+def test_v1_work_items_read_as_pre_gate(runtime, attested):
+    """A v1 statement predates the red-run gate: each work item is labelled pre-gate, and a `waiver`, which v1 does
+    not define, goes unread."""
+    data = statement(attested)
+    data["predicateType"] = data["predicateType"].replace("/evidence/v2", "/evidence/v1")
+    entry = data["predicate"]["sections"][SECTION]
+    del entry["pre_gate"]
+    entry["waiver"] = "unread"
+    assert runtime.attestation.statement_errors(data) == []
+    page = visible(runtime.certificate.render(data))
+    assert "<p>Pre-gate: recorded before red runs were required" in page and "Red run waived" not in page
+    assert "--predicate-type https://github.com/zagrosi-code/zagrosi-forge/attestations/evidence/v1 " in page
+
+
 def test_every_review_verdict_and_coverage_the_schema_allows_has_client_text(runtime):
-    schema = json.loads((ROOT / "scripts/forge/schemas/forge-evidence-v1.schema.json").read_text(encoding="utf-8"))
+    schema = json.loads((ROOT / "scripts/forge/schemas/forge-evidence-v2.schema.json").read_text(encoding="utf-8"))
     assert set(schema["$defs"]["section"]["properties"]["review"]["enum"]) <= set(runtime.certificate.REVIEWS)
     [refactor] = [shape for shape in schema["$defs"]["waiver"]["oneOf"] if "coverage" in shape["properties"]]
     assert set(refactor["properties"]["coverage"]["enum"]) <= set(runtime.certificate.COVERAGE)
