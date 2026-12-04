@@ -175,11 +175,7 @@ def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str
     prefix = mutation._planning_prefix(planning, target)
     names = {*mutation._names(target, "diff", "--name-only", "-z", "--no-renames", "--relative", base, "--", "."),
              *mutation._names(target, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")}
-    modes = {}
-    for entry in mutation._git_output(target, "ls-tree", "-r", "-z", base, "--", ".").split(b"\0"):
-        if entry:
-            meta, _, name = entry.partition(b"\t")
-            modes[os.fsdecode(name)] = meta.split(b" ", 1)[0].decode()
+    modes = mutation.tree_modes(mutation._git_output(target, "ls-tree", "-r", "-z", base, "--", "."))
     reverted = sorted(name for name in names if not mutation._left_out(name, prefix) and not mutable_inputs.is_statement(name))
     # Every removal comes before any restore, so a case-only rename or a restored link never loses a restored file.
     for name in reverted:
