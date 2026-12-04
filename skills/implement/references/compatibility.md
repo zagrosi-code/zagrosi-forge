@@ -93,6 +93,9 @@ Before source edits, activate the ready section with the usual `implement-setup`
 arguments plus `--section "{section}"`. Without a selector, setup activates the
 next section. Activation records original source once, including current user
 changes. `status` and `next-section` only return actions; they do not activate it.
+Until activation, `implement-verify --section` and `implement-progress` refuse a
+required section with `section-not-activated`: a capture or progress event saved
+first would be retained work, over which activation never records an origin.
 
 Capture passing preservation checks before refactoring:
 
@@ -114,9 +117,15 @@ red/green tests for intended changes; do not preserve the bug merely to match a
 baseline. Retain pre-existing failures separately. If checks need correction,
 establish a fresh baseline against the unchanged original source before retrying
 the candidate. Never reset user work or rebaseline changed code to manufacture a
-pass. Origin does not refresh automatically. If a required receipt is missing but
-section progress, review, verification or implementation evidence remains, setup and status
-block. Restore the original compatibility receipt; keep the surviving records.
+pass. Origin does not refresh automatically: when review changes the
+Compatibility declaration, [re-anchor](#re-anchor-after-review) the pair, which
+never hashes changed code. If a required receipt is missing but
+section progress, review, verification or implementation evidence remains, setup,
+status, record and new evidence for that section block with `origin-missing`; a
+recorded section, whose completion record keeps its pair, still takes progress
+notes. Restore the original compatibility receipt; keep the surviving records.
+Evidence an older helper saved before activation leaves no receipt to restore:
+keep it, and plan that section's remaining work anew.
 If the original source is unavailable,
 report the missing evidence; do not claim compatibility or substitute an attestation.
 Retain original receipts and failed attempts; never delete or rewrite state to
@@ -124,3 +133,146 @@ clear a mismatch.
 
 Use the existing section evidence, verification receipts and review. Summarize
 protected contracts, actual outcomes and remaining gaps; add no parallel ledger.
+
+## Amend after review
+
+When review, or the user's ruling on a blocked or disputed section, changes the
+design after activation, edit the contract to match, keep its Compatibility
+declaration, and record the change with the finding:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage amended --reason '{review finding}'
+```
+
+The amended plan must pass admission. The pair keeps its origin, baseline and
+checks and appends the change to its `amendments`, so capture the candidate
+again: one captured against the old contract no longer counts, and a recorded
+section counts complete again only after that candidate and a new record.
+
+Each amendment must change the contract, and `--reason` must name the finding
+itself on one printable line, not a placeholder. Setup, capture and record
+refuse a contract change no amendment records. The command's refusals change
+nothing, and for a section with a pair each comes before the run waits for a
+capture's lock, then again under it:
+
+- `amendment-unneeded`: the pair already binds the contract; a section without a
+  pair has no progress yet, or its last amendment, or else its first progress
+  event, saw this contract; or a required section is not activated yet, and
+  activation binds the contract as it stands.
+- `amendment-refused`: a missing, blank, multi-line or placeholder finding; a
+  section the plan does not list; an amended plan that fails admission; a
+  contract edited during admission or while the run waited for the lock; a
+  changed declaration, which needs a [re-anchor](#re-anchor-after-review); a
+  malformed pair, or one lost while the run waited; or
+  unreadable progress.
+- `origin-missing`: the section lost its pair after saving work; restore the
+  receipt, as above. Other codes every command gives, such as
+  `ambiguous-progress`, stay as they are.
+- `amendment-conflict`: progress and the pair disagree on a step. Restore
+  whichever file was replaced or edited; nicodeen cannot tell which is right.
+- `amendment-busy`, `amendment-unsaved`: nothing was recorded; rerun once the
+  lock is free or the file can be written.
+- `section-unproven`: the section is blocked or disputed; reopen it after the
+  user's ruling.
+
+The command saves the progress event first, then binds the pair. If a run stops
+between the two (`amendment-unbound`), or the pair is restored from an older
+copy, setup, capture, record and status refuse, and next-section names the
+rerun, until `--stage amended` runs again. The rerun binds the saved step, which
+keeps its finding, and needs `--reason` only if the contract changed again
+since. If progress lost amendment events the pair keeps, the next run saves
+them again from the pair, at the times it recorded and before any later event,
+and names each one in its note. Evidence reads progress for this, so unreadable
+progress stops it, naming the file.
+Record and postflight check a recorded section's copied pair, not progress: if
+a run stopped after saving its step and the contract was then restored, nothing
+refuses until the section's next amendment, which binds that step first.
+
+A section's contract includes its predecessors' section files; the plan's depth;
+the index's project configuration and dependencies; the spec, plan, TDD,
+decision and risk blocks that name a requirement it or a predecessor names, or
+none (every block when none of them names one); the text its links point to;
+and, in a team plan, the shared plan. Editing one changes the contract of each
+such section, and each activated one records its own amendment. A section not
+yet activated needs none: activation binds the contract as it stands. Ordinary
+plans only.
+
+## Re-anchor after review
+
+When review, or the user's ruling, changes what a section must preserve after
+activation, such as a source path callers also reach or a check that must join
+the pair, edit the Compatibility declaration and re-anchor the pair with the
+finding:
+
+```bash
+python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-reanchor --planning-dir "{planning_dir}" --section "{section}" --reason '{review finding}'
+```
+
+A re-anchor binds the contract as it stands and records no amendment, so
+record any other contract change from the same review as an
+[amendment](#amend-after-review) first, with the old declaration in place,
+then change the declaration and re-anchor.
+
+A re-anchor never derives an origin from changed code. Source paths both
+declarations keep carry their origin hashes, and the origin keeps its
+`captured_at`; with the same source paths, the origin carries over verbatim. A
+newly declared source path needs `--base <commit>` naming the commit that held
+its original source: HEAD or an ancestor of it, authored and committed before
+the origin's `captured_at`, whose blobs, in checkout form, reproduce every
+source hash the pair's receipts recorded, dropped paths included. Its hash comes
+from that commit, never from the working tree: Git reads each blob in checkout
+form, with this repository's attributes and filters, as
+`git checkout <base> -- <path>` would, and ignores replacement objects and
+inherited repository variables. A commit written, amended or rebased later could hold the
+section's own edits, so it proves nothing; neither does one dated in the same
+second as the origin, since both times are whole seconds, nor one that holds a
+path as a link or submodule. Commit dates are the committer's word: name the
+commit activation started from. A dropped source path leaves the origin.
+
+The superseded receipt stays byte for byte in
+`verification/history/{section}-compatibility/`, named by its SHA-256. Its
+baseline and candidate move to `prior_attempts`, as a capture moves them, and
+the new pair has neither, so the section needs a fresh `--stage baseline` on
+its original source, then a `--stage candidate` with the same command: a
+re-anchor closes no work, and a recorded section must be recorded again. Its
+old record stays superseded, since its pair holds other re-anchors than the live
+pair, even once a later re-anchor restores the declaration it binds. With new
+source paths, the base commit's copy of every source path is the original
+source. The pair's `reanchors` keeps each re-anchor's finding, time, superseded
+receipt, the declaration and amendments it replaced and the base; the pair's
+own amendments restart from the contract the re-anchor bound. A live pair whose
+superseded receipt left history, or changed there, is refused, and that history
+is retained work, as above; the attestation statement digests it too. Status,
+the section record, the attestation statement, the delivery certificate and the
+review packet show each re-anchor with its finding and what it changed;
+`whole_change_review.reanchors` lists them at Finish.
+
+Setup, capture and record refuse a changed declaration with
+`declaration-changed`, and an amendment with `amendment-refused`; each names the
+command, and status gives the stage `reanchor`. The command's refusals change
+nothing; it checks everything before it waits for a capture's lock, then the
+pair, declaration and contract again under it:
+
+- `reanchor-unneeded`: the declaration is unchanged; a contract-only change is
+  an amendment.
+- `reanchor-refused`: a missing, blank, multi-line or placeholder finding; a
+  section the plan does not list; a declaration that is no longer required; a
+  new source path without `--base`, or `--base` with none; a base that is not a
+  commit, not HEAD or its ancestor, not dated before the origin, missing a path,
+  holding a link or submodule, or not reproducing a recorded hash, or that Git
+  cannot read, with Git's own error; a plan that fails admission; a malformed
+  pair or history; or a pair, declaration or contract changed while the run
+  waited for the lock.
+- `amendment-conflict`: progress and the pair disagree on an amendment; restore
+  whichever file was replaced or edited.
+- `origin-missing`, `section-not-activated`, `section-unproven`: as for
+  amendments.
+- `reanchor-busy`, `reanchor-unsaved`: rerun once the lock is free or the files
+  can be written.
+
+The command archives the receipt, then writes the pair, then saves the
+`reanchored` progress event. If progress lacks the event of a re-anchor or
+amendment the pair keeps, the next re-anchor or amendment run saves it again
+where it happened, with the pair's finding and time, and names it in its note;
+a re-anchor also keeps in its entry any amendment a stopped run left unbound.
+Ordinary plans only.

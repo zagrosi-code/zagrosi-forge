@@ -384,6 +384,34 @@ def test_summarized_action_error_preserves_its_diagnostic_metadata(forge):
         Path(summary['full_report']).unlink()
 
 
+def test_full_report_uses_the_nicodeen_name(forge):
+    summary = forge.output.failure_summary({'success': False, 'error': 'Restore the missing evidence.'})
+    report = Path(summary['full_report'])
+    try:
+        assert report.name.startswith('nicodeen-report-') and report.suffix == '.json', report
+        assert json.loads(report.read_text(encoding='utf-8'))['error'] == 'Restore the missing evidence.'
+    finally:
+        report.unlink()
+
+
+def test_pretty_counts_read_in_the_singular(forge):
+    part = {'path': 'spec.md', 'lines': [2, 2], 'reason': 'required_source_span', 'words': 1, 'cause': None}
+    text = forge.output.format_pretty({'success': False, 'error': 'Required context is too large.',
+                                       'context_attribution': {'parts': [part, {**part, 'words': 2}]}})
+    assert '  - 1 word: spec.md:2-2 (required source span)' in text
+    assert '  - 2 words: spec.md:2-2 (required source span)' in text
+    for count, noun in ((1, 'exhibit'), (2, 'exhibits')):
+        bundle = {'path': 'bundle', 'exhibits': [{}] * count, 'unscanned': [], 'note': ''}
+        packet = forge.output.format_pretty({'success': True, 'packet_path': 'packet.md', 'bundle': bundle})
+        assert f'Bundle: bundle ({count} {noun})' in packet
+
+
+def test_float_counts_read_as_g_shows_them(forge):
+    # 2.3 - 1.3 is 0.9999999999999998, as an allowance's remainder can be: it shows, and reads, as 1.
+    shown = [forge.output.plural(count, 'second') for count in (1.0, 2.3 - 1.3, 0.5, 86400.0, 2)]
+    assert shown == ['1 second', '1 second', '0.5 seconds', '86400 seconds', '2 seconds']
+
+
 def test_full_output_preserves_nested_diagnostics_and_distinct_error_contexts(forge, tmp_path, capsys, monkeypatch):
     message = 'Restore this missing authorization evidence.'
     finding = {'severity': 'high', 'code': 'nested-contract',

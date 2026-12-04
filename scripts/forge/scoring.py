@@ -10,6 +10,7 @@ import json
 from . import artifacts as _artifacts
 from . import markdown as _markdown
 from . import models as _models
+from . import output as _output
 from . import ownership as _ownership
 from . import policy as _policy
 from . import quality as _quality
@@ -152,7 +153,8 @@ def evidence_findings_for_score(planning_dir: Path, min_files: int) -> list[_mod
     findings: list[_models.Finding] = []
     _quality.add_term_findings(findings, combined, _policy.EVIDENCE_TERMS, path, "medium")
     if len(_ownership.extract_file_paths(combined)) < min_files:
-        findings.append(_quality.finding("medium", "thin-file-evidence", f"Fewer than {min_files} concrete file paths found.", path))
+        findings.append(_quality.finding("medium", "thin-file-evidence",
+                                         f"Fewer than {_output.plural(min_files, 'concrete file path')} found.", path))
     return findings
 
 
@@ -200,7 +202,8 @@ def implementation_readiness_analysis(
                 _quality.finding(
                     "high",
                     "too-many-owned-files",
-                    f"{section} owns {metrics['file_count']} files; max readiness threshold is {max_files}.",
+                    f"{section} owns {_output.plural(metrics['file_count'], 'file')}; max readiness threshold is "
+                    f"{max_files}.",
                     path,
                     "Split the section or narrow file ownership before implementation.",
                 )

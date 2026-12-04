@@ -11,7 +11,7 @@ import re
 import shlex
 
 from . import attestation, output, storage
-from .attestation_records import EvidenceError, moment
+from .attestation_records import EvidenceError, moment, reanchor_summary
 # The page's prose names the product only through PRODUCT.
 from .policy import PRODUCT
 
@@ -96,10 +96,6 @@ def _time(value: str | None) -> str:
     return f"{at.year:04d}-{at.month:02d}-{at.day:02d} {at.hour:02d}:{at.minute:02d}:{at.second:02d} UTC"
 
 
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}{'' if number == 1 else 's'}"
-
-
 def _run(run: dict) -> str:
     """One recorded run in plain words."""
     if run["kind"] == "captured":
@@ -143,6 +139,10 @@ def _work_item(name: str, entry: dict, *, v1: bool) -> list[str]:
         f"<p>Covers {covers}; {REVIEWS.get(entry['review'], _text(entry['review']))}; recorded "
         f"{_time(entry['recorded_at'])}. Compatibility checks: {COMPATIBILITY.get(entry['compatibility'], 'not recorded')}. "
         f"User journeys: {journeys}.</p>",
+        # A re-anchor changes what the compatibility checks protect after work started; v1 defines none.
+        *(f"<p>Compatibility checks re-anchored {_time(item['reanchored_at'])} after work started, binding the "
+          f"contract as it then stood. Changed: {reanchor_summary(item, _code)}. Finding: {_text(item['reason'])}</p>"
+          for item in ([] if v1 else entry.get("reanchors", []))),
         *_red_gate(pre_gate, waiver),
         *_runs("Failing before the change:", entry["red"], None if waiver is not None else NO_RED),
         *_runs("Passing after the change:", [entry["green"]], None),
@@ -214,7 +214,8 @@ def render(statement: dict) -> bytes:
         "<dd>Not named in the statement; the Git tree identifies the files.</dd>",
         "<dt>Plan</dt>",
         f"<dd>{_code(source['planning_path'])}, planned at {_text(plan['depth'])} depth: "
-        f"{_count(len(plan['requirements']), 'requirement')}, {_count(len(plan['sections']), 'work item')}.</dd>",
+        f"{output.plural(len(plan['requirements']), 'requirement')}, "
+        f"{output.plural(len(plan['sections']), 'work item')}.</dd>",
         "<dt>Result</dt>",
         f"<dd>Requirements covered: {sum(map(bool, covering.values()))} of {len(covering)}. Work items passing after "
         f"their change: {sum(attestation._passed(entries[name]['green']) for name in plan['sections'])} of "

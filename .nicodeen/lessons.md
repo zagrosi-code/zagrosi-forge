@@ -73,6 +73,61 @@ applies_when: a full-suite capture fails only in tests/test_team_*.py or a proce
 retire_when: those tests pass under xdist on a machine already busy with another suite
 Nineteen team tests failed at a load near 180 on 18 cores, and the termination test at a load near 100, then passed rerun alone and in the next captures; check `uptime` and capture again before suspecting the change.
 
+## Sealed checks match unittest runs by spelling and words
+applies_when: changing sealed.py discovery or its warning about a sealed test that starts the project's command again
+retire_when: seal compares start folders by filesystem identity and runs a spawned command through discovery
+Start folders compare by spelling after `resolve()`, so `-s Tests` on macOS or Windows is refused or warned about, never passed. The rerun warning matches a file's words and any skip in it, so it can miss a loop or flag a narrowed nested run.
+
+## Amendments and re-anchors at Finish come from progress events alone
+applies_when: changing `whole_change_review.amendments` or `whole_change_review.reanchors`, the review packet, or how `--stage amended` or `implement-reanchor` save events
+retire_when: the Finish review reads each section's pair for both, with event fields type-checked before use
+An amendment shows its section, finding and time, not which input changed, and an amended or reanchored event lost from progress drops out of the Finish review while the pair still holds it; the packet and statement read re-anchors from records. Progress validation checks only that events form a list, so joining events to pairs must check each field is a string before using it as a key: the 0.8.14 attempt did not, raised TypeError on a hand edit and was reverted.
+
+## implement-setup --section activates before it checks context size
+applies_when: running `implement-setup --section` on a section near the context word cap
+retire_when: setup checks the context packet before it activates the compatibility pair
+A packet over the cap fails setup after activation, so trimming the section is then a contract change that needs `implement-progress --stage amended`; keep sections well under the cap.
+
+## v1 statements may carry any extra section field
+applies_when: changing attestation time checks or reading optional v2 section fields such as `reanchors`
+retire_when: the v1 section schema closes additional properties or v1 statements are no longer verified
+The v1 `section` schema leaves extra fields open, so code reading `reanchors` must check for v2 first. A 0.8.14 calendar check of `reanchored_at` read it on v1 too, raised KeyError on a crafted statement and was reverted, so re-anchor times keep only the schema's pattern check.
+
+## Re-anchor base blobs follow the work tree's attributes
+applies_when: changing how `implement-reanchor --base` reads source, or documenting it
+retire_when: the re-anchor pins attributes to the base commit, such as with `--attr-source`
+`git cat-file --filters` applies this repository's `.gitattributes` and filter config, as `git checkout <base> -- <path>` does, not what a clean clone of the base holds; an attribute changed since the base can change a hash and refuse a valid base.
+
+## A missing superseded receipt reads as a generic read error
+applies_when: changing how `attestation_records` reads re-anchor history
+retire_when: a missing superseded receipt gets the named refusal a changed one gets
+attest-build and review-packet name the archive path through `Cannot read`, not the re-anchor that needs it, and the disclosure test matches that text loosely.
+
+## A singular check must not match its plural
+applies_when: a test asserts how a count reads, such as `in 1 file` or `1 requirement`
+retire_when: output tests compare whole rendered lines by default
+`"in 1 file" in text` also passes on `in 1 files`; compare a whole line from `text.splitlines()`.
+
+## A killed command can leave atomic-write temp files in a plan
+applies_when: committing a plan after a nicodeen command was killed mid-write, or changing storage._atomic_write
+retire_when: temp files a killed command leaves in a plan folder stay out of `git add -A` with no rule that could hide a user's file
+They sit beside the state file as `.<name>.<random>`; delete them before committing. A pattern for them could hide a user's file, and writes outside `implementation/` have no ignore file.
+
+## Refused commands may add only lock machinery to a plan
+applies_when: adding a file that taking a plan lock writes, or changing lock files under `implementation/`
+retire_when: one shared test helper defines lock machinery for every no-mutation check
+`test_team_workflows.files()` skips lock files and the lock ignore file; run tests/test_team_workflows.py in the section that changes locking, not only at Finish.
+
+## Name a mutation survivor by its receipt entry
+applies_when: proving that a test kills a mutation-gate survivor, or applying a survivor by hand
+retire_when: the mutation gate's output lists each survivor's id and mutated line
+The gate's survivor list gives only path, line and description, and one line can hold several mutants with the same description, such as two `or -> and` edits. Take the survivor's `id` and `mutated` line from the receipt's `mutants` and apply exactly that edit.
+
+## A new caller of a lock site that takes a path needs a command in plan_run_locks
+applies_when: adding a call to `review_findings._state_lock` or `scheduling._save_amendment`
+retire_when: test_every_plan_lock_is_listed finds every caller of those sites itself
+Those sites lock the path their caller passes, and the guard in tests/test_mutable_state_safety.py sees only the calls its run makes, so a caller no command in plan_run_locks reaches can rename a plan lock unnoticed, as confirm and review-packet could until they joined the run.
+
 ## Merge main into a branch a pilot ran from
 applies_when: a pre-registration, pilot or report names a commit on a branch that main has moved past
 retire_when: pre-registrations name a tag or a tree instead of a commit

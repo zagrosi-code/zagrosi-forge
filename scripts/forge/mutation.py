@@ -79,6 +79,16 @@ def _names(target: Path, *args: str) -> list[str]:
     return [os.fsdecode(name) for name in _git_output(target, *args).split(b"\0") if name]
 
 
+def tree_modes(listing: bytes) -> dict[str, str]:
+    """Each file a `git ls-tree -r -z` listing names, with its Git mode."""
+    modes = {}
+    for entry in listing.split(b"\0"):
+        if entry:
+            meta, _, name = entry.partition(b"\t")
+            modes[os.fsdecode(name)] = meta.split(b" ", 1)[0].decode()
+    return modes
+
+
 def _planning_prefix(planning: Path, target: Path) -> str | None:
     root, planning = target.resolve(), planning.resolve()
     return planning.relative_to(root).as_posix() + "/" if planning.is_relative_to(root) else None

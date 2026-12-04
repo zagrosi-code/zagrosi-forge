@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import (attestation, attestation_records, exhibits, integrity, mutable_inputs, output, provenance,
+from . import (actions, attestation, attestation_records, exhibits, integrity, mutable_inputs, output, provenance,
                review_findings, review_map, state, state_first, storage, verification)
 from .attestation_records import EvidenceError
 from .ownership import extract_section_owned_paths
@@ -169,6 +169,7 @@ def gather(planning: Path, target: Path) -> dict:
             "map_state": map_state, "files": _section_files(planning, target, names), "findings": found,
             "unchecked": _unchecked(planning, found),
             "integrity": integrity.postflight_report(planning, target),
+            "amendments": actions.whole_change_review(planning).get("amendments", []),
             "exhibits": [(item, *_exhibit_file(item)) for item in exhibits.load(planning)]}
 
 
@@ -312,6 +313,14 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
             eyes.append(f"- {name} has no captured failing run before its passing run"
                         + (", only a declared one" if reds else "")
                         + ("; it was recorded before red runs were required." if entry["pre_gate"] else "."))
+        for item in entry.get("reanchors", []):
+            eyes.append(f"- {name}'s compatibility checks were re-anchored after its work started, binding its "
+                        "contract as it then stood; check that the checks still protect what callers rely on and "
+                        "that the contract still meets the request "
+                        f"({attestation_records.reanchor_summary(item, _code)}): {_summary(item['reason'], target)}")
+    for item in data["amendments"]:
+        eyes.append(f"- {item['section']}'s contract was amended after its work started; check that it still meets the "
+                    f"request: {_summary(item['finding'], target) if item['finding'] else 'no finding was saved.'}")
     for item, _, presence in data["exhibits"]:
         name = f"Exhibit {item['id']} {_code(item['name'])}"
         if presence == "missing":
@@ -349,7 +358,7 @@ def _verified(data: dict) -> list[str]:
         lines.append(f"- Acceptance journeys: {', '.join(map(_code, journeys))}.")
     if saved := data["map"]:
         summary, mutation, coverage = saved["summary"], saved["mutation"], saved["coverage"]["source"]
-        lines.append(f"- Review map: {summary['proven']} of {summary['measured']} changed lines proven "
+        lines.append(f"- Review map: {summary['proven']} of {_plural(summary['measured'], 'changed line')} proven "
                      + ("with no coverage" if coverage == "none" else f"by {coverage} coverage")
                      + (f"; mutants: {mutation['detected']} detected, {mutation['survived']} survived."
                         if mutation.get("loaded") else "."))
@@ -425,7 +434,7 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
             f"{_run(integration, data['target'])}" + (f" on sources `{digest[:12]}`" if digest else "")
             + ". Review map: "
             + (f"{summary['score']}% proven ({summary['proven']} proven, {summary['weak']} weak, "
-               f"{summary['unproven']} unproven lines)." if summary and summary["measured"]
+               f"{_plural(summary['unproven'], 'unproven line')})." if summary and summary["measured"]
                else "no measured lines." if summary else f"{MAP_STATES[data['map_state']]}."))
     out = ["# Review packet", "", head, "", "## Needs human eyes", "", *_needs_eyes(data, links), "",
            "## Machines verified", "", *_verified(data), "", "## Requirements", "", *_requirements(data), ""]

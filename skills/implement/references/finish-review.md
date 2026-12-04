@@ -82,7 +82,13 @@ Give the reviewer:
 - the original request
 - the plan contract with its `REQ-*` list
 - the contracts of `deferred` sections, which no section review saw
-- material deviations recorded with sections
+- material deviations recorded with sections, and each contract amendment
+  `whole_change_review.amendments` lists with its finding: an amendment can
+  loosen a contract after the code exists, so name the request it must still meet
+- each compatibility re-anchor `whole_change_review.reanchors` lists with its
+  finding: it changes what the checks protect after work started and binds the
+  contract as it stands, so ask whether the checks still protect what callers
+  rely on and the contract still meets the request
 - the saved diff, the new-file list and any edits left out
 - the checks run, with results
 - the integrity scan's flags
@@ -189,7 +195,8 @@ a reverted flag needs none. Report each justified flag and its reason with the
 Finish summary.
 
 Findings and rulings become `review` events in
-`implementation/nicodeen-progress.json` (Forge-era plans: `forge-progress.json`). Report the rulings with the Finish summary.
+`implementation/nicodeen-progress.json` (Forge-era plans: `forge-progress.json`). Report the rulings, and
+each contract amendment and compatibility re-anchor with its finding, with the Finish summary.
 
 A passing final postflight also records the [provenance map](../../../docs/intent-blame.md)
 that `why` reads, and reports it under `provenance`; a map failure never fails Finish.

@@ -23,8 +23,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from . import command_args, diffs, gates, mutable_inputs, mutation, policy, probe_runner, proof_inputs, sealed, storage
-from . import verification
+from . import command_args, diffs, gates, mutable_inputs, mutation, output, policy, probe_runner, proof_inputs, sealed
+from . import storage, verification
 from .child_process import execute
 from .sealed import SealError
 
@@ -175,11 +175,7 @@ def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str
     prefix = mutation._planning_prefix(planning, target)
     names = {*mutation._names(target, "diff", "--name-only", "-z", "--no-renames", "--relative", base, "--", "."),
              *mutation._names(target, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")}
-    modes = {}
-    for entry in mutation._git_output(target, "ls-tree", "-r", "-z", base, "--", ".").split(b"\0"):
-        if entry:
-            meta, _, name = entry.partition(b"\t")
-            modes[os.fsdecode(name)] = meta.split(b" ", 1)[0].decode()
+    modes = mutation.tree_modes(mutation._git_output(target, "ls-tree", "-r", "-z", base, "--", "."))
     reverted = sorted(name for name in names if not mutation._left_out(name, prefix) and not mutable_inputs.is_statement(name))
     # Every removal comes before any restore, so a case-only rename or a restored link never loses a restored file.
     for name in reverted:
@@ -254,11 +250,12 @@ def _tree(value, normalized: Callable[[str], str]):
     return value
 
 
-def _failed(result: dict) -> str | None:
+def _failed(result: dict, limit: float) -> str | None:
+    """Why a probe run failed, if it did; a timeout names the probe's limit, not the time its stop took."""
     if "stdout_bytes" not in result:
         return f"could not start: {result['stderr']}"
     if result["timed_out"]:
-        return f"timed out after {result['seconds']:g} seconds"
+        return f"timed out after {output.plural(limit, 'second')}"
     if result["stdout_truncated"] or result["stderr_truncated"]:
         return f"printed over {OUTPUT_LIMIT >> 20} MiB; narrow the probe"
     return result.get("termination_error")
@@ -290,7 +287,7 @@ class Side:
                     handle.write(text)
             result = execute(self.program(probe["argv"]), self.copy, prompt=probe["stdin"],
                              timeout=limit, env=self.env, inherit_env=False, output_limit=OUTPUT_LIMIT)
-            if error := _failed(result):
+            if error := _failed(result, limit):
                 return {"error": error}
             outcome = {"exit_code": result["returncode"], "stdout": normalized(result["stdout"]),
                        "stderr": normalized(result["stderr"])}
@@ -304,7 +301,7 @@ class Side:
         answer.unlink(missing_ok=True)
         result = execute([*self.python, "-c", self.runner, str(request), str(answer)], self.copy, timeout=limit, env=self.env,
                          inherit_env=False, output_limit=OUTPUT_LIMIT)
-        if error := _failed(result):
+        if error := _failed(result, limit):
             return {"error": error}
         try:
             data = json.loads(answer.read_text(encoding="utf-8"))

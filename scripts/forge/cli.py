@@ -92,6 +92,30 @@ class ZagrosiArgumentParser(argparse.ArgumentParser):
         super().error(message)
 
 
+class VersionAction(argparse.Action):
+    """`--version`: the release pyproject.toml holds, which both plugin manifests copy."""
+
+    def __init__(self, option_strings: list[str], dest: str, **kwargs: Any) -> None:
+        super().__init__(option_strings, dest, nargs=0, default=argparse.SUPPRESS, **kwargs)
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> NoReturn:
+        from .doctor import release_version
+        from .storage import current_plugin_root
+
+        findings: list[_models.Finding] = []
+        version = release_version(current_plugin_root(), findings)
+        if version is None:
+            parser.exit(1, f"{findings[0].path}: {findings[0].message}\n")
+        parser._print_message(f"{_policy.PRODUCT} {version}\n", sys.stdout)  # as argparse's own version action
+        parser.exit()
+
+
 class SingleHandoffSectionAction(argparse.Action):
     def __call__(
         self,
@@ -444,13 +468,17 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--implementation-root", help="External detached implementation root created by implement-setup.")
     p.add_argument("--section", required=True)
     p.add_argument("--stage", choices=["started", "red", "green", "refactor", "review", "verified", "recorded", "baseline", "done",
-                                       "blocked", "disputed"],
+                                       "blocked", "disputed", "amended"],
                    required=True, help="baseline and done apply to state-first plans. blocked and disputed end an ordinary "
-                                       "section unproven: they need --reason and --receipt, --requirement or both.")
+                                       "section unproven: they need --reason and --receipt, --requirement or both. amended "
+                                       "records a contract change made after review or a ruling: it needs --reason, "
+                                       "unless a rerun only binds the step an earlier run saved.")
     p.add_argument("--command")
     p.add_argument("--result")
     p.add_argument("--notes")
-    p.add_argument("--reason", help="Blocked or disputed: one line saying why the section cannot be done as written.")
+    p.add_argument("--reason", help="Blocked or disputed: one line, not a placeholder, saying why the section cannot "
+                                    "be done as written. "
+                                    "Amended: the review finding or ruling that changed the contract.")
     p.add_argument("--receipt", help="Blocked or disputed: this section's current implement-verify receipt, failed or "
                                      "timed out against current inputs.")
     p.add_argument("--requirement", help="Blocked or disputed: a REQ-* this section names that it cannot meet as written.")
@@ -461,6 +489,18 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this plan's checks; persists across calls.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="State-first baseline or done: the check after --.")
     p.set_defaults(func=invoke_command, handler=('scheduling', 'implement_progress'))
+
+    p = sub.add_parser("implement-reanchor", help="Re-anchor a required section's compatibility pair after review "
+                                                  "changed its Compatibility declaration.")
+    p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir")
+    p.add_argument("--section", required=True)
+    p.add_argument("--reason", required=True, help="The review finding or ruling that changed the declaration: one "
+                                                   "printable line, not a placeholder.")
+    p.add_argument("--base", help="Only when the declaration adds source paths: the commit holding their original "
+                                  "source, HEAD or an ancestor authored and committed before activation that "
+                                  "reproduces every source hash the pair recorded.")
+    p.set_defaults(func=invoke_command, handler=('reanchor', 'implement_reanchor'))
 
     p = sub.add_parser("integrity-scan", help="List skipped, deleted or loosened tests and new suppressions since the implementation base.")
     p.add_argument("--planning-dir", required=True)
@@ -794,6 +834,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = ZagrosiArgumentParser(description=f"Helpers for {_policy.PRODUCT} skills")
     parser.add_argument("--pretty", action="store_true", help="Print a human-readable report instead of JSON.")
+    parser.add_argument("--version", action=VersionAction, help=f"Print the {_policy.PRODUCT} version and exit.")
     sub = parser.add_subparsers(dest="command", required=True)
     worker = sub.add_parser("gate-batch")
     worker.set_defaults(func=invoke_command, handler=('gates', 'gate_batch_worker'))

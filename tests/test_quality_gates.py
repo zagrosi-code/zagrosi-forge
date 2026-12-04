@@ -8,6 +8,7 @@ from forge_test_helpers import (
     run_cmd,
     run_raw,
     write_quality_plan_fixture,
+    write_single_section_fixture,
 )
 
 
@@ -266,6 +267,34 @@ def test_planning_consistency_reports_missing_late_requirement(tmp_path: Path) -
     recommendation = " ".join(item.get("recommendation", "") for item in payload["findings"]).lower()
     assert "review planning docs" in recommendation
     assert "ask the user" in recommendation
+
+
+def test_lint_evidence_counts_one_path_in_the_singular(tmp_path: Path) -> None:
+    (tmp_path / "codex-plan.md").write_text("# Plan\n\nChange `src/app.py` only.\n")
+    payload = json.loads(run_raw("lint-evidence", "--planning-dir", str(tmp_path), "--min-files", "3").stdout)
+    messages = [item["message"] for item in payload["findings"]]
+    assert "Only 1 concrete file path found; expected at least 3." in messages, messages
+
+
+def test_score_counts_one_expected_path_in_the_singular(tmp_path: Path) -> None:
+    (tmp_path / "codex-plan.md").write_text("# Plan\n\nChange the parser only.\n")
+    payload = json.loads(run_raw("score", "--planning-dir", str(tmp_path), "--min-files", "1").stdout)
+    assert "Fewer than 1 concrete file path found." in json.dumps(payload), payload
+
+
+def test_score_counts_one_owned_file_in_the_singular(tmp_path: Path) -> None:
+    section = write_single_section_fixture(tmp_path) / "section-01-foundation.md"
+    section.write_text(section.read_text().replace(" and `tests/test_zagrosi_skills.py`", ""))
+    payload = json.loads(run_raw("score", "--planning-dir", str(tmp_path), "--max-files", "0").stdout)
+    messages = [item["message"] for item in payload["findings"]]
+    assert "section-01-foundation owns 1 file; max readiness threshold is 0." in messages, messages
+
+
+def test_context_budget_counts_one_word_in_the_singular(tmp_path: Path) -> None:
+    (tmp_path / "sections").mkdir()
+    (tmp_path / "sections/section-01-foundation.md").write_text("Parser\n")
+    payload = json.loads(run_raw("context-budget", "--planning-dir", str(tmp_path), "--max-words", "0").stdout)
+    assert [item["message"] for item in payload["findings"]] == ["Planning artifacts total 1 word, above budget 0."]
 
 
 def test_strict_profile_blocks_medium_findings(tmp_path: Path) -> None:

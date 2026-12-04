@@ -116,27 +116,30 @@ def reopen_error(planning_dir: Path, section: str) -> str | None:
     return None
 
 
+def plan_section(planning_dir: Path, section: str) -> None:
+    """Refuse a section the plan does not list: outcomes and amendments are saved for good."""
+    if section not in _sections.check_section_progress(planning_dir).get("sections", []):
+        raise ValueError(f"{section} is not a section of this plan.")
+
+
 def unproven_outcome(planning_dir: Path, section: str, *, reason: str | None, receipt: str | None,
                      requirement: str | None) -> dict[str, Any]:
     """The reason and evidence that end a section blocked or disputed instead of done: this section's current
     captured receipt that failed or timed out against current inputs, a requirement it cannot meet as written, or both."""
-    from . import compatibility, context, decisions, mutable_inputs, planning_contract, verification
+    from . import compatibility, context, mutable_inputs, planning_contract, verification
 
     reason = (reason or "").strip()
-    if reason.lower() in decisions.BLANK or not reason.isprintable():
-        raise ValueError("Give --reason: one printable line saying why the section cannot be done as written.")
+    if not compatibility.is_finding(reason):  # One check for the lines outcomes and amendments keep.
+        raise ValueError("Give --reason: one printable line saying why the section cannot be done as written, "
+                         "not a placeholder.")
     if not receipt and not requirement:
         raise ValueError("Cite evidence: --receipt with this section's failing implement-verify receipt, "
                          "--requirement with the REQ it cannot meet as written, or both.")
-    if section not in _sections.check_section_progress(planning_dir).get("sections", []):
-        raise ValueError(f"{section} is not a section of this plan.")
+    plan_section(planning_dir, section)
     target_dir = mutable_inputs.target_directory(planning_dir)
     if section in completed_sections(planning_dir, target_dir=target_dir):
         raise ValueError(f"{section} is recorded complete; a completion record outranks blocked and disputed outcomes.")
-    declared = compatibility.declaration(planning_dir, section)
-    if declared and declared["mode"] == "required" and not compatibility.receipt_path(planning_dir, section).exists():
-        # Activation refuses a section with saved progress, so an earlier outcome would block it for good.
-        raise ValueError(f"Activate {section} first with implement-setup --section {section}.")
+    compatibility.require_activation(planning_dir, section)
     evidence: dict[str, Any] = {}
     if requirement:
         named = context.context_requirement_ids(_storage.read_text(planning_dir / "sections" / f"{section}.md"))
@@ -207,8 +210,13 @@ def implementation_state_path(planning_dir: Path) -> Path:
 
 def load_implementation_state(planning_dir: Path) -> dict[str, Any]:
     state_path = implementation_state_path(planning_dir)
-    return (validate_implementation_state(_storage.load_json(state_path), state_path) if state_path.exists()
-            else {"completed_sections": {}, "created_at": _storage.now_iso()})
+    if not state_path.exists():
+        return {"completed_sections": {}, "created_at": _storage.now_iso()}
+    try:
+        saved = _storage.load_json(state_path)
+    except ValueError as exc:  # A JSON error names no file.
+        raise ValueError(f"Implementation state {state_path} is not valid JSON ({exc}); repair it.") from exc
+    return validate_implementation_state(saved, state_path)
 
 
 def mutable_readiness_snapshot(

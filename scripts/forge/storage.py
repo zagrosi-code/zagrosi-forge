@@ -12,6 +12,7 @@ import errno
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -179,6 +180,54 @@ def exclusive_lock(descriptor: int, timeout_seconds: float, busy: Callable[[], E
         _lock_first_byte(descriptor, release=True)
 
 
+PLAN_IGNORE_HEADER = (f"# Written by {_policy.PRODUCT}: its lock files stay out of commits. Delete this line to keep "
+                      "your own rules here.\n").encode()
+
+
+def owns_plan_ignore(path: Path) -> bool:
+    """Whether `path` is the lock ignore file nicodeen keeps: a regular file, not a link, opening with its header.
+    Raises OSError when it cannot tell, such as for a file it cannot read."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    with path.open("rb") as handle:
+        return handle.read(len(PLAN_IGNORE_HEADER)) == PLAN_IGNORE_HEADER
+
+
+# What the implementation folder's .gitignore names: itself, the plan's lock files and its findings records' locks.
+PLAN_IGNORE_RULES = (".gitignore", *_policy.PLAN_LOCKS, f"code_review/**/*{_policy.FINDINGS_LOCK_SUFFIX}")
+
+
+def _plan_implementation(lock_path: Path) -> Path | None:
+    """The implementation folder of the plan that keeps the lock file `lock_path`, or None for any other lock."""
+    for name in _policy.PLAN_LOCKS:
+        parts = ("implementation", *name.split("/"))
+        if lock_path.parts[-len(parts):] == parts:
+            return lock_path.parents[len(parts) - 2]
+    if lock_path.name.endswith(_policy.FINDINGS_LOCK_SUFFIX):
+        for folder in lock_path.parents:
+            if (folder.parent.name, folder.name) == ("implementation", "code_review"):
+                return folder.parent
+    return None
+
+
+def _ignore_plan_locks(lock_path: Path) -> None:
+    """When `lock_path` is one of a plan's lock files, keep the implementation folder's .gitignore naming exactly
+    PLAN_IGNORE_RULES. Anything there that `owns_plan_ignore` does not claim, such as a link or a file without
+    nicodeen's header, is the user's and stays as it is. The file only keeps locks out of commits, so failing to read
+    or write it warns and the lock still guards its state."""
+    implementation = _plan_implementation(lock_path)
+    if implementation is None:
+        return
+    ignore = implementation / ".gitignore"
+    body = PLAN_IGNORE_HEADER + "".join(f"/{rule}\n" for rule in PLAN_IGNORE_RULES).encode()
+    try:
+        if os.path.lexists(ignore) and (not owns_plan_ignore(ignore) or ignore.read_bytes() == body):
+            return  # the user's, or nicodeen's and already current
+        write_bytes(ignore, body)
+    except OSError as exc:
+        print(f"{_policy.PRODUCT}: lock ignore file skipped: {exc}", file=sys.stderr)
+
+
 @contextmanager
 def file_lock(path: Path, timeout_seconds: float = LOCK_WAIT_SECONDS):
     """Lock a stable sibling inode; the OS releases it when its owner exits."""
@@ -186,6 +235,7 @@ def file_lock(path: Path, timeout_seconds: float = LOCK_WAIT_SECONDS):
     lock_path = path.with_name(f"{path.name}.lock")
     with lock_path.open("a+b") as handle, exclusive_lock(
             handle.fileno(), timeout_seconds, lambda: TimeoutError(f"Timed out waiting for state lock: {lock_path}")):
+        _ignore_plan_locks(lock_path)
         yield
 
 

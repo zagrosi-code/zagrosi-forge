@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import hashlib
 import json
 import os
@@ -20,6 +21,12 @@ _IGNORED_SOURCE_DIRECTORIES = {".git", ".venv", "venv", "node_modules", *CACHE_D
 def cache_artifact(name: str) -> bool:
     """Bytecode, or anything in a cache folder, by its relative POSIX path."""
     return name.endswith(BYTECODE_SUFFIXES) or not CACHE_DIRECTORIES.isdisjoint(PurePosixPath(name).parts)
+
+
+def in_tool_folder(name: str) -> bool:
+    """Whether a relative POSIX path lies inside a cache, dependency or environment folder, such as `__pycache__`,
+    `node_modules` or `.venv`; the file's own name never counts."""
+    return not _IGNORED_SOURCE_DIRECTORIES.isdisjoint(PurePosixPath(name).parts[:-1])
 
 
 def cached_bytecode(name: str) -> bool:
@@ -324,8 +331,9 @@ def source_identities(target_dir: Path, paths: dict[Path, list[str]], observed: 
     return identities
 
 
-def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
-    """Forge's own records in a planning directory: neither receipts nor provenance maps count them as code.
+def written_records(planning_dir: Path, names: list[str]) -> set[Path]:
+    """The records nicodeen writes in a planning directory: configuration, state, progress, locks, verification and
+    review records, scores and section files, without plan documents such as `decisions.md` or `traceability.md`.
 
     A directory in the set covers everything inside it.
     """
@@ -335,14 +343,23 @@ def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
     records.update(planning_dir / "sections" / f"{name}.md" for name in ["index", *names])
     records.update(planning_dir / "implementation" / name for name in (
         "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",
-        "deep_implement_state.json", *policy.PROGRESS_FILES, *(f"{name}.lock" for name in policy.PROGRESS_FILES),
-        ".mutable-state.lock", "debug.json", "debug.json.lock", "provenance.json",
+        "deep_implement_state.json", *policy.PROGRESS_FILES, *policy.PLAN_LOCKS, "debug.json", "provenance.json",
     ))
-    records.update(path for path in artifacts.planning_artifacts(planning_dir).values() if path)
+    ignore = planning_dir / "implementation" / ".gitignore"
+    with suppress(OSError):  # a user's own ignore file stays a source input, as does one nicodeen cannot read
+        if storage.owns_plan_ignore(ignore):
+            records.add(ignore)
     records.update(planning_dir / name for name in (
-        "zagrosi_plan_config.json", "deep_plan_config.json", "traceability.md", "forge-report.md",
+        "zagrosi_plan_config.json", "deep_plan_config.json", "forge-report.md",
     ))
     return records
+
+
+def planning_records(planning_dir: Path, names: list[str]) -> set[Path]:
+    """nicodeen's own records in a planning directory, plan documents included: neither receipts nor provenance maps
+    count them as code. A directory in the set covers everything inside it."""
+    return written_records(planning_dir, names) | {
+        path for path in artifacts.planning_artifacts(planning_dir).values() if path}
 
 
 def plan_files(planning_dir: Path, names: list[str]) -> set[Path]:

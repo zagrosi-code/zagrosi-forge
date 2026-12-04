@@ -109,7 +109,9 @@ Ordinary verification preserves superseded receipt bytes under
 `implementation/verification/history/<receipt-stem>/<sha256>.json`, including
 bounded output tails. Identical bytes are stored once per scope; archives cannot
 establish run counts or cumulative execution time. Only current receipts determine
-completion. Archives are never pruned automatically.
+completion, but a [re-anchored](compatibility.md#re-anchor-after-review)
+compatibility pair is refused once a receipt it superseded leaves its history.
+Archives are never pruned automatically.
 
 ## Blocked or disputed
 
@@ -121,10 +123,10 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" implement-progress --planning-
 ```
 
 Use `blocked` when something the section needs is missing and `disputed` when
-its contract is wrong. `--reason` is one printable line. Cite `--receipt`, this
-section's current `implement-verify --section` capture that failed with the
-check's own nonzero exit or timed out against current inputs; `--requirement`, a
-`REQ-*` the section names; or both. Activate a required
+its contract is wrong. `--reason` is one printable line, not a placeholder. Cite
+`--receipt`, this section's current `implement-verify --section` capture that
+failed with the check's own nonzero exit or timed out against current inputs;
+`--requirement`, a `REQ-*` the section names; or both. Activate a required
 [compatibility](compatibility.md) section first.
 
 The outcome stands, even after inputs change, until `--stage started` reopens

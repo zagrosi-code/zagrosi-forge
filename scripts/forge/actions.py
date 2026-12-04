@@ -70,11 +70,20 @@ def whole_change_review(planning_dir: Path) -> dict:
     try:
         path = storage.progress_path(path)  # DEC-003: this run's progress name; both names fail closed.
         progress = state.validate_implementation_progress(storage.load_json(path), path) if path.exists() else {}
-        events = [event for event in progress.get("events", [])
-                  if isinstance(event, dict) and event.get("stage") == "review" and isinstance(event.get("notes"), str)
+        saved_events = [event for event in progress.get("events", []) if isinstance(event, dict)]
+        events = [event for event in saved_events
+                  if event.get("stage") == "review" and isinstance(event.get("notes"), str)
                   and event["notes"].startswith((WHOLE_CHANGE_FINDINGS, WHOLE_CHANGE_RULINGS))]
     except (OSError, ValueError) as exc:
         return {**review, "state": "unreadable", "error": str(exc), "path": str(path)}
+    # An amendment or a re-anchor can loosen a contract, or what its checks protect, after its code exists, so the
+    # review and the packet list each one. Only a hand edit saves a finding that is not text; it reads as none.
+    for stage, field in (("amended", "amendments"), ("reanchored", "reanchors")):
+        if changes := [{"section": event.get("section"),
+                        "finding": reason if isinstance(reason := event.get("reason"), str) else None,
+                        "timestamp": event.get("timestamp")}
+                       for event in saved_events if event.get("stage") == stage]:
+            review[field] = changes
     rulings = [event for event in events if event["notes"].startswith(WHOLE_CHANGE_RULINGS)]
     if deferred and rulings:
         latest = rulings[-1]
@@ -188,6 +197,12 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
                                                           *progress.get("command", ["<command>", "<argument>"]))
             payload["next_action"] = ("capture caller checks against the unchanged original source before implementation"
                                       if stage == "baseline" else "implement the section, then rerun the unchanged caller checks and verify the requested change")
+        elif stage == "reanchor":
+            commands["reanchor"] = command("implement-reanchor", "--planning-dir", str(planning_dir), "--target-dir",
+                                           target, "--section", section, "--reason", "<finding>")
+            payload["next_action"] = ("restore the Compatibility declaration, or re-anchor its pair with the finding "
+                                      "that changed it, adding --base <commit> when it declares new source paths; "
+                                      "implement-reanchor then needs a fresh baseline and candidate")
         elif stage == "blocked":
             payload["next_action"] = "resolve the compatibility evidence error before implementation or completion"
     else:

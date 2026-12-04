@@ -16,6 +16,13 @@ def plain_status(success: Any) -> str:
     return "PASS" if bool(success) else "FAIL"
 
 
+def plural(count: float, noun: str) -> str:
+    """The count with its noun, singular when the count shows as 1: "1 file", "2 files", and a float as `:g` shows
+    it: "1 second", "0.5 seconds"."""
+    shown = f"{count:g}" if isinstance(count, float) else str(count)
+    return f"{shown} {noun}{'' if shown == '1' else 's'}"
+
+
 def pretty_command(command: str | list[str]) -> str:
     if isinstance(command, str):
         return command
@@ -90,7 +97,7 @@ def _format_context_attribution(payload: dict[str, Any]) -> list[str]:
             location += f":{span[0]}-{span[1]}"
         reason = part.get("reason")
         reason = f" ({reason.replace('_', ' ')})" if isinstance(reason, str) else ""
-        lines.append(f"  - {part['words']} words: {location}{reason}")
+        lines.append(f"  - {plural(part['words'], 'word')}: {location}{reason}")
         cause = part.get("cause")
         if isinstance(cause, dict) and all(isinstance(cause.get(key), str) for key in ("origin", "link")):
             anchor = cause.get("anchor")
@@ -160,7 +167,7 @@ def format_direct(payload: dict[str, Any]) -> list[str]:
         lines.append(f"Request: {payload['request']}")
     if scope := payload.get("scope"):
         risky = f"; risk-term paths: {', '.join(scope['risky_paths'])}" if scope.get("risky_paths") else ""
-        lines.append(f"Scope: {scope.get('lines')} of {scope.get('limit')} lines in {len(scope.get('files') or [])} files{risky}")
+        lines.append(f"Scope: {scope.get('lines')} of {scope.get('limit')} lines in {plural(len(scope.get('files') or []), 'file')}{risky}")
     for name, step in (payload.get("steps") or {}).items():
         if step:
             state = step.get("outcome") or "recorded"
@@ -645,8 +652,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
         if payload.get("exhibits_not_here"):
             lines.append(f"Exhibits not here: {', '.join(payload['exhibits_not_here'])}")
         if isinstance(bundle := payload.get("bundle"), dict):
-            count = len(bundle.get("exhibits") or [])
-            lines += [f"Bundle: {bundle.get('path')} ({count} exhibit{'' if count == 1 else 's'})",
+            lines += [f"Bundle: {bundle.get('path')} ({plural(len(bundle.get('exhibits') or []), 'exhibit')})",
                       f"Unscanned: {', '.join(bundle.get('unscanned') or []) or 'none'}", str(bundle.get("note", ""))]
     elif "next_action" in payload:
         lines = [
@@ -693,7 +699,7 @@ def failure_summary(payload: dict[str, Any], *, pretty: bool = False) -> dict[st
 
     report = None
     try:
-        descriptor, name = tempfile.mkstemp(prefix="forge-report-", suffix=".json")
+        descriptor, name = tempfile.mkstemp(prefix=f"{_policy.PRODUCT}-report-", suffix=".json")
         report = Path(name)
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, sort_keys=True)
@@ -770,7 +776,8 @@ def error_fields(exc: Exception) -> dict[str, str]:
 
 
 AGENT_VIEW_COMMANDS = frozenset({"plan-setup", "status", "implement-setup", "next-section", "implement-record-section",
-                                 "implement-progress", "implement-verify", "preflight", "postflight"})
+                                 "implement-progress", "implement-reanchor", "implement-verify", "preflight",
+                                 "postflight"})
 # Inputs the agent already passed, readiness bookkeeping and saved records; --full-output keeps them.
 _AGENT_ECHOES = frozenset({
     "artifacts_created", "completed_sections", "config_path", "files", "git", "initial_file",
@@ -778,8 +785,8 @@ _AGENT_ECHOES = frozenset({
     "record_options", "resume_step", "section_progress", "sections_dir", "seconds", "source", "stage", "state_dir",
     "state_path", "stderr_bytes", "stderr_truncated", "stdout_bytes", "stdout_truncated", "target_dir"})
 _PATH_KEYS = frozenset({"files_found", "integration_receipt_path", "planning_dir", "receipt_path", "reviews"})
-_NEXT_COMMANDS = ("retry_context", "activate", "verify_baseline", "verify_candidate", "verify_section",
-                  "verify_integration", "verify_plan", "postflight")
+_NEXT_COMMANDS = ("retry_context", "activate", "amend", "reanchor", "verify_baseline", "verify_candidate",
+                  "verify_section", "verify_integration", "verify_plan", "postflight")
 _WORKFLOW_COMMANDS = frozenset({*_NEXT_COMMANDS, "record", "implement_after_pass"})
 _FLIGHTS = ("preflight", "postflight", "admission")
 _OWN_FORMATS = frozenset({"direct", "state-first", "detached-frozen"})
