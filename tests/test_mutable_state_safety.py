@@ -219,8 +219,8 @@ def test_status_and_next_section_use_same_target_without_saved_config(workspace,
 
 # Each lock a plan takes, by the file it guards, relative to the plan's implementation folder.
 PLAN_LOCKED = (".mutable-state", "nicodeen-progress.json", "forge-progress.json", "debug.json",
-               "code_review/integrity.json", "code_review/exhibits.json", "code_review/a-review.findings.json",
-               "code_review/round-2/b-review.findings.json")
+               "code_review/integrity.json", "code_review/exhibits.json", "code_review/rules.json",
+               "code_review/a-review.findings.json", "code_review/round-2/b-review.findings.json")
 # Every lock the runtime takes, by module and function, with the plan locks it can take. A new lock fails
 # test_every_plan_lock_is_listed until it is classified here and, when a plan takes it, in policy.PLAN_LOCKS, with a
 # command in plan_run_locks that takes it.
@@ -234,6 +234,7 @@ LOCK_SITES = {
     ("reanchor.py", "_reanchor"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("reanchor.py", "_restore"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("review_findings.py", "_state_lock"): {".mutable-state.lock", "code_review/**/*.findings.json.lock"},
+    ("rules.py", "check_command"): {"code_review/rules.json.lock"},
     ("scheduling.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("scheduling.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("usage.py", "_add"): set(),
@@ -316,8 +317,12 @@ def plan_run_locks(runtime, repo, evidence, monkeypatch, capsys):
     for review in reviews:
         review.write_text(f"1. `low` `source.py:1`: the value is fixed.\n   - Receipt: `{PLAN}/implementation/"
                           "verification/stopped.json`\n", encoding="utf-8")
+    verdicts = planning / "implementation/code_review/rule-verdicts.json"
+    verdicts.write_text(json.dumps({"verdicts": []}), encoding="utf-8")
     plan = ("--planning-dir", str(planning), "--target-dir", str(repo))
     for command in (("integrity-scan", *plan, "--base", git(repo, "rev-parse", "HEAD")),
+                    # Finish records the rule verdicts under the rules record's lock.
+                    ("rules", "check", *plan, "--stage", "finish", "--verdicts", str(verdicts)),
                     *(("review-findings", "check", "--report", str(review), *plan) for review in reviews),
                     # Confirm locks the record before and after its run; the packet reads each record under its lock.
                     ("review-findings", "confirm", "--report", str(reviews[0]), *plan, "--finding", "F1", "--",

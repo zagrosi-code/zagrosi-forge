@@ -41,7 +41,6 @@ _LOCATION = re.compile(r"(?P<path>[^\s`'\"*()\[\]<>:]+):(?P<start>\d+)(?:-(?P<en
 _CITED = re.compile(r"(?P<path>[^`]+?):(?P<start>\d+)(?:-(?P<end>\d+))?")
 _SPAN = re.compile(r"(?P<ticks>`+)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)")
 _LISTED = re.compile(r"[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\S")
-_HEADING = re.compile(r"#{1,6}(?:[ \t]|$)")
 _BULLET = re.compile(r"[-*+][ \t]+(?P<text>\S.*)")  # top level only
 _FIELD = re.compile(r"[*_]{0,2}[A-Za-z][A-Za-z -]{0,40}[*_]{0,2}[ \t]*:")  # a labelled bullet, such as `Evidence:`
 
@@ -163,7 +162,7 @@ def parse(text: str) -> tuple[list[Parsed], bool, int]:
         if match := _ITEM.match(line):
             current = Parsed(match["text"])
             found.append(current)
-        elif _HEADING.match(line):
+        elif markdown.atx_heading(line):
             current = None
         elif _bullet_finding(line):
             current, listed, unread = None, True, unread + 1

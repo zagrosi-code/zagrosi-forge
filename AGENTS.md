@@ -75,6 +75,8 @@ For a runtime change:
   `scripts/forge/**/*.py` in `scripts/zagrosi_skills.py` and of `tests/*.py` in
   `scripts/forge/sources.py`. The helper loads only modules whose hashes match,
   so rerun the tool after any edit to either; `--check` fails CI when one is stale.
+  A `mutation-gate` test command must run the tool first, or each mutant fails
+  the hash check and counts as killed.
 - **Package:** `tools/update_package_manifest.py` writes
   `.codex-plugin/package-files.json`, the files the helper's `install` copies,
   from the Git index: tracked files under `.agents/`, `.claude-plugin/`,

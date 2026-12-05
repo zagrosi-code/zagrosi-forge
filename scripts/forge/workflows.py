@@ -342,7 +342,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         config_path = legacy_config_path
     if not state_path.exists() and legacy_state_path.exists():
         state_path = legacy_state_path
-    from . import sealed
+    from . import integrity, rule_sources, rules, sealed
 
     config = {
         "sections_dir": str(sections_dir),
@@ -355,26 +355,32 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         **sealed.pin(planning_dir),
     }
     repo = _storage.git_info(target_dir)
-    # The first setup fixes what Finish's integrity scan compares against: the commit and, since setup allows a
-    # dirty tree, a snapshot of the edits made before the work. Resumed runs keep both.
+    # The first setup fixes what Finish's integrity scan and rules check compare against: the commit and, since setup
+    # allows a dirty tree, snapshots of the edits made before the work, to the files the scan reads and to every
+    # file. It also marks the run as one the rules gate holds to recorded verdicts (DEC-010). Resumed runs keep them
+    # as saved.
     resumed = config_path.exists()
     warnings: list[str] = []
     if resumed:
         saved = _state.load_implementation_config(planning_dir)
-        config.update({key: saved[key] for key in ("base_commit", "base_tree") if saved.get(key)})
+        config.update({key: saved[key] for key in ("base_commit", "base_tree", integrity.CHANGE_TREE, rules.CONFIG_KEY)
+                       if saved.get(key)})
     elif repo.get("head"):
         config["base_commit"] = repo["head"]
         if not repo.get("working_tree_clean"):
-            from . import integrity
-
             try:
-                if tree := integrity.start_snapshot(planning_dir, target_dir):
-                    config["base_tree"] = tree
+                # Untracked files the rules check reads by path only stay out, so setup never stores their bytes.
+                for key, every_file, cap in (("base_tree", False, None),
+                                             (integrity.CHANGE_TREE, True, rule_sources.MAX_BYTES)):
+                    if tree := integrity.start_snapshot(planning_dir, target_dir, every_file, cap):
+                        config[key] = tree
             except integrity.IntegrityError as exc:
-                warnings.append(f"Could not snapshot uncommitted edits ({exc}); Finish's integrity scan will count "
-                                "them as new.")
+                warnings.append(f"Could not snapshot uncommitted edits ({exc}); Finish's integrity scan and rules "
+                                "check will count them as new.")
     elif repo.get("available"):
         warnings.append("No commit to record as base_commit; Finish's integrity scan will need --base.")
+    if not resumed:
+        config[rules.CONFIG_KEY] = 1
     if repo.get("is_protected_branch"):
         warnings.append(f"Current git branch is protected-looking: {repo.get('branch')}")
     if repo.get("available") and not repo.get("working_tree_clean"):

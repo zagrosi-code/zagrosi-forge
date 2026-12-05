@@ -47,13 +47,20 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
     body = contracts[0]
     blocks, prose = _markdown.split_markdown_fences_with_closure(body)
     errors = ["Contract must have one heading and closed fences."] if len(contracts) != 1 or any(not closed for _, _, closed in blocks) else []
-    rows = re.split(r"(?m)^###\s+(REQ-[A-Z0-9][A-Z0-9-]*)\s*$", "\n".join(prose))
+    rows: list[tuple[str, list[str]]] = []
+    for line in prose:
+        heading = _markdown.atx_heading(line)
+        if heading and heading[0] == 3 and re.fullmatch(r"REQ-[A-Z0-9][A-Z0-9-]*", heading[1]):
+            rows.append((heading[1], []))
+        elif rows:
+            rows[-1][1].append(line)
     source_lines, source_ids = visible_source(_storage.read_text(source))
     meaningful = {number for number, line in enumerate(source_lines, 1) if line.strip() and not _markdown.markdown_fence_opening(line)}
     covered: set[int] = set()
     ids: list[str] = []
     source_spans: dict[str, tuple[int, int]] = {}
-    for req_id, contract in zip(rows[1::2], rows[2::2]):
+    for req_id, row in rows:
+        contract = "\n".join(row)
         if req_id in ids:
             errors.append(f"Contract repeats {req_id}.")
         ids.append(req_id)
@@ -126,9 +133,10 @@ def spec_delta_requirements(planning_dir: Path) -> set[str]:
     lines, ids = visible_source(_storage.read_text(source))
     unfenced = _unfenced(lines)
     # Headings inside fenced examples neither open nor close the block.
-    headings = [number for number in unfenced if re.match(r"#{1,2}\s", lines[number - 1])]
-    start = max((number for number in headings
-                 if re.fullmatch(r"##\s+Spec deltas\s*", lines[number - 1].strip(), re.IGNORECASE)), default=None)
+    headings = {number: heading for number in unfenced
+                if (heading := _markdown.atx_heading(lines[number - 1])) and heading[0] <= 2}
+    start = max((number for number, (level, title) in headings.items()
+                 if level == 2 and title.casefold() == "spec deltas"), default=None)
     if start is None:
         return set()
     if any(number > start for number in headings):

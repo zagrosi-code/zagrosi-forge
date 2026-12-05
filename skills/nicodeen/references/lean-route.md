@@ -25,12 +25,12 @@ Prefix each with `python3 "{plugin_root}/scripts/zagrosi_skills.py"`; follow its
    for it: `nicodeen:reviewer`, else a subagent given `{plugin_root}/agents/reviewer.md`. Fix confirmed findings; capture again.
 7. `implement-record-section --sections-dir "{sections_dir}" --section "{section}" --review-status pass --verification-receipt "{receipt}" --depth lean --flight off --file "{file}" --test-file "{test file}" --model "{model}" --review-model "{review model}"`,
    `fixed` after fixes, `--notes` for deferrals; a refactor adds `--red-waiver refactor "{reason}"`.
-8. For the returned whole-change review, run
+8. For the whole-change review, run
    `integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"`. With no flag
    and a review that saw the final diff, save the rulings:
    `implement-progress --planning-dir "{planning_dir}" --section "{section}" --stage review --notes 'Whole-change rulings: Not reviewed: one section, reviewed fresh. Deferred: {deferrals}'`;
    otherwise follow the [whole-change review](../../implement/references/finish-review.md).
-   [Learn](../../implement/references/finish-review.md#learn) from any confirmed finding, debug lesson or surprise, then
+   Always run its rules check and [Learn](../../implement/references/finish-review.md#learn), then
    `postflight --phase implement --planning-dir "{planning_dir}" --sections-dir "{sections_dir}" --target-dir "{target_dir}" --depth lean`.
 
 ## Section skeleton
@@ -57,7 +57,7 @@ Command: pytest -q tests/test_labels.py
 ```
 
 ## Evidence
-Read src/labels.py: no caller. Risk: a caller needing edge spaces. Rollback: revert both files.
+src/labels.py: no caller; `rules select --touched src/labels.py`: no rule. Risk: a caller needing edge spaces. Rollback: revert both files.
 
 ## Review
 Verdict: pass

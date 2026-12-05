@@ -247,6 +247,13 @@ def test_tables_inherit_scope_without_repeating_requirement_ids(forge):
     assert "test_unrelated" not in selected
 
 
+def test_headings_indented_up_to_three_spaces_scope_the_blocks_under_them(forge):
+    text = ("  ## REQ-001 Authentication\n\n`test_inherited` rejects a bad token.\n\n"
+            "   ## REQ-002 Billing\n\n`test_unrelated` charges a card.\n")
+    selected = "\n".join(block for _, block in forge.context.selected_context_blocks(text, {"REQ-001"}))
+    assert "test_inherited" in selected and "test_unrelated" not in selected
+
+
 @pytest.mark.parametrize("first,second", [("-", "-"), ("1.", "2.")])
 def test_adjacent_compact_requirement_list_items_are_selected_individually(forge, first, second):
     text = (
