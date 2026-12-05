@@ -2305,6 +2305,64 @@ def test_binary_commit_passes_exact_renames(guard, repo):
     assert guard.decide(bash("git commit -m x", repo), repo) is None
 
 
+@pytest.mark.parametrize("unstage", [
+    ("rm", "--cached", "shot.png"), ("restore", "--staged", "--", "shot.png"),
+    ("reset", "HEAD", "shot.png"), ("reset", "--", "shot.png"),
+])
+def test_binary_commit_reads_the_index_after_a_required_unstage(guard, repo, unstage):
+    media(repo / "shot.png")
+    (repo / "README.md").write_text("docs\n", encoding="utf-8")
+    git(repo, "add", "README.md", "shot.png")
+    command = f"git {' '.join(unstage)} && git commit -m docs"
+    assert guard.decide(bash(command, repo), repo) is None
+    git(repo, *unstage)
+    git(repo, "commit", "-qm", "docs")
+    assert git(repo, "diff", "--name-only", "HEAD^", "HEAD").splitlines() == ["README.md"]
+    assert (repo / "shot.png").is_file()
+
+
+def test_binary_commit_reads_consecutive_unstages_from_the_same_index(guard, repo):
+    for name in ("first.png", "second.png"):
+        media(repo / name)
+    git(repo, "add", "first.png", "second.png")
+    command = "git rm --cached first.png && git status --short && git restore --staged second.png && git commit -m docs"
+    assert guard.decide(bash(command, repo), repo) is None
+    assert '"second.png"' in denied(guard, repo, bash("git rm --cached first.png && git status && git commit -m docs", repo))
+
+
+def test_binary_commit_drops_a_file_added_then_unstaged_in_the_same_call(guard, repo):
+    media(repo / "new.png")
+    command = "git add new.png && git rm --cached new.png && git commit --allow-empty -m docs"
+    assert guard.decide(bash(command, repo), repo) is None
+
+
+def test_binary_commit_path_can_take_worktree_contents_after_unstaging(guard, repo):
+    (repo / "notes.txt").write_text("original\n", encoding="utf-8")
+    git(repo, "add", "notes.txt")
+    git(repo, "commit", "-qm", "notes")
+    (repo / "notes.txt").write_bytes(b"abc\0")
+    git(repo, "add", "notes.txt")
+    write_config(repo, {"version": 1, "rules": {"binary-commit": {"max_bytes": 4}}})
+    command = "git reset HEAD -- notes.txt && git commit -m docs -- notes.txt"
+    assert '"notes.txt"' in denied(guard, repo, bash(command, repo))
+
+
+@pytest.mark.parametrize("command", [
+    "git rm --cached shot.png missing; git commit -m docs",
+    "git rm --cached shot.png || git commit -m docs",
+    "git rm -n --cached shot.png && git commit -m docs",
+    "git restore --staged --patch shot.png && git commit -m docs",
+    "git rm --cached shot.png && git add shot.png && git commit -m docs",
+    "git rm --cached shot.png && git commit --interactive -m docs",
+    "git -C ../other rm --cached shot.png && git commit -m docs",
+])
+def test_binary_commit_keeps_media_when_unstaging_is_uncertain(guard, repo, command):
+    media(repo / "shot.png")
+    git(repo, "add", "shot.png")
+    git(repo.parent, "init", "-q", "other")
+    assert '"shot.png"' in denied(guard, repo, bash(command, repo))
+
+
 def test_binary_commit_drops_a_staged_file_whose_deletion_is_surely_staged(guard, repo):
     """A staged file deleted from the work tree leaves the commit where `add -u`, `-A`, a path or `commit -a` surely
     stages its deletion; where the add may not run or may stop, or the file is still there, the staged file counts."""

@@ -2844,8 +2844,39 @@ def _whole(call: _GitCall, spec: list[str]) -> tuple[_GitCall, list[str]]:
     return (call, spec) if spec else (replace(call, modes=()), ["--", ":/"])
 
 
-def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[tuple[_GitCall, bool]]
-                       ) -> dict[str, tuple[bool, int, bool]]:
+def _unstaged_paths(context: _Context, call: _GitCall, index: tuple[str, ...], *, added: bool) -> list[str] | None:
+    """Paths a successful index removal clears of new content. Let Git match its pathspecs from the original
+    directory and index. With partial, interactive or unfamiliar options, keep every candidate."""
+    if call.command == "rm":
+        pairs = list(option_pairs(call.args, long=frozenset({"--pathspec-from-file"}), names=_GIT_RM_NAMES))
+        options = _settled(pairs, _GIT_RM_ALIASES)
+        if "--cached" not in options or options.keys() - {"--cached", "-r", "-f", "--force", "-q", "--quiet"}:
+            return None
+        paths = [_single(values) for option, values in pairs if option is None]
+    else:
+        options, words, after = _split(call)
+        if call.command == "restore":
+            if options.keys() != {"--staged"}:
+                return None
+        elif options or not (words[:1] == ["HEAD"] or not words and after):
+            return None  # Only a reset of the named paths to HEAD.
+        paths = (words if call.command == "restore" else words[1:]) + after
+    if not paths or any(path is None or path.startswith(":") for path in paths):
+        return None
+    if _index_of(context, call) != index:
+        return None
+    # A sparse checkout can omit paths even when other paths in the command are unstaged.
+    sparse = context.git(call, "config", "--bool", "--get", "core.sparseCheckout")
+    if sparse.returncode != 1 and not (sparse.returncode == 0 and sparse.stdout.strip() == b"false"):
+        return None
+    # An earlier add may stage a file that is still untracked when the hook runs.
+    listed = ["--cached", *(["--others"] if added else [])]
+    entries = _git_paths(context.git_text(call, "ls-files", "-t", "-z", "--full-name", *listed, "--", *paths))
+    return [entry[2:] for entry in entries if entry.startswith(("H ", "? "))]
+
+
+def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[tuple[_GitCall, bool]],
+                       unstages: list[_GitCall]) -> dict[str, tuple[bool, int, bool]]:
     """Each path a `git commit` would record, relative to `top`: (new, size, binary). It records what is staged: with
     -a after every tracked change, with --include after the tracked changes its pathspecs match, and with --patch or
     --interactive after what it picks among the changes they match. Naming paths otherwise, or with --only, it records
@@ -2944,6 +2975,13 @@ def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[t
         new = worktree.get(path, maybe.get(path)) or bool(was and was[0])
         found[path] = (new, size, is_binary) if path in worktree or was is None else (
             new, max(size, was[1]), is_binary or was[2])
+    if found and not (every or include or partial or picks):
+        for unstage in unstages:  # Newest first, up to a command whose effect on this index is uncertain.
+            paths = _unstaged_paths(context, unstage, index, added=bool(news))
+            if paths is None:
+                break
+            for path in paths:
+                found.pop(path, None)
     return found
 
 
@@ -3041,16 +3079,27 @@ def _binary_rule(context: _Context) -> Iterator[Finding]:
     adds: dict[str, list[tuple[_GitCall, bool]]] = {}  # Per reading of the call, the adds read so far.
     others: dict[str, list[_GitCall]] = {}  # Per reading, the other Git commands read so far.
     limit = context.config.max_bytes()
+    removals: list[tuple[Shell, _GitCall]] = []  # Consecutive index removals, with only git status between them.
     for shell in context.commands:
         call = context.git_call(shell)
+        if call is None or call.command not in ("rm", "reset", "restore", "status", "commit"):
+            removals.clear()  # An intervening command could stage a file again.
         if call is None:
             continue
         if call.command in ("add", "stage"):
             adds.setdefault(shell.reading, []).append((call, shell.sure))
             continue
         if call.command != "commit":
+            if call.command in ("rm", "reset", "restore"):
+                removals.append((shell, call))
             others.setdefault(shell.reading, []).append(call)
             continue
+        unstages = []
+        for before, removal in reversed(removals):
+            if before.reading != shell.reading or before.step not in shell.needs:
+                break
+            unstages.append(removal)
+        removals.clear()
         if "--dry-run" in _settled(_commit_pairs(call)):
             continue
         try:
@@ -3059,7 +3108,7 @@ def _binary_rule(context: _Context) -> Iterator[Finding]:
             if why := _unread_before(context, call, others.get(shell.reading, [])):
                 yield Finding(rule, why, context.how_user(rule))
                 continue
-            candidates = _commit_candidates(context, call, top, adds.get(shell.reading, []))
+            candidates = _commit_candidates(context, call, top, adds.get(shell.reading, []), unstages)
         except (GuardError, OSError) as exc:
             yield Finding(rule, f"Git could not list what it commits: {_sentence(exc)}", context.how_user(rule))
             continue
