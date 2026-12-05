@@ -943,32 +943,57 @@ class _Push:
     upstream: tuple[str, str] | None = None
 
 
-def _url(url: str, context: _Context, cwd: str | None, *, pattern: bool = False) -> str:
-    """A push URL as `host/path` or an absolute local path: no scheme, credentials, port, `.git`, trailing slash or
-    dot segments, in lowercase. A `pattern` without a scheme, `user@host:` or leading `/`, `.` or `~` is already
-    `host/path`."""
-    text = url.strip()
-    if match := re.match(r"([A-Za-z][A-Za-z0-9+.-]*)://([^/?#\\]*)(.*)", text):  # The host ends at / ? # or \.
-        scheme, authority, path = match[1].lower(), match[2], match[3]
+def _url(text: str, context: _Context, cwd: str | None, *, pattern: bool = False) -> str:
+    """Network URLs use a folded host/path key. Local repositories keep their full native path."""
+    if text.lower().startswith("file://"):
+        # Git decodes a file URL before splitting it. Windows also accepts a drive or a UNC share after file://.
+        location = unquote(text[7:], errors="surrogateescape")
+        if context.nt:
+            if location.startswith("/"):
+                location = re.sub(r"^/(?=[A-Za-z]:/)", "", location)
+            elif not re.match(r"[A-Za-z]:/", location):
+                location = "//" + location
+        else:
+            _, slash, path = location.partition("/")
+            location = slash + path
+        return context.resolve(location, cwd, follow=True) or location
+    if match := re.match(r"([A-Za-z][A-Za-z0-9+.-]*)://([^/?#\\]*)(.*)", text):
+        authority, path = match[2], match[3]
         host = authority.rpartition("@")[2]
         host = host[:host.index("]") + 1] if host.startswith("[") and "]" in host else host.split(":")[0]
-        text = path if scheme == "file" else f"{host}/{path}"
-    elif (match := re.match(r"(?:[^@/\\]+@)?([^:/\\]+):(.*)", text)) and not (
-            context.nt and len(match[1]) == 1):
+        text = f"{host}/{path}"
+    elif (match := re.match(r"(?:[^@/\\]+@)?([^:/\\]+):(.*)", text)) and not (context.nt and len(match[1]) == 1):
         text = f"{match[1]}/{match[2]}"
     elif not pattern or re.match(r"[/.~]|[A-Za-z]:[\\/]|\\\\", text):
-        text = context.resolve(context.expand_home(text) if pattern else text, cwd, follow=True) or text
-        return text.rstrip("/\\").removesuffix(".git").lower()
+        text = context.expand_home(text) if pattern else text
+        return context.resolve(text, cwd, follow=True) or text
     host, _, path = text.partition("/")
     path = posixpath.normpath("/" + path).lstrip("/")
     return f"{host}/{path}".rstrip("/").removesuffix(".git").rstrip("/").lower()
 
 
+def _same_destination(url: str, other: str, context: _Context) -> bool:
+    """A literal local entry can have another spelling only when the filesystem confirms its identity."""
+    if url == other:
+        return True
+    if not context.path.isabs(url) or not context.path.isabs(other):
+        return False
+    identity = _identity(context, url)[1]
+    return identity is not None and identity == _identity(context, other)[1]
+
+
 def _url_allowed(url: str, patterns: list[str], context: _Context) -> bool:
-    segments = url.split("/")
+    local = context.path.isabs(url)
+    separator = context.path.sep if local else "/"
+    segments = url.split(separator)
     for pattern in patterns:
-        parts = _url(pattern, context, context.target, pattern=True).split("/")
+        key = _url(pattern, context, context.target, pattern=True)
+        if local != context.path.isabs(key):
+            continue
+        parts = key.split(separator)
         if len(parts) == len(segments) and all(map(fnmatch.fnmatchcase, segments, parts)):
+            return True
+        if local and not wild(key) and _same_destination(url, key, context):
             return True
     return False
 
@@ -1435,9 +1460,13 @@ def _push(context: _Context, call: _GitCall, head: _Head | None, replay: _Replay
             urls = _git_lines(context.git_text(call, "ls-remote", "--get-url", repository))
         push.urls = [_url(url, context, call.cwd) for url in urls if url.strip()]
         # A URL reaches the remotes configured with it, so their default branches count.
-        named = [push.remote] if push.remote else [name for name in sorted(remotes) if set(push.urls) & {
-            _url(url, context, call.cwd) for key in ("url", "pushurl")
-            for url in config.get(f"remote.{name}.{key}", []) if url.strip()}]
+        named = [push.remote] if push.remote else []
+        if not push.remote:
+            for name in sorted(remotes):
+                configured = (_url(raw, context, call.cwd) for key in ("url", "pushurl")
+                              for raw in config.get(f"remote.{name}.{key}", []) if raw.strip())
+                if any(_same_destination(url, destination, context) for url in configured for destination in push.urls):
+                    named.append(name)
         if named:
             push.defaults = frozenset().union(*(_default_branches(context, call, name) for name in named))
     except GuardError as exc:

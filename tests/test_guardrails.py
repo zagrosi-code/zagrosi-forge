@@ -1330,6 +1330,53 @@ def test_push_rules_deny_unlisted_remotes_with_a_tokenless_hint(guard, repo):
     assert '"gitlab.com/acme/app"' in denied(guard, repo, bash("git push origin main", repo))
 
 
+@pytest.mark.parametrize("as_uri", [False, True], ids=["path", "file-url"])
+def test_push_rules_match_local_repository_identity(guard, repo, tmp_path, as_uri):
+    allowed = tmp_path / "Work Mirror.git"
+    alternate = tmp_path / "work mirror.git"
+    without_suffix = tmp_path / "Work Mirror"
+    allowed.mkdir()
+    alternate.mkdir(exist_ok=True)
+    without_suffix.mkdir()
+    git(repo, "remote", "set-url", "origin", allowed.as_uri() if as_uri else str(allowed))
+    assert guard.unlisted_origin_urls(repo) == [str(allowed.resolve())]
+    allow(repo, push_remote=[str(allowed)])
+    push = bash("git push origin main", repo)
+    assert guard.decide(push, repo) is None
+
+    git(repo, "remote", "set-url", "origin", alternate.as_uri() if as_uri else str(alternate))
+    if allowed.samefile(alternate):
+        assert guard.decide(push, repo) is None
+    else:
+        assert rules_of(denied(guard, repo, push)) == ["push-remote"]
+    git(repo, "remote", "set-url", "origin", without_suffix.as_uri() if as_uri else str(without_suffix))
+    assert rules_of(denied(guard, repo, push)) == ["push-remote"]
+
+    # A direct URL to the configured repository inherits its default branch, even through a filesystem alias.
+    git(repo, "remote", "set-url", "origin", str(allowed))
+    git(repo, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+    allow(repo, push_remote=[str(allowed), str(alternate)])
+    force = bash(f"git push --force '{alternate.as_uri()}' trunk", repo)
+    if allowed.samefile(alternate):
+        assert rules_of(denied(guard, repo, force)) == ["force-push-default"]
+    else:
+        assert guard.decide(force, repo) is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows trims trailing spaces from path components")
+def test_local_push_destination_preserves_trailing_spaces(guard, repo, tmp_path):
+    destination = tmp_path / "mirror"
+    spaced = tmp_path / "mirror "
+    destination.mkdir()
+    spaced.mkdir()
+    allow(repo, push_remote=[str(destination)])
+    for spelling in (str(spaced), spaced.as_uri()):
+        git(repo, "remote", "set-url", "origin", spelling)
+        assert guard.unlisted_origin_urls(repo) == [str(spaced.resolve())]
+        assert rules_of(denied(guard, repo, bash("git push origin main", repo))) == ["push-remote"]
+
+
 def test_push_rules_match_patterns_per_segment_and_follow_push_config(guard, repo):
     allow(repo, push_remote=["github.com/acme/*"])
     assert guard.decide(bash("git push origin main", repo), repo) is None

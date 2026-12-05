@@ -90,7 +90,7 @@ mistakes. It is not a sandbox, so read its [limits](#limits).
 | Rule | Denies | To allow |
 |---|---|---|
 | `delete-outside-project` | A recursive or forced delete (`rm -r` or `-f`, `Remove-Item -Recurse` or `-Force`, `del /s`, `rd /s`, `rimraf`, `find -delete`, `xargs rm`, `rsync --delete`) of a root, the home folder, the project root, a parent of these, a path it can't resolve, or a path outside the project | Add the path or a glob. Roots, home, the project and their parents can't be allowed |
-| `push-remote` | `git push` to a URL that `allow` doesn't list | Add the URL as `host/path`; a glob matches one segment, as in `github.com/acme/*` |
+| `push-remote` | `git push` to a URL that `allow` doesn't list | Add the URL as `host/path`, or the full local repository path including any `.git` suffix. Local entries preserve case. A glob matches one segment, as in `github.com/acme/*` |
 | `force-push-default` | Forcing or deleting the remote's default branch (`origin/HEAD`, else `main` and `master`) | Add `<url>:<branch>` for one destination, as in `github.com/acme/app:main`, or a bare branch for every destination. Either part may be a glob. A remote with several push URLs needs an entry matching each |
 | `secret-read` | Reading `.env*` files other than `.env.example`, `.env.sample` and `.env.template`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, network clients, `<` or Git paths | Add the path or a glob |
 | `binary-commit` | A `git commit` that adds a new screenshot or other media file, or a binary of at least `max_bytes` (5 MiB) | Add a path glob, or raise `max_bytes` |
