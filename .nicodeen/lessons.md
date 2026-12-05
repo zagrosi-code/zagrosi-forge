@@ -83,6 +83,41 @@ applies_when: running `implement-setup --section` on a section near the context 
 retire_when: setup checks the context packet before it activates the compatibility pair
 A packet over the cap fails setup after activation, so trimming the section is then a contract change that needs `implement-progress --stage amended`; keep sections well under the cap.
 
+## The push rules read HEAD when the call starts
+applies_when: changing force-push-default or how the guard finds the branch a push sends
+retire_when: pushes follow branch switches in the same call, failed switches and both readings of one Codex call included
+A fix that followed switches was reverted: a failed `git checkout -b tmp` joined by `;` or a newline let `git push -f origin HEAD` force the default branch, and `git checkout main --` switches branches.
+
+## Shell syntax the guard reads must never hide later commands
+applies_when: teaching guard_shell new syntax such as `[[ ]]`, `NAME=( )` or `(( ))`
+retire_when: the parser reads those as bash does, and as dash does under `sh`
+A reverted test mode started at a quoted `[[` or one after a redirect and swallowed the commands after it; process substitution inside `[[ ]]` and arrays runs, and dash runs `[[` and `((` as commands and subshells. Check each new form against the old reading's denials.
+
+## A moved Git variable stays a guard-error for Git commands
+applies_when: relaxing variables such as GIT_DIR or HOME for Git commands
+retire_when: force-push-default reads the default branch of the repository a moved variable names
+With push-remote disabled, a force push under a moved GIT_DIR to a default other than main or master passed, so that part of a fix was reverted.
+
+## Clean filters can store a file's bytes as they are
+applies_when: changing binary-commit for files with a `filter` attribute
+retire_when: only pointer drivers such as Git LFS count as stored small
+A driver like `cat` or git-crypt still commits the large binary.
+
+## Guard gaps left open by the whole-change re-review
+applies_when: changing the delete, push, secret or tamper rules of the guard
+retire_when: each item below is fixed with a test
+Remove-Item pipelines judge only the first operand of a feeding Get-ChildItem or Get-Item; URL push destinations compare remote URLs without insteadOf; wrappers with their own write options, such as `time -o`, are skipped; brace alternatives past the candidate cap go untested; `_GET_ITEM_VALUES` repeats `_REMOVE_ITEM_VALUES`; hooks.md still words the self-ignoring log folder loosely; the drift answer exits 1, so the call passes, on RecursionError or OSError while reading stdin.
+
+## Mutation runs here regenerate the runtime manifest first
+applies_when: running mutation-gate or another mutant run over scripts/forge modules
+retire_when: the helper's runtime integrity check ignores mutation copies
+The helper refuses modules whose hashes no longer match, so mutants die for that reason alone and the score overstates the tests. Start the test command with `python3 tools/update_runtime_manifest.py`.
+
+## A folder or variable two outcomes disagree on is unknown
+applies_when: changing how guard_shell joins state, or adding or changing a rule that resolves paths
+retire_when: guard_shell carries every value a folder or variable may hold, and each rule judges each one
+Every path rule must deny what an unknown folder or value may reach: marking states unknown first let secret-read and guard-tamper pass reads and writes the old reading denied, such as `[ -d ~/.aws ] && cd ~/.aws; cat credentials`. The cost is friction: after `source` or `.` of anything but a virtual environment's activate script, an unread `eval` or a `.ps1` script, relative deletes and reads and every Git command are denied, while a value naming no secret or guarded file still passes both rules.
+
 ## v1 statements may carry any extra section field
 applies_when: changing attestation time checks or reading optional v2 section fields such as `reanchors`
 retire_when: the v1 section schema closes additional properties or v1 statements are no longer verified

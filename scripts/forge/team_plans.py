@@ -24,7 +24,7 @@ _ARTIFACTS = {*policy.LEGACY_PLAN_FILES, 'codex-spec.md', 'claude-spec.md',
               'claude-evidence.md', 'decisions.md', 'risk-register.md', 'quality-gates.md'}
 _MUTABLE_FILES = {'traceability.md', 'forge-report.md', 'assumption-ledger.md',
                   *(f'{state}/{name}' for state in policy.STATE_DIRS for name in ('scores/history.jsonl', 'report.html'))}
-_MUTABLE_DIRS = {'implementation', *(f'{state}/{name}' for state in policy.STATE_DIRS for name in ('packets', 'tdd-skeletons'))}
+_MUTABLE_DIRS = {'implementation', *(f'{state}/{name}' for state in policy.STATE_DIRS for name in ('packets', 'tdd-skeletons', 'guardrails'))}
 _EXCLUDED_DIRS = {'implementation', '.git', '.zagrosi-project', '.deep-project', '__pycache__',
                   '.cache', 'cache', 'compatibility', 'baselines', '.prompts'}
 

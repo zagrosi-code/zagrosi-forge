@@ -199,10 +199,12 @@ RUNTIME_MANIFEST = {
     "forge/flights.py": "d0632d1e4488088c6d2235d50d6b576965efa675ed98b71e34bcbe400f542519",
     "forge/gates.py": "5fbd9a87344e780bde5b8c990038c0ccec3e8dbb39286e94525878a9b294f3aa",
     "forge/group_evidence.py": "f633b27d85f0c322af1bd3d9d3bad8c51213266b1e0a6738754bc9a5890e4113",
+    "forge/guard_shell.py": "90e87d0b9aaff6c9bd2ead929b93974ab4ab66f5fbf125aa11e81792a6660abc",
+    "forge/guardrails.py": "85c9a3f725407a8594edf4d2443dc841aa763943e8da94e74bdd817878f1235b",
     "forge/handoff.py": "24161c84f4c9c3df75201ea50958198ab65ec63b4ff567992571b3f6fef241da",
     "forge/handoff_host.py": "e47298e46bdaeb336e6537436cf3c77ce63ce98ab797e3ff1a26749d1a7d023f",
     "forge/handoff_wire.py": "43477d8cc74aa8c015e6f5780ee3daade133182291ce84a99acf0725952bbed0",
-    "forge/hooks.py": "c6e21130f21f773d873f187d812fc04155052e024d465795369e854bb60b5623",
+    "forge/hooks.py": "15878173a1b206916a921e07c233eb48bc0ee0357c7d950ffaf0830e6c8cdb93",
     "forge/hosts.py": "81a63b099751a6066022cbf9b70f7665b00fe4e61b8b9b5a48ba71323a7a717c",
     "forge/installation.py": "578e745c31012981f1e13ea7b4c68727ac747296cd889c4856d2435669fe3a33",
     "forge/integrity.py": "7dd421f775f2336a5774bd6a7a54a89067f5850c1ec310652d26fe7e81fa07db",
@@ -212,7 +214,7 @@ RUNTIME_MANIFEST = {
     "forge/locks.py": "6e397a9f89373971dcac166c0fb71b14f8e736acac26d49ad99903fbcc9c7ff1",
     "forge/markdown.py": "4142cde8376145fe43c3ad8b31fec40706c98bcc68bd65366fcaea4af02d65a9",
     "forge/models.py": "e5d323db12a99ab56fdb9cfae4cbb14130c6b71ef2cd6e10b270f5bc7cd155d8",
-    "forge/mutable_inputs.py": "3c882ba74e2c94e78d1d5e849d0796e2bb3ad700f193011ca3327e57320b7c29",
+    "forge/mutable_inputs.py": "37216c2839d8687980236be58d51e7fecd7d450f92053c23ae6e7b2a09deeafd",
     "forge/mutants.py": "1ed8a0e9b9dddf1797637b0a56e2b9d591b1897e4b4c44215fe307a9b1167df7",
     "forge/mutation.py": "4ae1d1d55e42141b832b183d14def9bb57604fa66b57db5ecf308c6b7a33e1b5",
     "forge/output.py": "b65561f791b59e0a097702c239a509f8789b1b6285306bf77e9a24e258db01c9",
@@ -252,7 +254,7 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "f236e0929ae1da8ebbca485e4298dc25595b51d97ebdf261ca69611fa6d72959",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "671361ee540687aab7de5fe2f936e6ee5d9a0f304de8f4ee5a3a34d23ac2a76c",
+    "forge/sources.py": "57766e069bd130234aede1caceac2dbc5f55c9a9bdd4abae122bbe1dd93f17cd",
     "forge/state.py": "41b719a3e081fc0beaff0f4b207f28b1d816e4d30248ea4de0e9d1291c036bb6",
     "forge/state_first.py": "83d5cd40b162016b984c4503593189e78322a6596db11ff08d88319e25bdc1f4",
     "forge/status.py": "70c0d966276ded7a39f8859310c16c2f3ff2ccf7862eabf30dafc1f795c37a30",
@@ -262,7 +264,7 @@ RUNTIME_MANIFEST = {
     "forge/team_config.py": "9abdea13d1f3840d49f2fb73dfff722969dbe154843d03f37086e18bfe515d80",
     "forge/team_dependencies.py": "60219c09be982e843f2e65c1bd9de0036d7a9938f9ad2742e273dbcd5f936b72",
     "forge/team_git.py": "0e0cc1489f5d60b89f2893f0bab1bc84b426c228074caf6eca6deb9ef84c52ee",
-    "forge/team_plans.py": "2208376c12fc2a3e0c8e3c9fab051cc0b2877517272cefe0735944164e8b3184",
+    "forge/team_plans.py": "f50b7233559c9931e654fe10a63fba0cde3253fabee26ec7c3625f4f83213050",
     "forge/team_state.py": "6958a2b08aabf39032dfa4f94bf59e66c3938ea7c897f20c768a20ccfd655928",
     "forge/team_workflow.py": "f34b8ab11e25bba2ef2b9edc4d2845a43cb38dccaf5c099e5f2d99a644ce8c4a",
     "forge/traceability.py": "30a9d61f074921d7cd900952405739081771b5218703293baba044c8ac2e7ea4",
@@ -316,6 +318,28 @@ def load_runtime():
     return _runtime
 
 
+GUARD_INPUT_LIMIT = 32 * 1024 * 1024  # The guard reads at most this much of an event.
+
+
+def guard_unavailable() -> int:
+    """The guard's answer while the runtime fails its integrity check: a deny for every PreToolUse call, so a
+    changed install never lets calls through unchecked, and nothing for other events. It logs nothing."""
+    try:
+        event = json.loads(sys.stdin.buffer.read(GUARD_INPUT_LIMIT + 1))
+    except ValueError:  # Unreadable input is denied, as the guard denies it.
+        event = None
+    fields = event if isinstance(event, dict) else {}
+    name, tool = fields.get("hook_event_name"), fields.get("tool_name")
+    if isinstance(name, str) and name != "PreToolUse":
+        return 0
+    reason = (f"nicodeen guardrails denied this {tool if isinstance(tool, str) else 'tool'} call:\n- guard-error: "
+              "the guard could not load, because nicodeen's runtime files fail their integrity check. To allow: the "
+              "user reinstalls nicodeen, or in a nicodeen checkout runs python3 tools/update_runtime_manifest.py.")
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                             "permissionDecisionReason": reason}}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     handoff = selects_handoff(raw_args)
@@ -332,12 +356,16 @@ def main(argv: list[str] | None = None) -> int:
                 "status": "failed", "closed_error_code": "HANDOFF_AUTHORITY_INVALID",
             }
             code = 5
+        elif raw_args[:3] == ["hooks", "run", "guard"]:
+            return guard_unavailable()
         else:
             payload = {"success": False, "error_code": "implement-source-drift",
                        "message": "nicodeen runtime sources failed integrity verification. Restore the complete plugin bundle."}
             code = 1
         print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
         return code
+    if raw_args[:3] == ["hooks", "run", "guard"]:  # Hosts run it before each matched tool call; keep it light.
+        return importlib.import_module(package.MODULE_NAMES["forge/hooks.py"]).run_guard(raw_args[3:])
     cli = importlib.import_module(package.MODULE_NAMES["forge/cli.py"])
     return cli.main(raw_args)
 

@@ -1,5 +1,12 @@
 # Releases
 
+## 0.8.20 — opt-in safety guardrails
+
+- `hooks install --guardrails` adds a `guard` hook to Claude Code or Codex. Before a call runs, it denies recursive or forced deletes of the home folder, a root, the project or anything outside it; `git push` to a remote the allowlist doesn't name, and forcing or deleting the default branch; reads of `.env*` files, private keys and credential files; commits of new screenshots and large binaries; and agent edits to the guard's config, its install or removal, or the hosts' hook settings, including Git commands that would discard uncommitted changes to them. Plain rules decide, never a model, and each reason tells the user how to allow the call.
+- Install creates the allowlist with `origin`'s push URLs while the config is absent, and never changes an existing one. Entries for the default branch can name one destination, as in `github.com/acme/app:main`; a remote with several push URLs needs an entry matching each. The guard reads `.nicodeen/guardrails.json` on every call, and ignores an invalid file whole, so every rule stays on. Errors, unreadable input, calls it can't answer within 20 seconds and runtime files that fail their integrity check are denied; a missing helper lets calls through, so removing nicodeen never locks a project.
+- Each denial is logged, redacted, in a `guardrails/` folder in the active run's state folder or else the project's `.nicodeen/`; that folder ignores itself in Git, and receipts never read it. `hooks self-test` probes every rule through the installed entry, and `hooks uninstall --guardrails` removes only the guard.
+- The [hooks reference](../skills/nicodeen/references/hooks.md#limits) lists what the guard can't see, such as Codex Code Mode `exec` and `apply_patch` before Codex 0.123.
+
 ## 0.8.19 — rules scoped to paths
 
 - A lessons entry may open with `id:`, `level:` (MUST, MUST NOT, SHOULD or SHOULD NOT), `paths:` (globs relative to the target folder, `!` excludes) and `superseded_by:` lines, and the `lessons` gate names each malformed one. Entries without them stay advisory and pass as before; the 30-entry and 12,000-byte caps are unchanged. HTML comments and fenced or indented code, such as an example entry, never open an entry or give one a field, and a comment or fence that never closes warns.
