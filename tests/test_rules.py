@@ -669,6 +669,8 @@ def test_a_fence_that_never_closes_in_a_governing_source_warns(forge, tmp_path):
     (".actual/rules/big.md", "### Rules\n" + "x" * (256 * 1024), "is over 256 KiB"),
     (".actual/rules/flow.md", "---\nmetadata: {scope: x}\n---\n", "header subset"),
     (".actual/rules/root.md", "---\nmetadata:\n  scope:\n    root: ../outside\n---\n", "metadata.scope.root"),
+    (".actual/rules/slash.md", "---\nmetadata:\n  scope:\n    root: /\n---\n### Rules\n"
+     "- **R-1** MUST: Keep changes scoped.\n", "metadata.scope.root"),
     (".actual/rules/paths.md", "---\nmetadata:\n  scope:\n    paths: [/abs]\n---\n", "is absolute"),
     ("docs/adr/0001-open.md", "---\nstatus: accepted\n# never closed\n", "never closes"),
     (".actual/rules/tab.md", "---\nmetadata:\n\tscope: x\n---\n", "with a tab"),

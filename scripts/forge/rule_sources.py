@@ -472,7 +472,8 @@ def _root(value: Any) -> str:
         return ""
     if not isinstance(value, str):
         raise SourceError("has a metadata.scope.root that is not text")
-    root = value.strip().rstrip("/")
+    folder = value.strip()
+    root = folder.rstrip("/") or folder  # A slash-only root is absolute, even without a folder name.
     if root in ("", "."):
         return ""
     if root.startswith("!") or _wild(root) or pattern_problem(root):
