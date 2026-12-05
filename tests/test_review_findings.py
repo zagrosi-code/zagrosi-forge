@@ -358,6 +358,12 @@ def test_bullet_findings_and_headings_end_the_finding_above(forge, repo):
         [{"text": "return limit", "found_at": 5}, {"text": "return limit", "found_at": 5}]]
 
 
+def test_a_heading_indented_up_to_three_spaces_ends_the_finding_above(forge):
+    found, _, _ = forge.review_findings.parse("1. `high` `src/app.py:2`: equality.\n   - Quote: `if amount < limit:`\n"
+                                              "  ## Notes\n   - Quote: `value = compute(5)`\n")
+    assert [item.quotes for item in found] == [["if amount < limit:"]]
+
+
 def test_quotes_copied_from_a_diff_match_without_added_markers(forge, repo):
     report = review(repo, (
         "1. `high` `src/app.py:2`: equality.\n   - Quote:\n     ```diff\n     +    if amount < limit:\n"

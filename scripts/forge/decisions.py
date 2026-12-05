@@ -27,10 +27,8 @@ LOG_MARKERS = frozenset({"reversibility", "decided by"})
 BLANK = {"", "-", "none", "n/a", "tbd", "todo", "pending"}
 CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
 DELIMITER_RE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?")
-# Blocks that end a table body; any other non-blank line is one more row, as GitHub renders it.
-BLOCK_START_RE = re.compile(r" {0,3}(?:#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|\d{1,9}[.)](?:\s|$)|<)")
-LIST_ITEM_RE = re.compile(r" *(?:[-+*]|\d{1,9}[.)])(?= |$)")
-LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
+# Blocks that end a table body besides headings; any other non-blank line is one more row, as GitHub renders it.
+BLOCK_START_RE = re.compile(r" {0,3}(?:>|[-+*](?:\s|$)|\d{1,9}[.)](?:\s|$)|<)")
 
 
 def decision_findings(
@@ -47,9 +45,8 @@ def decision_findings(
     findings: list[_models.Finding] = []
     seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
-        for names, rows, _ in _logs(_unfenced_lines(text)):
-            columns = {name: next((index for index, cell in enumerate(names) if cell in aliases), -1)
-                       for name, aliases in COLUMNS.items()}
+        for names, rows, _ in _logs(_markdown.markdown_visible_lines(text)[0]):
+            columns = _columns(names)
             missing = [name for name, index in columns.items() if index < 0]
             if missing:
                 findings.append(_quality.finding(
@@ -58,7 +55,7 @@ def decision_findings(
                     f"Use the decision log from the {_policy.PRODUCT} elicitation reference.",
                 ))
             for row in rows:
-                cells = {name: _clean(row[index]) if 0 <= index < len(row) else "" for name, index in columns.items()}
+                cells = _row_cells(row, columns)
                 if missing:
                     # A malformed log still surfaces its costly defaults but claims no IDs.
                     findings.extend(item for item in _row_findings(path, cells, {}, requirement_ids) if item.severity == "high")
@@ -67,9 +64,30 @@ def decision_findings(
     return findings
 
 
+def logged_rows(records: Iterable[tuple[Path, str]], requirement_ids: Collection[str] | None = None,
+                ) -> dict[str, tuple[dict[str, str], list[str]]]:
+    """Each DEC-* ID's first logged row by column name, with what the decision-log check reports on any of its rows:
+    a log lacking a column, a malformed row, one ID naming two decisions, or, given `requirement_ids`, a row linking
+    none of them or another requirement."""
+    logged: dict[str, tuple[dict[str, str], list[str]]] = {}
+    seen: dict[str, set[tuple[str, ...]]] = {}
+    for path, text in records:
+        for names, rows, _ in _logs(_markdown.markdown_visible_lines(text)[0]):
+            columns = _columns(names)
+            missing = [name for name, index in columns.items() if index < 0]
+            for row in rows:
+                cells = _row_cells(row, columns)
+                if not DECISION_ID_RE.fullmatch(cells["ID"]):
+                    continue
+                problems = ([f"{path.name} decision log lacks the columns {', '.join(missing)}."] if missing
+                            else [finding.message for finding in _row_findings(path, cells, seen, requirement_ids)])
+                logged.setdefault(cells["ID"], (cells, []))[1].extend(problems)
+    return logged
+
+
 def logged_only_requirements(text: str) -> set[str]:
     """REQ-* IDs that text names only in decision logs, which cite requirements but never declare them."""
-    lines = _unfenced_lines(text)
+    lines = _markdown.markdown_visible_lines(text)[0]
     logged: set[str] = set()
     for _, _, span in _logs(lines):
         logged.update(_markdown.requirement_ids("\n".join(lines[span])))
@@ -120,6 +138,16 @@ def _row_findings(
     return findings
 
 
+def _columns(names: list[str]) -> dict[str, int]:
+    """Each column's index in a log's normalized header, or -1 when the header lacks it."""
+    return {name: next((index for index, cell in enumerate(names) if cell in aliases), -1)
+            for name, aliases in COLUMNS.items()}
+
+
+def _row_cells(row: list[str], columns: dict[str, int]) -> dict[str, str]:
+    return {name: _clean(row[index]) if 0 <= index < len(row) else "" for name, index in columns.items()}
+
+
 def _logs(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
     """Tables whose header names both Reversibility and Decided by: normalized header, rows and lines spanned."""
     logs: list[tuple[list[str], list[list[str]], slice]] = []
@@ -145,7 +173,7 @@ def _tables(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
             continue
         rows = []
         for row in lines[number + 1:]:
-            if not row.strip() or BLOCK_START_RE.match(row):
+            if not row.strip() or _markdown.atx_heading(row) or BLOCK_START_RE.match(row):
                 break
             rows.append(_cells(row))
         tables.append((_cells(line), rows, slice(number - 1, number + 1 + len(rows))))
@@ -166,37 +194,3 @@ def _clean(cell: str) -> str:
     return cell.strip().strip("`*_ ")
 
 
-def _unfenced_lines(text: str) -> list[str]:
-    """Visible lines with fenced and indented code blanked, so examples never form or join a log.
-
-    Indented code starts after a blank line, four columns past the innermost open list
-    item's content; an item closes only at a less indented line after a blank line. A line
-    that may continue a paragraph, table or list item therefore stays visible.
-    """
-    lines: list[str] = []
-    fence = None
-    items: list[int] = []  # content columns of the open list items
-    code, after_blank = False, True
-    for line in LINE_BREAK_RE.split(_markdown.visible_markdown(text)):
-        expanded = line.expandtabs(4)
-        indent = len(expanded) - len(expanded.lstrip(" "))
-        if fence:
-            if _markdown.markdown_fence_closes(line, *fence):
-                fence = None
-            line = ""
-        elif expanded.strip():
-            if after_blank:
-                items = [column for column in items if column <= indent]
-            code = (after_blank or code) and indent >= (items[-1] if items else 0) + 4
-            if code:
-                line = ""
-            elif opening := _markdown.markdown_fence_opening(line):
-                fence, line = opening[:2], ""
-            elif marker := LIST_ITEM_RE.match(expanded):
-                # One to four spaces lead to the content; otherwise it starts one column past the marker.
-                rest = expanded[marker.end():]
-                gap = len(rest) - len(rest.lstrip(" "))
-                items.append(marker.end() + (gap if 0 < gap <= 4 and rest.strip() else 1))
-        after_blank = not expanded.strip()
-        lines.append(line)
-    return lines

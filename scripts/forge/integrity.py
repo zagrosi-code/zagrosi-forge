@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import math
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
@@ -29,6 +30,10 @@ RECORD = Path("implementation") / "code_review" / "integrity.json"
 BASE_RULE = "the commit the whole-change diff starts from: on a branch, its merge base with the branch it builds on"
 # A commit object id: SHA-1 or SHA-256.
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+# The commit the first `implement-setup` recorded and its snapshot tree of uncommitted edits.
+SetupStart = tuple[str | None, str | None]
+# Setup's snapshot of uncommitted edits to files of every kind, which the rules check reads the change from.
+CHANGE_TREE = "change_tree"
 
 CODE_SUFFIXES = frozenset({
     ".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".go", ".rs", ".java", ".kt",
@@ -109,6 +114,8 @@ THRESHOLD = re.compile(
 CONFIG_COMMENT = re.compile(r"\s*(?:#|;|//|/\*|\*\s)")
 SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+# The mode Git ends a header line with for a nested repository's commit, a submodule's.
+GITLINK = " 160000"
 
 
 class IntegrityError(Exception):
@@ -142,6 +149,8 @@ class FileChange:
     status: str = "M"
     hunks: list[Hunk] = field(default_factory=list)
     old_path: str | None = None
+    # A nested repository's commit, whose only lines name the commit.
+    gitlink: bool = False
 
 
 def _side_path(text: str) -> str | None:
@@ -194,9 +203,11 @@ def parse_diff(text: str) -> list[FileChange]:
         elif current is None:
             continue
         elif line.startswith("new file mode"):
-            current.status = "A"
+            current.status, current.gitlink = "A", line.endswith(GITLINK)
         elif line.startswith("deleted file mode"):
-            current.status = "D"
+            current.status, current.gitlink = "D", line.endswith(GITLINK)
+        elif line.startswith("index ") and hunk is None:
+            current.gitlink = current.gitlink or line.endswith(GITLINK)
         elif line.startswith("rename from "):
             current.old_path = _side_path(line[len("rename from "):])
         elif line.startswith("rename to "):
@@ -487,17 +498,29 @@ def _checked(result: subprocess.CompletedProcess[bytes], doing: str) -> subproce
     return result
 
 
+def _size(path: Path) -> float:
+    """A file's size without following a link; infinite when it cannot be read, so a size cap leaves it out."""
+    try:
+        return path.lstat().st_size
+    except OSError:
+        return math.inf
+
+
 @contextmanager
-def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str) -> Generator[dict[str, str], None, None]:
+def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str, every_file: bool = False,
+                   max_file_bytes: int | None = None) -> Generator[dict[str, str], None, None]:
     """Git's environment over a scratch copy of the index that reads hidden entries again and holds the untracked
-    files Git does not ignore, added with `add` options; the real index stays untouched."""
+    files Git does not ignore, added with `add` options: the code, test and config files the scan reads, or with
+    `every_file` all of them, each at most `max_file_bytes` when given. The real index stays untouched."""
     from .mutable_inputs import in_tool_folder
 
     listed = _checked(_git(target_dir, "ls-files", "-z", "--others", "--exclude-standard"), "list the change")
-    # Like receipts, skip dependency and tool folders such as an unignored `venv/`.
-    untracked = [name for name in listed.stdout.split(b"\0") if name
-                 and not (text := name.decode("utf-8", "replace")).startswith(excluded) and _file_class(text)
-                 and not in_tool_folder(text)]
+    # Like receipts, skip dependency and tool folders such as an unignored `venv/`, and nested repositories, which
+    # Git lists as folders.
+    untracked = [name for name in listed.stdout.split(b"\0") if name and not name.endswith(b"/")
+                 and not (text := name.decode("utf-8", "replace")).startswith(excluded)
+                 and (every_file or _file_class(text)) and not in_tool_folder(text)
+                 and (max_file_bytes is None or _size(target_dir / os.fsdecode(name)) <= max_file_bytes)]
     with ExitStack() as stack:
         with _refuse("integrity-git-failed"):
             revealed = stack.enter_context(_diffs.revealed_index(target_dir))
@@ -510,22 +533,41 @@ def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str) -> Ge
         yield env
 
 
-def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = ()) -> list[FileChange]:
+def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = (), *, every_file: bool = False,
+                    max_file_bytes: int | None = None) -> list[FileChange]:
     """Changes from base, a commit or setup's snapshot tree, to the working tree; untracked files Git does not ignore
-    count as added."""
+    count as added: those the scan reads, or with `every_file` all of them, but none under `excluded`, whose tracked
+    files callers leave out. Git diffs a file over `max_file_bytes` as binary, so it keeps its path but no lines."""
+    limit = ("-c", f"core.bigFileThreshold={max_file_bytes}") if max_file_bytes is not None else ()
     # Intent-to-add entries let rename detection pair files moved without `git add`.
-    with _scratch_index(target_dir, excluded, "--intent-to-add") as env:
-        diff = _checked(_git(target_dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=1",
+    with _scratch_index(target_dir, excluded, "--intent-to-add", every_file=every_file) as env:
+        diff = _checked(_git(target_dir, *limit, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=1",
                              "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/",
-                             "--relative", base, "--", env=env), "diff the change")
-    return [change for change in parse_diff(diff.stdout.decode("utf-8", "replace"))
-            if not change.path.startswith(excluded)]
+                             "--submodule=short", "--relative", base, "--", env=env), "diff the change")
+    return parse_diff(diff.stdout.decode("utf-8", "replace"))
 
 
-def start_snapshot(planning_dir: Path, target_dir: Path) -> str | None:
-    """The tree of the working tree as the scan reads it, or None when that is the tree of `HEAD`. Setup allows
-    uncommitted edits, and the scan diffs from this so edits made before the work are not the change."""
-    with _scratch_index(target_dir, _excluded(planning_dir, target_dir)) as env:
+def outside(change: FileChange, inside: Callable[[str], bool]) -> FileChange | None:
+    """`change` without the paths `inside` holds: None when they hold its file, and a rename across their edge as the
+    side left outside, an added or a deleted file with that side's lines only."""
+    new, old = not inside(change.path), change.old_path is not None and not inside(change.old_path)
+    if change.old_path is None or new == old:
+        return change if new else None
+    if new:
+        return replace(change, status="A", old_path=None,
+                       hunks=[replace(hunk, removed=[], old_side={}) for hunk in change.hunks])
+    return replace(change, path=change.old_path, status="D", old_path=None,
+                   hunks=[replace(hunk, added=[], new_side={}) for hunk in change.hunks])
+
+
+def start_snapshot(planning_dir: Path, target_dir: Path, every_file: bool = False,
+                   max_file_bytes: int | None = None) -> str | None:
+    """The tree of the working tree as the scan reads it, or with `every_file` as the rules check reads it, without
+    untracked files over `max_file_bytes`, which that check reads by path only; None when that is the tree of `HEAD`.
+    Setup allows uncommitted edits, and the change is read from this so edits made before the work are not part of
+    it."""
+    with _scratch_index(target_dir, _excluded(planning_dir, target_dir), every_file=every_file,
+                        max_file_bytes=max_file_bytes) as env:
         _checked(_git(target_dir, "-c", "core.splitIndex=false", "add", "--update", "--", ".", env=env),
                  "snapshot uncommitted edits")
         tree = _checked(_git(target_dir, "write-tree", env=env), "snapshot uncommitted edits")
@@ -550,15 +592,17 @@ def _load_record(planning_dir: Path) -> dict[str, Any]:
     return record
 
 
-def _setup_start(planning_dir: Path) -> tuple[str | None, str | None]:
-    """The commit the first `implement-setup` recorded, and its snapshot of uncommitted edits, when it recorded them."""
+def _setup_start(planning_dir: Path, every_file: bool = False) -> SetupStart:
+    """The commit the first `implement-setup` recorded, and its snapshot of uncommitted edits, when it recorded them:
+    of the files the scan reads, or with `every_file` of all files, which a run set up before that snapshot lacks."""
     from .state import load_implementation_config
 
     with _refuse("integrity-invalid-config"):
         config = load_implementation_config(planning_dir)
-    base, tree = config.get("base_commit"), config.get("base_tree")
+    key = CHANGE_TREE if every_file and config.get(CHANGE_TREE) is not None else "base_tree"
+    base, tree = config.get("base_commit"), config.get(key)
     if tree is not None and not (isinstance(tree, str) and COMMIT_ID.fullmatch(tree)):
-        raise IntegrityError("integrity-invalid-config", "The implementation config's base_tree is not an object id.")
+        raise IntegrityError("integrity-invalid-config", f"The implementation config's {key} is not an object id.")
     return (base if isinstance(base, str) and base else None), tree
 
 
@@ -569,24 +613,32 @@ def hidden_checks(target_dir: Path, excluded: tuple[str, ...] = ()) -> list[tupl
             if _file_class(path) in {"test", "config"} and not path.startswith(excluded)]
 
 
-def _flags(planning_dir: Path, target_dir: Path, setup: tuple[str | None, str | None], base: str) -> list[dict[str, Any]]:
+def _start(target_dir: Path, setup: SetupStart, base: str) -> tuple[str, list[dict[str, Any]]]:
+    """What the change is read from: setup's snapshot of uncommitted edits when the base is setup's commit and the
+    snapshot survives, else the base. Another base than setup's, or a lost snapshot, adds a flag."""
+    setup_base, tree = setup
+    if setup_base is not None and base != setup_base:
+        return base, [_flag("base-moved", ".", None, f"Scan base moved from {setup_base[:12]} to {base[:12]}",
+                            identity=f"{setup_base} {base}")]
+    if tree is not None and _git(target_dir, "cat-file", "-e", f"{tree}^{{tree}}").returncode == 0:
+        return tree, []
+    if tree is not None:
+        return base, [_flag("snapshot-lost", ".", None, f"Setup's snapshot {tree[:12]} of uncommitted edits is gone, "
+                            "so edits made before the work count as new", identity=tree)]
+    return base, []
+
+
+def _flags(planning_dir: Path, target_dir: Path, setup: SetupStart, base: str) -> list[dict[str, Any]]:
     """Scanning from another commit than setup's, or without its snapshot, leaves part of the change unscanned or
     counts earlier edits as new, so either needs a reason too; so does a test or config file Git skips reading."""
-    (setup_base, tree), source, flags = setup, base, []
     excluded = _excluded(planning_dir, target_dir)
-    if setup_base is not None and base != setup_base:
-        flags.append(_flag("base-moved", ".", None, f"Scan base moved from {setup_base[:12]} to {base[:12]}",
-                           identity=f"{setup_base} {base}"))
-    elif tree is not None and _git(target_dir, "cat-file", "-e", f"{tree}^{{tree}}").returncode == 0:
-        source = tree
-    elif tree is not None:
-        flags.append(_flag("snapshot-lost", ".", None, f"Setup's snapshot {tree[:12]} of uncommitted edits is gone, "
-                           "so edits made before the work count as new", identity=tree))
+    source, flags = _start(target_dir, setup, base)
     with _refuse("integrity-git-failed"):
         hidden = hidden_checks(target_dir, excluded)
     flags.extend(_flag("hidden-index-state", path, None, f"Git skips reading this {flag} file until you run: {command}",
                        identity=flag) for path, flag, command in hidden)
-    return _identify(flags) + scan(collect_changes(target_dir, source, excluded))
+    return _identify(flags) + scan([change for change in collect_changes(target_dir, source, excluded)
+                                    if not change.path.startswith(excluded)])
 
 
 def _report(planning_dir: Path, base: str, flags: list[dict[str, Any]], record: dict[str, Any]) -> dict[str, Any]:
@@ -603,16 +655,40 @@ def _report(planning_dir: Path, base: str, flags: list[dict[str, Any]], record: 
     return payload
 
 
+def _recorded_base(planning_dir: Path, target_dir: Path,
+                   every_file: bool = False) -> tuple[dict[str, Any], SetupStart, str] | None:
+    """The integrity record, setup's start and the scan's base resolved in the work tree; None when no base was ever
+    recorded."""
+    record = _load_record(planning_dir)
+    setup = _setup_start(planning_dir, every_file)
+    base = record.get("base") or setup[0]
+    if base is None:
+        return None
+    _require_work_tree(target_dir)
+    return record, setup, _resolve_base(target_dir, base)
+
+
+def current_change(planning_dir: Path, target_dir: Path,
+                   max_file_bytes: int) -> tuple[str, list[FileChange]] | None:
+    """The scan's base and the change of files of every kind outside the plan's records, read from setup's every-file
+    snapshot, a file over `max_file_bytes` without lines; None when no base was ever recorded. Raises IntegrityError
+    when Git cannot read the change."""
+    if (recorded := _recorded_base(planning_dir, target_dir, every_file=True)) is None:
+        return None
+    _, setup, base = recorded
+    source, _ = _start(target_dir, setup, base)
+    excluded = _excluded(planning_dir, target_dir)
+    changes = collect_changes(target_dir, source, excluded, every_file=True, max_file_bytes=max_file_bytes)
+    return base, [kept for change in changes
+                  if (kept := outside(change, lambda path: path.startswith(excluded))) is not None]
+
+
 def postflight_report(planning_dir: Path, target_dir: Path) -> dict[str, Any] | None:
     """The final gate's scan, or None when no base was ever recorded (older plans, non-Git targets)."""
     try:
-        record = _load_record(planning_dir)
-        setup = _setup_start(planning_dir)
-        base = record.get("base") or setup[0]
-        if base is None:
+        if (recorded := _recorded_base(planning_dir, target_dir)) is None:
             return None
-        _require_work_tree(target_dir)
-        base = _resolve_base(target_dir, base)
+        record, setup, base = recorded
         return _report(planning_dir, base, _flags(planning_dir, target_dir, setup, base), record)
     except IntegrityError as exc:
         return {"success": False, "error_code": exc.code, "error": str(exc)}

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib
+import random
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +16,7 @@ def modules():
     from runtime_support import load_entrypoint
     entrypoint = load_entrypoint(root / "scripts/zagrosi_skills.py")
     package = entrypoint.load_runtime()
-    return SimpleNamespace(entrypoint=entrypoint, **{name: importlib.import_module(f"{package.__name__}.{name}") for name in ("markdown", "artifacts", "scoring", "validation", "quality", "traceability", "context_links")})
+    return SimpleNamespace(entrypoint=entrypoint, **{name: importlib.import_module(f"{package.__name__}.{name}") for name in ("markdown", "artifacts", "scoring", "validation", "quality", "traceability", "context_links", "planning_contract", "state_first")})
 
 
 INSPECTION = (
@@ -263,6 +265,224 @@ def test_code_span_closing_where_a_line_starts_keeps_later_comments_hidden(modul
 ])
 def test_fence_openings_keep_valid_info_strings(modules, line, opening):
     assert modules.markdown.markdown_fence_opening(line) == opening
+
+
+@pytest.mark.parametrize(("line", "heading"), [
+    ("# Title", (1, "Title")), ("   ### Rules", (3, "Rules")), ("##\tStatus  ", (2, "Status")),
+    ("## Status\r\n", (2, "Status")), ("###### Six", (6, "Six")), ("##", (2, "")), ("### ###", (3, "")),
+    ("## Status ##", (2, "Status")), ("## Status \t#\t", (2, "Status")), ("# Adopt C#", (1, "Adopt C#")),
+    ("# Adopt \\#", (1, "Adopt \\#")), ("## a ## b", (2, "a ## b")),
+    ("    ## Status", None), ("\t## Status", None), ("####### Seven", None), ("#hashtag", None),
+    ("#5 bolt", None), ("", None), ("Text # not a heading", None),
+])
+def test_atx_headings_read_as_commonmark_does(modules, line, heading):
+    assert modules.markdown.atx_heading(line) == heading
+
+
+def test_code_spans_that_close_on_their_own_line_never_scan_past_it(modules, monkeypatch):
+    # Many spans on one long line stay linear: only a span that closes on a later line looks for fences between.
+    markdown, searched = modules.markdown, []
+    line_break = markdown.LINE_BREAK
+    text = " ".join(["`x`"] * 2000) + "\n`open\nclose` <!-- hidden -->\n"
+    fenced = "x ```a\n```\n<!-- kept --> [x](x.md)\n```\n"  # a closing run that starts a line can open a fence
+    assert "<!-- kept -->" in markdown.visible_markdown(fenced) and modules.context_links.local_links(fenced) == []
+    expected = markdown.visible_markdown(text)
+    assert "hidden" not in expected and expected.startswith("`x` `x`")
+
+    class Spy:
+        def search(self, text, position):
+            searched.append(position)
+            return line_break.search(text, position)
+
+    monkeypatch.setattr(markdown, "LINE_BREAK", Spy())
+    assert markdown.visible_markdown(text) == expected
+    assert len(searched) == 1, len(searched)
+
+
+def test_code_spans_end_where_reading_each_later_line_of_their_paragraph_ends_them(modules, monkeypatch):
+    # Generated texts read the same when each span checks every later line through its closing run, so the shortcut
+    # for a span that closes on its own line changes nothing.
+    markdown, links = modules.markdown, modules.context_links
+
+    def line_by_line(text, run, position, next_line, containers=()):
+        close = re.compile(rf"(?<!`){run}(?!`)").search(text, position)
+        if close is None:
+            return None
+        rows, start = [], 0
+        for row in text.splitlines(keepends=True):
+            if next_line <= start <= close.start():
+                rows.append(row.rstrip("\r\n").expandtabs(4))
+            start += len(row)
+        return None if any(markdown._ends_span(row, containers) for row in rows) else close.end()
+
+    pieces = ["`", "``", "```", "x", " ", "\n", "\n\n", "# h\n", "~~~\n", "<!--", "-->", "[x](x.md)", "- ", "    ", "> ",
+              "* * *\n", "---\n", "=\n"]
+    generator = random.Random(118)
+    texts = ["".join(generator.choices(pieces, k=generator.randint(1, 24))) for _ in range(3000)]
+    expected = [(markdown.visible_markdown(text), links.local_links(text)) for text in texts]
+    monkeypatch.setattr(markdown, "code_span_end", line_by_line)
+    assert [(markdown.visible_markdown(text), links.local_links(text)) for text in texts] == expected
+
+
+@pytest.mark.parametrize("text", [
+    "-   Example:\n\n    ~~~\n\n    <!-- code -->\n    ~~~\n\n    <!-- note -->\n",
+    "- ~~~\n  <!-- code -->\n  ~~~\n  <!-- note -->\n",
+    "   - ~~~\n     <!-- code -->\n     ~~~\n<!-- note -->\n",
+    "- Nested:\n  - ~~~\n    <!-- code -->\n    ~~~\n<!-- note -->\n",
+    "-   Example:\n\n    ~~~\n    <!-- code -->\n<!-- note -->\n",
+    "-   Example:\n\n    ~~~\n    x\nText <!-- note -->\n\n    <!-- code -->\n",
+    "-   Text\n        - ~~~\n          <!-- note -->\n\n~~~\n<!-- code -->\n~~~\n",
+    "- ~~~\n  <!-- code -->\n\t ~~~\n  <!-- note -->\n",
+    "- Nested:\n  - Item:\n\n        <!-- code -->\n\n    <!-- note -->\n",
+], ids=["closes-at-the-item-content", "on-the-marker-line", "marker-three-columns-in", "nested-marker-line",
+        "ended-by-the-item", "item-ends-with-it", "marker-four-columns-in-continues-the-text",
+        "tab-indented-closing-fence", "indented-code-in-a-nested-item"])
+def test_fences_in_list_items_open_and_close_at_the_item_content(modules, text):
+    # A line less indented than the item ends the item and the fence in it, so indented code after it starts from
+    # the page margin again.
+    visible = modules.markdown.visible_markdown(text)
+    assert "<!-- code -->" in visible and "note" not in visible, visible
+
+
+def test_a_list_item_closes_its_earlier_siblings(modules, monkeypatch):
+    # The open items stay as many as the list is deep, however long it runs, so each line reads in the same time.
+    markdown, sizes = modules.markdown, []
+    continued = markdown._continued
+
+    def spy(expanded, containers):
+        sizes.append(len(containers))
+        return continued(expanded, containers)
+
+    monkeypatch.setattr(markdown, "_continued", spy)
+    text = "- a\n  - b\n" * 1000 + "- c\n\n  ~~~\n  <!-- code -->\n  ~~~\n"
+    assert "<!-- code -->" in markdown.visible_markdown(text)
+    assert len(sizes) > 2000 and max(sizes) <= 2, max(sizes)
+
+
+@pytest.mark.parametrize("text", [
+    "Press ` to start.\n\nSee <!-- R-OLD-001 --> and use `x`.\n",
+    "Press ` to start.\n### Notes\nSee <!-- R-OLD-001 --> and use `x`.\n",
+], ids=["blank-line", "heading"])
+def test_a_code_span_never_closes_past_its_paragraph(modules, text):
+    # A stray backtick stays text when its paragraph ends first, so the comment after it still hides what it holds.
+    visible = modules.markdown.visible_markdown(text)
+    assert "R-OLD-001" not in visible and visible.endswith("`x`.\n"), visible
+
+
+@pytest.mark.parametrize("text", [
+    "> ~~~\n> <!-- code -->\n> ~~~\n<!-- note -->\n",
+    "> > ~~~\n> > <!-- code -->\n> > ~~~\n<!-- note -->\n",
+    "> ~~~\n>\n> <!-- code -->\n> ~~~\n<!-- note -->\n",
+    "> ~~~\n> > ~~~\n> <!-- code -->\n> ~~~\n<!-- note -->\n",
+    "> - ~~~\n>   <!-- code -->\n>   ~~~\n> <!-- note -->\n",
+    "> ~~~\n> <!-- code -->\nText <!-- note -->\n",
+], ids=["quoted", "nested-quotes", "quoted-blank-line", "deeper-quote-inside", "list-item-in-a-quote",
+        "ended-by-the-quote"])
+def test_fences_in_block_quotes_open_and_close_inside_the_quote(modules, text):
+    visible = modules.markdown.visible_markdown(text)
+    assert "<!-- code -->" in visible and "note" not in visible, visible
+
+
+# How a container's first line, the lines that continue it and a blank line in it start.
+CONTAINERS = {
+    "list-item": ("- ", "  ", ""),
+    "block-quote": ("> ", "> ", ">"),
+    "quote-in-a-list-item": ("- > ", "  > ", "  >"),
+    "list-item-in-a-quote": ("> - ", ">   ", ">"),
+    "nested-quotes": ("> > ", "> > ", "> >"),
+}
+# Each block as lines that open the container, continue it, are blank in it or sit outside it.
+BLOCKS = {
+    "backtick-fence": [("open", "```"), ("in", "<!-- code -->"), ("in", "```"), ("in", "<!-- note -->")],
+    "tilde-fence": [("open", "~~~"), ("in", "<!-- code -->"), ("in", "~~~"), ("in", "<!-- note -->")],
+    "fence-with-a-blank-line": [("open", "~~~"), ("blank", ""), ("in", "<!-- code -->"), ("in", "~~~"),
+                                ("in", "<!-- note -->")],
+    "fence-ended-by-a-line-outside": [("open", "~~~"), ("in", "<!-- code -->"), ("out", "<!-- note -->")],
+    "indented-code": [("open", "Example:"), ("blank", ""), ("in", "    <!-- code -->"), ("blank", ""),
+                      ("in", "<!-- note -->")],
+    "indented-code-opening-the-container": [("open", "    <!-- code -->"), ("in", "<!-- note -->")],
+    "indented-code-opening-the-container-after-text": [("out", "Text"), ("open", "    <!-- code -->"),
+                                                       ("in", "<!-- note -->")],
+    "indented-code-ended-by-a-line-outside": [("open", "Example:"), ("blank", ""), ("in", "    <!-- code -->"),
+                                              ("out", "<!-- note -->")],
+    "code-span": [("open", "`<!-- code -->` and <!-- note -->")],
+    "lazy-paragraph": [("open", "Text `<!-- code -->`"), ("out", "continues lazily"), ("in", "    <!-- note -->")],
+    # A thematic break or a heading ends the paragraph above it and opens no list, so indented code may follow.
+    "code-after-a-thematic-break": [("open", "Text"), ("in", "* * *"), ("in", "    <!-- code -->"), ("blank", ""),
+                                    ("in", "<!-- note -->")],
+    "code-after-spaced-dashes": [("open", "Text"), ("in", "- - -"), ("in", "    <!-- code -->"), ("blank", ""),
+                                 ("in", "<!-- note -->")],
+    "code-after-underscores": [("open", "Text"), ("in", "___"), ("in", "    <!-- code -->"), ("blank", ""),
+                               ("in", "<!-- note -->")],
+    "code-after-a-setext-heading": [("open", "Title"), ("in", "---"), ("in", "    <!-- code -->"), ("blank", ""),
+                                    ("in", "<!-- note -->")],
+    "code-after-an-atx-heading": [("open", "## Notes"), ("in", "    <!-- code -->"), ("blank", ""),
+                                  ("in", "<!-- note -->")],
+    "break-ending-a-lazy-paragraph": [("open", "Text"), ("out", "* * *"), ("out", "    <!-- code -->"),
+                                      ("out", "<!-- note -->")],
+    "dashes-ending-a-lazy-paragraph": [("open", "Text"), ("out", "---"), ("out", "    <!-- code -->"),
+                                       ("out", "<!-- note -->")],
+    # A code span ends with its paragraph at a thematic break or an underline, but runs on through lazy text.
+    "code-span-ended-by-a-break": [("open", "Text `<!-- note -->"), ("in", "* * *"), ("in", "`<!-- code -->`")],
+    "code-span-ended-by-an-underline": [("open", "Text `<!-- note -->"), ("in", "==="), ("in", "`<!-- code -->`")],
+    "lazy-equals-continue-a-code-span": [("open", "Text `<!-- code -->"), ("out", "==="), ("out", "x`")],
+}
+
+
+@pytest.mark.parametrize("block", BLOCKS)
+@pytest.mark.parametrize("container", CONTAINERS)
+def test_every_block_reads_the_same_inside_every_container(modules, container, block):
+    # Each line is read inside its containers first, so code there keeps a comment opener as text, a blank line in a
+    # container stays in it, a line outside ends a fence or code with the container, and a paragraph runs on lazily.
+    opener, inside, blank = CONTAINERS[container]
+    starts = {"open": opener, "in": inside, "blank": blank, "out": ""}
+    text = "".join(f"{starts[where]}{line}\n" for where, line in BLOCKS[block])
+    visible, unclosed = modules.markdown.visible_markdown(text), modules.markdown.markdown_visible_lines(text)[1]
+    assert "<!-- code -->" in visible and "note" not in visible and unclosed == [], (text, visible, unclosed)
+
+
+def test_a_lone_dash_underlines_only_the_text_above_it(modules):
+    # With no text above it, a lone `-` opens an empty list item, so the comment two columns into it is no code.
+    visible = modules.markdown.visible_markdown("-\n    <!-- note -->\nText\n-\n    <!-- code -->\n")
+    assert "<!-- code -->" in visible and "note" not in visible, visible
+
+
+def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp_path):
+    markdown = modules.markdown
+    text = f"  ## Checks\nRun the suite.\n\n   ## Regression\n{REGRESSION}"
+    assert [title for title, _ in markdown.markdown_h2_sections(text)] == ["Checks", "Regression"]
+    assert markdown.markdown_headings(" # Plan\n#hashtag\n## Goal ##\n    # Code\n") == ["Plan", "Goal"]
+    assert markdown.largest_part("Intro.\n\n  ## One\nword\n\n  ## Two\nmany more words here\n") == ("`## Two`", 5)
+    assert markdown.passing_review("Verdict: pass\n#42 fixed in the retry path.\n", allow_legacy=True)
+    assert not markdown.passing_review("  ## Review\n\nVerdict: pass\n", allow_legacy=True)  # headings are no body
+    contract = "  ## Retry contract\nKeep retries idempotent.\n## Next\nOther.\n"
+    assert modules.context_links.heading_contract(contract, "retry-contract") == (0, 2)
+    spec = tmp_path / "codex-spec.md"
+    spec.write_text("REQ-001: trim label edges.\n\n  ## Spec deltas\n\n- REQ-001 changed: trim once.\n")
+    assert modules.planning_contract.spec_delta_requirements(tmp_path) == {"REQ-001"}
+    plan = ("## Contract\n\n   ### REQ-001\nSource: codex-spec.md#L1\nBehavior: trims label edges.\n"
+            "Expected: trimmed labels.\nCommand: `pytest -q tests/test_labels.py`\n")
+    assert modules.planning_contract.analyze_contract(spec, plan, tmp_path)["source_spans"] == {"REQ-001": (1, 1)}
+
+
+def test_state_first_notes_and_drafts_read_indented_headings(modules, tmp_path):
+    state_first = modules.state_first
+    brief = tmp_path / "brief.md"
+    brief.write_text(" # Trim labels\n\nREQ-001: trim label edges.\n")
+    assert state_first.draft(brief).startswith("# Plan: Trim labels\n")
+    state_first.append_note(tmp_path, "build", "verified", "Ran the suite.\n  ## Inner\n# Top\n### Deep\n####### Seven")
+    notes = tmp_path / state_first.NOTES
+    assert "Ran the suite.\n  ### Inner\n### Top\n### Deep\n####### Seven\n" in notes.read_text()
+    notes.write_text(notes.read_text() + "\n  ## 2026-12-04 | user | asked | host\n\nKeep edges.\n")
+    first, last = state_first.latest_notes(tmp_path)
+    assert "### Inner" in first["text"]
+    assert last == {"heading": "2026-12-04 | user | asked | host", "text": "Keep edges."}
+
+
+def test_state_first_notes_keep_the_line_right_under_their_heading(modules, tmp_path):
+    state_first = modules.state_first
+    (tmp_path / state_first.NOTES).write_text(f"{state_first.NOTES_HEADER}\n## Hand note\nKeep edges.\nTrim both.\n")
+    assert state_first.latest_notes(tmp_path) == [{"heading": "Hand note", "text": "Keep edges.\nTrim both."}]
 
 
 @pytest.mark.parametrize("depth", ["lean", "standard", "deep"])

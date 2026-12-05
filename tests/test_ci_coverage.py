@@ -69,7 +69,7 @@ def pytest_selectors(name, command, prefix):
     assert ("-n" in options) == ("--dist" in options), f"{name}: parallel runs must keep xdist groups"
     assert sum(argument in options for argument in REPORTING) in (0, 2), (
         f"{name}: use the exact reporting pair once each")
-    assert all(re.fullmatch(r"tests/test_[A-Za-z0-9_]+\.py", selector) for selector in selectors), (
+    assert all(re.fullmatch(r"tests/(?:[A-Za-z0-9_]+/)?test_[A-Za-z0-9_]+\.py", selector) for selector in selectors), (
         f"{name}: unsupported pytest argument; select whole test modules literally")
     return selectors
 
@@ -99,7 +99,8 @@ def test_every_test_module_runs_once_on_each_platform():
     assert platforms == {("ubuntu-latest", "3.11"): 1, ("macos-latest", "3.12"): 4, ("windows-latest", "3.12"): 5}
     steps = pytest_steps(job(text, "compatibility"), COMPATIBILITY_PREFIX)
     assert steps[NATIVE_STEP] == (NATIVE_CONDITION, [NATIVE]), "Native process coverage must select its test module exactly once"
-    modules = {f"tests/{path.name}" for path in (ROOT / "tests").glob("test_*.py")}
+    # Test packages such as tests/sealed_rules count too: pytest collects them from tests/.
+    modules = {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").rglob("test_*.py")}
     assert LINUX_ONLY.keys() <= modules and all(reason.strip() for reason in LINUX_ONLY.values()), (
         "LINUX_ONLY names existing modules with a reason")
     selected = {"macOS": Counter(), "Windows": Counter()}
